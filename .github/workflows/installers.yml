@@ -1,0 +1,134 @@
+# Builds the installers, opens the installed app and takes a screenshot of it.
+# Not signed with a paid certificate yet: that is Phase 8.
+name: Installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - working-directory: apps/desktop
+        run: npm ci
+      - name: Build installer
+        working-directory: apps/desktop
+        run: npm run tauri -- build --bundles nsis
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-windows
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+      - name: Install and open the app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe
+          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "The installer failed: $($install.ExitCode)" }
+
+          $exe = "$env:LOCALAPPDATA\Sky-Dev\sky-dev.exe"
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 15
+          $app.Refresh()
+          if ($app.HasExited) { throw "The app closed by itself: $($app.ExitCode)" }
+          "Window title: '$($app.MainWindowTitle)'"
+          if ($app.MainWindowTitle -ne 'Sky-Dev Settings') { throw 'The settings window did not open' }
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+          $image.Save("$PWD/windows.png")
+
+          # Closing the window must leave the app in the tray.
+          $null = $app.CloseMainWindow()
+          Start-Sleep 3
+          $app.Refresh()
+          if ($app.HasExited) { throw 'Closing the window quit the app' }
+          if ($app.MainWindowHandle -ne 0) { throw 'The window did not close' }
+
+          # Opening the app again must bring back the first one.
+          Start-Process $exe
+          Start-Sleep 5
+          $app.Refresh()
+          if ($app.MainWindowHandle -eq 0) { throw 'Opening the app again did not show the window' }
+          $running = @(Get-Process sky-dev).Count
+          if ($running -ne 1) { throw "Expected one copy of the app, found $running" }
+
+          Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log"
+          $app.Kill()
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshot-windows
+          path: windows.png
+
+  macos:
+    # Intel machines, because Apple silicon runners are often full. The app is
+    # built for both.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - working-directory: apps/desktop
+        run: npm ci
+      - name: Build installer
+        working-directory: apps/desktop
+        env:
+          # A local signature. Apple silicon refuses to run apps with none.
+          APPLE_SIGNING_IDENTITY: "-"
+        run: npm run tauri -- build --target universal-apple-darwin --bundles app,dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-macos
+          path: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+      - name: Install and open the app
+        run: |
+          set -euo pipefail
+          hdiutil attach target/universal-apple-darwin/release/bundle/dmg/*.dmg -mountpoint /tmp/sky-dev -nobrowse
+          cp -R /tmp/sky-dev/Sky-Dev.app /Applications/
+          hdiutil detach /tmp/sky-dev
+          codesign --verify --deep --strict --verbose=2 /Applications/Sky-Dev.app
+          lipo -archs /Applications/Sky-Dev.app/Contents/MacOS/sky-dev
+          open /Applications/Sky-Dev.app
+          sleep 15
+          pgrep -x sky-dev
+          screencapture -x macos.png
+          cat ~/Library/Logs/com.aiwithrakshi.Sky-Dev/*.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshot-macos
+          path: macos.png
