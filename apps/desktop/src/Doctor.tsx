@@ -33,7 +33,7 @@ export function Doctor() {
         <Check
           {...check}
           title="Use the mouse and keyboard"
-          description="Opens a small test window, then clicks and types in it. Your pointer will move for about ten seconds."
+          description="Opens a small test window, then clicks and types in it. Your pointer will move for a few seconds."
           run={checkControls}
         />
         <Check
