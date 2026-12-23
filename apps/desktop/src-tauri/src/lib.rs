@@ -42,7 +42,7 @@ pub fn run() -> tauri::Result<()> {
             doctor::check_shortcut,
             doctor::doctor_status,
             doctor::request_permission,
-            doctor::test_page_changed,
+            doctor::controls::test_page_changed,
             overlay::overlay_painted,
         ])
         .build(tauri::generate_context!())?;

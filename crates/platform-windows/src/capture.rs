@@ -28,8 +28,8 @@ use windows::{
             },
             Dxgi::{
                 Common::{DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED},
-                CreateDXGIFactory1, DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter, IDXGIAdapter1,
-                IDXGIDevice, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
+                CreateDXGIFactory1, DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter, IDXGIDevice,
+                IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
             },
             Gdi::{
                 EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
@@ -343,8 +343,7 @@ fn start_duplication(
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(failed(ACTION))?;
         for adapter in (0..).map_while(|index| factory.EnumAdapters1(index).ok()) {
-            for output in (0..).map_while(|index| IDXGIAdapter1::EnumOutputs(&adapter, index).ok())
-            {
+            for output in (0..).map_while(|index| adapter.EnumOutputs(index).ok()) {
                 let description = output.GetDesc().map_err(failed(ACTION))?;
                 if description.Monitor != monitor {
                     continue;

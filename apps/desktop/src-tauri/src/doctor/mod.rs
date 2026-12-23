@@ -2,7 +2,7 @@
 //! computer.
 
 mod capture;
-mod controls;
+pub mod controls;
 mod overlay;
 mod self_test;
 mod shortcut;
@@ -12,7 +12,7 @@ use sky_platform::{Permission, PermissionStatus, PlatformError};
 use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
 
-pub use controls::{TestPageState, test_page_changed};
+pub use controls::TestPageState;
 pub use self_test::requested as self_test_requested;
 pub use self_test::run as run_self_test;
 
