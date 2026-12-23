@@ -52,7 +52,7 @@ pub fn test_page_changed(page: TestPage, state: State<'_, TestPageState>) {
     state.0.send_replace(Some(page));
 }
 
-pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
+pub(super) async fn check(app: &AppHandle) -> Result<Report, CheckError> {
     app.state::<TestPageState>().0.send_replace(None);
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Sky-Dev Test")

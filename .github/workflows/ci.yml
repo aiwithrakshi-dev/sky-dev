@@ -58,6 +58,16 @@ jobs:
       - name: Build app
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle
+      # Runs every Doctor check for real: captures the screen, clicks, types and
+      # reads a window.
+      - name: Self-test
+        shell: pwsh
+        run: |
+          $app = Start-Process target/release/sky-dev.exe -ArgumentList '--self-test', 'self-test.json' -PassThru
+          if (-not $app.WaitForExit(120000)) { $app.Kill(); Write-Host 'The self-test did not finish.' }
+          if (Test-Path self-test.json) { Get-Content self-test.json }
+          Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log"
+          if ($app.ExitCode -ne 0) { throw "The self-test failed with exit code $($app.ExitCode)." }
 
   # Finds compile errors in the macOS code without waiting for a Mac. Nothing
   # is linked, so the C compiler Apple's targets normally need is not used.
