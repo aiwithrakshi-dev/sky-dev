@@ -68,8 +68,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
 
     TrayIconBuilder::with_id("main")
-        .icon(ICON)
-        .icon_as_template(IS_MACOS)
+        .icon_templated(ICON)
         .tooltip("Sky-Dev")
         .menu(&menu)
         // A left click opens the menu on macOS and the window on Windows,
