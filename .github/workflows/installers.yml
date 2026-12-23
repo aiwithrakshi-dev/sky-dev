@@ -72,6 +72,7 @@ jobs:
           # Open Doctor and run its first check, the way a user would.
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+          Add-Type -Namespace Win32 -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);'
           function Press($name) {
             $wanted = [System.Windows.Automation.PropertyCondition]::new(
               [System.Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -86,7 +87,13 @@ jobs:
               $names = $window.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
               throw "There is no button called '$name', only: $($names -join ' | ')"
             }
-            $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            # A real click, as a user would make it.
+            $place = $button.Current.BoundingRectangle
+            [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(
+              $place.X + $place.Width / 2, $place.Y + $place.Height / 2)
+            Start-Sleep -Milliseconds 200
+            [Win32.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            [Win32.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
           }
           Press 'Doctor'
           Start-Sleep 1
