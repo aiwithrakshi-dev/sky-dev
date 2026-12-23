@@ -41,6 +41,8 @@ export interface TestPage {
   field: Rect;
   slider: Rect;
   list: Rect;
+  /** The page has the keyboard. */
+  focused: boolean;
   clicks: number;
   doubleClicks: number;
   text: string;

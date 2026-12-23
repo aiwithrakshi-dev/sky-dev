@@ -8,6 +8,7 @@ export function TestWindow() {
   const field = useRef<HTMLInputElement>(null);
   const slider = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const [focused, setFocused] = useState(() => document.hasFocus());
   const [clicks, setClicks] = useState(0);
   const [doubleClicks, setDoubleClicks] = useState(0);
   const [text, setText] = useState("");
@@ -15,18 +16,31 @@ export function TestWindow() {
   const [scrolled, setScrolled] = useState(0);
 
   useEffect(() => {
+    const update = () => {
+      setFocused(document.hasFocus());
+    };
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+    };
+  }, []);
+
+  useEffect(() => {
     void testPageChanged({
       button: place(button),
       field: place(field),
       slider: place(slider),
       list: place(list),
+      focused,
       clicks,
       doubleClicks,
       text,
       sliderValue,
       scrolled,
     });
-  }, [clicks, doubleClicks, text, sliderValue, scrolled]);
+  }, [focused, clicks, doubleClicks, text, sliderValue, scrolled]);
 
   const input =
     "mt-1 block w-full rounded-md border border-neutral-400 bg-transparent px-3 py-1.5 dark:border-neutral-500";

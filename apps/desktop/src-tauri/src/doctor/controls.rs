@@ -32,6 +32,8 @@ pub struct TestPage {
     field: Rect,
     slider: Rect,
     list: Rect,
+    /// The page has the keyboard.
+    focused: bool,
     clicks: u32,
     double_clicks: u32,
     text: String,
@@ -106,13 +108,6 @@ impl Test<'_> {
 
         let button = self.on_screen(page.button.center())?;
         let mut items = vec![self.click(button).await?];
-        // Typing goes to whichever window has the keyboard, so make sure it
-        // is ours.
-        if !self.window.is_focused()? {
-            return Err(CheckError::Stopped(
-                "Another window took the keyboard, so Sky-Dev stopped before typing. Try again.",
-            ));
-        }
         items.push(self.double_click(button).await?);
         items.push(self.type_text(page.field.center()).await?);
         items.push(self.replace_text().await?);
@@ -159,11 +154,13 @@ impl Test<'_> {
         let field = self.on_screen(field)?;
         self.input(move |platform| {
             platform.input.move_to(field)?;
-            platform.input.click(MouseButton::Left, 1)?;
-            std::thread::sleep(Duration::from_millis(200));
-            platform.input.type_text(TEXT)
+            platform.input.click(MouseButton::Left, 1)
         })
         .await?;
+        sleep(Duration::from_millis(200)).await;
+        self.require_keyboard().await?;
+        self.input(|platform| platform.input.type_text(TEXT))
+            .await?;
         self.outcome("Type text", |page| page.text == TEXT).await
     }
 
@@ -173,6 +170,7 @@ impl Test<'_> {
         } else {
             Key::Control
         };
+        self.require_keyboard().await?;
         self.input(move |platform| {
             platform.input.press_keys(&[command, Key::Char('a')])?;
             std::thread::sleep(Duration::from_millis(100));
@@ -255,7 +253,19 @@ impl Test<'_> {
         ])
     }
 
-    /// Sends input, then reports whether the page changed as expected.
+    /// Typing goes to whichever window has the keyboard, so make sure it is
+    /// ours. The page knows best: once it has the keyboard, the window around
+    /// it reports that it does not.
+    async fn require_keyboard(&mut self) -> Result<(), CheckError> {
+        match self.wait(STEP_TIMEOUT, |page| page.focused).await {
+            Some(_) => Ok(()),
+            None => Err(CheckError::Stopped(
+                "Another window took the keyboard, so Sky-Dev stopped before typing. Try again.",
+            )),
+        }
+    }
+
+    /// Reports whether the page changes as expected.
     async fn outcome(
         &mut self,
         label: &str,
