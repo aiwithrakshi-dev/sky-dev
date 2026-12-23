@@ -31,8 +31,8 @@ impl Frame {
         let mut pixels = Vec::with_capacity(width as usize * height as usize * 3);
         for row in bytes.chunks(stride).take(height as usize) {
             let row = row.get(..row_length).ok_or_else(invalid)?;
-            for pixel in row.chunks_exact(4) {
-                pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+            for [blue, green, red, _] in row.as_chunks().0 {
+                pixels.extend_from_slice(&[*red, *green, *blue]);
             }
         }
         Ok(Self {

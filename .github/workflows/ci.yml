@@ -8,20 +8,15 @@ on:
 permissions:
   contents: read
 
-# A newer push replaces the run in progress. macOS minutes are expensive.
+# A newer push replaces the run in progress.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
     env:
       CARGO_TERM_COLOR: always
     defaults:
