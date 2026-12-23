@@ -62,9 +62,12 @@ jobs:
 
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $image = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
-          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
-          $image.Save("$PWD/windows.png")
+          function Photograph($file) {
+            $image = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+            [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+            $image.Save("$PWD/$file")
+          }
+          Photograph 'windows.png'
 
           # Open Doctor and run its first check, the way a user would.
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -78,14 +81,18 @@ jobs:
               if ($button) { break }
               Start-Sleep -Milliseconds 500
             }
-            if (-not $button) { throw "There is no button called '$name'" }
+            if (-not $button) {
+              Photograph 'windows-problem.png'
+              $names = $window.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+              throw "There is no button called '$name', only: $($names -join ' | ')"
+            }
             $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
           }
           Press 'Doctor'
-          Press 'Test'
+          Start-Sleep 1
+          Press 'Test See the screen'
           Start-Sleep 5
-          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
-          $image.Save("$PWD/windows-doctor.png")
+          Photograph 'windows-doctor.png'
 
           # MainWindowHandle is no use from here on: the window library keeps an
           # invisible helper window that Windows also counts as visible.

@@ -81,6 +81,7 @@ interface CheckProps {
 function Check({ title, description, run, running, setRunning, children }: CheckProps) {
   const [report, setReport] = useState<Report | null>(null);
   const heading = useId();
+  const action = useId();
 
   const start = async () => {
     setRunning(title);
@@ -109,9 +110,10 @@ function Check({ title, description, run, running, setRunning, children }: Check
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
         </div>
         <button
+          id={action}
           type="button"
           className={button}
-          aria-describedby={heading}
+          aria-labelledby={`${action} ${heading}`}
           disabled={running !== null}
           onClick={() => void start()}
         >

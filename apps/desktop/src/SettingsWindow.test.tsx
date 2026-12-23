@@ -87,7 +87,7 @@ test("runs a check and shows what failed", async () => {
   answer({ app_info: INFO, doctor_status: STATUS, check_controls: report });
   openDoctor();
   const section = within(screen.getByRole("region", { name: "Use the mouse and keyboard" }));
-  fireEvent.click(section.getByRole("button", { name: "Test" }));
+  fireEvent.click(section.getByRole("button", { name: /^Test / }));
 
   // Other checks would fight over the mouse.
   for (const button of screen.getAllByRole("button", { name: /^Test/ })) {
@@ -103,7 +103,7 @@ test("tests the shortcut that was chosen", async () => {
   openDoctor();
   const section = within(screen.getByRole("region", { name: "Talk shortcut" }));
   fireEvent.change(section.getByRole("combobox"), { target: { value: "Ctrl+Alt+Space" } });
-  fireEvent.click(section.getByRole("button", { name: "Test" }));
+  fireEvent.click(section.getByRole("button", { name: /^Test / }));
   expect(await section.findByText("Passed.")).toBeTruthy();
   expect(calls).toContainEqual(["check_shortcut", { shortcut: "Ctrl+Alt+Space" }]);
 });
