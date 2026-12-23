@@ -1,0 +1,11 @@
+[package]
+name = "sky-core"
+description = "Agent loop, action schema, safety gate and session state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
