@@ -4,6 +4,12 @@ name: Installers
 
 on:
   workflow_dispatch:
+    inputs:
+      system:
+        description: Which installer to build
+        type: choice
+        options: [both, windows, macos]
+        default: both
 
 permissions:
   contents: read
@@ -13,6 +19,7 @@ env:
 
 jobs:
   windows:
+    if: inputs.system != 'macos'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -59,18 +66,23 @@ jobs:
           [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
           $image.Save("$PWD/windows.png")
 
+          # MainWindowHandle is no use from here on: the window library keeps an
+          # invisible helper window that Windows also counts as visible.
+          Add-Type -Namespace Win32 -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);'
+          $settings = $app.MainWindowHandle
+
           # Closing the window must leave the app in the tray.
           $null = $app.CloseMainWindow()
           Start-Sleep 3
           $app.Refresh()
           if ($app.HasExited) { throw 'Closing the window quit the app' }
-          if ($app.MainWindowHandle -ne 0) { throw 'The window did not close' }
+          if ([Win32.User]::IsWindowVisible($settings)) { throw 'The window did not close' }
 
           # Opening the app again must bring back the first one.
           Start-Process $exe
           Start-Sleep 5
           $app.Refresh()
-          if ($app.MainWindowHandle -eq 0) { throw 'Opening the app again did not show the window' }
+          if (-not [Win32.User]::IsWindowVisible($settings)) { throw 'Opening the app again did not show the window' }
           $running = @(Get-Process sky-dev).Count
           if ($running -ne 1) { throw "Expected one copy of the app, found $running" }
 
@@ -83,6 +95,7 @@ jobs:
           path: windows.png
 
   macos:
+    if: inputs.system != 'windows'
     # Intel machines, because Apple silicon runners are often full. The app is
     # built for both.
     runs-on: macos-26-intel
