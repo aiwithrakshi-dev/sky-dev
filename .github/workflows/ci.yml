@@ -63,3 +63,27 @@ jobs:
       - name: Build app
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle
+
+  # Finds compile errors in the macOS code without waiting for a Mac. Nothing
+  # is linked, so the C compiler Apple's targets normally need is not used.
+  macos-types:
+    name: macOS types (on Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CC_aarch64_apple_darwin: "true"
+      AR_aarch64_apple_darwin: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # Tauri only needs the folder to exist here.
+      - run: mkdir -p apps/desktop/dist && touch apps/desktop/dist/index.html
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings

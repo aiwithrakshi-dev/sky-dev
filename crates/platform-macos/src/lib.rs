@@ -1,3 +1,19 @@
 //! macOS implementation of `sky-platform`. Compiles to nothing elsewhere.
-//! Code lands in Phase 1.
 #![cfg(target_os = "macos")]
+
+mod accessibility;
+mod capture;
+mod input;
+mod permissions;
+
+use sky_platform::Platform;
+
+#[must_use]
+pub fn platform() -> Platform {
+    Platform {
+        capture: Box::new(capture::ScreenCapture),
+        input: Box::new(input::SystemInput::default()),
+        accessibility: Box::new(accessibility::WindowReader::default()),
+        permissions: Box::new(permissions::SystemPermissions),
+    }
+}

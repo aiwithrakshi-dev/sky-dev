@@ -1,0 +1,165 @@
+import { useId, useState, type ReactNode } from "react";
+
+import { checkCapture, checkControls, checkOverlay, checkShortcut, type Report } from "./ipc";
+import { Permissions } from "./Permissions";
+import { button, card } from "./ui";
+
+const SHORTCUTS = ["Ctrl+Space", "Ctrl+Shift+Space", "Ctrl+Alt+Space"];
+
+export function Doctor() {
+  const [running, setRunning] = useState<string | null>(null);
+  const [shortcut, setShortcut] = useState("Ctrl+Space");
+
+  // Checks share the mouse and screen, so only one runs at a time.
+  const check = { running, setRunning };
+  return (
+    <>
+      <h1 className="text-xl font-semibold">Doctor</h1>
+      <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
+        Checks what Sky-Dev can do on this computer. Nothing runs until you press a button, and
+        nothing is sent anywhere.
+      </p>
+
+      <Permissions />
+
+      <h2 className="mt-8 font-medium">Checks</h2>
+      <div className="mt-3 space-y-3">
+        <Check
+          {...check}
+          title="See the screen"
+          description="Takes one picture of each display and shows it here."
+          run={checkCapture}
+        />
+        <Check
+          {...check}
+          title="Use the mouse and keyboard"
+          description="Opens a small test window, then clicks and types in it. Your pointer will move for about ten seconds."
+          run={checkControls}
+        />
+        <Check
+          {...check}
+          title="Draw on the screen"
+          description="Shows a pink square on every display for a few seconds. Clicks go through it."
+          run={checkOverlay}
+        />
+        <Check
+          {...check}
+          title="Talk shortcut"
+          description={`Press Test, then hold ${shortcut} for a moment and let go. It is only reserved during the test.`}
+          run={() => checkShortcut(shortcut)}
+        >
+          <label className="mt-3 flex items-center gap-2 text-sm">
+            Shortcut
+            <select
+              className="rounded-md border border-neutral-400 bg-transparent px-2 py-1 dark:border-neutral-500 dark:bg-neutral-900"
+              value={shortcut}
+              disabled={running !== null}
+              onChange={(event) => {
+                setShortcut(event.target.value);
+              }}
+            >
+              {SHORTCUTS.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+        </Check>
+      </div>
+    </>
+  );
+}
+
+interface CheckProps {
+  title: string;
+  description: string;
+  run: () => Promise<Report>;
+  running: string | null;
+  setRunning: (title: string | null) => void;
+  children?: ReactNode;
+}
+
+function Check({ title, description, run, running, setRunning, children }: CheckProps) {
+  const [report, setReport] = useState<Report | null>(null);
+  const heading = useId();
+
+  const start = async () => {
+    setRunning(title);
+    setReport(null);
+    try {
+      setReport(await run());
+    } catch {
+      setReport({
+        passed: false,
+        summary: "This check stopped unexpectedly. Quit Sky-Dev from its tray icon, then try again.",
+        items: [],
+        pictures: [],
+      });
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  return (
+    <section aria-labelledby={heading} className={card}>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h3 id={heading} className="text-sm font-medium">
+            {title}
+          </h3>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
+        </div>
+        <button
+          type="button"
+          className={button}
+          aria-describedby={heading}
+          disabled={running !== null}
+          onClick={() => void start()}
+        >
+          {running === title ? "Testing…" : "Test"}
+        </button>
+      </div>
+      {children}
+      <div aria-live="polite">{report && <Result report={report} />}</div>
+    </section>
+  );
+}
+
+function Result({ report }: { report: Report }) {
+  return (
+    <div className="mt-3 border-t border-neutral-200 pt-3 text-sm dark:border-neutral-700">
+      <p
+        className={
+          report.passed ? "text-green-800 dark:text-green-400" : "text-red-700 dark:text-red-400"
+        }
+      >
+        <strong>{report.passed ? "Passed." : "Failed."}</strong> {report.summary}
+      </p>
+      {report.items.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {report.items.map((item) => (
+            <li key={item.label} className="flex gap-2">
+              <span aria-hidden="true">{item.passed ? "✓" : "✗"}</span>
+              <span>
+                {!item.passed && <span className="sr-only">Failed: </span>}
+                {item.label}
+                <span className="text-neutral-600 dark:text-neutral-400"> – {item.detail}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {report.pictures.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-3">
+          {report.pictures.map((picture) => (
+            <img
+              key={picture.label}
+              src={picture.source}
+              alt={`What Sky-Dev sees on ${picture.label}`}
+              className="max-h-40 rounded-md border border-neutral-200 dark:border-neutral-700"
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
