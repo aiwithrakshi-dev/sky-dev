@@ -4,10 +4,19 @@ A desktop voice-and-screen agent for macOS and Windows, by MyDesignNexus. You
 say or type what you want. Sky-Dev looks at the screen, plans with a model you
 choose and pay for directly, and clicks and types for you.
 
-**Status: Phase 3.** Give Sky-Dev a task, and it looks at your screen, plans each
-step with your own model, and shows you what it would do and where. It marks the
-steps it would ask you about first. It does not click or type for you yet: that
-is Phase 4. Voice is Phase 5.
+**Status: Phase 4.** Give Sky-Dev a task, and it looks at your screen, plans each
+step with your own model, and works in one of three modes:
+
+| Mode | What it does |
+|---|---|
+| Preview | Shows each step on the screen. Touches nothing |
+| Background | Works in one window. Your mouse and keyboard stay yours |
+| Control | Uses the mouse and keyboard |
+
+Sky-Dev opens as one small pill. The first time, it asks once whether it may use
+the computer. After that you type a task and press Play. Pause holds it, and Stop
+or Esc twice ends it. It asks before dangerous steps, such as paying, deleting or
+sending. Voice is Phase 5.
 
 ## Run it
 
@@ -41,3 +50,8 @@ Sky-Dev cannot be compiled on that PC while it is on.
 - [ARCHITECTURE](ARCHITECTURE.md): how the code is laid out
 - [SECURITY](SECURITY.md) and [PRIVACY](PRIVACY.md)
 - [CONTRIBUTING](CONTRIBUTING.md): checks to run before a commit
+- [Ten everyday tasks](../tests/manual.md): how Control and Background are tested
+
+## Licence
+
+[MIT](../LICENSE)

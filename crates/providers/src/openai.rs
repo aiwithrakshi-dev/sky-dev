@@ -41,8 +41,9 @@ pub fn body(request: &Request) -> Value {
                 })
             })
             .collect();
-        // Each action is checked before the next one.
-        body["parallel_tool_calls"] = json!(false);
+        // Several calls may come in one reply. The agent still checks each
+        // one before it happens.
+        body["parallel_tool_calls"] = json!(true);
     }
     if let Some(schema) = &request.answer_schema {
         body["text"] = json!({

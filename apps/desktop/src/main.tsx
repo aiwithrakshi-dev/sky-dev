@@ -11,7 +11,9 @@ import { TestWindow } from "./TestWindow";
 
 const { label } = getCurrentWebviewWindow();
 const isOverlay = label.startsWith("overlay-");
-if (!isOverlay) document.documentElement.classList.add("window");
+// The pill floats on the desktop, so its window has no background.
+if (label === "panel") document.documentElement.classList.add("floating");
+else if (!isOverlay) document.documentElement.classList.add("window");
 
 let page: ReactNode;
 if (label.startsWith("overlay-test-")) page = <OverlayTest />;

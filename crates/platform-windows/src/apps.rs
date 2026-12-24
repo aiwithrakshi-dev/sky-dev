@@ -1,0 +1,217 @@
+//! Starts apps, and lists and raises their windows.
+
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+use sky_platform::{Apps, OpenWindow, PlatformError, Result, WindowId};
+use windows::{
+    Win32::{
+        Foundation::HWND,
+        System::Com::CoTaskMemFree,
+        UI::{
+            Shell::{
+                BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
+                SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+                ShellExecuteW,
+            },
+            WindowsAndMessaging::{
+                GA_ROOT, GetAncestor, GetForegroundWindow, IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE,
+                SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+            },
+        },
+    },
+    core::{HSTRING, PCWSTR, PWSTR},
+};
+
+use crate::{failed, input, open_windows, process, worker::Worker};
+
+const OPENING: &str = "Opening the app";
+const RAISING: &str = "Switching the window";
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+const RAISE_TIMEOUT: Duration = Duration::from_millis(1500);
+
+pub struct SystemApps {
+    /// The Start menu needs COM.
+    worker: Worker<()>,
+}
+
+impl SystemApps {
+    pub fn start() -> Self {
+        Self {
+            worker: Worker::start(OPENING),
+        }
+    }
+}
+
+impl Apps for SystemApps {
+    fn windows(&self) -> Result<Vec<OpenWindow>> {
+        Ok(open_windows::of_others()?
+            .into_iter()
+            .map(|window| OpenWindow {
+                id: open_windows::id(window),
+                app: process::name(process::id_of(window)).unwrap_or_default(),
+                title: open_windows::title(window),
+            })
+            .collect())
+    }
+
+    fn ours_in_front(&self) -> Result<bool> {
+        Ok(process::id_of(front()) == std::process::id())
+    }
+
+    fn bring_to_front(&self, window: WindowId) -> Result<()> {
+        let window = open_windows::handle(window);
+        // SAFETY: an invalid window makes these fail.
+        unsafe {
+            if IsIconic(window).as_bool() {
+                // Returns whether it was visible before, which does not matter.
+                let _ = ShowWindow(window, SW_RESTORE);
+            }
+        }
+        let start = Instant::now();
+        while front() != window {
+            if start.elapsed() > RAISE_TIMEOUT {
+                return Err(PlatformError::system(RAISING, "Windows did not allow it"));
+            }
+            // Windows only lets the program that sent the latest input do
+            // this. An event that does nothing is enough.
+            input::nudge()?;
+            // SAFETY: as above. Success is checked by the loop.
+            if !unsafe { SetForegroundWindow(window) }.as_bool() {
+                tracing::debug!("Windows kept the other window in front");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
+    fn open(&self, name: &str, quietly: bool) -> Result<()> {
+        let name = name.to_owned();
+        self.worker.run(OPEN_TIMEOUT, move |()| {
+            let installed = installed().map_err(failed(OPENING))?;
+            let app = best_match(&name, installed.iter().map(|(label, _)| label.as_str()))
+                .and_then(|index| installed.get(index))
+                .ok_or(PlatformError::NoSuchApp(name))?;
+            let show = if quietly {
+                SW_SHOWNOACTIVATE
+            } else {
+                SW_SHOWNORMAL
+            };
+            let target = HSTRING::from(format!("shell:AppsFolder\\{}", app.1));
+            // SAFETY: the texts outlive the call. The target comes from the
+            // Start menu, so this can only start installed apps.
+            let result = unsafe {
+                ShellExecuteW(
+                    None,
+                    PCWSTR::null(),
+                    &target,
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    show,
+                )
+            };
+            // Numbers up to 32 are errors, for reasons of history.
+            if result.0 as usize > 32 {
+                Ok(())
+            } else {
+                Err(PlatformError::system(
+                    OPENING,
+                    format!("Windows gave error {}", result.0 as usize),
+                ))
+            }
+        })
+    }
+}
+
+fn front() -> HWND {
+    // SAFETY: an invalid window gives an invalid result.
+    unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) }
+}
+
+/// Everything in the Start menu, as the name shown and the name to start it by.
+fn installed() -> windows::core::Result<Vec<(String, String)>> {
+    let mut apps = Vec::new();
+    // SAFETY: COM is running on this thread, and every object stays on it.
+    unsafe {
+        let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+        loop {
+            let mut item = [None];
+            let mut fetched = 0;
+            items.Next(&mut item, Some(&raw mut fetched))?;
+            let [Some(item)] = item else { break };
+            // An entry without both names cannot be started.
+            if let (Ok(label), Ok(target)) = (
+                name(&item, SIGDN_NORMALDISPLAY),
+                name(&item, SIGDN_PARENTRELATIVEPARSING),
+            ) {
+                apps.push((label, target));
+            }
+        }
+    }
+    Ok(apps)
+}
+
+/// # Safety
+///
+/// Must run on the thread that fetched the item.
+unsafe fn name(item: &IShellItem, kind: SIGDN) -> windows::core::Result<String> {
+    // SAFETY: Windows gives a text that ends in zero and is ours to free.
+    unsafe {
+        let text: PWSTR = item.GetDisplayName(kind)?;
+        let name = String::from_utf16_lossy(text.as_wide());
+        CoTaskMemFree(Some(text.0.cast_const().cast()));
+        Ok(name)
+    }
+}
+
+/// The app with this name, or else the shortest name that contains it as whole
+/// words: "Edge" means "Microsoft Edge", and not "Edge Settings Helper".
+fn best_match<'a>(wanted: &str, names: impl Iterator<Item = &'a str>) -> Option<usize> {
+    let words = |text: &str| {
+        text.to_lowercase()
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let wanted = words(wanted);
+    if wanted.is_empty() {
+        return None;
+    }
+    names
+        .map(words)
+        .enumerate()
+        .filter(|(_, name)| name.windows(wanted.len()).any(|part| part == wanted))
+        .min_by_key(|(_, name)| (*name != wanted, name.len()))
+        .map(|(index, _)| index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::best_match;
+
+    #[test]
+    fn apps_are_found_by_the_name_people_use() {
+        let names = [
+            "Edge Settings Helper",
+            "Microsoft Edge",
+            "Notepad++",
+            "Notepad",
+            "Visual Studio Code",
+        ];
+        for (wanted, expected) in [
+            ("notepad", Some(2)),
+            ("Notepad", Some(2)),
+            ("edge", Some(1)),
+            ("Visual Studio", Some(4)),
+            ("Note", None),
+            ("  ", None),
+            ("Photoshop", None),
+        ] {
+            assert_eq!(best_match(wanted, names.into_iter()), expected, "{wanted}");
+        }
+    }
+}

@@ -70,6 +70,8 @@ pub struct Observation {
     pub shots: Vec<Shot>,
     /// `None` if there is no window, or it could not be read.
     pub window: Option<WindowContents>,
+    /// The pictures show only this window, which may be covered by others.
+    pub one_window: bool,
 }
 
 impl Observation {
@@ -159,28 +161,37 @@ impl Observation {
         let Some(window) = &self.window else {
             return "No window could be read. Use the picture.".to_owned();
         };
+        let kind = if self.one_window {
+            "The window you work in"
+        } else {
+            "Window in front"
+        };
         let mut text = format!(
-            "Window in front: {:?} of the app {:?}. Its controls:\n",
+            "{kind}: {:?} of the app {:?}. Its controls:\n",
             window.title, window.app
         );
         for element in &window.elements {
             let middle = element.bounds.center();
-            let Some((shot, pixel)) = self
+            let place = self
                 .shots
                 .iter()
-                .find_map(|shot| Some((shot, shot.map.to_frame(middle)?)))
-            else {
-                // Not on any display, so nobody can click it.
+                .find_map(|shot| Some((shot, shot.map.to_frame(middle)?)));
+            // Not on any display, so nobody can click it. In the background
+            // that does not matter.
+            if place.is_none() && !self.one_window {
                 continue;
-            };
+            }
             // Writing to a string cannot fail.
             let _ = write!(
                 text,
-                "[{}] {} {:?} at {},{}",
-                element.id, element.role, element.label, pixel.x, pixel.y
+                "[{}] {} {:?}",
+                element.id, element.role, element.label
             );
-            if self.shots.len() > 1 {
-                let _ = write!(text, " on display {}", shot.number);
+            if let Some((shot, pixel)) = place {
+                let _ = write!(text, " at {},{}", pixel.x, pixel.y);
+                if self.shots.len() > 1 {
+                    let _ = write!(text, " on display {}", shot.number);
+                }
             }
             if let Some(value) = &element.value {
                 let _ = write!(text, ", contains {value:?}");
@@ -208,7 +219,7 @@ impl Observation {
 
 #[cfg(test)]
 mod tests {
-    use sky_platform::{Display, Rect};
+    use sky_platform::{Display, Rect, WindowId};
 
     use super::*;
 
@@ -253,6 +264,7 @@ mod tests {
                 shot(2, Rect::new(2560.0, 0.0, 1280.0, 720.0), |_, _| false),
             ],
             window: Some(WindowContents {
+                window: WindowId(1),
                 app: "Mail".into(),
                 title: "Inbox".into(),
                 elements: vec![
@@ -265,6 +277,7 @@ mod tests {
                 ],
                 truncated: true,
             }),
+            one_window: false,
         }
     }
 
@@ -334,5 +347,13 @@ mod tests {
             "{list}"
         );
         assert!(list.contains("left out"), "{list}");
+
+        // In the background, a control does not have to be visible.
+        let hidden = Observation {
+            shots: Vec::new(),
+            one_window: true,
+            ..observation()
+        };
+        assert!(hidden.list().contains("[2] button \"Send\"\n"));
     }
 }

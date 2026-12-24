@@ -2,7 +2,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use sky_core::{Desktop, Hands, Move, Observation, Shot, StepReport};
 use sky_platform::{
-    Display, ElementIds, Found, Frame, Key, PlatformError, Point, Rect, WindowContents,
+    Display, ElementIds, Found, Frame, Key, PlatformError, Point, Rect, WindowContents, WindowId,
 };
 
 /// In screen units. Pictures of it are half as large.
@@ -177,11 +177,13 @@ impl Desktop for MailApp {
         Ok(Observation {
             shots: vec![Shot::new(1, &frame, 1280, 80)?],
             window: Some(WindowContents {
+                window: WindowId(1),
                 app: "Mail".to_owned(),
                 title: "Inbox".to_owned(),
                 elements,
                 truncated,
             }),
+            one_window: false,
         })
     }
 

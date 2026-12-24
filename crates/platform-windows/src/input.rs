@@ -143,6 +143,11 @@ impl Input for SystemInput {
     }
 }
 
+/// Sends an event that changes nothing.
+pub fn nudge() -> Result<()> {
+    send(&[mouse(MOUSE_EVENT_FLAGS::default(), 0, 0, 0)])
+}
+
 /// Windows wants 0 to 65535 across all displays together. Aiming for the
 /// middle of the pixel keeps rounding from landing on its neighbour.
 fn absolute(position: f64, start: f64, size: f64) -> i32 {

@@ -1,0 +1,86 @@
+# Does ten everyday tasks in real apps, with everything but the model being
+# real. See tests/manual.md.
+name: Everyday tasks
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: The machine to use, such as macos-latest
+        required: true
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push replaces the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.os }}
+  cancel-in-progress: true
+
+jobs:
+  tasks:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Macs are often all in use. Then start this by hand with another one.
+        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked -p sky-real-desktop
+      - name: Keep Edge from greeting us
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+          New-Item $policy -Force | Out-Null
+          Set-ItemProperty $policy HideFirstRunExperience 1 -Type DWord
+      # These machines have no iCloud, and TextEdit waits for it.
+      - name: Keep documents on this computer
+        if: runner.os == 'macOS'
+        run: |
+          defaults write -g NSDocumentSaveNewDocumentsToCloud -bool false
+          defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledFile -bool false
+      # Shows whether this machine can save from TextEdit at all, without
+      # Sky-Dev pressing anything.
+      - name: Does saving work here without us?
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          mkdir -p everyday
+          open -a TextEdit; sleep 8
+          osascript -e 'tell application "System Events" to keystroke "hello"'; sleep 1
+          osascript -e 'tell application "System Events" to keystroke "s" using command down'
+          for look in 1 2 3 4 5; do
+            sleep 3
+            osascript -e 'with timeout of 5 seconds' -e 'tell application "System Events" to tell process "TextEdit" to get {count of sheets of window 1, name of windows}' -e 'end timeout' || echo "TextEdit does not answer"
+          done
+          screencapture -x everyday/save-without-us.jpg
+          pkill -9 -x TextEdit || true
+          sleep 2
+      - name: Do the tasks
+        run: target/debug/sky-real-desktop everyday
+        timeout-minutes: 12
+      - name: What is TextEdit doing?
+        if: always() && runner.os == 'macOS'
+        run: sample TextEdit 1 -mayDie -file sample.txt >/dev/null; sed -n '/Call graph/,/Total number/p' sample.txt | cut -c1-200 | head -120
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: everyday-${{ matrix.os }}
+          path: everyday/*.jpg
+          if-no-files-found: ignore

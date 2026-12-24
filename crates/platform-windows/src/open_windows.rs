@@ -1,12 +1,13 @@
 //! Finds windows and tells what they belong to.
 
-use sky_platform::{OVERLAY_TITLE, Rect, Result, is_password_manager};
+use sky_platform::{OVERLAY_TITLE, Rect, Result, WindowId, is_password_manager};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT},
         Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
         UI::WindowsAndMessaging::{
-            EnumWindows, GA_ROOT, GetAncestor, GetWindowRect, GetWindowTextW, IsWindowVisible,
+            EnumWindows, GA_ROOT, GetAncestor, GetShellWindow, GetWindowRect, GetWindowTextW,
+            IsWindowVisible,
         },
     },
     core::BOOL,
@@ -20,6 +21,31 @@ pub fn is_ours(window: HWND) -> bool {
     // SAFETY: an invalid window gives an invalid result.
     let root = unsafe { GetAncestor(window, GA_ROOT) };
     !root.is_invalid() && process::id_of(root) == std::process::id() && title(root) != OVERLAY_TITLE
+}
+
+/// Windows are numbered by their Windows handle.
+pub fn id(window: HWND) -> WindowId {
+    WindowId(window.0 as usize as u64)
+}
+
+pub fn handle(id: WindowId) -> HWND {
+    HWND(id.0 as usize as *mut _)
+}
+
+/// The user's windows, front to back.
+pub fn of_others() -> Result<Vec<HWND>> {
+    // SAFETY: takes no arguments.
+    let desktop = unsafe { GetShellWindow() };
+    Ok(shown()?
+        .into_iter()
+        .filter(|window| {
+            let process = process::id_of(*window);
+            process != std::process::id()
+                && *window != desktop
+                && !title(*window).is_empty()
+                && !process::name(process).is_ok_and(|name| is_password_manager(&name))
+        })
+        .collect())
 }
 
 /// Where password managers are on the screen.

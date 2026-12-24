@@ -5,10 +5,12 @@
 // A crash is how a test fails.
 #![allow(clippy::unwrap_used)]
 
+mod computer;
 mod mail;
 mod models;
 mod person;
 
+pub use computer::FakeComputer;
 pub use mail::{MailApp, SCREEN};
 pub use models::{Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs, says};
 pub use person::{Answers, FakePerson};

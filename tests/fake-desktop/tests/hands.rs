@@ -1,0 +1,272 @@
+//! The hands that use a real computer, on one that writes everything down.
+
+// A crash is how a test fails, and the log shows how long stopping took.
+#![allow(clippy::unwrap_used, clippy::print_stdout)]
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use sky_core::{Access, BackgroundHands, ControlHands, HandedOver, Hands, Move, Session};
+use sky_fake_desktop::FakeComputer;
+use sky_platform::{Element, Key, MouseButton, PlatformError, WindowId};
+use tokio::time::sleep;
+
+struct Test {
+    computer: FakeComputer,
+    session: Arc<Session>,
+    access: Arc<Access>,
+}
+
+impl Test {
+    fn new() -> Self {
+        let computer = FakeComputer::default();
+        {
+            let mut state = computer.state();
+            state.windows = vec![
+                FakeComputer::window(1, "Mail", "Inbox"),
+                FakeComputer::window(2, "Notes", "Shopping"),
+            ];
+            state.controls = vec![
+                FakeComputer::control(1, "button", "Send"),
+                FakeComputer::control(2, "text field", "Message"),
+            ];
+        }
+        let session = Arc::<Session>::default();
+        let access = Arc::new(Access::new(computer.platform(), session.clone()));
+        Self {
+            computer,
+            session,
+            access,
+        }
+    }
+
+    fn control(&self) -> ControlHands {
+        ControlHands::new(self.access.clone())
+    }
+
+    fn element(&self, index: usize) -> Element {
+        self.computer.state().controls[index].clone()
+    }
+
+    fn input(&self) -> Vec<String> {
+        self.computer.state().input.clone()
+    }
+
+    fn done(&self) -> Vec<String> {
+        self.computer.state().done.clone()
+    }
+}
+
+fn click(element: &Element) -> Move {
+    Move::Click {
+        at: element.bounds.center(),
+        element: Some(element.clone()),
+        button: MouseButton::Left,
+        count: 1,
+    }
+}
+
+#[tokio::test]
+async fn clicks_follow_a_control_that_moved() {
+    let test = Test::new();
+    let step = click(&test.element(0));
+    test.computer.state().controls[0].bounds.y += 50.0;
+    test.control().act(&step).await.unwrap();
+    assert_eq!(test.input(), ["move 140,160", "click Left 1"]);
+}
+
+#[tokio::test]
+async fn nothing_is_clicked_if_the_control_became_something_else() {
+    type Change = fn(&mut Element);
+    let changes: [(Change, PlatformError); 4] = [
+        (
+            |element| element.label = "Delete all".to_owned(),
+            PlatformError::ControlChanged,
+        ),
+        (
+            |element| element.enabled = false,
+            PlatformError::ControlChanged,
+        ),
+        (
+            |element| element.secure = true,
+            PlatformError::ControlChanged,
+        ),
+        (|element| element.id = 7, PlatformError::ControlGone),
+    ];
+    for (change, expected) in changes {
+        let test = Test::new();
+        let step = click(&test.element(0));
+        change(&mut test.computer.state().controls[0]);
+        assert_eq!(test.control().act(&step).await, Err(expected.clone()));
+        assert!(test.input().is_empty(), "{expected:?}");
+        // The same holds without the mouse.
+        let background = BackgroundHands::new(test.access.clone());
+        assert_eq!(background.act(&step).await, Err(expected));
+        assert!(test.done().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn typing_stops_in_the_middle() {
+    let test = Test::new();
+    let hands = test.control();
+    let task = tokio::spawn(async move {
+        // About a second of typing.
+        hands.act(&Move::TypeText("word ".repeat(900))).await
+    });
+    sleep(Duration::from_millis(100)).await;
+    let start = Instant::now();
+    test.session.stop();
+    task.abort();
+    test.access.let_go().unwrap();
+    let time = start.elapsed();
+    println!("stopped while typing in {time:?}");
+    assert!(time < Duration::from_millis(100));
+
+    let input = test.input();
+    assert!(input.len() > 1, "it had not started yet");
+    sleep(Duration::from_millis(100)).await;
+    // Letting go was the last thing that happened.
+    assert_eq!(test.input(), input);
+    assert_eq!(input.last().unwrap(), "release all");
+}
+
+#[tokio::test]
+async fn typing_stops_when_the_user_takes_over() {
+    let test = Test::new();
+    let hands = test.control();
+    let task = tokio::spawn(async move { hands.act(&Move::TypeText("word ".repeat(900))).await });
+    sleep(Duration::from_millis(100)).await;
+    test.session.pause();
+    assert_eq!(task.await.unwrap(), Err(PlatformError::Interrupted));
+}
+
+#[tokio::test]
+async fn passwords_are_not_typed_even_if_the_field_appears_late() {
+    let test = Test::new();
+    test.computer.state().typing_is_secret = true;
+    let hands = test.control();
+    for step in [
+        Move::TypeText("hunter2".into()),
+        Move::PressKeys(vec![Key::Meta, Key::Char('v')]),
+        Move::PressKeys(vec![Key::Char('a')]),
+    ] {
+        assert_eq!(hands.act(&step).await, Err(PlatformError::PasswordField));
+    }
+    assert!(test.input().is_empty());
+    // Leaving the field is fine.
+    hands
+        .act(&Move::PressKeys(vec![Key::Escape]))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn nothing_is_typed_into_the_panel() {
+    let test = Test::new();
+    test.computer.state().ours_in_front = true;
+    test.control()
+        .act(&Move::TypeText("hello".into()))
+        .await
+        .unwrap();
+    assert_eq!(test.done(), ["front 1"]);
+    assert_eq!(test.input(), ["type hello"]);
+}
+
+#[tokio::test]
+async fn a_drag_lets_go_when_it_is_interrupted() {
+    let test = Test::new();
+    let hands = test.control();
+    let (from, to) = (
+        test.element(0).bounds.center(),
+        test.element(1).bounds.center(),
+    );
+    let task = tokio::spawn(async move { hands.act(&Move::Drag { from, to }).await });
+    while !test.input().contains(&"press".to_owned()) {
+        sleep(Duration::from_millis(5)).await;
+    }
+    test.session.pause();
+    assert_eq!(task.await.unwrap(), Err(PlatformError::Interrupted));
+    assert_eq!(test.input().last().unwrap(), "release all");
+}
+
+#[tokio::test]
+async fn apps_and_windows_are_found_by_name() {
+    let test = Test::new();
+    let hands = test.control();
+    // It is open, so its window comes to the front.
+    hands.act(&Move::OpenApp("notes".into())).await.unwrap();
+    assert_eq!(test.done(), ["front 2"]);
+    hands.act(&Move::FocusWindow("inbox".into())).await.unwrap();
+    assert_eq!(test.done()[1], "front 1");
+    // This one has to start first.
+    hands.act(&Move::OpenApp("Paint".into())).await.unwrap();
+    assert_eq!(test.done()[2..], ["open Paint false", "front 99"]);
+
+    let error = hands
+        .act(&Move::FocusWindow("Calendar".into()))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("“Inbox”"), "{error}");
+    let error = hands.act(&Move::OpenApp("Nothing".into())).await;
+    assert_eq!(error, Err(PlatformError::NoSuchApp("Nothing".into())));
+}
+
+#[tokio::test]
+async fn the_background_leaves_mouse_and_keyboard_alone() {
+    let test = Test::new();
+    let hands = BackgroundHands::new(test.access.clone());
+    let (button, field) = (test.element(0), test.element(1));
+    hands.work_in(WindowId(1));
+    hands.act(&click(&field)).await.unwrap();
+    hands.act(&Move::TypeText("hello".into())).await.unwrap();
+    hands.act(&click(&button)).await.unwrap();
+    hands
+        .act(&Move::FocusWindow("Shopping".into()))
+        .await
+        .unwrap();
+    assert_eq!(hands.window(), Some(WindowId(2)));
+    assert_eq!(test.done(), ["2: Insert(\"hello\")", "1: Press"]);
+
+    // Not possible without them: dragging, keys, and typing nowhere.
+    let at = button.bounds.center();
+    for step in [
+        Move::Drag { from: at, to: at },
+        Move::PressKeys(vec![Key::Control, Key::Char('b')]),
+        Move::TypeText("hello".into()),
+        Move::Click {
+            at,
+            element: None,
+            button: MouseButton::Left,
+            count: 1,
+        },
+    ] {
+        assert_eq!(hands.act(&step).await, Err(PlatformError::NeedsControl));
+    }
+    assert!(test.input().is_empty());
+}
+
+#[tokio::test]
+async fn the_mouse_continues_where_the_background_left_off() {
+    let test = Test::new();
+    let background = Arc::new(BackgroundHands::new(test.access.clone()));
+    let field = test.element(1);
+    background.work_in(WindowId(2));
+    background.act(&click(&field)).await.unwrap();
+    test.computer.state().silent_app = true;
+    let text = Move::TypeText("hello".into());
+    assert_eq!(
+        background.act(&text).await,
+        Err(PlatformError::NeedsControl)
+    );
+
+    let hands = HandedOver::new(background.clone());
+    hands.act(&text).await.unwrap();
+    assert!(!background.in_background());
+    assert_eq!(test.done(), ["front 2"]);
+    assert_eq!(test.input(), ["move 140,210", "click Left 1", "type hello"]);
+    hands.act(&text).await.unwrap();
+    assert_eq!(test.input().len(), 4);
+}

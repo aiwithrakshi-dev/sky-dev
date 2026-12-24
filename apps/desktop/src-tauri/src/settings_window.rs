@@ -7,7 +7,17 @@ use crate::panel;
 const LABEL: &str = "settings";
 
 pub fn show(app: &AppHandle) {
+    panel::make_room(app);
     show_window(app, LABEL);
+}
+
+/// Out of the way while Sky-Dev works.
+pub fn hide(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL)
+        && let Err(error) = window.hide()
+    {
+        tracing::error!(%error, "could not hide the settings");
+    }
 }
 
 /// Shows a window and gives it the keyboard.

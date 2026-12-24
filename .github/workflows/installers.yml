@@ -48,6 +48,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          trap { Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log"; break }
           $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe
           $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "The installer failed: $($install.ExitCode)" }
@@ -85,8 +86,14 @@ jobs:
             throw "The panel does not say '$text', only: $((Read-Window) -join ' | ')"
           }
           function Press($name) {
-            $wanted = [System.Windows.Automation.PropertyCondition]::new(
+            # A tooltip has the same name as its button, and is somewhere else.
+            $named = [System.Windows.Automation.PropertyCondition]::new(
               [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+            $tooltip = [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+              [System.Windows.Automation.ControlType]::ToolTip)
+            $wanted = [System.Windows.Automation.AndCondition]::new(
+              $named, [System.Windows.Automation.NotCondition]::new($tooltip))
             # The page describes itself only after something asks.
             foreach ($attempt in 1..20) {
               $button = $script:window.FindFirst('Descendants', $wanted)
@@ -105,6 +112,10 @@ jobs:
             }
             # A real click, as a user would make it.
             $place = $button.Current.BoundingRectangle
+            if ($name -eq 'Play') {
+              $all = $script:window.FindAll('Descendants', $named) | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) at $($_.Current.BoundingRectangle)" }
+              "Called Play: $($all -join '; '). Pointer at $([System.Windows.Forms.Cursor]::Position)"
+            }
             [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(
               $place.X + $place.Width / 2, $place.Y + $place.Height / 2)
             Start-Sleep -Milliseconds 200
@@ -172,24 +183,89 @@ jobs:
           $titled = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::NameProperty, 'Ask Sky-Dev')
           $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $titled)
-          if (-not $window) { throw 'The panel did not open' }
-          Wait-For 'What Sky-Dev will send'
-          Wait-For 'Your server'
-          Press 'I agree'
+          if (-not $window) { throw 'The pill did not open' }
+          $panel = $window
+
+          # Nothing starts before the one Allow. What was typed starts after it.
+          Wait-For 'Allow Sky-Dev to use this computer?'
+          Wait-For 'Send what it sees to Your server'
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Write a note about lunch in one go')
+          Press 'Play'
+          Wait-For 'Then Sky-Dev starts'
+          Start-Sleep 2
+          if (Get-Process notepad -ErrorAction SilentlyContinue) { throw 'It started before it was allowed' }
+          Press 'Allow'
+
+          # The model sent two steps in one reply, and Sky-Dev did both. It asks
+          # before the dangerous one.
+          Wait-For 'Allow once'
+          $notepad = Get-Process notepad
+          $note = [System.Windows.Automation.AutomationElement]::FromHandle($notepad.MainWindowHandle).FindFirst(
+            'Descendants', [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
+          Add-Type -Namespace Win32 -Name Text -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr length, System.Text.StringBuilder text);'
+          function Read-Note {
+            $written = [System.Text.StringBuilder]::new(500)
+            $null = [Win32.Text]::SendMessage([IntPtr]$note.Current.NativeWindowHandle, 0x000D, [IntPtr]500, $written)
+            $written.ToString()
+          }
+          "Notepad says: $(Read-Note)"
+          if ((Read-Note) -ne 'Lunch on Friday') { throw 'The note is wrong' }
+          Photograph 'windows-notepad.png'
+          Press 'Do not allow'
+          Wait-For 'The plan is to write the note'
+          if ((Read-Note) -ne 'Lunch on Friday') { throw 'It went on without permission' }
+          Stop-Process $notepad
+
+          # It does not ask for the computer again. A preview shows the steps
+          # and touches nothing.
+          Press 'Options'
+          Wait-For 'Clicks and types by itself'
+          Press 'Preview'
           Press 'What should Sky-Dev do?'
           [System.Windows.Forms.SendKeys]::SendWait('Write a note about lunch')
-          Press 'Start'
+          Press 'Play'
           Wait-For 'Open Notepad'
           Wait-For 'Lunch on Friday'
-          Wait-For 'Sky-Dev would ask you first, because this may close something'
+          Wait-For 'Sky-Dev would ask you first, because this may delete something'
           Wait-For 'The plan is to write the note'
-          # A preview must not touch anything.
+          if ((Read-Window) -match 'Allow Sky-Dev to use') { throw 'It asked for the computer again' }
           if (Get-Process notepad -ErrorAction SilentlyContinue) { throw 'The preview opened Notepad' }
+
+          # Using the mouse pauses it until the user says so.
+          Press 'Options'
+          Press 'Control'
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Take your time')
+          Press 'Play'
+          Wait-For 'Open Notepad'
+          # Moving away from the pill does not count for two seconds.
+          foreach ($pause in 1..2) {
+            foreach ($step in 1..20) {
+              [Win32.Mouse]::mouse_event(1, 0, 10, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 20
+            }
+            Start-Sleep -Milliseconds 2500
+            [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(300, 300)
+          }
+          Wait-For 'Paused. Press Play to go on.'
+          Press 'Play'
+          Press 'Pause'
+          Wait-For 'Paused. Press Play to go on.'
+          Start-Sleep 5
+          if ((Read-Window) -match 'Allow once') { throw 'It went on while it was paused' }
+          # The pointer has not moved since Pause: the same spot is now Play.
+          Press 'Play'
+          Wait-For 'Allow once'
+          Press 'Stop'
+          Wait-For 'Stopped.'
+          Get-Process notepad | Stop-Process
 
           # A task that hangs must stop when Esc is pressed twice.
           Press 'What should Sky-Dev do?'
           [System.Windows.Forms.SendKeys]::SendWait('Please never answer')
-          Press 'Start'
+          Press 'Play'
           Wait-For 'Planning the next step'
           Start-Sleep 2
           foreach ($press in 1..2) {
@@ -200,9 +276,27 @@ jobs:
           $stopped = Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log" | ConvertFrom-Json |
             Where-Object { $_.fields.message -eq 'stopped' }
           "Stopped after $($stopped.fields.ms) ms"
-          if (-not $stopped -or $stopped.fields.ms -gt 100) { throw 'Stopping took too long' }
+          if (-not $stopped -or ($stopped.fields.ms | Measure-Object -Maximum).Maximum -gt 100) { throw 'Stopping took too long' }
 
+          # The settings went out of the way.
+          Press 'Options'
+          Press 'Settings'
+          Start-Sleep 2
           $window = $settingsWindow
+          Press 'General'
+          # They show what was allowed in the pill.
+          $box = $window.FindFirst('Descendants', [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::NameProperty, 'Sky-Dev may see my screen and use my mouse and keyboard'),
+            [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)))
+          foreach ($attempt in 1..10) {
+            $ticked = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+            if ($ticked -eq 'On') { break }
+            Start-Sleep -Milliseconds 500
+          }
+          if ($ticked -ne 'On') { throw 'The settings do not show that Sky-Dev was allowed' }
+          Photograph 'windows-control.png'
           Press 'Usage'
           Start-Sleep 1
           Photograph 'windows-usage.png'
@@ -220,11 +314,18 @@ jobs:
           if ($app.HasExited) { throw 'Closing the window quit the app' }
           if ([Win32.User]::IsWindowVisible($settings)) { throw 'The window did not close' }
 
-          # Opening the app again must bring back the first one.
+          # Opening the app again must bring back the first one. Everything is
+          # set up by now, so it shows the bar.
+          $bar = [IntPtr]$panel.Current.NativeWindowHandle
+          if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar covers the settings' }
           Start-Process $exe
           Start-Sleep 5
           $app.Refresh()
-          if (-not [Win32.User]::IsWindowVisible($settings)) { throw 'Opening the app again did not show the window' }
+          if (-not [Win32.User]::IsWindowVisible($bar)) { throw 'Opening the app again did not show the bar' }
+          $window = $panel
+          Press 'Hide'
+          Start-Sleep 1
+          if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar did not hide' }
           $running = @(Get-Process sky-dev).Count
           if ($running -ne 1) { throw "Expected one copy of the app, found $running" }
 

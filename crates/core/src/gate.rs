@@ -3,6 +3,7 @@
 //! These rules come first. Steps they cannot place go to the Decider model,
 //! which can only allow or ask. It can never overrule a rule.
 
+use serde::{Deserialize, Serialize};
 use sky_platform::{Element, Key};
 
 use crate::action::{Action, ClickKind};
@@ -33,7 +34,54 @@ pub enum Risk {
     Unclear,
 }
 
+/// How often the user wants to be asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Caution {
+    /// Before every step that may be risky, and when nobody can tell.
+    #[default]
+    Always,
+    /// Only before steps that are hard to take back: see
+    /// [`Risk::is_dangerous`].
+    Dangerous,
+    /// Never.
+    Never,
+}
+
+impl Caution {
+    /// What the rules' verdict means for this user. Passwords and codes are
+    /// left to the user at every level.
+    #[must_use]
+    pub fn apply(self, verdict: Verdict) -> Verdict {
+        match (self, verdict) {
+            (_, Verdict::HandOver) => Verdict::HandOver,
+            (Self::Always, verdict) => verdict,
+            // A button called "Yes" may confirm anything, so a model looks.
+            (Self::Dangerous, Verdict::Ask(Risk::Unclear)) => Verdict::Unsure,
+            (Self::Dangerous, Verdict::Ask(risk)) if !risk.is_dangerous() => Verdict::Allow,
+            // What the rules cannot place still goes to the Decider.
+            (Self::Dangerous, verdict) => verdict,
+            (Self::Never, _) => Verdict::Allow,
+        }
+    }
+}
+
 impl Risk {
+    /// Costs money, destroys something, reaches other people or changes the
+    /// computer itself. Closing a window and saving a file are not.
+    #[must_use]
+    pub const fn is_dangerous(self) -> bool {
+        match self {
+            Self::Send
+            | Self::Delete
+            | Self::Pay
+            | Self::Credentials
+            | Self::SystemSettings
+            | Self::Shell => true,
+            Self::Close | Self::Overwrite | Self::Unclear => false,
+        }
+    }
+
     /// Completes "Sky-Dev asks first because …".
     #[must_use]
     pub const fn reason(self) -> &'static str {
@@ -612,6 +660,42 @@ mod tests {
     use sky_platform::{Rect, parse_keys};
 
     use super::*;
+
+    #[test]
+    fn the_user_decides_how_often_to_be_asked() {
+        use Caution::{Always, Dangerous, Never};
+        use Verdict::{Allow, Ask, HandOver, Unsure};
+        let cases = [
+            (Always, Ask(Risk::Close), Ask(Risk::Close)),
+            (Always, Ask(Risk::Pay), Ask(Risk::Pay)),
+            (Always, Unsure, Unsure),
+            (Dangerous, Ask(Risk::Close), Allow),
+            (Dangerous, Ask(Risk::Overwrite), Allow),
+            (Dangerous, Ask(Risk::Pay), Ask(Risk::Pay)),
+            (Dangerous, Ask(Risk::Delete), Ask(Risk::Delete)),
+            (Dangerous, Ask(Risk::Send), Ask(Risk::Send)),
+            (Dangerous, Ask(Risk::Credentials), Ask(Risk::Credentials)),
+            (
+                Dangerous,
+                Ask(Risk::SystemSettings),
+                Ask(Risk::SystemSettings),
+            ),
+            (Dangerous, Ask(Risk::Shell), Ask(Risk::Shell)),
+            // A button called "Yes" may confirm anything, so a model looks.
+            (Dangerous, Ask(Risk::Unclear), Unsure),
+            (Dangerous, Unsure, Unsure),
+            (Dangerous, Allow, Allow),
+            (Never, Ask(Risk::Pay), Allow),
+            (Never, Unsure, Allow),
+        ];
+        for (caution, verdict, expected) in cases {
+            assert_eq!(caution.apply(verdict), expected, "{caution:?} {verdict:?}");
+        }
+        // Passwords and codes are the user's own at every level.
+        for caution in [Always, Dangerous, Never] {
+            assert_eq!(caution.apply(HandOver), HandOver);
+        }
+    }
     use crate::action::Place;
 
     fn element(role: &'static str, label: &str) -> Element {

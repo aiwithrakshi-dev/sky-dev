@@ -2,9 +2,10 @@
 
 ## While a task runs
 
-Before your first task, Sky-Dev tells you what it sends and to whom. Nothing is
-captured or sent for a task before you agree. If you choose a model from another
-provider later, it asks again.
+The first time, Sky-Dev asks once whether it may use the computer, and says what
+it sends and to whom. Nothing is captured or sent before you press Allow. It does
+not ask again. If you choose a model from another provider in the settings later,
+what it sees goes there instead. You can take the permission back in the settings.
 
 Then, for each step of a task, it sends the provider of your Planner model:
 
@@ -12,6 +13,12 @@ Then, for each step of a task, it sends the provider of your Planner model:
 - a picture of every display that changed, made smaller
 - the name of the front window and its app, and the names and contents of its
   controls
+
+In Background mode it sends the picture and the controls of the one window it
+works in, and nothing of the rest of your screen.
+
+If the model asks for a window that is not open, it gets the titles of up to 15
+windows that are.
 
 The provider of your Decider model gets what you typed, a description of the step
 and the names of the app and window. It gets no pictures.

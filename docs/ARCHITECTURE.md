@@ -19,6 +19,7 @@ The webview draws state and sends intents. It never receives a secret.
 | `apps/desktop/src-tauri` | Tray, windows, overlay, Doctor, running tasks, logging | Phase 0 |
 | `apps/desktop/src` | React UI | Phase 0 |
 | `tests/fake-desktop` | A pretend mail app and scripted models | Phase 3 |
+| `tests/real-desktop` | Everyday tasks in real apps, with a scripted model | Phase 4 |
 
 `voice` contains only a description until its phase.
 
@@ -53,12 +54,14 @@ providers' `Planner` and `Decider`.
   controls of the front window. A picture that looks the same as last time is
   not sent again. The conversation only grows at its end, so that providers can
   reuse what they have already read.
-- **Plan.** The model calls one tool. `action::parse` turns the call into an
-  `Action` or a message that tells the model what was wrong.
+- **Plan.** The model calls up to five tools in one reply, which saves most of the
+  waiting. `action::parse` turns each call into an `Action`, or a message that
+  tells the model what was wrong.
 - **Check.** `gate::judge` applies fixed rules first. Only steps they do not cover
   go to the Decider. If it fails or is unsure, the answer is to ask the user.
 - **Act.** `Mode::Preview` holds no `Hands`, so there is nothing in it that could
-  act. The panel shows what the gate decided, without waiting for an answer.
+  act. The panel shows what the gate decided, without waiting for an answer. The
+  other modes are described below.
 
 A task ends when the model says so, after 40 steps, after 10 minutes, when the
 same step comes three times in a row, or when it is stopped.
@@ -70,6 +73,45 @@ than Esc, and `TakeoverWatch` decides whether that means stop or pause.
 
 In the app, `agent/` connects all this. `agent/view.rs` holds everything the panel
 shows, and the page only draws it.
+The panel is a pill with Play, Pause and Stop, in a see-through window. The page
+tells Rust how much room it needs, and the window grows and shrinks with it. Pressing Pause holds the session
+until Play, in every mode.
+
+## Several steps in one reply
+
+Steps from one reply run in order. Before each one after the first, the agent
+looks at the screen again, and the gate judges the step by what is there now. A
+step that names a spot in a picture is dropped if the picture has changed since
+the model saw it. The rest are dropped as soon as one is not done. `done` and
+`ask_user` have to come alone, so the model sees the result of its steps first.
+
+`Caution` says what this user wants to be asked about. It can make the gate ask
+less, but never lets it type a password.
+
+## Acting
+
+`hands.rs` in `sky-core` carries out steps through the `Platform` traits.
+
+- **Pieces.** A step is cut into pieces of a few milliseconds, such as 20 typed
+  characters. `Access` runs one at a time, and none after the task was stopped or
+  the user took over. Letting go of all keys waits for the piece that is running,
+  so nothing can be pressed after it.
+- **Checked again.** The gate judges a control as it was in the last look. Asking
+  the user can take 30 seconds. So right before acting, the control has to have
+  the same name, be enabled and not be a password field. If it moved, the pointer
+  follows. Before every piece of typing, the field that has the keyboard is
+  checked as well.
+- **Taking over.** If the user did anything between the plan and the step, the step
+  is dropped and the agent looks again.
+- **Our own windows.** The panel lets clicks through while the agent clicks where
+  the panel is. Clicking any other window of Sky-Dev is refused. Otherwise it
+  could press its own buttons.
+
+`ControlHands` uses the mouse and keyboard. `BackgroundHands` asks the app itself,
+through UI Automation or the macOS accessibility API, and looks at one window
+only. Apps differ in what they offer. If a step is not possible, the user is asked
+once whether Sky-Dev may use the mouse and keyboard for the rest of the task, and
+`HandedOver` continues from there. That is only offered if Control is turned on.
 
 ## Providers
 
@@ -118,8 +160,10 @@ Every line passes through a redactor before it is written.
 - **Capture takes one picture at a time.** The agent needs one before each step,
   which costs less than a stream that runs all the time. On macOS each picture
   starts a stream, because the single-picture API needs macOS 14.
-- **Keyboard shortcuts on macOS assume a US layout.** Typing text works with any
-  layout. Phase 4 has to fix shortcuts before Control mode ships.
+- **Keyboard shortcuts on macOS follow the layout.** `layout.rs` asks macOS which
+  key types a letter. Those functions only work on the main thread.
+- **Raw input is switched off on Windows.** The window library asks for it, and then
+  Windows hides the keyboard from our own Esc listener.
 - **`macOSPrivateApi` is on.** Transparent windows need it. It rules out the Mac
   App Store.
 - **CI builds for the runner's own processor.** The universal macOS build comes

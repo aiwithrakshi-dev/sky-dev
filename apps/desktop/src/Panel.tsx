@@ -1,38 +1,55 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Composer } from "./Composer";
-import { Consent } from "./Consent";
+import { Allow } from "./Allow";
+import { Bar } from "./Bar";
 import {
   agree,
-  continueTask,
+  fitPanel,
   getPanelStatus,
   openSettings,
   startTask,
-  stopTask,
   tellTask,
+  type Caution,
+  type Mode,
   type Task,
 } from "./ipc";
+import { ModePicker } from "./ModePicker";
+import { MODES } from "./modes";
 import { QuestionCard } from "./QuestionCard";
-import { bad, button, muted, quietButton } from "./ui";
+import { SystemPermissions } from "./SystemPermissions";
+import { bad, button, muted, quietButton, sheet } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 interface Setup {
   missing: string | null;
-  consentFor: string[];
+  receivers: string[];
+  allowed: boolean;
+  caution: Caution;
 }
 
 export function Panel() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [task, setTask] = useState<Task | null>(null);
+  const [mode, setMode] = useState<Mode>("preview");
+  const [options, setOptions] = useState(false);
+  /** Typed before Sky-Dev was allowed to do anything. */
+  const [pending, setPending] = useState<string | null>(null);
+  /** The finished task that the user has put away. */
+  const [putAway, setPutAway] = useState<Task | null>(null);
   const { busy, outcome, run } = useAction();
+  const page = useRef<HTMLElement>(null);
+  const allowedBefore = useRef<boolean | null>(null);
 
-  const refresh = useCallback(async () => {
-    const { task, ...setup } = await getPanelStatus();
+  const load = useCallback(async () => {
+    const { task, mode: saved, ...setup } = await getPanelStatus();
     setSetup(setup);
+    // Follows a change in the settings, and otherwise keeps what was picked.
+    if (allowedBefore.current !== setup.allowed) setMode(saved);
+    allowedBefore.current = setup.allowed;
     // An event may have brought a newer one in the meantime.
     setTask((newer) => newer ?? task);
-    return null;
+    return saved;
   }, []);
 
   useEffect(() => {
@@ -40,7 +57,11 @@ export function Panel() {
       setTask(payload);
     });
     // The user may come back from the settings.
-    const look = () => void run(refresh);
+    const look = () =>
+      void run(async () => {
+        await load();
+        return null;
+      });
     look();
     window.addEventListener("focus", look);
     return () => {
@@ -49,128 +70,204 @@ export function Panel() {
         stop();
       });
     };
-  }, [run, refresh]);
+  }, [run, load]);
 
-  const running = task?.phase === "working" || task?.phase === "paused";
-  const ready = setup !== null && setup.missing === null && setup.consentFor.length === 0;
+  // The window is as high as what it shows.
+  useEffect(() => {
+    if (!page.current) return;
+    const element = page.current;
+    const observer = new ResizeObserver(() => void fitPanel(element.offsetHeight));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  if (!setup || !task) return <main ref={page} />;
+  const running = task.phase === "working" || task.phase === "paused";
+  const send = (text: string) =>
+    run(async () => {
+      if (running) await tellTask(text);
+      else if (!setup.allowed) setPending(text);
+      else {
+        setOptions(false);
+        await startTask(text, mode);
+      }
+      return null;
+    });
+  const allow = () =>
+    void run(async () => {
+      await agree();
+      const saved = await load();
+      if (pending !== null) {
+        setPending(null);
+        await startTask(pending, saved);
+      }
+      return null;
+    });
+
   return (
-    <main className="flex h-screen flex-col">
+    <main ref={page} className="p-3 text-sm">
       <h1 className="sr-only">Ask Sky-Dev</h1>
-      {setup?.missing != null && !running && (
-        <section className="p-4 text-sm">
-          <h2 className="font-medium">Set up Sky-Dev first</h2>
+      <Bar
+        task={task}
+        busy={busy}
+        blocked={setup.missing !== null}
+        optionsOpen={options}
+        onOptions={() => {
+          setOptions(!options);
+        }}
+        onSend={send}
+      />
+      {setup.missing !== null && !running && (
+        <section aria-labelledby="set-up" className={sheet}>
+          <h2 id="set-up" className="font-medium">
+            Set up Sky-Dev first
+          </h2>
           <p className={`mt-1 ${muted}`}>{setup.missing}</p>
           <button type="button" className={`${button} mt-3`} onClick={() => void openSettings()}>
             Open Settings
           </button>
         </section>
       )}
-      {setup && setup.consentFor.length > 0 && !running && (
-        <Consent
-          receivers={setup.consentFor}
-          busy={busy}
-          onAgree={() =>
-            void run(async () => {
-              await agree();
-              return refresh();
-            })
-          }
+      {setup.missing === null && !setup.allowed && !running && (
+        <div className={sheet}>
+          <Allow
+            receivers={setup.receivers}
+            caution={setup.caution}
+            pending={pending}
+            busy={busy}
+            onAllow={allow}
+          />
+        </div>
+      )}
+      {options && (
+        <section aria-label="Options" className={sheet}>
+          {setup.allowed && <ModePicker mode={mode} disabled={running} onChange={setMode} />}
+          <div className="mt-3 flex items-center justify-between gap-3 first:mt-0">
+            <p className={muted}>Pressing Esc twice stops Sky-Dev, in any app.</p>
+            <button type="button" className={quietButton} onClick={() => void openSettings()}>
+              Settings
+            </button>
+          </div>
+        </section>
+      )}
+      {setup.allowed && !running && <SystemPermissions />}
+      {task.question && (
+        <div className={sheet}>
+          <QuestionCard key={task.question.id} question={task.question} />
+        </div>
+      )}
+      {task.phase !== "idle" && task !== putAway && (
+        <Progress
+          task={task}
+          onPutAway={() => {
+            setPutAway(task);
+          }}
         />
       )}
-      {(ready || running) && task && (
-        <>
-          <Progress task={task} />
-          <div className="shrink-0 space-y-3 border-t border-neutral-200 p-3 dark:border-neutral-700">
-            {task.question && <QuestionCard key={task.question.id} question={task.question} />}
-            {running && (
-              <div className="flex items-center justify-between gap-3 text-sm">
-                <p role="status" className={muted}>
-                  {task.phase === "paused"
-                    ? "Paused while you use the computer."
-                    : task.question
-                      ? "Waiting for you."
-                      : task.activity}
-                </p>
-                <div className="flex gap-2">
-                  {task.phase === "paused" && (
-                    <button
-                      type="button"
-                      className={quietButton}
-                      onClick={() => void continueTask()}
-                    >
-                      Continue
-                    </button>
-                  )}
-                  <button type="button" className={quietButton} onClick={() => void stopTask()}>
-                    Stop
-                  </button>
-                </div>
-              </div>
-            )}
-            {!task.question && (
-              <Composer
-                label={running ? "Change the task" : "What should Sky-Dev do?"}
-                action={running ? "Send" : "Start"}
-                busy={busy}
-                onSend={(text) =>
-                  run(async () => {
-                    await (running ? tellTask(text) : startTask(text));
-                    return null;
-                  })
-                }
-              />
-            )}
-          </div>
-        </>
+      {outcome && (
+        <div className={`${sheet} pt-1`}>
+          <OutcomeText outcome={outcome} />
+        </div>
       )}
-      <div className="px-3 pb-3 empty:hidden">
-        <OutcomeText outcome={outcome} />
-      </div>
     </main>
   );
 }
 
-function Progress({ task }: { task: Task }) {
-  const list = useRef<HTMLDivElement>(null);
+function status(task: Task) {
+  if (task.phase === "paused") {
+    return task.continuesAlone
+      ? "Paused while you use the computer."
+      : "Paused. Press Play to go on.";
+  }
+  return task.question ? "Waiting for you." : task.activity;
+}
+
+function Progress({ task, onPutAway }: { task: Task; onPutAway: () => void }) {
+  const list = useRef<HTMLOListElement>(null);
+  const [picked, setPicked] = useState<boolean | null>(null);
+  // In a preview, the steps are what it is about.
+  const open = picked ?? task.mode === "preview";
+  const latest = task.steps.at(-1);
+  const link = `shrink-0 underline ${muted}`;
+
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [task.steps.length, task.result]);
+  }, [task.steps.length, open]);
 
   return (
-    <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-4 text-sm">
-      <p className={muted}>
-        <strong className="font-medium">Preview.</strong> Sky-Dev shows what it would do. It does
-        not click or type.
-      </p>
-      {task.request && <p className="mt-3 font-medium wrap-break-word">{task.request}</p>}
+    <section aria-label="Task" className={sheet}>
+      <div className="flex items-baseline gap-2">
+        {task.mode !== "control" && (
+          <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-xs dark:bg-neutral-800">
+            {MODES.find(({ id }) => id === task.mode)?.name}
+          </span>
+        )}
+        <p className="min-w-0 flex-1 truncate font-medium" title={task.request}>
+          {task.request}
+        </p>
+        {task.steps.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={open}
+            className={link}
+            onClick={() => {
+              setPicked(!open);
+            }}
+          >
+            {open ? "Hide steps" : `Show steps (${task.steps.length.toString()})`}
+          </button>
+        )}
+        {task.result && (
+          <button type="button" className={link} onClick={onPutAway}>
+            Clear
+          </button>
+        )}
+      </div>
       {task.warning && (
-        <p role="alert" className="mt-3">
+        <p role="alert" className="mt-1">
           {task.warning}
         </p>
       )}
-      <ol aria-label="Steps" aria-live="polite" className="mt-3 space-y-3">
-        {task.steps.map((step, index) => (
-          // A step never changes or moves once it is in the list.
-          <li key={index} className="flex gap-3">
-            <span className={`w-5 shrink-0 text-right tabular-nums ${muted}`}>{step.number}</span>
-            <div className="min-w-0 wrap-break-word">
-              <p>{step.description}</p>
-              <p className={muted}>{step.purpose}</p>
-              {step.caution && (
-                <p className="mt-1 text-amber-800 dark:text-amber-300">{step.caution}</p>
-              )}
-            </div>
-          </li>
-        ))}
-      </ol>
+      <p role="status" className={`mt-1 empty:hidden ${muted}`}>
+        {task.result ? null : status(task)}
+      </p>
+      {!open && latest && !task.result && <p className="mt-1 truncate">{latest.description}</p>}
+      {open && task.steps.length > 0 && (
+        <ol
+          ref={list}
+          aria-label="Steps"
+          aria-live="polite"
+          className="mt-2 max-h-56 space-y-2 overflow-y-auto"
+        >
+          {task.steps.map((step, index) => (
+            // A step never changes or moves once it is in the list.
+            <li key={index} className="flex gap-3">
+              <span className={`w-5 shrink-0 text-right tabular-nums ${muted}`}>{step.number}</span>
+              <div className="min-w-0 wrap-break-word">
+                <p>{step.description}</p>
+                <p className={muted}>{step.purpose}</p>
+                {step.caution && (
+                  <p className="text-amber-800 dark:text-amber-300">{step.caution}</p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
       {task.result && (
-        <div role="status" className="mt-4">
-          <p className={`wrap-break-word whitespace-pre-wrap ${task.result.worked ? "" : bad}`}>
+        <div role="status" className="mt-2">
+          <p
+            className={`max-h-40 overflow-y-auto wrap-break-word whitespace-pre-wrap ${task.result.worked ? "" : bad}`}
+          >
             {task.result.text}
           </p>
-          <p className={`mt-1 ${muted}`}>This was a preview. Nothing was changed.</p>
+          {task.mode === "preview" && (
+            <p className={`mt-1 ${muted}`}>This was a preview. Nothing was changed.</p>
+          )}
         </div>
       )}
-    </div>
+    </section>
   );
 }

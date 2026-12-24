@@ -2,6 +2,7 @@
 /// capabilities/. Without this, every window could call every command.
 const COMMANDS: &[&str] = &[
     "agree",
+    "allow_control",
     "answer",
     "app_info",
     "check_capture",
@@ -12,6 +13,8 @@ const COMMANDS: &[&str] = &[
     "check_stop",
     "continue_task",
     "doctor_status",
+    "fit_panel",
+    "hide_panel",
     "list_models",
     "models_status",
     "open_key_page",
@@ -20,8 +23,11 @@ const COMMANDS: &[&str] = &[
     "overlay_painted",
     "panel_status",
     "paste_key",
+    "pause_task",
+    "preferences",
     "remove_key",
     "request_permission",
+    "set_caution",
     "set_role",
     "set_server_address",
     "start_task",

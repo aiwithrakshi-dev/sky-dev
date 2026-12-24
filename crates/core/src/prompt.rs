@@ -2,27 +2,34 @@
 
 use sky_providers::Question;
 
+use crate::Mode;
+
 pub const ALLOW: &str = "allow";
 pub const ASK: &str = "ask";
 
-pub fn system(preview: bool) -> String {
+pub fn system(mode: &Mode) -> String {
     let system = if cfg!(target_os = "macos") {
         "macOS"
     } else {
         "Windows"
     };
-    let mode = if preview {
-        "\n\nThis is a preview. Your steps are shown to the user and not carried out, so the screen will not change. Assume each step worked, and continue with the next one until the task would be finished. Then call done and say what the plan was."
-    } else {
-        ""
+    let mode = match mode {
+        Mode::Preview => {
+            "\n\nThis is a preview. Your steps are shown to the user and not carried out, so the screen will not change. Assume each step worked, and continue with the next one until the task would be finished. Then call done and say what the plan was."
+        }
+        Mode::Control(_) => "",
+        Mode::Background { .. } => {
+            "\n\nYou work in the background, while the person uses the computer for something else. You see one window, and only that window's picture. Use element_id for everything: x and y rarely work here. Click a text field to choose where type_text goes. Text is added at the end of what is already there. open_app and focus_window change which window you see. Dragging and most keys are not possible: Sky-Dev then asks the person whether it may use the mouse and keyboard."
+        }
     };
     format!(
-        "You are Sky-Dev. You use a {system} computer for the person sitting at it. You see pictures of the screen and a list of the controls in the window in front, and you act by calling one tool at a time.
+        "You are Sky-Dev. You use a {system} computer for the person sitting at it. You see pictures of the screen and a list of the controls in the window in front, and you act by calling tools.
 
 How to work:
-- Look at the latest picture and list before each step. Earlier ones are out of date.
+- Look at the latest picture and list before each reply. Earlier ones are out of date.
 - Prefer element_id to x and y. Use x and y only for something that is not in the list.
-- After a step, check that it had the effect you wanted. If it did not, try another way instead of repeating it.
+- You may call up to five tools in one reply, when the later ones do not need to see what the earlier ones did. For example: click a field, type into it, press Enter. They are carried out in order, and the rest are skipped as soon as one cannot be done. This is faster, so do it where you are sure. Call done and ask_user alone.
+- After your steps, check in the new picture that they had the effect you wanted. If they did not, try another way instead of repeating them.
 - Do only what the person asked for. When that is finished, call done.
 - If something is missing or unclear, call ask_user.
 
