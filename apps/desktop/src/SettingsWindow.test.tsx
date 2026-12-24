@@ -19,6 +19,7 @@ function answer(answers: Record<string, unknown>) {
   const calls: [string, unknown][] = [];
   mockIPC((command, payload) => {
     calls.push([command, payload]);
+    if (command === "preferences") return { controlAllowed: false, mode: "preview" };
     if (!(command in answers)) throw new Error(`${command} is not answered`);
     return answers[command];
   });
@@ -47,6 +48,21 @@ test("says what to do when the core does not answer", async () => {
   answer({});
   render(<SettingsWindow />);
   expect((await screen.findByRole("alert")).textContent).toContain("open it again");
+});
+
+test("switches Control mode on", async () => {
+  const calls = answer({ app_info: INFO, allow_control: null });
+  render(<SettingsWindow />);
+  const box = await screen.findByRole("checkbox", { name: /mouse and keyboard/ });
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("disabled", false);
+  });
+  expect(box).toHaveProperty("checked", false);
+  fireEvent.click(box);
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("checked", true);
+  });
+  expect(calls).toContainEqual(["allow_control", { allowed: true }]);
 });
 
 test("lists permissions and asks for a missing one", async () => {

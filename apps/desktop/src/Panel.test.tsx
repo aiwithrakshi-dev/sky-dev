@@ -8,6 +8,7 @@ import { Overlay } from "./Overlay";
 import { Panel } from "./Panel";
 
 const IDLE: Task = {
+  mode: "preview",
   phase: "idle",
   request: "",
   activity: "",
@@ -21,7 +22,14 @@ const WORKING: Task = { ...IDLE, phase: "working", request: "Reply to Ana", acti
 /** Stands in for the core, and returns the commands that were called. */
 function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => unknown> = {}) {
   const calls: [string, unknown][] = [];
-  const answer: PanelStatus = { task: IDLE, missing: null, consentFor: [], ...status };
+  const answer: PanelStatus = {
+    task: IDLE,
+    missing: null,
+    consentFor: [],
+    controlAllowed: false,
+    mode: "preview",
+    ...status,
+  };
   mockWindows("panel");
   mockIPC(
     (command, args) => {
@@ -81,7 +89,7 @@ test("starts a task with Enter, and changes it while it runs", async () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await Promise.resolve();
   });
-  expect(calls).toContainEqual(["start_task", { text: "Reply to Ana" }]);
+  expect(calls).toContainEqual(["start_task", { text: "Reply to Ana", mode: "preview" }]);
 
   await show(WORKING);
   fireEvent.change(screen.getByLabelText("Change the task"), { target: { value: "Shorter" } });
@@ -113,6 +121,33 @@ test("shows the steps, their dangers and the result", async () => {
   expect(screen.getByText("Stopped.")).toBeTruthy();
   expect(screen.getByText("This was a preview. Nothing was changed.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+});
+
+test("Control has to be switched on, and is not mistaken for a preview", async () => {
+  const { answer, calls } = core();
+  render(<Panel />);
+  const control = await screen.findByRole("radio", { name: "Control" });
+  expect(control).toHaveProperty("disabled", true);
+  press("Turn on Control");
+  expect(calls.map(([command]) => command)).toContain("open_settings");
+
+  // The user comes back from the settings.
+  answer.controlAllowed = true;
+  fireEvent.focus(window);
+  await vi.waitFor(() => {
+    expect(control).toHaveProperty("disabled", false);
+  });
+  fireEvent.click(control);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sort my files" } });
+  press("Start");
+  expect(calls).toContainEqual(["start_task", { text: "Sort my files", mode: "control" }]);
+
+  await show({ ...WORKING, mode: "control", phase: "paused" });
+  expect(screen.getByText("Paused. Press Continue when you are done.")).toBeTruthy();
+  const result = { worked: true, text: "Sorted." };
+  await show({ ...IDLE, mode: "control", phase: "ended", result });
+  expect(screen.getByText("Sorted.")).toBeTruthy();
+  expect(screen.queryByText(/Nothing was changed/)).toBeNull();
 });
 
 test("answers a question", async () => {

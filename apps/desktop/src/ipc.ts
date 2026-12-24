@@ -97,8 +97,18 @@ export interface UsageSummary {
   pricesFrom: string;
 }
 
+/** What Sky-Dev may do during a task. */
+export type Mode = "preview" | "background" | "control";
+
+export interface Preferences {
+  controlAllowed: boolean;
+  /** The one used last. */
+  mode: Mode;
+}
+
 /** What the panel shows, mirroring agent/view.rs. */
 export interface Task {
+  mode: Mode;
   phase: "idle" | "working" | "paused" | "ended";
   request: string;
   activity: string;
@@ -115,7 +125,7 @@ export interface Question {
   permission: { reason: string; seconds: number } | null;
 }
 
-export interface PanelStatus {
+export interface PanelStatus extends Preferences {
   task: Task;
   /** What to set up first, in words for the user. */
   missing: string | null;
@@ -149,7 +159,9 @@ export const openPanel = () => invoke("open_panel");
 export const openSettings = () => invoke("open_settings");
 export const getPanelStatus = () => invoke<PanelStatus>("panel_status");
 export const agree = () => invoke("agree");
-export const startTask = (text: string) => invoke("start_task", { text });
+export const startTask = (text: string, mode: Mode) => invoke("start_task", { text, mode });
+export const getPreferences = () => invoke<Preferences>("preferences");
+export const allowControl = (allowed: boolean) => invoke("allow_control", { allowed });
 export const tellTask = (text: string) => invoke("tell_task", { text });
 /** `null` means no. */
 export const answer = async (id: number, text: string | null) => {

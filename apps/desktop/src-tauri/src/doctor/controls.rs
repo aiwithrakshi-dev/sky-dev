@@ -22,6 +22,8 @@ const TEXT: &str = "Sky-Dev 123 é ✓ 你好";
 const BUTTON_LABEL: &str = "Press me";
 const PASSWORD: &str = "never-read-this";
 const TOKEN_BUDGET: usize = 2000;
+/// Browsers only describe their pages once something asks.
+const ATTEMPTS: u32 = 10;
 
 /// What the page in the test window looks like right now. Positions are in
 /// the page's own units.
@@ -68,6 +70,7 @@ pub(super) async fn check(app: &AppHandle) -> Result<Report, CheckError> {
     let items = Test {
         app,
         window: &window,
+        origin: Point::new(0.0, 0.0),
         page: app.state::<TestPageState>().0.subscribe(),
     }
     .run()
@@ -92,6 +95,8 @@ pub(super) async fn check(app: &AppHandle) -> Result<Report, CheckError> {
 struct Test<'a> {
     app: &'a AppHandle,
     window: &'a WebviewWindow,
+    /// Where the page starts, in screen units.
+    origin: Point,
     page: watch::Receiver<Option<TestPage>>,
 }
 
@@ -105,6 +110,10 @@ impl Test<'_> {
             ))?;
         // The page can be ready before the window has stopped moving.
         sleep(Duration::from_millis(500)).await;
+        // A Mac uses up the first click on a window that is not in front.
+        self.window.set_focus()?;
+        self.require_keyboard().await?;
+        self.origin = self.find_origin().await?;
 
         let button = self.on_screen(page.button.center())?;
         let mut items = vec![self.click(button).await?];
@@ -215,7 +224,6 @@ impl Test<'_> {
     }
 
     async fn read(&self, button: Point) -> Result<[Item; 2], CheckError> {
-        // Browsers only describe their pages once something asks.
         let mut attempts = 0;
         let (contents, elapsed) = loop {
             let (contents, elapsed) = System::run(self.app, |platform| {
@@ -225,7 +233,7 @@ impl Test<'_> {
             })
             .await?;
             attempts += 1;
-            if attempts == 10 || contents.elements.iter().any(|element| element.secure) {
+            if attempts == ATTEMPTS || contents.elements.iter().any(|element| element.secure) {
                 break (contents, elapsed);
             }
             sleep(Duration::from_millis(300)).await;
@@ -300,19 +308,42 @@ impl Test<'_> {
         timeout(limit, matching).await.ok()?.ok()?.clone()
     }
 
-    /// Where a position in the page is on the screen.
+    async fn find_origin(&self) -> Result<Point, CheckError> {
+        if cfg!(windows) {
+            let corner = self.window.inner_position()?;
+            return Ok(Point::new(corner.x.into(), corner.y.into()));
+        }
+        // On macOS that leaves out the title bar, so the page itself is asked.
+        for _ in 0..ATTEMPTS {
+            let contents = System::run(self.app, |platform| {
+                platform.accessibility.read(Which::InFront, TOKEN_BUDGET)
+            })
+            .await?;
+            let page = contents
+                .elements
+                .iter()
+                .find(|element| element.role == "document");
+            if let Some(page) = page {
+                return Ok(Point::new(page.bounds.x, page.bounds.y));
+            }
+            sleep(Duration::from_millis(300)).await;
+        }
+        Err(CheckError::Stopped(
+            "macOS did not say where the test window is. Close some apps, then try again.",
+        ))
+    }
+
+    /// Where a position in the page is on the screen. Windows counts in
+    /// pixels, macOS in the page's own units.
     fn on_screen(&self, position: Point) -> Result<Point, CheckError> {
-        let corner = self.window.inner_position()?;
-        let scale = self.window.scale_factor()?;
-        // Tauri counts in pixels. So does Windows, but macOS counts in points.
-        let unit = if cfg!(target_os = "macos") {
-            scale
+        let scale = if cfg!(windows) {
+            self.window.scale_factor()?
         } else {
             1.0
         };
         Ok(Point::new(
-            (f64::from(corner.x) + position.x * scale) / unit,
-            (f64::from(corner.y) + position.y * scale) / unit,
+            self.origin.x + position.x * scale,
+            self.origin.y + position.y * scale,
         ))
     }
 }

@@ -88,7 +88,9 @@ impl Accessibility for WindowReader {
         self.worker.run(TIME_LIMIT * 2, |reader| {
             let automation = reader.automation()?;
             // SAFETY: used on the thread that fetched it.
-            unsafe { automation.GetFocusedElement()?.CurrentIsPassword() }
+            unsafe { automation.GetFocusedElement() }
+                // SAFETY: as above.
+                .and_then(|element| unsafe { element.CurrentIsPassword() })
                 .map(windows::core::BOOL::as_bool)
                 .map_err(failed(ACTION))
         })

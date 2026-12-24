@@ -79,7 +79,8 @@ async fn clicks_follow_a_control_that_moved() {
 
 #[tokio::test]
 async fn nothing_is_clicked_if_the_control_became_something_else() {
-    let changes: [(fn(&mut Element), PlatformError); 4] = [
+    type Change = fn(&mut Element);
+    let changes: [(Change, PlatformError); 4] = [
         (
             |element| element.label = "Delete all".to_owned(),
             PlatformError::ControlChanged,

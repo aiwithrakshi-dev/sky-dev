@@ -12,7 +12,7 @@ use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_application_services::{
     AXCopyMultipleAttributeOptions, AXError, AXIsProcessTrusted, AXUIElement,
 };
-use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, Type};
 use sky_platform::{
     Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Result, Which,
     WindowContents, is_password_manager,
@@ -203,7 +203,7 @@ fn scroll(element: &AXUIElement, right: i32, down: i32) -> AXError {
         .map(|bounds| if height { bounds.height } else { bounds.width })
     };
 
-    let mut area: CFRetained<AXUIElement> = element.retain();
+    let mut area: CFRetained<AXUIElement> = Type::retain(element);
     for _ in 0..MOST_PARENTS {
         if let Some(bar) = ax::element(attribute(&area, bar))
             && let Some(visible) = length(&area)

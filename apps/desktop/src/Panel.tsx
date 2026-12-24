@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Composer } from "./Composer";
 import { Consent } from "./Consent";
+import { ModePicker } from "./ModePicker";
+import { MODES } from "./modes";
 import {
   agree,
   continueTask,
@@ -11,6 +13,7 @@ import {
   startTask,
   stopTask,
   tellTask,
+  type Mode,
   type Task,
 } from "./ipc";
 import { QuestionCard } from "./QuestionCard";
@@ -20,16 +23,20 @@ import { OutcomeText, useAction } from "./useAction";
 interface Setup {
   missing: string | null;
   consentFor: string[];
+  controlAllowed: boolean;
 }
 
 export function Panel() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [task, setTask] = useState<Task | null>(null);
+  const [mode, setMode] = useState<Mode | null>(null);
   const { busy, outcome, run } = useAction();
 
   const refresh = useCallback(async () => {
-    const { task, ...setup } = await getPanelStatus();
+    const { task, mode, ...setup } = await getPanelStatus();
     setSetup(setup);
+    // Keeps what the user has just picked, unless it was switched off.
+    setMode((picked) => (picked === "control" && !setup.controlAllowed ? null : picked) ?? mode);
     // An event may have brought a newer one in the meantime.
     setTask((newer) => newer ?? task);
     return null;
@@ -77,7 +84,7 @@ export function Panel() {
           }
         />
       )}
-      {(ready || running) && task && (
+      {(ready || running) && task && mode && (
         <>
           <Progress task={task} />
           <div className="shrink-0 space-y-3 border-t border-neutral-200 p-3 dark:border-neutral-700">
@@ -86,7 +93,9 @@ export function Panel() {
               <div className="flex items-center justify-between gap-3 text-sm">
                 <p role="status" className={muted}>
                   {task.phase === "paused"
-                    ? "Paused while you use the computer."
+                    ? task.mode === "preview"
+                      ? "Paused while you use the computer."
+                      : "Paused. Press Continue when you are done."
                     : task.question
                       ? "Waiting for you."
                       : task.activity}
@@ -107,6 +116,13 @@ export function Panel() {
                 </div>
               </div>
             )}
+            {!running && (
+              <ModePicker
+                mode={mode}
+                controlAllowed={setup?.controlAllowed ?? false}
+                onChange={setMode}
+              />
+            )}
             {!task.question && (
               <Composer
                 label={running ? "Change the task" : "What should Sky-Dev do?"}
@@ -114,7 +130,7 @@ export function Panel() {
                 busy={busy}
                 onSend={(text) =>
                   run(async () => {
-                    await (running ? tellTask(text) : startTask(text));
+                    await (running ? tellTask(text) : startTask(text, mode));
                     return null;
                   })
                 }
@@ -138,11 +154,14 @@ function Progress({ task }: { task: Task }) {
 
   return (
     <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-4 text-sm">
-      <p className={muted}>
-        <strong className="font-medium">Preview.</strong> Sky-Dev shows what it would do. It does
-        not click or type.
-      </p>
-      {task.request && <p className="mt-3 font-medium wrap-break-word">{task.request}</p>}
+      {task.request ? (
+        <>
+          <p className={muted}>{MODES.find(({ id }) => id === task.mode)?.name}</p>
+          <p className="mt-1 font-medium wrap-break-word">{task.request}</p>
+        </>
+      ) : (
+        <p className={muted}>Say what you want done, in your own words.</p>
+      )}
       {task.warning && (
         <p role="alert" className="mt-3">
           {task.warning}
@@ -168,7 +187,9 @@ function Progress({ task }: { task: Task }) {
           <p className={`wrap-break-word whitespace-pre-wrap ${task.result.worked ? "" : bad}`}>
             {task.result.text}
           </p>
-          <p className={`mt-1 ${muted}`}>This was a preview. Nothing was changed.</p>
+          {task.mode === "preview" && (
+            <p className={`mt-1 ${muted}`}>This was a preview. Nothing was changed.</p>
+          )}
         </div>
       )}
     </div>
