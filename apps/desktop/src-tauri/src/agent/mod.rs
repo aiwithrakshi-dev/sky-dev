@@ -65,6 +65,8 @@ struct Takeover {
     watch: TakeoverWatch,
     /// When the user last did something in another app.
     last_use: Option<Instant>,
+    /// The user pressed Pause.
+    held: bool,
     stop_pressed: Option<Instant>,
 }
 
@@ -98,10 +100,18 @@ impl Task {
         self.takeover.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn pause(&self, app: &AppHandle) {
+        self.used_panel();
+        self.takeover().held = true;
+        self.session.pause();
+        view::update(app, |view| view.pause(false));
+    }
+
     fn resume(&self, app: &AppHandle) {
         self.used_panel();
+        self.takeover().held = false;
         self.session.resume();
-        view::update(app, |view| view.set_paused(false));
+        view::update(app, view::View::resume);
     }
 
     /// Whether the mouse and keyboard are the user's own during this task.
@@ -143,6 +153,11 @@ fn ready(models: &Models) -> Result<Ready, ModelsError> {
         planner: choice(Role::Planner, "Planner")?,
         decider: choice(Role::Decider, "Decider")?,
     })
+}
+
+/// Whether nothing but the user's consent is missing for a task.
+pub fn is_set_up(app: &AppHandle) -> bool {
+    ready(&app.state::<Models>()).is_ok()
 }
 
 impl Ready {
@@ -361,16 +376,22 @@ fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
 }
 
 async fn paused(app: AppHandle, task: Task) {
-    view::update(&app, |view| view.set_paused(true));
-    // Two hands on one mouse do not go well, so the user says when to go on.
-    if task.mode != ModeName::Preview {
+    // Two hands on one mouse do not go well, so otherwise the user says when
+    // to go on.
+    let continues_alone = task.mode == ModeName::Preview;
+    view::update(&app, |view| view.pause(continues_alone));
+    if !continues_alone {
         return;
     }
     while task.session.is_paused() {
-        let still_for = task
-            .takeover()
-            .last_use
-            .map_or(STILL, |last| last.elapsed());
+        let (last_use, held) = {
+            let takeover = task.takeover();
+            (takeover.last_use, takeover.held)
+        };
+        if held {
+            return;
+        }
+        let still_for = last_use.map_or(STILL, |last| last.elapsed());
         if still_for >= STILL {
             task.session.resume();
         } else {
@@ -378,7 +399,9 @@ async fn paused(app: AppHandle, task: Task) {
         }
     }
     // The user may have started again in this very moment.
-    view::update(&app, |view| view.set_paused(task.session.is_paused()));
+    if !task.session.is_paused() {
+        view::update(&app, view::View::resume);
+    }
 }
 
 fn shorten(text: &str) -> String {

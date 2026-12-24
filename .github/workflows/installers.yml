@@ -178,7 +178,7 @@ jobs:
           Press 'I agree'
           Press 'What should Sky-Dev do?'
           [System.Windows.Forms.SendKeys]::SendWait('Write a note about lunch')
-          Press 'Start'
+          Press 'Play'
           Wait-For 'Open Notepad'
           Wait-For 'Lunch on Friday'
           Wait-For 'Sky-Dev would ask you first, because this may close something'
@@ -196,11 +196,12 @@ jobs:
           Photograph 'windows-control.png'
           Press 'Ask Sky-Dev'
           Start-Sleep 1
+          # Turning it on has chosen it as well.
           $window = $panel
-          Press 'Control'
+          Wait-For 'Clicks and types by itself'
           Press 'What should Sky-Dev do?'
           [System.Windows.Forms.SendKeys]::SendWait('Write a note about lunch')
-          Press 'Start'
+          Press 'Play'
           Wait-For 'Allow once'
           # So far it has really written the note.
           $notepad = Get-Process notepad
@@ -223,7 +224,7 @@ jobs:
           # Using the mouse pauses it until the user says so.
           Press 'What should Sky-Dev do?'
           [System.Windows.Forms.SendKeys]::SendWait('Take your time')
-          Press 'Start'
+          Press 'Play'
           Wait-For 'Open Notepad'
           # Moving away from the panel does not count for two seconds.
           foreach ($pause in 1..2) {
@@ -234,8 +235,14 @@ jobs:
             Start-Sleep -Milliseconds 2500
             [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(300, 300)
           }
-          Wait-For 'Paused. Press Continue when you are done.'
-          Press 'Continue'
+          Wait-For 'Paused. Press Play to go on.'
+          Press 'Play'
+          Wait-For 'Pause'
+          Press 'Pause'
+          Wait-For 'Paused. Press Play to go on.'
+          Start-Sleep 5
+          if ((Read-Window) -match 'Allow once') { throw 'It went on while it was paused' }
+          Press 'Play'
           Wait-For 'Allow once'
           Press 'Stop'
           Wait-For 'Stopped.'
@@ -244,7 +251,7 @@ jobs:
           # A task that hangs must stop when Esc is pressed twice.
           Press 'What should Sky-Dev do?'
           [System.Windows.Forms.SendKeys]::SendWait('Please never answer')
-          Press 'Start'
+          Press 'Play'
           Wait-For 'Planning the next step'
           Start-Sleep 2
           foreach ($press in 1..2) {
@@ -257,9 +264,9 @@ jobs:
           "Stopped after $($stopped.fields.ms) ms"
           if (-not $stopped -or ($stopped.fields.ms | Measure-Object -Maximum).Maximum -gt 100) { throw 'Stopping took too long' }
 
-          # The settings went out of the way. Opening the app brings them back.
-          Start-Process $exe
-          Start-Sleep 3
+          # The settings went out of the way.
+          Press 'Settings'
+          Start-Sleep 2
           $window = $settingsWindow
           Press 'Usage'
           Start-Sleep 1
@@ -278,11 +285,17 @@ jobs:
           if ($app.HasExited) { throw 'Closing the window quit the app' }
           if ([Win32.User]::IsWindowVisible($settings)) { throw 'The window did not close' }
 
-          # Opening the app again must bring back the first one.
+          # Opening the app again must bring back the first one. Everything is
+          # set up by now, so it shows the bar.
+          $bar = [IntPtr]$panel.Current.NativeWindowHandle
+          $window = $panel
+          Press 'Hide'
+          Start-Sleep 1
+          if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar did not hide' }
           Start-Process $exe
           Start-Sleep 5
           $app.Refresh()
-          if (-not [Win32.User]::IsWindowVisible($settings)) { throw 'Opening the app again did not show the window' }
+          if (-not [Win32.User]::IsWindowVisible($bar)) { throw 'Opening the app again did not show the bar' }
           $running = @(Get-Process sky-dev).Count
           if ($running -ne 1) { throw "Expected one copy of the app, found $running" }
 

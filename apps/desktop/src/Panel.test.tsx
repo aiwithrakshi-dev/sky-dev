@@ -10,6 +10,7 @@ import { Panel } from "./Panel";
 const IDLE: Task = {
   mode: "preview",
   phase: "idle",
+  continuesAlone: false,
   request: "",
   activity: "",
   warning: null,
@@ -41,6 +42,15 @@ function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => 
   );
   return { answer, calls };
 }
+
+// The test environment has no layout.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    disconnect() {}
+  },
+);
 
 const show = (task: Task) => act(() => emit("task", task));
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
@@ -95,6 +105,14 @@ test("starts a task with Enter, and changes it while it runs", async () => {
   fireEvent.change(screen.getByLabelText("Change the task"), { target: { value: "Shorter" } });
   press("Send");
   expect(calls).toContainEqual(["tell_task", { text: "Shorter" }]);
+
+  press("Pause");
+  expect(calls.map(([command]) => command)).toContain("pause_task");
+  await show({ ...WORKING, phase: "paused" });
+  expect(screen.getByText("Paused. Press Play to go on.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  press("Play");
+  expect(calls.map(([command]) => command)).toContain("continue_task");
   press("Stop");
   expect(calls.map(([command]) => command)).toContain("stop_task");
 });
@@ -114,8 +132,12 @@ test("shows the steps, their dangers and the result", async () => {
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
   expect(screen.getByText(caution)).toBeTruthy();
 
-  await show({ ...WORKING, phase: "paused" });
-  expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+  press("Hide steps");
+  expect(screen.queryByRole("listitem")).toBeNull();
+  expect(screen.getByText("Click the button “Send”")).toBeTruthy();
+
+  await show({ ...WORKING, phase: "paused", continuesAlone: true });
+  expect(screen.getByText("Paused while you use the computer.")).toBeTruthy();
 
   await show({ ...IDLE, phase: "ended", result: { worked: false, text: "Stopped." } });
   expect(screen.getByText("Stopped.")).toBeTruthy();
@@ -133,17 +155,15 @@ test("Control has to be switched on, and is not mistaken for a preview", async (
 
   // The user comes back from the settings.
   answer.controlAllowed = true;
+  answer.mode = "control";
   fireEvent.focus(window);
   await vi.waitFor(() => {
-    expect(control).toHaveProperty("disabled", false);
+    expect(control).toHaveProperty("checked", true);
   });
-  fireEvent.click(control);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sort my files" } });
-  press("Start");
+  press("Play");
   expect(calls).toContainEqual(["start_task", { text: "Sort my files", mode: "control" }]);
 
-  await show({ ...WORKING, mode: "control", phase: "paused" });
-  expect(screen.getByText("Paused. Press Continue when you are done.")).toBeTruthy();
   const result = { worked: true, text: "Sorted." };
   await show({ ...IDLE, mode: "control", phase: "ended", result });
   expect(screen.getByText("Sorted.")).toBeTruthy();

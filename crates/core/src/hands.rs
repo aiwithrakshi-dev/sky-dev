@@ -254,7 +254,7 @@ impl ControlHands {
     async fn leave_our_window(&self) -> Result<()> {
         self.0
             .run(|platform| {
-                if platform.apps.in_front()?.is_some() {
+                if !platform.apps.ours_in_front()? {
                     return Ok(());
                 }
                 match platform.apps.windows()?.first() {

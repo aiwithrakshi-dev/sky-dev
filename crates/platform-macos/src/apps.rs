@@ -56,12 +56,8 @@ impl Apps for SystemApps {
         Ok(windows)
     }
 
-    fn in_front(&self) -> Result<Option<WindowId>> {
-        let Some(app) = front().filter(|app| !is_ours(app)) else {
-            return Ok(None);
-        };
-        let process = app.processIdentifier();
-        Ok(main_window(&connect(process)).map(|window| self.known.id_of(window, process)))
+    fn ours_in_front(&self) -> Result<bool> {
+        Ok(front().is_some_and(|app| is_ours(&app)))
     }
 
     fn bring_to_front(&self, window: WindowId) -> Result<()> {
@@ -152,6 +148,15 @@ pub fn connect(process: i32) -> CFRetained<AXUIElement> {
     app
 }
 
+/// Waits for an app that is busy, for example because it has just started.
 pub fn main_window(app: &AXUIElement) -> Option<CFRetained<AXUIElement>> {
-    ax::element(attribute(app, "AXFocusedWindow").or_else(|| attribute(app, "AXMainWindow")))
+    const PATIENCE: Duration = Duration::from_secs(4);
+    let start = Instant::now();
+    loop {
+        let window = attribute(app, "AXFocusedWindow").or_else(|| attribute(app, "AXMainWindow"));
+        if window.is_some() || !ax::is_busy(app) || start.elapsed() > PATIENCE {
+            return ax::element(window);
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
 }

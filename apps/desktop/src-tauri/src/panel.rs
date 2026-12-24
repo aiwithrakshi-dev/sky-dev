@@ -1,23 +1,29 @@
-//! The small window where the user gives tasks. It stays above other windows
-//! and is left out of what the agent sees.
+//! The bar where the user gives tasks: type, play, pause and stop. It stays
+//! above other windows and is left out of what the agent sees.
 
 use sky_platform::PANEL_TITLE;
-use tauri::{AppHandle, LogicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
-use crate::settings_window;
+use crate::{agent, settings_window};
 
 pub const LABEL: &str = "panel";
-const WIDTH: f64 = 400.0;
-const HEIGHT: f64 = 460.0;
-/// Between the panel and the edge of the display.
+const WIDTH: f64 = 560.0;
+/// One line. The page asks for more when it has more to show.
+const HEIGHT: f64 = 120.0;
+const LOWEST: f64 = 56.0;
+const HIGHEST: f64 = 600.0;
+/// Between the bar and the top of the display.
 const MARGIN: f64 = 24.0;
 
-/// Makes the panel, hidden until it is needed.
+/// Makes the bar, hidden until it is needed.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title(PANEL_TITLE)
         .inner_size(WIDTH, HEIGHT)
-        .min_inner_size(320.0, 240.0)
+        .decorations(false)
+        .resizable(false)
         .maximizable(false)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
@@ -31,7 +37,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         let corner = area.position.to_logical::<f64>(scale);
         let size = area.size.to_logical::<f64>(scale);
         window.set_position(LogicalPosition::new(
-            corner.x + size.width - WIDTH - MARGIN,
+            corner.x + (size.width - WIDTH) / 2.0,
             corner.y + MARGIN,
         ))?;
     }
@@ -40,4 +46,31 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn show(app: &AppHandle) {
     settings_window::show_window(app, LABEL);
+}
+
+/// What opening the app shows: the bar, or the settings while something is
+/// still missing for the first task.
+pub fn show_main(app: &AppHandle) {
+    if agent::is_set_up(app) {
+        show(app);
+    } else {
+        settings_window::show(app);
+    }
+}
+
+/// The page tells how much room it needs.
+#[tauri::command]
+pub async fn fit_panel(window: WebviewWindow, height: f64) {
+    // Also turns anything that is not a number into the lowest.
+    let height = height.max(LOWEST).min(HIGHEST);
+    if let Err(error) = window.set_size(LogicalSize::new(WIDTH, height)) {
+        tracing::error!(%error, "could not fit the panel");
+    }
+}
+
+#[tauri::command]
+pub async fn hide_panel(window: WebviewWindow) {
+    if let Err(error) = window.hide() {
+        tracing::error!(%error, "could not hide the panel");
+    }
 }

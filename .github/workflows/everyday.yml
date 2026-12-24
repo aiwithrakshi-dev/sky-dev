@@ -48,6 +48,12 @@ jobs:
           $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
           New-Item $policy -Force | Out-Null
           Set-ItemProperty $policy HideFirstRunExperience 1 -Type DWord
+      # These machines have no iCloud, and TextEdit waits for it.
+      - name: Keep documents on this computer
+        if: runner.os == 'macOS'
+        run: |
+          defaults write -g NSDocumentSaveNewDocumentsToCloud -bool false
+          defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledFile -bool false
       - name: Do the tasks
         run: target/debug/sky-real-desktop everyday
         timeout-minutes: 12

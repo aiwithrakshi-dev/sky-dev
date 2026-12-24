@@ -18,8 +18,8 @@ const FORM: &str = r#"<!doctype html><html lang="en"><title>Guest list</title>
 
 #[derive(Clone, Default)]
 pub struct Page {
-    /// Requests, as method and body.
-    requests: Arc<Mutex<Vec<(String, String)>>>,
+    /// Requests, as method, path and body.
+    requests: Arc<Mutex<Vec<(String, String, String)>>>,
 }
 
 impl Page {
@@ -37,7 +37,9 @@ impl Page {
                     let mut line = String::new();
                     let mut length = 0;
                     reader.read_line(&mut line).unwrap_or_default();
-                    let method = line.split(' ').next().unwrap_or_default().to_owned();
+                    let mut words = line.split(' ').map(str::to_owned);
+                    let method = words.next().unwrap_or_default();
+                    let path = words.next().unwrap_or_default();
                     loop {
                         line.clear();
                         if reader.read_line(&mut line).unwrap_or_default() <= 2 {
@@ -56,10 +58,11 @@ impl Page {
                     } else {
                         FORM
                     };
-                    requests
-                        .lock()
-                        .unwrap()
-                        .push((method, String::from_utf8_lossy(&body).into_owned()));
+                    requests.lock().unwrap().push((
+                        method,
+                        path,
+                        String::from_utf8_lossy(&body).into_owned(),
+                    ));
                     // The browser may have closed the connection.
                     let _ = write!(
                         reader.get_mut(),
@@ -78,12 +81,13 @@ impl Page {
             .lock()
             .unwrap()
             .iter()
-            .filter(|(method, _)| method == "POST")
-            .map(|(_, body)| body.clone())
+            .filter(|(method, ..)| method == "POST")
+            .map(|(.., body)| body.clone())
             .collect()
     }
 
-    pub fn was_opened(&self) -> bool {
-        !self.requests.lock().unwrap().is_empty()
+    pub fn was_opened(&self, wanted: &str) -> bool {
+        let requests = self.requests.lock().unwrap();
+        requests.iter().any(|(_, path, _)| path == wanted)
     }
 }

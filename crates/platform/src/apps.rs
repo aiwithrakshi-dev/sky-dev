@@ -48,8 +48,8 @@ pub trait Apps: Send + Sync {
     /// Leaves out Sky-Dev's own and those of password managers.
     fn windows(&self) -> Result<Vec<OpenWindow>>;
 
-    /// The window that has the keyboard. `None` if it is one of ours.
-    fn in_front(&self) -> Result<Option<WindowId>>;
+    /// Whether one of Sky-Dev's own windows has the keyboard.
+    fn ours_in_front(&self) -> Result<bool>;
 
     /// Returns once the window has the keyboard.
     fn bring_to_front(&self, window: WindowId) -> Result<()>;

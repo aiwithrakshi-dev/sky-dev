@@ -72,6 +72,9 @@ than Esc, and `TakeoverWatch` decides whether that means stop or pause.
 
 In the app, `agent/` connects all this. `agent/view.rs` holds everything the panel
 shows, and the page only draws it.
+The panel is a bar with Play, Pause and Stop. The page tells Rust how much room it
+needs, and the window grows and shrinks with it. Pressing Pause holds the session
+until Play, in every mode.
 
 ## Acting
 

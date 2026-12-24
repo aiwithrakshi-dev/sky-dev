@@ -52,9 +52,15 @@ pub async fn preferences(app: AppHandle) -> Result<Preferences> {
 #[tauri::command]
 pub async fn allow_control(app: AppHandle, allowed: bool) -> Result<()> {
     blocking(&app, move |models| {
+        // Whoever turns it on wants to use it.
+        let mode = if allowed {
+            ModeName::Control
+        } else {
+            Preferences::load(models)?.mode
+        };
         Preferences {
             control_allowed: allowed,
-            ..Preferences::load(models)?
+            mode,
         }
         .save(models)
     })

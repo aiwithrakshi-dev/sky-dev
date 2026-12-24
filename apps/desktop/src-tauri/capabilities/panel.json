@@ -9,12 +9,16 @@
     "allow-agree",
     "allow-answer",
     "allow-continue-task",
+    "allow-fit-panel",
+    "allow-hide-panel",
     "allow-open-settings",
     "allow-panel-status",
+    "allow-pause-task",
     "allow-start-task",
     "allow-stop-task",
     "allow-tell-task",
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging"
   ]
 }

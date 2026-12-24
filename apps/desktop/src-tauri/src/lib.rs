@@ -30,7 +30,7 @@ pub fn run() -> tauri::Result<()> {
         // Must be the first plugin, so a second launch exits before it does
         // anything else.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            settings_window::show(app);
+            panel::show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -50,6 +50,7 @@ pub fn run() -> tauri::Result<()> {
             agent::commands::answer,
             agent::commands::continue_task,
             agent::commands::panel_status,
+            agent::commands::pause_task,
             agent::commands::start_task,
             agent::commands::stop_task,
             agent::commands::tell_task,
@@ -75,16 +76,18 @@ pub fn run() -> tauri::Result<()> {
             models::commands::test_connection,
             models::commands::usage,
             overlay::overlay_painted,
+            panel::fit_panel,
+            panel::hide_panel,
             preferences::allow_control,
             preferences::preferences,
         ])
         .build(tauri::generate_context!())?;
 
     app.run(|_app, _event| {
-        // Opening the app again from Finder brings the settings back.
+        // Opening the app again from Finder brings it back.
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = _event {
-            settings_window::show(_app);
+            panel::show_main(_app);
         }
     });
     Ok(())
@@ -141,7 +144,7 @@ fn start(app: &mut App) {
         Some(report) => {
             tauri::async_runtime::spawn(doctor::run_self_test(app.handle().clone(), report));
         }
-        None => settings_window::show(app.handle()),
+        None => panel::show_main(app.handle()),
     }
 }
 

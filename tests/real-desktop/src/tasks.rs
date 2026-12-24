@@ -142,7 +142,7 @@ pub fn all(folder: &Path) -> Vec<Task> {
     save.extend([keys("enter"), wait(1.5), done()]);
 
     let numbers = ["1", "2", "Multiply", "3", "4", "Equals"];
-    let mut calculate = vec![open("Calculator")];
+    let mut calculate = vec![open("Calculator"), wait(3.0)];
     calculate.extend(numbers.map(click));
     calculate.push(done());
 
@@ -167,12 +167,15 @@ pub fn all(folder: &Path) -> Vec<Task> {
         task(
             "Write a shopping list",
             vec![
+                // Both start with an empty page.
                 open(EDITOR),
-                keys("mod+n"),
+                wait(2.0),
                 type_text("Milk\nEggs\nBread é ✓"),
+                wait(0.5),
                 done(),
             ],
-            Box::new(|_| Ok(())),
+            // Notepad does not tell what is in it. Saving shows that later.
+            Box::new(|seen| expect(!MAC || seen.contains("Milk"), "the list is not there")),
         ),
         Task {
             how: How::Background,
@@ -226,7 +229,31 @@ pub fn all(folder: &Path) -> Vec<Task> {
             ],
             {
                 let page = page.clone();
-                Box::new(move |_| expect(page.was_opened(), "the page was not opened"))
+                Box::new(move |_| expect(page.was_opened("/"), "the page was not opened"))
+            },
+        ),
+        task(
+            "Open two more pages in new tabs",
+            vec![
+                keys("mod+t"),
+                wait(1.0),
+                type_text(&format!("{address}first\n")),
+                wait(2.0),
+                keys("mod+t"),
+                wait(1.0),
+                type_text(&format!("{address}second\n")),
+                wait(2.0),
+                // Back to the page that the next task needs.
+                keys("ctrl+tab"),
+                wait(1.0),
+                done(),
+            ],
+            {
+                let page = page.clone();
+                Box::new(move |_| {
+                    let both = page.was_opened("/first") && page.was_opened("/second");
+                    expect(both, "a page is missing")
+                })
             },
         ),
         Task {

@@ -57,10 +57,8 @@ impl Apps for SystemApps {
             .collect())
     }
 
-    fn in_front(&self) -> Result<Option<WindowId>> {
-        let window = front();
-        let ours = process::id_of(window) == std::process::id();
-        Ok((!window.is_invalid() && !ours).then(|| open_windows::id(window)))
+    fn ours_in_front(&self) -> Result<bool> {
+        Ok(process::id_of(front()) == std::process::id())
     }
 
     fn bring_to_front(&self, window: WindowId) -> Result<()> {

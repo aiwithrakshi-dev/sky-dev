@@ -9,7 +9,7 @@ interface Props {
 /** Keep in step with docs/PRIVACY.md. */
 export function Consent({ receivers, busy, onAgree }: Props) {
   return (
-    <section aria-labelledby="consent" className="overflow-y-auto p-4 text-sm">
+    <section aria-labelledby="consent" className="px-4 pb-4 text-sm">
       <h2 id="consent" className="text-base font-semibold">
         What Sky-Dev will send
       </h2>

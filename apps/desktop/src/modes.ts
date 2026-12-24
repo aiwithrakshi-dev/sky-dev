@@ -14,6 +14,6 @@ export const MODES: { id: Mode; name: string; description: string }[] = [
   {
     id: "control",
     name: "Control",
-    description: "Uses your mouse and keyboard. Touch them to pause it.",
+    description: "Clicks and types by itself. Touch the mouse to pause it.",
   },
 ];

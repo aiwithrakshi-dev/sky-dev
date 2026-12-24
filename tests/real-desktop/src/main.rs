@@ -143,7 +143,15 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             time_to_confirm: Duration::from_secs(5),
         },
     };
-    let users = |platform: &Platform| (platform.input.pointer(), platform.apps.in_front());
+    let users = |platform: &Platform| {
+        let front = platform
+            .apps
+            .windows()
+            .unwrap()
+            .first()
+            .map(|window| window.id);
+        (platform.input.pointer(), front)
+    };
     let before = users(platform);
     let outcome = agent.run(task.name, &session).await;
     let after = users(platform);

@@ -159,13 +159,8 @@ impl Apps for FakeComputer {
         Ok(self.state().windows.clone())
     }
 
-    fn in_front(&self) -> Result<Option<WindowId>> {
-        let state = self.state();
-        Ok(state
-            .windows
-            .first()
-            .filter(|_| !state.ours_in_front)
-            .map(|window| window.id))
+    fn ours_in_front(&self) -> Result<bool> {
+        Ok(self.state().ours_in_front)
     }
 
     fn bring_to_front(&self, window: WindowId) -> Result<()> {

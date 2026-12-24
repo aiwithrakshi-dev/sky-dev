@@ -75,9 +75,8 @@ pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> 
         .state::<Current>()
         .task()
         .ok_or_else(|| ModelsError::Told("That task has already ended.".to_owned()))?;
-    task.used_panel();
     task.session.instruct(text);
-    view::update(&app, |view| view.set_paused(false));
+    task.resume(&app);
     Ok(())
 }
 
@@ -94,6 +93,14 @@ pub async fn answer(app: AppHandle, id: u64, text: Option<String>) {
 pub async fn continue_task(app: AppHandle) {
     if let Some(task) = app.state::<Current>().task() {
         task.resume(&app);
+    }
+}
+
+/// Until the user presses Play.
+#[tauri::command]
+pub async fn pause_task(app: AppHandle) {
+    if let Some(task) = app.state::<Current>().task() {
+        task.pause(&app);
     }
 }
 

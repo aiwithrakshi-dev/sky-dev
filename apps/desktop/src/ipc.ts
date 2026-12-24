@@ -110,6 +110,8 @@ export interface Preferences {
 export interface Task {
   mode: Mode;
   phase: "idle" | "working" | "paused" | "ended";
+  /** This pause ends when the user stops using the computer. */
+  continuesAlone: boolean;
   request: string;
   activity: string;
   warning: string | null;
@@ -157,6 +159,8 @@ export const overlayPainted = () => invoke("overlay_painted");
 
 export const openPanel = () => invoke("open_panel");
 export const openSettings = () => invoke("open_settings");
+export const hidePanel = () => invoke("hide_panel");
+export const fitPanel = (height: number) => invoke("fit_panel", { height });
 export const getPanelStatus = () => invoke<PanelStatus>("panel_status");
 export const agree = () => invoke("agree");
 export const startTask = (text: string, mode: Mode) => invoke("start_task", { text, mode });
@@ -167,6 +171,7 @@ export const tellTask = (text: string) => invoke("tell_task", { text });
 export const answer = async (id: number, text: string | null) => {
   await invoke("answer", { id, text });
 };
+export const pauseTask = () => invoke("pause_task");
 export const continueTask = () => invoke("continue_task");
 export const stopTask = () => invoke("stop_task");
 

@@ -89,6 +89,20 @@ pub fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained
         .map(|value| unsafe { CFRetained::from_raw(value) })
 }
 
+/// Whether an app does not answer in time. Without this it would look as if it
+/// had no window.
+pub fn is_busy(app: &AXUIElement) -> bool {
+    let mut value: *const CFType = ptr::null();
+    let name = CFString::from_static_str("AXRole");
+    // SAFETY: `value` outlives the call.
+    let status = unsafe { app.copy_attribute_value(&name, NonNull::from(&mut value)) };
+    if let Some(value) = NonNull::new(value.cast_mut()) {
+        // SAFETY: "copy" functions hand over ownership, and this gives it back.
+        drop(unsafe { CFRetained::from_raw(value) });
+    }
+    status == AXError::CannotComplete
+}
+
 pub fn set(element: &AXUIElement, name: &'static str, value: &CFType) -> AXError {
     // SAFETY: macOS checks the type of the value itself.
     unsafe { element.set_attribute_value(&CFString::from_static_str(name), value) }
