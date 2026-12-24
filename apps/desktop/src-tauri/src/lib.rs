@@ -1,7 +1,10 @@
-//! The Sky-Dev desktop shell: tray icon, settings window and logging.
+//! The Sky-Dev desktop shell: tray icon, windows, logging and Doctor.
 
 mod commands;
+mod doctor;
 mod logging;
+mod overlay;
+mod platform;
 mod settings_window;
 mod tray;
 
@@ -21,12 +24,27 @@ pub fn run() -> tauri::Result<()> {
             settings_window::show(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(platform::System::start())
+        .manage(doctor::Turn::default())
+        .manage(doctor::TestPageState::default())
+        .manage(overlay::Painted::default())
         .setup(|app| {
             start(app);
             Ok(())
         })
         .on_window_event(settings_window::hide_on_close)
-        .invoke_handler(tauri::generate_handler![commands::app_info])
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            doctor::check_capture,
+            doctor::check_controls,
+            doctor::check_overlay,
+            doctor::check_shortcut,
+            doctor::doctor_status,
+            doctor::request_permission,
+            doctor::controls::test_page_changed,
+            overlay::overlay_painted,
+        ])
         .build(tauri::generate_context!())?;
 
     app.run(|_app, _event| {
@@ -62,13 +80,18 @@ fn start(app: &mut App) {
         return;
     }
 
-    settings_window::show(app.handle());
     tracing::info!(
         version = %app.package_info().version,
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
         "started"
     );
+    match doctor::self_test_requested(std::env::args_os()) {
+        Some(report) => {
+            tauri::async_runtime::spawn(doctor::run_self_test(app.handle().clone(), report));
+        }
+        None => settings_window::show(app.handle()),
+    }
 }
 
 fn start_logging(app: &App) -> Result<(), Box<dyn std::error::Error>> {

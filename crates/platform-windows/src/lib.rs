@@ -1,3 +1,30 @@
 //! Windows implementation of `sky-platform`. Compiles to nothing elsewhere.
-//! Code lands in Phase 1.
 #![cfg(windows)]
+
+mod accessibility;
+mod capture;
+mod input;
+mod permissions;
+mod process;
+mod worker;
+
+use sky_platform::{Platform, PlatformError};
+
+/// Starts the Windows services Sky-Dev uses.
+#[must_use]
+pub fn platform() -> Platform {
+    Platform {
+        capture: Box::new(capture::ScreenCapture::start()),
+        input: Box::new(input::SystemInput::default()),
+        accessibility: Box::new(accessibility::WindowReader::start()),
+        permissions: Box::new(permissions::SystemPermissions),
+    }
+}
+
+/// Names the step a Windows error came from.
+fn failed(action: &'static str) -> impl Fn(windows::core::Error) -> PlatformError {
+    move |error| {
+        tracing::warn!(action, code = %error.code(), "Windows call failed");
+        PlatformError::system(action, error.message())
+    }
+}
