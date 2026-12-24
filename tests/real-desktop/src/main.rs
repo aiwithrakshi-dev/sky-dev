@@ -143,7 +143,10 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             time_to_confirm: Duration::from_secs(5),
         },
     };
+    let users = |platform: &Platform| (platform.input.pointer(), platform.apps.in_front());
+    let before = users(platform);
     let outcome = agent.run(task.name, &session).await;
+    let after = users(platform);
     access.let_go().map_err(|error| error.to_string())?;
 
     let asked: Vec<_> = person
@@ -166,6 +169,10 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             .find(|line| line.starts_with("Not done") && !task.may_refuse)
     }) {
         Err(problem.to_owned())
+    } else if matches!(task.how, How::Background) && before != after {
+        Err(format!(
+            "it disturbed the user: {before:?} became {after:?}"
+        ))
     } else if asked.len() != task.asks {
         Err(format!("it asked {} times", asked.len()))
     } else {

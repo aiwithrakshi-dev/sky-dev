@@ -2,7 +2,8 @@
 // key "test-key-CANARY" once `--key` is given.
 //
 // Plans one task the same way every time. A task that contains "never answer"
-// gets no reply at all, so that stopping it can be tested.
+// gets no reply at all, so that stopping it can be tested. One that contains
+// "take your time" gets slow replies, so that the user can take over.
 import { createServer } from "node:http";
 
 const PLAN = [
@@ -40,6 +41,10 @@ createServer(async (request, response) => {
   if (body.tools && text.includes("never answer")) {
     response.on("close", () => console.log("Server: the app hung up"));
     return;
+  }
+
+  if (text.toLowerCase().includes("take your time") && steps > 0) {
+    await new Promise((done) => setTimeout(done, 3000));
   }
 
   const [name, input] = PLAN[Math.min(steps, PLAN.length - 1)];

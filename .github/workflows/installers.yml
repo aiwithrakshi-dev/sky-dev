@@ -186,6 +186,55 @@ jobs:
           # A preview must not touch anything.
           if (Get-Process notepad -ErrorAction SilentlyContinue) { throw 'The preview opened Notepad' }
 
+          # Control mode is off until the user turns it on.
+          $panel = $window
+          Press 'Turn on Control'
+          Start-Sleep 1
+          $window = $settingsWindow
+          Press 'Let Sky-Dev use my mouse and keyboard'
+          Start-Sleep 1
+          Photograph 'windows-control.png'
+          Press 'Ask Sky-Dev'
+          Start-Sleep 1
+          $window = $panel
+          Press 'Control'
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Write a note about lunch')
+          Press 'Start'
+          Wait-For 'Allow once'
+          # So far it has really written the note.
+          $notepad = Get-Process notepad
+          $note = [System.Windows.Automation.AutomationElement]::FromHandle($notepad.MainWindowHandle).FindFirst(
+            'Descendants', [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
+          $text = $note.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+          "Notepad says: $text"
+          if ($text -ne 'Lunch on Friday') { throw 'The note is wrong' }
+          Photograph 'windows-notepad.png'
+          # Closing Notepad needs permission.
+          Press 'Do not allow'
+          Wait-For 'The plan is to write the note'
+          $notepad.Refresh()
+          if ($notepad.HasExited) { throw 'Notepad was closed without permission' }
+
+          # Using the mouse pauses it until the user says so.
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Take your time')
+          Press 'Start'
+          Wait-For 'Open Notepad'
+          # Right after pressing Start, moving away does not count.
+          Start-Sleep 3
+          foreach ($step in 1..20) {
+            [Win32.Mouse]::mouse_event(1, 0, 10, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 20
+          }
+          Wait-For 'Paused. Press Continue when you are done.'
+          Press 'Continue'
+          Wait-For 'Allow once'
+          Press 'Stop'
+          Wait-For 'Stopped.'
+          Stop-Process $notepad
+
           # A task that hangs must stop when Esc is pressed twice.
           Press 'What should Sky-Dev do?'
           [System.Windows.Forms.SendKeys]::SendWait('Please never answer')
@@ -200,7 +249,7 @@ jobs:
           $stopped = Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log" | ConvertFrom-Json |
             Where-Object { $_.fields.message -eq 'stopped' }
           "Stopped after $($stopped.fields.ms) ms"
-          if (-not $stopped -or $stopped.fields.ms -gt 100) { throw 'Stopping took too long' }
+          if (-not $stopped -or ($stopped.fields.ms | Measure-Object -Maximum).Maximum -gt 100) { throw 'Stopping took too long' }
 
           $window = $settingsWindow
           Press 'Usage'
