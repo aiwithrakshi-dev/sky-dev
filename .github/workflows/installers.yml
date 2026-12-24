@@ -225,11 +225,14 @@ jobs:
           [System.Windows.Forms.SendKeys]::SendWait('Take your time')
           Press 'Start'
           Wait-For 'Open Notepad'
-          # Right after pressing Start, moving away does not count.
-          Start-Sleep 3
-          foreach ($step in 1..20) {
-            [Win32.Mouse]::mouse_event(1, 0, 10, 0, [UIntPtr]::Zero)
-            Start-Sleep -Milliseconds 20
+          # Moving away from the panel does not count for two seconds.
+          foreach ($pause in 1..2) {
+            foreach ($step in 1..20) {
+              [Win32.Mouse]::mouse_event(1, 0, 10, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 20
+            }
+            Start-Sleep -Milliseconds 2500
+            [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(300, 300)
           }
           Wait-For 'Paused. Press Continue when you are done.'
           Press 'Continue'

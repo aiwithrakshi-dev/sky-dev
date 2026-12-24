@@ -4,6 +4,10 @@ name: Everyday tasks
 
 on:
   workflow_dispatch:
+    inputs:
+      os:
+        description: The machine to use, such as macos-latest
+        required: true
   pull_request:
 
 permissions:
@@ -11,7 +15,7 @@ permissions:
 
 # A newer push replaces the run in progress.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.os }}
   cancel-in-progress: true
 
 jobs:
@@ -19,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Intel, because Apple silicon runners are often full.
-        os: [windows-latest, macos-26-intel]
+        # Macs are often all in use. Then start this by hand with another one.
+        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -50,6 +54,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: everyday-${{ runner.os }}
+          name: everyday-${{ matrix.os }}
           path: everyday/*.jpg
           if-no-files-found: ignore
