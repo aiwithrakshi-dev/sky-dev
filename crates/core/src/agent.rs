@@ -13,7 +13,7 @@ use sky_providers::{
 use tokio::time::{sleep, timeout};
 
 use crate::{
-    Observation, Risk, Session, Verdict,
+    Caution, Observation, Risk, Session, Verdict,
     action::{Action, ClickKind, Direction, Place, Step, parse, tools},
     gate::judge,
     prompt,
@@ -25,6 +25,10 @@ const REPLY_TOKENS: u32 = 16_000;
 const MOST_MISTAKES: u32 = 5;
 /// The same step again and again gets nowhere.
 const MOST_REPEATS: u32 = 3;
+/// Steps from one reply. More would be a model that does not look where it
+/// is going.
+const MOST_AT_ONCE: usize = 5;
+const SKIPPED: &str = "Not done: a step before it in the same reply was not done.";
 
 /// Looks at the computer, and draws on it.
 #[async_trait::async_trait]
@@ -151,6 +155,8 @@ pub struct Settings {
     pub most_time: Duration,
     /// No answer within this time means no.
     pub time_to_confirm: Duration,
+    /// When to ask the user first.
+    pub caution: Caution,
 }
 
 pub struct Agent {
@@ -278,7 +284,7 @@ impl Agent {
             let calls = reply.calls.clone();
             let (stop, text) = (reply.stop, reply.text.clone());
             request.turns.push(Turn::Model(reply));
-            let Some((call, others)) = calls.split_first() else {
+            if calls.is_empty() {
                 if stop == Stop::Finished && !text.trim().is_empty() {
                     return Outcome::Finished(text);
                 }
@@ -287,48 +293,91 @@ impl Agent {
                     return Outcome::Stuck;
                 }
                 news.push(Input::Text(
-                    "That reply was cut off or empty. Call one tool.".to_owned(),
+                    "That reply was cut off or empty. Call a tool.".to_owned(),
                 ));
                 continue;
-            };
+            }
 
-            let after = match parse(call) {
-                Ok(step) => {
-                    if repeats(&mut last_step, &step.action) >= MOST_REPEATS {
-                        return Outcome::Stuck;
-                    }
-                    // Finishing is always possible.
-                    if !matches!(step.action, Action::Done(_)) {
-                        if steps == self.settings.most_steps {
-                            return Outcome::TooManySteps(steps);
+            // Steps from one reply are carried out in order, until one of
+            // them cannot be. Every call gets a result, or the provider
+            // refuses the conversation.
+            let model_saw: &Observation = current;
+            let mut now: Option<Observation> = None;
+            let mut skip: Option<&'static str> = None;
+            for (index, call) in calls.iter().enumerate() {
+                if index == MOST_AT_ONCE {
+                    skip = Some("Not done: at most five tools in one reply.");
+                }
+                if let Some(reason) = skip {
+                    results.push(result(call, reason.to_owned(), true));
+                    continue;
+                }
+                let step = match parse(call) {
+                    Ok(step) => step,
+                    Err(problem) => {
+                        mistakes += 1;
+                        if mistakes >= MOST_MISTAKES {
+                            return Outcome::Stuck;
                         }
-                        steps += 1;
+                        results.push(result(call, format!("Invalid call: {problem}."), true));
+                        skip = Some(SKIPPED);
+                        continue;
                     }
-                    mistakes = 0;
-                    session.until_running().await;
-                    if session.has_instructions() {
-                        After::failed("Not done: the person has just said something new.")
-                    } else {
-                        let taken_over = || session.pauses() != pauses;
-                        self.take_step(steps, step, current, &wishes, &mut reach, &taken_over)
-                            .await
-                    }
+                };
+                if repeats(&mut last_step, &step.action) >= MOST_REPEATS {
+                    return Outcome::Stuck;
                 }
-                Err(problem) => {
-                    mistakes += 1;
-                    if mistakes >= MOST_MISTAKES {
-                        return Outcome::Stuck;
-                    }
-                    After::failed(format!("Invalid call: {problem}."))
+                let alone = matches!(step.action, Action::Done(_) | Action::AskUser(_));
+                if index > 0 && alone {
+                    let reason =
+                        "Not done: call this tool alone, once you have seen what your steps did.";
+                    results.push(result(call, reason.to_owned(), true));
+                    skip = Some(SKIPPED);
+                    continue;
                 }
-            };
-            match after {
-                After::End(outcome) => return outcome,
-                After::Result { text, failed } => {
-                    results.push(result(call, text, failed));
-                    results.extend(others.iter().map(|call| {
-                        result(call, "Not done: call one tool at a time.".to_owned(), true)
-                    }));
+                // The steps before may have changed what is there, so this
+                // one is judged by a fresh look. A preview changes nothing.
+                if index > 0 && reach.hands.is_some() {
+                    let fresh = match self.desktop.observe().await {
+                        Ok(fresh) => fresh,
+                        Err(error) => return Outcome::ScreenFailed(error),
+                    };
+                    let moved = fresh.changed_since(Some(model_saw)).next().is_some();
+                    if moved && step.action.uses_pixels() {
+                        let reason = "Not done: the screen has changed since your picture, so the place may be wrong. Look at the new picture.";
+                        results.push(result(call, reason.to_owned(), true));
+                        skip = Some(SKIPPED);
+                        continue;
+                    }
+                    now = Some(fresh);
+                }
+                // Finishing is always possible.
+                if !matches!(step.action, Action::Done(_)) {
+                    if steps == self.settings.most_steps {
+                        return Outcome::TooManySteps(steps);
+                    }
+                    steps += 1;
+                }
+                mistakes = 0;
+                session.until_running().await;
+                let after = if session.has_instructions() {
+                    After::failed("Not done: the person has just said something new.")
+                } else {
+                    let taken_over = || session.pauses() != pauses;
+                    let screen = now.as_ref().unwrap_or(model_saw);
+                    self.take_step(steps, step, screen, &wishes, &mut reach, &taken_over)
+                        .await
+                };
+                match after {
+                    After::End(outcome) => return outcome,
+                    After::Result { text, failed } => {
+                        results.push(result(call, text, failed));
+                        if failed {
+                            skip = Some(SKIPPED);
+                        } else if alone {
+                            skip = Some("Not done: plan again, now that the person has answered.");
+                        }
+                    }
                 }
             }
         }
@@ -381,7 +430,7 @@ impl Agent {
             for_the_user: false,
         };
 
-        let verdict = match judge(&step.action, &target) {
+        let verdict = match self.settings.caution.apply(judge(&step.action, &target)) {
             Verdict::Unsure => {
                 let place = format!("app {:?}, window {:?}", target.app, target.window);
                 self.consult(

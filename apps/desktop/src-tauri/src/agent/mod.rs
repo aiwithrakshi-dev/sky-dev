@@ -177,21 +177,16 @@ impl Ready {
 async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
     let (ready, planner, decider, preferences) = blocking(app, move |models| {
         let ready = ready(models)?;
-        // Checked here as well as in the panel: nothing is captured or sent
-        // without it.
-        if !models.has_consent(&ready.providers())? {
+        let mut preferences = Preferences::load(models)?;
+        // Checked here as well as in the bar: nothing is captured, sent or
+        // touched without it.
+        if !preferences.allowed {
             return Err(ModelsError::Told(
-                "Read and accept what Sky-Dev sends first.".to_owned(),
+                "Press Allow in the Sky-Dev bar first.".to_owned(),
             ));
         }
         let planner = models.client(ready.planner.provider)?;
         let decider = models.client(ready.decider.provider)?;
-        let mut preferences = Preferences::load(models)?;
-        if mode == ModeName::Control && !preferences.control_allowed {
-            return Err(ModelsError::Told(
-                "Control mode is off. Turn it on under Settings, General.".to_owned(),
-            ));
-        }
         preferences.mode = mode;
         preferences.save(models)?;
         Ok((ready, planner, decider, preferences))
@@ -205,6 +200,7 @@ async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), Mode
         most_steps: MOST_STEPS,
         most_time: MOST_TIME,
         time_to_confirm: TIME_TO_CONFIRM,
+        caution: preferences.caution,
     };
     let session = Arc::<Session>::default();
     let access = Arc::new(Access::new(System::platform(app), Arc::clone(&session)));
@@ -225,7 +221,6 @@ async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), Mode
         let outcome = run(
             &app,
             &task,
-            preferences.control_allowed,
             settings,
             Arc::new(planner),
             Arc::new(decider),
@@ -242,7 +237,6 @@ async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), Mode
 async fn run(
     app: &AppHandle,
     task: &Task,
-    control_allowed: bool,
     settings: Settings,
     planner: Arc<sky_providers::Client>,
     decider: Arc<sky_providers::Client>,
@@ -286,7 +280,7 @@ async fn run(
         decider,
         desktop: Arc::new(ScreenDesktop::new(app.clone(), overlays.clone(), task)),
         person: task.person.clone(),
-        mode: mode(app, task, control_allowed && watching.is_some()),
+        mode: mode(app, task, watching.is_some()),
         settings,
     };
     let outcome = agent.run(text, &task.session).await;
@@ -306,7 +300,9 @@ async fn run(
     describe(&outcome, provider)
 }
 
-fn mode(app: &AppHandle, task: &Task, control_allowed: bool) -> Mode {
+/// `can_stop` says whether Esc is heard. Without that, nothing here uses the
+/// mouse.
+fn mode(app: &AppHandle, task: &Task, can_stop: bool) -> Mode {
     // Whatever uses the mouse has to stay clear of our own windows.
     let with_mouse = |hands: Arc<dyn Hands>| -> Arc<dyn Hands> {
         Arc::new(KeepsAside {
@@ -321,7 +317,7 @@ fn mode(app: &AppHandle, task: &Task, control_allowed: bool) -> Mode {
         ))))),
         ModeName::Background => Mode::Background {
             hands: task.background.clone(),
-            control: control_allowed
+            control: can_stop
                 .then(|| with_mouse(Arc::new(HandedOver::new(Arc::clone(&task.background))))),
         },
     }

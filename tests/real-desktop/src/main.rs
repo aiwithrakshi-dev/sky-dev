@@ -20,8 +20,8 @@ use std::{
 };
 
 use sky_core::{
-    Access, Agent, BackgroundHands, ControlHands, Desktop, HandedOver, Mode, Observation, Outcome,
-    Session, Settings, StepReport, look_at_screen, look_at_window,
+    Access, Agent, BackgroundHands, Caution, ControlHands, Desktop, HandedOver, Mode, Observation,
+    Outcome, Session, Settings, StepReport, look_at_screen, look_at_window,
 };
 use sky_fake_desktop::{FakePerson, ScriptedDecider, ScriptedPlanner};
 use sky_platform::{Platform, PlatformError};
@@ -141,6 +141,8 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             most_steps: 40,
             most_time: Duration::from_secs(90),
             time_to_confirm: Duration::from_secs(5),
+            // The strictest level, so that every kind of question is tested.
+            caution: Caution::Always,
         },
     };
     let users = |platform: &Platform| {

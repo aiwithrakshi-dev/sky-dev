@@ -17,9 +17,9 @@ use tokio::time::{Instant, sleep};
 use crate::{Hands, Move, Session};
 
 /// For the app to show what a step did, before the next look at the screen.
-const SETTLE: Duration = Duration::from_millis(400);
+const SETTLE: Duration = Duration::from_millis(250);
 /// Between moving the pointer and pressing, so that the app notices it first.
-const HOVER: Duration = Duration::from_millis(60);
+const HOVER: Duration = Duration::from_millis(40);
 const DRAG_STEPS: u32 = 12;
 const DRAG_PACE: Duration = Duration::from_millis(15);
 /// Characters typed in one piece.

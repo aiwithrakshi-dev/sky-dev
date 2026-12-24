@@ -27,6 +27,7 @@ const COMMANDS: &[&str] = &[
     "preferences",
     "remove_key",
     "request_permission",
+    "set_caution",
     "set_role",
     "set_server_address",
     "start_task",

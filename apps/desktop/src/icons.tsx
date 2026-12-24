@@ -9,9 +9,19 @@ function Icon({ children }: { children: ReactNode }) {
   );
 }
 
+const LINE = { className: "fill-none stroke-current", strokeWidth: 1.8, strokeLinecap: "round" } as const;
+
+/** Sky-Dev's own mark: a horizon with a sun above it. */
+export const MarkIcon = () => (
+  <Icon>
+    <path d="M3 14.5a7 7 0 0 1 14 0" {...LINE} strokeWidth={2.2} />
+    <circle cx="10" cy="6.5" r="2.2" />
+  </Icon>
+);
+
 export const PlayIcon = () => (
   <Icon>
-    <path d="M6 3.8v12.4c0 .8.9 1.2 1.5.8l9-6.2c.6-.4.6-1.2 0-1.6l-9-6.2C6.9 2.6 6 3 6 3.800Z" />
+    <path d="M6.5 3.8v12.4c0 .8.9 1.2 1.5.8l9-6.2c.6-.4.6-1.2 0-1.6l-9-6.2c-.6-.4-1.5 0-1.5.8Z" />
   </Icon>
 );
 
@@ -24,26 +34,24 @@ export const PauseIcon = () => (
 
 export const StopIcon = () => (
   <Icon>
-    <rect x="4" y="4" width="12" height="12" rx="1.5" />
+    <rect x="4.5" y="4.5" width="11" height="11" rx="2" />
   </Icon>
 );
 
-export const SettingsIcon = () => (
+export const SendIcon = () => (
   <Icon>
-    <rect x="3" y="5" width="14" height="1.6" rx=".8" />
-    <rect x="3" y="13.4" width="14" height="1.6" rx=".8" />
-    <circle cx="13" cy="5.8" r="2.4" />
-    <circle cx="7" cy="14.2" r="2.4" />
+    <path d="M10 16V4.5M5 9l5-5 5 5" {...LINE} strokeLinejoin="round" />
   </Icon>
 );
 
 export const CloseIcon = () => (
   <Icon>
-    <path
-      d="M5 5l10 10M15 5L5 15"
-      className="fill-none stroke-current"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    />
+    <path d="M5.5 5.5l9 9M14.5 5.5l-9 9" {...LINE} />
+  </Icon>
+);
+
+export const CheckIcon = () => (
+  <Icon>
+    <path d="M4.5 10.5l3.5 3.5 7.5-8" {...LINE} strokeWidth={2} strokeLinejoin="round" />
   </Icon>
 );

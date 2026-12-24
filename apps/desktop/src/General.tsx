@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { ControlSwitch } from "./ControlSwitch";
+import { Access } from "./Access";
 import { getAppInfo, openPanel, type AppInfo } from "./ipc";
 import { button } from "./ui";
 
@@ -41,7 +41,7 @@ export function General() {
       <button type="button" className={`${button} mt-4`} onClick={() => void openPanel()}>
         Ask Sky-Dev
       </button>
-      <ControlSwitch />
+      <Access />
       {state.status === "failed" && (
         <p role="alert" className="mt-6 text-sm text-red-700 dark:text-red-400">
           Sky-Dev could not read its version. Quit Sky-Dev from its tray icon, then open it again.

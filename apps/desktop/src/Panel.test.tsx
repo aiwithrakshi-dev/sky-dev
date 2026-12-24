@@ -3,12 +3,12 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { Mark, PanelStatus, Task } from "./ipc";
+import type { DoctorStatus, Mark, PanelStatus, Task } from "./ipc";
 import { Overlay } from "./Overlay";
 import { Panel } from "./Panel";
 
 const IDLE: Task = {
-  mode: "preview",
+  mode: "control",
   phase: "idle",
   continuesAlone: false,
   request: "",
@@ -19,6 +19,7 @@ const IDLE: Task = {
   result: null,
 };
 const WORKING: Task = { ...IDLE, phase: "working", request: "Reply to Ana", activity: "Planning…" };
+const NOTHING_MISSING: DoctorStatus = { permissions: [], blockedWindows: [] };
 
 /** Stands in for the core, and returns the commands that were called. */
 function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => unknown> = {}) {
@@ -26,9 +27,10 @@ function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => 
   const answer: PanelStatus = {
     task: IDLE,
     missing: null,
-    consentFor: [],
-    controlAllowed: false,
-    mode: "preview",
+    receivers: ["Anthropic"],
+    allowed: true,
+    mode: "control",
+    caution: "dangerous",
     ...status,
   };
   mockWindows("panel");
@@ -36,11 +38,13 @@ function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => 
     (command, args) => {
       calls.push([command, args]);
       if (command === "panel_status") return structuredClone(answer);
-      return commands[command]?.() ?? null;
+      if (command in commands) return commands[command]?.() ?? null;
+      return command === "doctor_status" ? NOTHING_MISSING : null;
     },
     { shouldMockEvents: true },
   );
-  return { answer, calls };
+  const called = (command: string) => calls.some(([name]) => name === command);
+  return { answer, calls, called };
 }
 
 // The test environment has no layout.
@@ -54,6 +58,9 @@ vi.stubGlobal(
 
 const show = (task: Task) => act(() => emit("task", task));
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const box = () => screen.findByLabelText("What should Sky-Dev do?");
 
 afterEach(async () => {
   vi.useRealTimers();
@@ -63,119 +70,180 @@ afterEach(async () => {
   clearMocks();
 });
 
-test("points to the settings while no model is chosen", async () => {
-  const { calls } = core({ missing: "Choose a Planner model first." });
+test("is a single line until there is something to show", async () => {
+  core();
   render(<Panel />);
-  expect(await screen.findByText("Choose a Planner model first.")).toBeTruthy();
-  expect(screen.queryByRole("textbox")).toBeNull();
-  press("Open Settings");
-  expect(calls.map(([command]) => command)).toContain("open_settings");
+  await box();
+  expect(document.activeElement).toBe(await box());
+  // No card under the pill: no steps, no question, no options.
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.getByRole("button", { name: "Play" })).toHaveProperty("disabled", true);
 });
 
-test("takes no task before the user agrees to what is sent", async () => {
-  const { answer } = core(
-    { consentFor: ["Anthropic", "OpenAI"] },
+test("points to the settings while no model is chosen", async () => {
+  const { called } = core({ missing: "Choose a Planner model first.", allowed: false });
+  render(<Panel />);
+  expect(await screen.findByText("Choose a Planner model first.")).toBeTruthy();
+  type("What should Sky-Dev do?", "Reply to Ana");
+  expect(screen.getByRole("button", { name: "Play" })).toHaveProperty("disabled", true);
+  press("Open Settings");
+  expect(called("open_settings")).toBe(true);
+});
+
+test("asks for permission once, and then starts what was typed", async () => {
+  const { answer, calls, called } = core(
+    { allowed: false, mode: "preview", receivers: ["Anthropic", "OpenAI"] },
     {
       agree: () => {
-        answer.consentFor = [];
+        answer.allowed = true;
+        answer.mode = "control";
       },
     },
   );
   render(<Panel />);
-  expect(await screen.findByText("Anthropic and OpenAI")).toBeTruthy();
-  expect(screen.queryByRole("textbox")).toBeNull();
-  press("I agree");
-  expect(await screen.findByLabelText("What should Sky-Dev do?")).toBeTruthy();
+  expect(await screen.findByText(/Send what it sees to Anthropic and OpenAI/)).toBeTruthy();
+  expect(screen.getByText(/only asks before it pays, deletes or sends/)).toBeTruthy();
+
+  // Nothing starts before the user allows it.
+  type("What should Sky-Dev do?", "Reply to Ana");
+  press("Play");
+  expect(await screen.findByText("Reply to Ana")).toBeTruthy();
+  expect(called("start_task")).toBe(false);
+
+  press("Allow");
+  await vi.waitFor(() => {
+    expect(calls).toContainEqual(["start_task", { text: "Reply to Ana", mode: "control" }]);
+  });
+  expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
 });
 
 test("starts a task with Enter, and changes it while it runs", async () => {
-  const { calls } = core();
+  const { calls, called } = core();
   render(<Panel />);
-  const box = await screen.findByLabelText("What should Sky-Dev do?");
-  fireEvent.change(box, { target: { value: "Reply to Ana" } });
-  fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
-  expect(calls.some(([command]) => command === "start_task")).toBe(false);
+  const line = await box();
+  fireEvent.change(line, { target: { value: "Reply to Ana" } });
+  fireEvent.keyDown(line, { key: "Enter", shiftKey: true });
+  expect(called("start_task")).toBe(false);
   await act(async () => {
-    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.keyDown(line, { key: "Enter" });
     await Promise.resolve();
   });
-  expect(calls).toContainEqual(["start_task", { text: "Reply to Ana", mode: "preview" }]);
+  expect(calls).toContainEqual(["start_task", { text: "Reply to Ana", mode: "control" }]);
 
   await show(WORKING);
-  fireEvent.change(screen.getByLabelText("Change the task"), { target: { value: "Shorter" } });
+  expect(screen.getByText("Working")).toBeTruthy();
+  type("Change the task", "Shorter");
   press("Send");
   expect(calls).toContainEqual(["tell_task", { text: "Shorter" }]);
 
   press("Pause");
-  expect(calls.map(([command]) => command)).toContain("pause_task");
+  expect(called("pause_task")).toBe(true);
   await show({ ...WORKING, phase: "paused" });
+  expect(screen.getByText("Paused")).toBeTruthy();
   expect(screen.getByText("Paused. Press Play to go on.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
   press("Play");
-  expect(calls.map(([command]) => command)).toContain("continue_task");
+  expect(called("continue_task")).toBe(true);
   press("Stop");
-  expect(calls.map(([command]) => command)).toContain("stop_task");
+  expect(called("stop_task")).toBe(true);
+});
+
+test("Esc puts the pill away, but never while it works", async () => {
+  const { called } = core();
+  render(<Panel />);
+  const line = await box();
+  await show(WORKING);
+  fireEvent.keyDown(screen.getByLabelText("Change the task"), { key: "Escape" });
+  expect(called("hide_panel")).toBe(false);
+  await show(IDLE);
+  fireEvent.keyDown(line, { key: "Escape" });
+  expect(called("hide_panel")).toBe(true);
 });
 
 test("shows the steps, their dangers and the result", async () => {
   core();
   render(<Panel />);
-  await screen.findByRole("textbox");
+  await box();
   const caution = "Sky-Dev would ask you first, because this may send or publish something.";
-  await show({
-    ...WORKING,
-    steps: [
-      { number: 1, description: "Open Mail", purpose: "To find it", caution: null },
-      { number: 2, description: "Click the button “Send”", purpose: "To reply", caution },
-    ],
-  });
-  expect(screen.getAllByRole("listitem")).toHaveLength(2);
-  expect(screen.getByText(caution)).toBeTruthy();
-
-  press("Hide steps");
+  const steps = [
+    { number: 1, description: "Open Mail", purpose: "To find it", caution: null },
+    { number: 2, description: "Click the button “Send”", purpose: "To reply", caution },
+  ];
+  // While it acts, only the latest step is in the way.
+  await show({ ...WORKING, steps });
   expect(screen.queryByRole("listitem")).toBeNull();
   expect(screen.getByText("Click the button “Send”")).toBeTruthy();
+  press("Show steps (2)");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
 
-  await show({ ...WORKING, phase: "paused", continuesAlone: true });
+  // In a preview, the steps are what it is about.
+  cleanup();
+  render(<Panel />);
+  await box();
+  await show({ ...WORKING, mode: "preview", steps });
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByText(caution)).toBeTruthy();
+  await show({ ...WORKING, mode: "preview", phase: "paused", continuesAlone: true });
   expect(screen.getByText("Paused while you use the computer.")).toBeTruthy();
 
-  await show({ ...IDLE, phase: "ended", result: { worked: false, text: "Stopped." } });
+  const result = { worked: false, text: "Stopped." };
+  const ended: Task = { ...IDLE, mode: "preview", phase: "ended", request: "Reply", result };
+  await show(ended);
   expect(screen.getByText("Stopped.")).toBeTruthy();
   expect(screen.getByText("This was a preview. Nothing was changed.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  press("Clear");
+  expect(screen.queryByText("Stopped.")).toBeNull();
 });
 
-test("Control has to be switched on, and is not mistaken for a preview", async () => {
-  const { answer, calls } = core();
+test("the mode is chosen under Options, and follows the settings", async () => {
+  const { answer, calls, called } = core();
   render(<Panel />);
-  const control = await screen.findByRole("radio", { name: "Control" });
-  expect(control).toHaveProperty("disabled", true);
-  press("Turn on Control");
-  expect(calls.map(([command]) => command)).toContain("open_settings");
-
-  // The user comes back from the settings.
-  answer.controlAllowed = true;
-  answer.mode = "control";
-  fireEvent.focus(window);
-  await vi.waitFor(() => {
-    expect(control).toHaveProperty("checked", true);
-  });
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sort my files" } });
+  await box();
+  press("Options");
+  expect(screen.getByRole("radio", { name: "Control" })).toHaveProperty("checked", true);
+  fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
+  type("What should Sky-Dev do?", "Sort my files");
   press("Play");
-  expect(calls).toContainEqual(["start_task", { text: "Sort my files", mode: "control" }]);
+  expect(calls).toContainEqual(["start_task", { text: "Sort my files", mode: "preview" }]);
+  // The options make room for the task.
+  expect(screen.queryByRole("radio")).toBeNull();
 
-  const result = { worked: true, text: "Sorted." };
-  await show({ ...IDLE, mode: "control", phase: "ended", result });
-  expect(screen.getByText("Sorted.")).toBeTruthy();
-  expect(screen.queryByText(/Nothing was changed/)).toBeNull();
+  press("Options");
+  press("Settings");
+  expect(called("open_settings")).toBe(true);
+  // The user takes the permission back there.
+  answer.allowed = false;
+  fireEvent.focus(window);
+  expect(await screen.findByRole("button", { name: "Allow" })).toBeTruthy();
+  expect(screen.queryByRole("radio")).toBeNull();
+});
+
+test("lists what the system still has to allow", async () => {
+  const permissions: DoctorStatus["permissions"] = [
+    { permission: "screenRecording", access: "granted", required: true },
+    { permission: "accessibility", access: "denied", required: true },
+    { permission: "microphone", access: "notAsked", required: false },
+  ];
+  const { calls } = core(
+    {},
+    { doctor_status: () => ({ permissions, blockedWindows: [] }), request_permission: () => null },
+  );
+  render(<Panel />);
+  fireEvent.click(await screen.findByRole("button", { name: "Allow Accessibility" }));
+  expect(calls).toContainEqual(["request_permission", { permission: "accessibility" }]);
+  expect(screen.queryByRole("button", { name: "Allow Screen Recording" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Allow Microphone" })).toBeNull();
 });
 
 test("answers a question", async () => {
   const { calls } = core();
   render(<Panel />);
-  await screen.findByRole("textbox");
+  await box();
   await show({ ...WORKING, question: { id: 7, text: "Which Ana?", permission: null } });
-  fireEvent.change(screen.getByLabelText("Your answer"), { target: { value: "Ana Ruiz" } });
+  expect(screen.getByText("Needs you")).toBeTruthy();
+  type("Your answer", "Ana Ruiz");
   press("Answer");
   expect(calls).toContainEqual(["answer", { id: 7, text: "Ana Ruiz" }]);
   press("Skip");
@@ -185,13 +253,13 @@ test("answers a question", async () => {
 test("asks for permission with a time limit, and nothing is allowed by accident", async () => {
   const { calls } = core();
   render(<Panel />);
-  await screen.findByRole("textbox");
+  const line = await box();
   vi.useFakeTimers();
   const permission = { reason: "this may cost money", seconds: 30 };
   await show({ ...WORKING, question: { id: 8, text: "Click “Buy now”", permission } });
   expect(screen.getByRole("alertdialog").textContent).toContain("because this may cost money");
-  // The card must not take the keyboard while the user is typing.
-  expect(document.activeElement).toBe(document.body);
+  // The card must not take the keyboard: Enter would then answer it.
+  expect(document.activeElement).toBe(line);
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(screen.getByText("No answer in 25 seconds means no.")).toBeTruthy();
 
@@ -202,10 +270,10 @@ test("asks for permission with a time limit, and nothing is allowed by accident"
 });
 
 test("the overlay marks a place, and clears it again", async () => {
-  const { calls } = core();
+  const { called } = core();
   render(<Overlay />);
   await vi.waitFor(() => {
-    expect(calls.map(([command]) => command)).toContain("overlay_painted");
+    expect(called("overlay_painted")).toBe(true);
   });
   const outline = { x: 10, y: 20, width: 30, height: 40 };
   const mark: Mark = { x: 25, y: 40, outline, text: "Click the button “Send”" };

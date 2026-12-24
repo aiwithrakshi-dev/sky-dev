@@ -80,6 +80,7 @@ pub fn run() -> tauri::Result<()> {
             panel::hide_panel,
             preferences::allow_control,
             preferences::preferences,
+            preferences::set_caution,
         ])
         .build(tauri::generate_context!())?;
 

@@ -2,7 +2,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { DoctorStatus, Report } from "./ipc";
+import type { DoctorStatus, Preferences, Report } from "./ipc";
 import { SettingsWindow } from "./SettingsWindow";
 
 const INFO = { name: "Sky-Dev", version: "1.2.3", os: "windows", arch: "x86_64" };
@@ -16,10 +16,12 @@ const STATUS: DoctorStatus = {
 
 /** Answers each command, and returns the commands that were called. */
 function answer(answers: Record<string, unknown>) {
+  const preferences: Preferences = { allowed: false, mode: "preview", caution: "dangerous" };
   const calls: [string, unknown][] = [];
   mockIPC((command, payload) => {
     calls.push([command, payload]);
-    if (command === "preferences") return { controlAllowed: false, mode: "preview" };
+    if (command === "preferences") return { ...preferences };
+    if (["allow_control", "set_caution"].includes(command)) Object.assign(preferences, payload);
     if (!(command in answers)) throw new Error(`${command} is not answered`);
     return answers[command];
   });
@@ -50,10 +52,10 @@ test("says what to do when the core does not answer", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("open it again");
 });
 
-test("switches Control mode on", async () => {
-  const calls = answer({ app_info: INFO, allow_control: null });
+test("gives and takes back the one permission, and chooses when to be asked", async () => {
+  const calls = answer({ app_info: INFO, allow_control: null, set_caution: null });
   render(<SettingsWindow />);
-  const box = await screen.findByRole("checkbox", { name: /mouse and keyboard/ });
+  const box = await screen.findByRole("checkbox", { name: /see my screen and use my mouse/ });
   await vi.waitFor(() => {
     expect(box).toHaveProperty("disabled", false);
   });
@@ -63,6 +65,17 @@ test("switches Control mode on", async () => {
     expect(box).toHaveProperty("checked", true);
   });
   expect(calls).toContainEqual(["allow_control", { allowed: true }]);
+
+  // Asking only before dangerous steps is how it starts out.
+  const usual = screen.getByRole("radio", { name: /Before dangerous steps/ });
+  expect(usual).toHaveProperty("checked", true);
+  const never = screen.getByRole("radio", { name: /^Never/ });
+  expect(screen.getByText(/cost you money or files/)).toBeTruthy();
+  fireEvent.click(never);
+  await vi.waitFor(() => {
+    expect(never).toHaveProperty("checked", true);
+  });
+  expect(calls).toContainEqual(["set_caution", { caution: "never" }]);
 });
 
 test("lists permissions and asks for a missing one", async () => {

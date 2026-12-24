@@ -20,8 +20,8 @@ pub struct PanelStatus {
     task: View,
     /// What is missing before the first task, in words for the user.
     missing: Option<String>,
-    /// Who gets the screen, if the user has not agreed to that yet.
-    consent_for: Vec<&'static str>,
+    /// Who gets what Sky-Dev sees.
+    receivers: Vec<&'static str>,
     #[serde(flatten)]
     preferences: Preferences,
 }
@@ -30,36 +30,29 @@ pub struct PanelStatus {
 pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
     let task = view::current(&app);
     blocking(&app, |models| {
-        let (missing, consent_for) = match ready(models) {
+        let (missing, receivers) = match ready(models) {
             Err(ModelsError::Told(missing)) => (Some(missing), Vec::new()),
             Err(error) => return Err(error),
             Ok(ready) => {
                 let providers = ready.providers();
-                let names = if models.has_consent(&providers)? {
-                    Vec::new()
-                } else {
-                    providers.iter().map(|provider| provider.name()).collect()
-                };
-                (None, names)
+                (None, providers.iter().map(|id| id.name()).collect())
             }
         };
         Ok(PanelStatus {
             task,
             missing,
-            consent_for,
+            receivers,
             preferences: Preferences::load(models)?,
         })
     })
     .await
 }
 
-/// The user read what is sent, and to whom.
+/// The user pressed Allow. It is asked once, and covers seeing the screen,
+/// sending it to the chosen provider, and using the mouse and keyboard.
 #[tauri::command]
 pub async fn agree(app: AppHandle) -> Result<(), ModelsError> {
-    blocking(&app, |models| {
-        models.save_consent(&ready(models)?.providers())
-    })
-    .await
+    blocking(&app, |models| Preferences::allow(models, true)).await
 }
 
 #[tauri::command]

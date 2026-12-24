@@ -1,4 +1,4 @@
-//! The bar where the user gives tasks: type, play, pause and stop. It stays
+//! The pill where the user gives tasks: type, play, pause and stop. It stays
 //! above other windows and is left out of what the agent sees.
 
 use sky_platform::PANEL_TITLE;
@@ -10,10 +10,11 @@ use tauri::{
 use crate::{agent, settings_window};
 
 pub const LABEL: &str = "panel";
-const WIDTH: f64 = 560.0;
+/// The pill and room for its shadow.
+const WIDTH: f64 = 644.0;
 /// One line. The page asks for more when it has more to show.
-const HEIGHT: f64 = 120.0;
-const LOWEST: f64 = 56.0;
+const HEIGHT: f64 = 84.0;
+const LOWEST: f64 = 84.0;
 const HIGHEST: f64 = 600.0;
 /// Between the bar and the top of the display.
 const MARGIN: f64 = 24.0;
@@ -23,7 +24,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title(PANEL_TITLE)
         .inner_size(WIDTH, HEIGHT)
+        // The page draws a rounded pill, and nothing around it.
+        .transparent(true)
         .decorations(false)
+        .shadow(false)
         .resizable(false)
         .maximizable(false)
         .always_on_top(true)

@@ -18,7 +18,7 @@ pub use action::{Action, ClickKind, Direction, Place, Step, parse, tools};
 pub use agent::{
     Agent, Confirmation, Desktop, Event, Hands, Mode, Move, Outcome, Person, Settings, StepReport,
 };
-pub use gate::{Risk, Target, Verdict, judge};
+pub use gate::{Caution, Risk, Target, Verdict, judge};
 pub use hands::{Access, BackgroundHands, ControlHands, HandedOver};
 pub use look::{look_at_screen, look_at_window};
 pub use screen::{Observation, Shot};

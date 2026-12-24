@@ -1,0 +1,100 @@
+import { useEffect, useState } from "react";
+
+import { allowControl, getPreferences, setCaution, type Caution, type Preferences } from "./ipc";
+import { card, muted } from "./ui";
+import { OutcomeText, useAction } from "./useAction";
+
+const LEVELS: { id: Caution; name: string; description: string }[] = [
+  {
+    id: "dangerous",
+    name: "Before dangerous steps",
+    description:
+      "Paying, deleting, sending, signing in, running a command and changing system settings.",
+  },
+  {
+    id: "always",
+    name: "Before every risky step",
+    description:
+      "Also before closing an app or saving over a file, and whenever a step is unclear.",
+  },
+  {
+    id: "never",
+    name: "Never",
+    description:
+      "Sky-Dev does everything without asking. A mistake, or a web page that tricks it, can then cost you money or files.",
+  },
+];
+
+/** What Sky-Dev may do, and when it asks first. */
+export function Access() {
+  const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const { busy, outcome, run } = useAction();
+
+  useEffect(() => {
+    void run(async () => {
+      setPreferences(await getPreferences());
+      return null;
+    });
+  }, [run]);
+
+  const change = (save: () => Promise<unknown>) =>
+    void run(async () => {
+      await save();
+      setPreferences(await getPreferences());
+      return null;
+    });
+
+  return (
+    <section className={`${card} mt-6 text-sm`}>
+      <label className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-1 accent-teal-700"
+          checked={preferences?.allowed ?? false}
+          disabled={preferences === null || busy}
+          onChange={(event) => {
+            const allowed = event.target.checked;
+            change(() => allowControl(allowed));
+          }}
+        />
+        <span className="font-medium">Sky-Dev may see my screen and use my mouse and keyboard</span>
+      </label>
+      <p className={`mt-2 pl-7 ${muted}`}>
+        You allow this once. While it works, Sky-Dev sends what it sees to your AI provider. Use the
+        mouse or keyboard to pause it, or press Esc twice to stop it. It can make mistakes, so stay
+        at the computer.
+      </p>
+
+      <fieldset className="mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700">
+        <legend className="float-left font-medium">Sky-Dev asks me first</legend>
+        <div className="clear-both space-y-2.5 pt-2">
+          {LEVELS.map(({ id, name, description }) => (
+            <div key={id}>
+              <label className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="caution"
+                  className="accent-teal-700"
+                  aria-describedby={`about-${id}`}
+                  checked={preferences?.caution === id}
+                  disabled={preferences === null || busy}
+                  onChange={() => {
+                    change(() => setCaution(id));
+                  }}
+                />
+                {name}
+              </label>
+              <p id={`about-${id}`} className={`pl-7 ${muted}`}>
+                {description}
+              </p>
+            </div>
+          ))}
+        </div>
+        <p className={`mt-3 ${muted}`}>
+          Whatever you choose, Sky-Dev never types passwords or codes. It leaves those to you.
+        </p>
+      </fieldset>
+      <OutcomeText outcome={outcome} />
+    </section>
+  );
+}

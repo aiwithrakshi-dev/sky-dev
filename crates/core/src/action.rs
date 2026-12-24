@@ -69,6 +69,22 @@ pub enum Action {
     Done(String),
 }
 
+impl Action {
+    /// Whether it names a spot in a picture. That is only right for as long
+    /// as the picture is.
+    pub(crate) fn uses_pixels(&self) -> bool {
+        let pixel = |place: &Place| matches!(place, Place::Pixel { .. });
+        match self {
+            Self::Click { place, .. } => pixel(place),
+            Self::Drag { from, to } => pixel(from) || pixel(to),
+            Self::Scroll { place, .. } | Self::Annotate { place, .. } => {
+                place.as_ref().is_some_and(pixel)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// One action, and what the model says it is for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {

@@ -100,10 +100,15 @@ export interface UsageSummary {
 /** What Sky-Dev may do during a task. */
 export type Mode = "preview" | "background" | "control";
 
+/** When Sky-Dev asks before a step. */
+export type Caution = "always" | "dangerous" | "never";
+
 export interface Preferences {
-  controlAllowed: boolean;
+  /** The user's one permission: see the screen, send it, use mouse and keyboard. */
+  allowed: boolean;
   /** The one used last. */
   mode: Mode;
+  caution: Caution;
 }
 
 /** What the panel shows, mirroring agent/view.rs. */
@@ -131,8 +136,8 @@ export interface PanelStatus extends Preferences {
   task: Task;
   /** What to set up first, in words for the user. */
   missing: string | null;
-  /** Who gets the screen, if the user has not agreed to that yet. */
-  consentFor: string[];
+  /** Who gets what Sky-Dev sees. */
+  receivers: string[];
 }
 
 /** Where a step happens on one display. */
@@ -166,6 +171,7 @@ export const agree = () => invoke("agree");
 export const startTask = (text: string, mode: Mode) => invoke("start_task", { text, mode });
 export const getPreferences = () => invoke<Preferences>("preferences");
 export const allowControl = (allowed: boolean) => invoke("allow_control", { allowed });
+export const setCaution = (caution: Caution) => invoke("set_caution", { caution });
 export const tellTask = (text: string) => invoke("tell_task", { text });
 /** `null` means no. */
 export const answer = async (id: number, text: string | null) => {

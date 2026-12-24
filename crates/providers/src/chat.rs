@@ -53,7 +53,7 @@ pub fn body(provider: ProviderId, request: &Request) -> Value {
             .collect();
         // Some local servers refuse settings they do not know.
         if provider == ProviderId::OpenRouter {
-            body["parallel_tool_calls"] = json!(false);
+            body["parallel_tool_calls"] = json!(true);
         }
     }
     if let Some(schema) = &request.answer_schema {

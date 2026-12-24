@@ -12,9 +12,9 @@ use super::Task;
 use crate::{platform::System, preferences::ModeName};
 
 /// So that the user can follow a preview.
-const TIME_PER_STEP: Duration = Duration::from_millis(900);
+const TIME_PER_STEP: Duration = Duration::from_millis(700);
 /// Before a step that really happens.
-const NOTICE: Duration = Duration::from_millis(300);
+const NOTICE: Duration = Duration::from_millis(150);
 const EVENT: &str = "mark";
 
 pub struct ScreenDesktop {

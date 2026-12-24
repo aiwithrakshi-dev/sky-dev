@@ -23,6 +23,7 @@
     "allow-preferences",
     "allow-remove-key",
     "allow-request-permission",
+    "allow-set-caution",
     "allow-set-role",
     "allow-set-server-address",
     "allow-test-connection",

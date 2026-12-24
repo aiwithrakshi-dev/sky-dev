@@ -1,8 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Bar, WindowButtons } from "./Bar";
-import { Consent } from "./Consent";
+import { Allow } from "./Allow";
+import { Bar } from "./Bar";
 import {
   agree,
   fitPanel,
@@ -10,37 +10,46 @@ import {
   openSettings,
   startTask,
   tellTask,
+  type Caution,
   type Mode,
   type Task,
 } from "./ipc";
 import { ModePicker } from "./ModePicker";
+import { MODES } from "./modes";
 import { QuestionCard } from "./QuestionCard";
-import { bad, button, muted } from "./ui";
+import { SystemPermissions } from "./SystemPermissions";
+import { bad, button, muted, quietButton, sheet } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 interface Setup {
   missing: string | null;
-  consentFor: string[];
-  controlAllowed: boolean;
+  receivers: string[];
+  allowed: boolean;
+  caution: Caution;
 }
 
 export function Panel() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [task, setTask] = useState<Task | null>(null);
-  const [mode, setMode] = useState<Mode | null>(null);
+  const [mode, setMode] = useState<Mode>("preview");
+  const [options, setOptions] = useState(false);
+  /** Typed before Sky-Dev was allowed to do anything. */
+  const [pending, setPending] = useState<string | null>(null);
+  /** The finished task that the user has put away. */
+  const [putAway, setPutAway] = useState<Task | null>(null);
   const { busy, outcome, run } = useAction();
   const page = useRef<HTMLElement>(null);
   const allowedBefore = useRef<boolean | null>(null);
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async () => {
     const { task, mode: saved, ...setup } = await getPanelStatus();
     setSetup(setup);
     // Follows a change in the settings, and otherwise keeps what was picked.
-    if (allowedBefore.current !== setup.controlAllowed) setMode(saved);
-    allowedBefore.current = setup.controlAllowed;
+    if (allowedBefore.current !== setup.allowed) setMode(saved);
+    allowedBefore.current = setup.allowed;
     // An event may have brought a newer one in the meantime.
     setTask((newer) => newer ?? task);
-    return null;
+    return saved;
   }, []);
 
   useEffect(() => {
@@ -48,7 +57,11 @@ export function Panel() {
       setTask(payload);
     });
     // The user may come back from the settings.
-    const look = () => void run(refresh);
+    const look = () =>
+      void run(async () => {
+        await load();
+        return null;
+      });
     look();
     window.addEventListener("focus", look);
     return () => {
@@ -57,7 +70,7 @@ export function Panel() {
         stop();
       });
     };
-  }, [run, refresh]);
+  }, [run, load]);
 
   // The window is as high as what it shows.
   useEffect(() => {
@@ -70,66 +83,94 @@ export function Panel() {
     };
   }, []);
 
-  const running = task?.phase === "working" || task?.phase === "paused";
-  const ready = setup !== null && setup.missing === null && setup.consentFor.length === 0;
+  if (!setup || !task) return <main ref={page} />;
+  const running = task.phase === "working" || task.phase === "paused";
+  const send = (text: string) =>
+    run(async () => {
+      if (running) await tellTask(text);
+      else if (!setup.allowed) setPending(text);
+      else {
+        setOptions(false);
+        await startTask(text, mode);
+      }
+      return null;
+    });
+  const allow = () =>
+    void run(async () => {
+      await agree();
+      const saved = await load();
+      if (pending !== null) {
+        setPending(null);
+        await startTask(pending, saved);
+      }
+      return null;
+    });
+
   return (
-    <main ref={page} className="border border-neutral-300 dark:border-neutral-700">
+    <main ref={page} className="p-3 text-sm">
       <h1 className="sr-only">Ask Sky-Dev</h1>
-      <div data-tauri-drag-region className="flex h-4 cursor-grab items-center justify-center">
-        <span className="pointer-events-none h-1 w-10 rounded-full bg-neutral-300 dark:bg-neutral-600" />
-      </div>
-      {setup && !ready && !running && (
-        <div className="float-right flex gap-1.5 pr-3">
-          <WindowButtons />
-        </div>
-      )}
-      {setup?.missing != null && !running && (
-        <section className="px-4 pb-4 text-sm">
-          <h2 className="font-medium">Set up Sky-Dev first</h2>
+      <Bar
+        task={task}
+        busy={busy}
+        blocked={setup.missing !== null}
+        optionsOpen={options}
+        onOptions={() => {
+          setOptions(!options);
+        }}
+        onSend={send}
+      />
+      {setup.missing !== null && !running && (
+        <section aria-labelledby="set-up" className={sheet}>
+          <h2 id="set-up" className="font-medium">
+            Set up Sky-Dev first
+          </h2>
           <p className={`mt-1 ${muted}`}>{setup.missing}</p>
           <button type="button" className={`${button} mt-3`} onClick={() => void openSettings()}>
             Open Settings
           </button>
         </section>
       )}
-      {setup && setup.consentFor.length > 0 && !running && (
-        <Consent
-          receivers={setup.consentFor}
-          busy={busy}
-          onAgree={() =>
-            void run(async () => {
-              await agree();
-              return refresh();
-            })
-          }
-        />
-      )}
-      {(ready || running) && task && mode && (
-        <div className="space-y-2.5 px-3 pb-3">
-          <Bar
-            phase={task.phase}
+      {setup.missing === null && !setup.allowed && !running && (
+        <div className={sheet}>
+          <Allow
+            receivers={setup.receivers}
+            caution={setup.caution}
+            pending={pending}
             busy={busy}
-            onSend={(text) =>
-              run(async () => {
-                await (running ? tellTask(text) : startTask(text, mode));
-                return null;
-              })
-            }
+            onAllow={allow}
           />
-          {!running && (
-            <ModePicker
-              mode={mode}
-              controlAllowed={setup?.controlAllowed ?? false}
-              onChange={setMode}
-            />
-          )}
-          {task.question && <QuestionCard key={task.question.id} question={task.question} />}
-          {task.phase !== "idle" && <Progress task={task} />}
         </div>
       )}
-      <div className="px-3 pb-3 empty:hidden">
-        <OutcomeText outcome={outcome} />
-      </div>
+      {options && (
+        <section aria-label="Options" className={sheet}>
+          {setup.allowed && <ModePicker mode={mode} disabled={running} onChange={setMode} />}
+          <div className="mt-3 flex items-center justify-between gap-3 first:mt-0">
+            <p className={muted}>Pressing Esc twice stops Sky-Dev, in any app.</p>
+            <button type="button" className={quietButton} onClick={() => void openSettings()}>
+              Settings
+            </button>
+          </div>
+        </section>
+      )}
+      {setup.allowed && !running && <SystemPermissions />}
+      {task.question && (
+        <div className={sheet}>
+          <QuestionCard key={task.question.id} question={task.question} />
+        </div>
+      )}
+      {task.phase !== "idle" && task !== putAway && (
+        <Progress
+          task={task}
+          onPutAway={() => {
+            setPutAway(task);
+          }}
+        />
+      )}
+      {outcome && (
+        <div className={`${sheet} pt-1`}>
+          <OutcomeText outcome={outcome} />
+        </div>
+      )}
     </main>
   );
 }
@@ -143,33 +184,44 @@ function status(task: Task) {
   return task.question ? "Waiting for you." : task.activity;
 }
 
-function Progress({ task }: { task: Task }) {
+function Progress({ task, onPutAway }: { task: Task; onPutAway: () => void }) {
   const list = useRef<HTMLOListElement>(null);
   const [picked, setPicked] = useState<boolean | null>(null);
   // In a preview, the steps are what it is about.
   const open = picked ?? task.mode === "preview";
   const latest = task.steps.at(-1);
+  const link = `shrink-0 underline ${muted}`;
 
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [task.steps.length, open]);
 
   return (
-    <div className="text-sm">
-      <div className="flex items-baseline justify-between gap-3">
-        <p className="min-w-0 truncate font-medium" title={task.request}>
+    <section aria-label="Task" className={sheet}>
+      <div className="flex items-baseline gap-2">
+        {task.mode !== "control" && (
+          <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-xs dark:bg-neutral-800">
+            {MODES.find(({ id }) => id === task.mode)?.name}
+          </span>
+        )}
+        <p className="min-w-0 flex-1 truncate font-medium" title={task.request}>
           {task.request}
         </p>
         {task.steps.length > 0 && (
           <button
             type="button"
             aria-expanded={open}
-            className={`shrink-0 underline ${muted}`}
+            className={link}
             onClick={() => {
               setPicked(!open);
             }}
           >
             {open ? "Hide steps" : `Show steps (${task.steps.length.toString()})`}
+          </button>
+        )}
+        {task.result && (
+          <button type="button" className={link} onClick={onPutAway}>
+            Clear
           </button>
         )}
       </div>
@@ -216,6 +268,6 @@ function Progress({ task }: { task: Task }) {
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 }
