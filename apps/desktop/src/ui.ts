@@ -2,3 +2,13 @@ export const card = "rounded-lg border border-neutral-200 p-4 dark:border-neutra
 
 export const button =
   "shrink-0 rounded-md bg-teal-700 px-3 py-1.5 text-sm text-white hover:bg-teal-800 disabled:cursor-default disabled:bg-neutral-200 disabled:text-neutral-600 dark:disabled:bg-neutral-700 dark:disabled:text-neutral-300";
+
+export const quietButton =
+  "shrink-0 rounded-md border border-neutral-400 px-3 py-1.5 text-sm hover:bg-neutral-100 disabled:cursor-default disabled:border-neutral-200 disabled:text-neutral-500 dark:border-neutral-500 dark:hover:bg-neutral-800 dark:disabled:border-neutral-700 dark:disabled:text-neutral-400";
+
+export const field =
+  "rounded-md border border-neutral-400 bg-white px-2 py-1.5 text-sm dark:border-neutral-500 dark:bg-neutral-900";
+
+export const muted = "text-neutral-600 dark:text-neutral-400";
+export const good = "text-green-800 dark:text-green-400";
+export const bad = "text-red-700 dark:text-red-400";

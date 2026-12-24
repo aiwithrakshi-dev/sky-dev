@@ -3,11 +3,13 @@
 mod commands;
 mod doctor;
 mod logging;
+mod models;
 mod overlay;
 mod platform;
 mod settings_window;
 mod tray;
 
+use models::Models;
 use tauri::{App, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -24,6 +26,7 @@ pub fn run() -> tauri::Result<()> {
             settings_window::show(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(platform::System::start())
         .manage(doctor::Turn::default())
@@ -43,6 +46,16 @@ pub fn run() -> tauri::Result<()> {
             doctor::doctor_status,
             doctor::request_permission,
             doctor::controls::test_page_changed,
+            models::commands::check_role,
+            models::commands::list_models,
+            models::commands::models_status,
+            models::commands::open_key_page,
+            models::commands::paste_key,
+            models::commands::remove_key,
+            models::commands::set_role,
+            models::commands::set_server_address,
+            models::commands::test_connection,
+            models::commands::usage,
             overlay::overlay_painted,
         ])
         .build(tauri::generate_context!())?;
@@ -68,15 +81,24 @@ fn start(app: &mut App) {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+    match Models::open(app.handle()) {
+        Ok(models) => {
+            app.manage(models);
+        }
+        Err(error) => {
+            tracing::error!(%error, "could not open the user's data");
+            stop_with_message(app, &format!("Sky-Dev could not open its data. {error}"));
+            return;
+        }
+    }
+
     // Without a tray icon there would be no way to reopen or quit the app.
     if let Err(error) = tray::create(app.handle()) {
         tracing::error!(%error, "could not create the tray icon");
-        let handle = app.handle().clone();
-        app.dialog()
-            .message("Sky-Dev could not add its tray icon, so it has to close. Restart your computer, then open Sky-Dev again.")
-            .title("Sky-Dev could not start")
-            .kind(MessageDialogKind::Error)
-            .show(move |_| handle.exit(1));
+        stop_with_message(
+            app,
+            "Sky-Dev could not add its tray icon, so it has to close. Restart your computer, then open Sky-Dev again.",
+        );
         return;
     }
 
@@ -92,6 +114,16 @@ fn start(app: &mut App) {
         }
         None => settings_window::show(app.handle()),
     }
+}
+
+/// Shows why the app cannot run, then quits.
+fn stop_with_message(app: &App, message: &str) {
+    let handle = app.handle().clone();
+    app.dialog()
+        .message(message)
+        .title("Sky-Dev could not start")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| handle.exit(1));
 }
 
 fn start_logging(app: &App) -> Result<(), Box<dyn std::error::Error>> {

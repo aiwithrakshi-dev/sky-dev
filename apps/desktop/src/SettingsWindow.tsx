@@ -2,8 +2,10 @@ import { useState } from "react";
 
 import { Doctor } from "./Doctor";
 import { General } from "./General";
+import { Models } from "./Models";
+import { Usage } from "./Usage";
 
-const PAGES = { General, Doctor };
+const PAGES = { General, Models, Usage, Doctor };
 type PageName = keyof typeof PAGES;
 
 export function SettingsWindow() {
