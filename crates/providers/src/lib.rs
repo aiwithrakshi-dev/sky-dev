@@ -10,6 +10,7 @@ mod client;
 mod error;
 mod openai;
 mod price;
+mod speech;
 mod sse;
 mod types;
 mod wire;
@@ -20,7 +21,7 @@ pub use price::{PRICES_FROM, Price};
 pub use tokio_util::sync::CancellationToken;
 pub use types::{
     Decision, Input, ModelInfo, ProviderId, Question, Reply, Request, Stop, Timing, Tool, ToolCall,
-    ToolResult, Turn, Usage,
+    ToolResult, Transcript, Turn, Usage,
 };
 
 pub type Result<T> = std::result::Result<T, ProviderError>;
@@ -48,4 +49,16 @@ pub trait Decider: Send + Sync {
         question: &Question,
         cancel: &CancellationToken,
     ) -> Result<Decision>;
+}
+
+/// Turns speech into text.
+#[async_trait::async_trait]
+pub trait Transcriber: Send + Sync {
+    /// `wav` is a complete sound file. Silence gives an empty text.
+    async fn transcribe(
+        &self,
+        model: &str,
+        wav: &[u8],
+        cancel: &CancellationToken,
+    ) -> Result<Transcript>;
 }

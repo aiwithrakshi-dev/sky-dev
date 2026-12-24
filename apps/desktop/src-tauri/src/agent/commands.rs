@@ -8,8 +8,9 @@ use super::{
     view::{self, View},
 };
 use crate::{
-    models::{ModelsError, blocking},
+    models::{ModelsError, Role, blocking},
     preferences::{ModeName, Preferences},
+    voice::{self, VoiceView},
 };
 
 const LONGEST_REQUEST: usize = 4000;
@@ -22,6 +23,12 @@ pub struct PanelStatus {
     missing: Option<String>,
     /// Who gets what Sky-Dev sees.
     receivers: Vec<&'static str>,
+    /// Who gets what the user says, if a model for speech was chosen.
+    speech: Option<&'static str>,
+    /// Whether Sky-Dev listens, and what it made of what it heard.
+    voice: VoiceView,
+    /// The keys that are held down to talk.
+    shortcut: String,
     #[serde(flatten)]
     preferences: Preferences,
 }
@@ -29,7 +36,8 @@ pub struct PanelStatus {
 #[tauri::command]
 pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
     let task = view::current(&app);
-    blocking(&app, |models| {
+    let (voice, shortcut) = (voice::view(&app), voice::shortcut(&app));
+    blocking(&app, move |models| {
         let (missing, receivers) = match ready(models) {
             Err(ModelsError::Told(missing)) => (Some(missing), Vec::new()),
             Err(error) => return Err(error),
@@ -42,6 +50,11 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
             task,
             missing,
             receivers,
+            speech: models
+                .choice(Role::Transcriber)?
+                .map(|choice| choice.provider.name()),
+            voice,
+            shortcut,
             preferences: Preferences::load(models)?,
         })
     })
@@ -49,10 +62,14 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
 }
 
 /// The user pressed Allow. It is asked once, and covers seeing the screen,
-/// sending it to the chosen provider, and using the mouse and keyboard.
+/// hearing the user, sending both to the chosen providers, and using the
+/// mouse and keyboard.
 #[tauri::command]
 pub async fn agree(app: AppHandle) -> Result<(), ModelsError> {
-    blocking(&app, |models| Preferences::allow(models, true)).await
+    blocking(&app, Preferences::agree).await?;
+    // The bar is open, and now it may listen.
+    voice::pill_opened(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -63,14 +80,7 @@ pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<
 /// Changes the running task.
 #[tauri::command]
 pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> {
-    let text = checked(&text)?;
-    let task = app
-        .state::<Current>()
-        .task()
-        .ok_or_else(|| ModelsError::Told("That task has already ended.".to_owned()))?;
-    task.session.instruct(text);
-    task.resume(&app);
-    Ok(())
+    super::tell(&app, &text)
 }
 
 /// Answers a question or a request for permission. `None` means no.
@@ -102,7 +112,7 @@ pub async fn stop_task(app: AppHandle) {
     super::stop(&app);
 }
 
-fn checked(text: &str) -> Result<String, ModelsError> {
+pub(super) fn checked(text: &str) -> Result<String, ModelsError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(ModelsError::Told("Say what you want done.".to_owned()));

@@ -11,8 +11,8 @@ use std::{
 
 use serde_json::{Value, json};
 use sky_providers::{
-    CancellationToken, Client, Decider, Input, Planner, ProviderError, ProviderId, Question, Reply,
-    Request, Stop, Tool, ToolResult, Turn,
+    CancellationToken, Client, Decider, Input, ModelInfo, Planner, ProviderError, ProviderId,
+    Question, Reply, Request, Stop, Tool, ToolResult, Transcriber, Turn, Usage,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -28,6 +28,10 @@ const OPENROUTER_MODELS: &str = include_str!("fixtures/live/openrouter-models.js
 const ANTHROPIC_BAD_KEY: &str = include_str!("fixtures/live/anthropic-bad-key.json");
 const OPENAI_BAD_KEY: &str = include_str!("fixtures/live/openai-bad-key.json");
 const OPENROUTER_BAD_KEY: &str = include_str!("fixtures/live/openrouter-bad-key.json");
+const OPENROUTER_SPEECH_MODELS: &str = include_str!("fixtures/live/openrouter-speech-models.json");
+const OPENAI_TRANSCRIPTION: &str = include_str!("fixtures/documented/openai-transcription.json");
+const OPENROUTER_TRANSCRIPTION: &str =
+    include_str!("fixtures/documented/openrouter-transcription.json");
 
 /// One prepared answer.
 struct Answer {
@@ -49,7 +53,9 @@ fn answer(status: u16, body: impl Into<String>) -> Answer {
 
 struct Received {
     head: String,
+    /// `Null` when it is not JSON.
     body: Value,
+    raw: Vec<u8>,
 }
 
 struct Server {
@@ -104,6 +110,10 @@ impl Server {
     fn head(&self, index: usize) -> String {
         self.received.lock().unwrap()[index].head.clone()
     }
+
+    fn raw(&self, index: usize) -> Vec<u8> {
+        self.received.lock().unwrap()[index].raw.clone()
+    }
 }
 
 async fn read(connection: &mut TcpStream) -> Received {
@@ -112,22 +122,27 @@ async fn read(connection: &mut TcpStream) -> Received {
     loop {
         let count = connection.read(&mut buffer).await.unwrap();
         bytes.extend_from_slice(&buffer[..count]);
-        let text = String::from_utf8_lossy(&bytes);
-        let Some((head, body)) = text.split_once("\r\n\r\n") else {
-            assert_ne!(count, 0, "the request was cut off");
-            continue;
-        };
-        let head = head.to_lowercase();
-        let length = head
-            .lines()
-            .find_map(|line| line.strip_prefix("content-length: "))
-            .map_or(0, |length| length.parse().unwrap());
-        if body.len() >= length {
-            return Received {
-                body: serde_json::from_str(body).unwrap_or(Value::Null),
-                head,
-            };
+        // Sound is not text, so the end of the head is looked for in bytes.
+        let complete = bytes
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .and_then(|end| {
+                let head = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .map_or(0, |length| length.parse().unwrap());
+                let raw = &bytes[end + 4..];
+                (raw.len() >= length).then(|| Received {
+                    body: serde_json::from_slice(raw).unwrap_or(Value::Null),
+                    raw: raw.to_vec(),
+                    head,
+                })
+            });
+        if let Some(received) = complete {
+            return received;
         }
+        assert_ne!(count, 0, "the request was cut off");
     }
 }
 
@@ -694,4 +709,225 @@ async fn decisions_accept_only_the_given_answers() {
         let error = client.decide("m", &question, &cancel).await.unwrap_err();
         assert_eq!(error, ProviderError::Unreadable);
     }
+}
+
+/// Not a recording, but with every byte that a recording can have in it.
+fn sound() -> Vec<u8> {
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((0..=u8::MAX).cycle().take(40_000));
+    wav
+}
+
+fn ids(models: &[ModelInfo]) -> Vec<&str> {
+    models.iter().map(|model| model.id.as_str()).collect()
+}
+
+#[tokio::test]
+async fn speech_goes_to_openai_and_your_own_server_as_a_file() {
+    for provider in [ProviderId::OpenAi, ProviderId::Compatible] {
+        let server = Server::start(vec![answer(200, OPENAI_TRANSCRIPTION)]).await;
+        let wav = sound();
+        let heard = server
+            .client(provider)
+            .transcribe("gpt-transcribe", &wav, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(heard.text.starts_with("Imagine the wildest idea"));
+        assert!(heard.text.ends_with("do that."));
+        let expected = Usage {
+            input: 14,
+            output: 45,
+            ..Usage::default()
+        };
+        assert_eq!(heard.usage, expected);
+        assert!(heard.timing.first <= heard.timing.total);
+
+        let head = server.head(0);
+        assert!(head.starts_with("post /v1/audio/transcriptions "), "{head}");
+        assert!(head.contains("authorization: bearer sk-test-canary"));
+        let boundary = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-type: multipart/form-data; boundary="))
+            .unwrap();
+        let raw = server.raw(0);
+        let before = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n\
+             gpt-transcribe\r\n--{boundary}\r\n\
+             Content-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n\
+             Content-Type: audio/wav\r\n\r\n"
+        );
+        let after = format!("\r\n--{boundary}--\r\n");
+        assert!(raw.starts_with(before.as_bytes()));
+        assert!(raw.ends_with(after.as_bytes()));
+        assert!(
+            raw[before.len()..raw.len() - after.len()] == wav[..],
+            "the sound changed on the way"
+        );
+    }
+}
+
+#[tokio::test]
+async fn speech_goes_to_openrouter_inside_json() {
+    let server = Server::start(vec![answer(200, OPENROUTER_TRANSCRIPTION)]).await;
+    let heard = server
+        .client(ProviderId::OpenRouter)
+        .transcribe("openai/whisper-1", &[1, 2, 3], &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        heard.text,
+        "Hello, this is a test of OpenAI speech-to-text transcription."
+    );
+    let expected = Usage {
+        input: 83,
+        output: 30,
+        reported_cost: Some(0.000_508),
+        ..Usage::default()
+    };
+    assert_eq!(heard.usage, expected);
+    // What was said stays out of anything that is printed.
+    assert!(!format!("{heard:?}").contains("Hello"));
+
+    assert!(server.head(0).starts_with("post /v1/audio/transcriptions "));
+    assert_eq!(
+        server.body(0),
+        json!({
+            "model": "openai/whisper-1",
+            "input_audio": { "data": "AQID", "format": "wav" },
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_provider_without_speech_to_text_says_so() {
+    let server = Server::start(vec![answer(404, "404 page not found")]).await;
+    let cancel = CancellationToken::new();
+
+    // Anthropic takes no sound, so nothing is sent to it.
+    let anthropic = server.client(ProviderId::Anthropic);
+    let error = anthropic
+        .transcribe("claude-opus-5-6", &sound(), &cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(error, ProviderError::NoSpeech);
+    assert!(
+        error
+            .explain(ProviderId::Anthropic)
+            .contains("another provider")
+    );
+    assert!(anthropic.speech_models(&cancel).await.unwrap().is_empty());
+    assert_eq!(server.requests(), 0);
+
+    // A server that only chats has nothing at that address.
+    let error = server
+        .client(ProviderId::Compatible)
+        .transcribe("llama3.2", &sound(), &cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(error, ProviderError::NoSpeech);
+    assert!(
+        error
+            .explain(ProviderId::Compatible)
+            .contains("audio/transcriptions")
+    );
+}
+
+#[tokio::test]
+async fn only_models_that_hear_are_offered_for_speech() {
+    let server = Server::start(vec![
+        answer(200, OPENROUTER_SPEECH_MODELS),
+        answer(
+            200,
+            r#"{"data":[{"id":"gpt-6-luna"},{"id":"gpt-transcribe"},{"id":"tts-1"},
+                {"id":"gpt-4o-transcribe-diarize"},{"id":"whisper-1"}]}"#,
+        ),
+        answer(
+            200,
+            r#"{"data":[{"id":"llama3.2"},{"id":"whisper-large-v3"}]}"#,
+        ),
+    ])
+    .await;
+    let cancel = CancellationToken::new();
+    let list = async |provider| {
+        server
+            .client(provider)
+            .speech_models(&cancel)
+            .await
+            .unwrap()
+    };
+
+    // OpenRouter has a list of its own for them, which needs no key check.
+    let models = list(ProviderId::OpenRouter).await;
+    assert!(
+        server
+            .head(0)
+            .starts_with("get /v1/audio/transcriptions/models ")
+    );
+    assert_eq!(
+        ids(&models),
+        [
+            "openai/gpt-transcribe",
+            "elevenlabs/scribe-v3",
+            "openai/whisper-1"
+        ]
+    );
+    assert_eq!(models[0].name, "OpenAI: GPT Transcribe");
+    assert_eq!((models[0].audio, models[0].price), (Some(true), None));
+
+    // OpenAI lists everything together.
+    let models = list(ProviderId::OpenAi).await;
+    assert!(server.head(1).starts_with("get /v1/models "));
+    assert_eq!(ids(&models), ["gpt-transcribe", "whisper-1"]);
+
+    // A server of your own does not say what its models are for.
+    let models = list(ProviderId::Compatible).await;
+    assert_eq!(ids(&models), ["llama3.2", "whisper-large-v3"]);
+}
+
+#[tokio::test]
+async fn a_reply_without_the_words_is_an_error() {
+    let server = Server::start(vec![
+        answer(200, r#"{"transcript":"hello"}"#),
+        answer(200, "<html>"),
+        answer(401, OPENAI_BAD_KEY),
+    ])
+    .await;
+    let client = server.client(ProviderId::OpenAi);
+    let cancel = CancellationToken::new();
+    for expected in [
+        ProviderError::Unreadable,
+        ProviderError::Unreadable,
+        ProviderError::BadKey,
+    ] {
+        let error = client
+            .transcribe("whisper-1", &sound(), &cancel)
+            .await
+            .unwrap_err();
+        assert_eq!(error, expected);
+    }
+    assert_eq!(server.requests(), 3);
+}
+
+#[tokio::test]
+async fn waiting_for_the_words_can_be_stopped() {
+    let server = Server::start(vec![Answer {
+        hang: true,
+        ..answer(200, "")
+    }])
+    .await;
+    let client = server.client(ProviderId::OpenAi);
+    let cancel = CancellationToken::new();
+    let stopper = cancel.clone();
+    let stopped = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        stopper.cancel();
+        Instant::now()
+    });
+    let error = client
+        .transcribe("whisper-1", &sound(), &cancel)
+        .await
+        .unwrap_err();
+    let delay = stopped.await.unwrap().elapsed();
+    assert_eq!(error, ProviderError::Cancelled);
+    assert!(delay < Duration::from_millis(100), "took {delay:?}");
 }

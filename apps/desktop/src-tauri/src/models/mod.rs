@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use sky_providers::{CancellationToken, Client, ProviderError, ProviderId, Reply, Usage};
+use sky_providers::{CancellationToken, Client, ProviderError, ProviderId, Timing, Usage};
 use sky_store::{Database, Keys, StoreError, UsageRecord};
 use tauri::AppHandle;
 use tauri::Manager;
@@ -17,7 +17,7 @@ use tauri::Manager;
 const KEY_SERVICE: &str = "com.aiwithrakshi.Sky-Dev";
 const SETTING: &str = "models";
 
-/// What a model is used for. Speech arrives with voice in Phase 5.
+/// What a model is used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
@@ -25,6 +25,8 @@ pub enum Role {
     Planner,
     /// Answers quick questions about risk.
     Decider,
+    /// Turns what the user says into text. Tasks work without it, by typing.
+    Transcriber,
 }
 
 /// The model chosen for a role.
@@ -166,13 +168,13 @@ fn never() -> CancellationToken {
     CancellationToken::new()
 }
 
-fn log_speed(what: &str, choice: &Choice, reply: &Reply) {
+pub fn log_speed(what: &str, choice: &Choice, timing: Timing) {
     tracing::info!(
         what,
         provider = choice.provider.name(),
         model = choice.model.id,
-        first_ms = reply.timing.first.as_millis() as u64,
-        total_ms = reply.timing.total.as_millis() as u64,
+        first_ms = timing.first.as_millis() as u64,
+        total_ms = timing.total.as_millis() as u64,
         "model replied"
     );
 }

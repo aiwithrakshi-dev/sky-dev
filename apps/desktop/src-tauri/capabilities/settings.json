@@ -7,14 +7,17 @@
   ],
   "permissions": [
     "allow-allow-control",
+    "allow-allow-microphone",
     "allow-app-info",
     "allow-check-capture",
     "allow-check-controls",
+    "allow-check-microphone",
     "allow-check-overlay",
     "allow-check-role",
     "allow-check-shortcut",
     "allow-check-stop",
     "allow-doctor-status",
+    "allow-hold-talk-shortcut",
     "allow-list-models",
     "allow-models-status",
     "allow-open-key-page",
@@ -26,7 +29,10 @@
     "allow-set-caution",
     "allow-set-role",
     "allow-set-server-address",
+    "allow-set-talk-shortcut",
+    "allow-set-voice-options",
     "allow-test-connection",
-    "allow-usage"
+    "allow-usage",
+    "allow-voice-status"
   ]
 }

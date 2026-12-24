@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 
-import { allowControl, getPreferences, setCaution, type Caution, type Preferences } from "./ipc";
+import {
+  allowControl,
+  allowMicrophone,
+  getPreferences,
+  setCaution,
+  type Caution,
+  type Preferences,
+} from "./ipc";
 import { card, muted } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
@@ -70,6 +77,27 @@ export function Access() {
         You allow this once. While it works, Sky-Dev sends what it sees to your AI provider. Use the
         mouse or keyboard to pause it, or press Esc twice to stop it. It can make mistakes, so stay
         at the computer.
+      </p>
+
+      <label className="mt-4 flex items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-1 accent-teal-700"
+          aria-describedby="about-listening"
+          checked={preferences?.hears ?? false}
+          // There is nothing to say to a Sky-Dev that may not do anything.
+          disabled={!preferences?.allowed || busy}
+          onChange={(event) => {
+            const allowed = event.target.checked;
+            change(() => allowMicrophone(allowed));
+          }}
+        />
+        <span className="font-medium">Sky-Dev may listen through my microphone</span>
+      </label>
+      <p id="about-listening" className={`mt-2 pl-7 ${muted}`}>
+        It listens while its bar is open, while it works on a task and while you hold the talk
+        shortcut. What you say is sent to the provider of your Transcriber model. Sky-Dev does not
+        keep it.
       </p>
 
       <fieldset className="mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700">

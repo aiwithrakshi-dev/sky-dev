@@ -60,7 +60,8 @@ export function RolePicker({ job, title, description, choice, providers, refresh
               {choice.tested && <span className={`ml-2 font-normal ${good}`}>✓ Tested</span>}
             </p>
             <p className={muted}>
-              {providerName ?? "This provider is no longer connected"} · {abilities(choice.model)}
+              {providerName ?? "This provider is no longer connected"}
+              {job !== "transcriber" && ` · ${abilities(choice.model)}`}
               {choice.model.price && ` · ${price(choice.model)}`}
             </p>
           </div>
@@ -109,11 +110,13 @@ interface ListProps {
 function ModelList({ job, providers, onChoose }: ListProps) {
   const { busy, outcome, run } = useAction();
   const [provider, setProvider] = useState<ProviderId | "">("");
-  const [models, setModels] = useState<ModelInfo[]>([]);
+  /** `null` until the provider has answered. */
+  const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState("");
 
-  const suitable = models.filter((model) => suits(job, model));
+  const all = models ?? [];
+  const suitable = all.filter((model) => suits(job, model));
   const shown = suitable.filter((model) =>
     `${model.name} ${model.id}`.toLowerCase().includes(search.trim().toLowerCase()),
   );
@@ -121,10 +124,10 @@ function ModelList({ job, providers, onChoose }: ListProps) {
 
   const open = (id: ProviderId) => {
     setProvider(id);
-    setModels([]);
+    setModels(null);
     setSelected("");
     void run(async () => {
-      setModels(knownFirst(await listModels(id)));
+      setModels(knownFirst(await listModels(id, job)));
       return null;
     });
   };
@@ -152,7 +155,14 @@ function ModelList({ job, providers, onChoose }: ListProps) {
         </select>
       </label>
       {busy && <p className={muted}>Loading the models…</p>}
-      {models.length > 0 && (
+      {models?.length === 0 && (
+        <p role="status">
+          {job === "transcriber"
+            ? "This provider has no models that turn speech into text. Choose another one."
+            : "This provider lists no models. Choose another one."}
+        </p>
+      )}
+      {all.length > 0 && (
         <>
           <label className="block">
             Search
@@ -183,11 +193,9 @@ function ModelList({ job, providers, onChoose }: ListProps) {
             </select>
           </label>
           <p className={muted}>
-            {chosen
-              ? `${abilities(chosen)} · ${price(chosen)}`
-              : `${shown.length.toString()} models shown.`}
-            {suitable.length < models.length &&
-              ` ${(models.length - suitable.length).toString()} are hidden because they cannot do this job.`}
+            {chosen ? about(job, chosen) : `${shown.length.toString()} models shown.`}
+            {suitable.length < all.length &&
+              ` ${(all.length - suitable.length).toString()} are hidden because they cannot do this job.`}
           </p>
           <button
             type="button"
@@ -211,9 +219,20 @@ function ModelList({ job, providers, onChoose }: ListProps) {
   );
 }
 
-/** Hides only models that the provider says cannot do the job. */
+/**
+ * Hides only models that the provider says cannot do the job. For a
+ * Transcriber, the core lists nothing but models for speech.
+ */
 function suits(job: Role, model: ModelInfo) {
-  return job === "decider" || (model.vision !== false && model.tools !== false);
+  return job !== "planner" || (model.vision !== false && model.tools !== false);
+}
+
+function about(job: Role, model: ModelInfo) {
+  if (job !== "transcriber") return `${abilities(model)} · ${price(model)}`;
+  // Speech is billed by its length, which the lists of prices do not cover.
+  return model.price
+    ? price(model)
+    : "Your provider bills speech by its length. Sky-Dev does not know the price.";
 }
 
 /**

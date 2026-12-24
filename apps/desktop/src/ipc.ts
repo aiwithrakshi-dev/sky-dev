@@ -51,7 +51,7 @@ export interface TestPage {
 }
 
 export type ProviderId = "anthropic" | "openAi" | "openRouter" | "compatible";
-export type Role = "planner" | "decider";
+export type Role = "planner" | "decider" | "transcriber";
 
 /** Dollars for a million tokens. */
 export interface Price {
@@ -106,9 +106,41 @@ export type Caution = "always" | "dangerous" | "never";
 export interface Preferences {
   /** The user's one permission: see the screen, send it, use mouse and keyboard. */
   allowed: boolean;
+  /** Sky-Dev may listen, and send what is said to the chosen provider. */
+  hears: boolean;
   /** The one used last. */
   mode: Mode;
   caution: Caution;
+}
+
+/** Whether Sky-Dev listens, mirroring voice/mod.rs. */
+export interface Voice {
+  state: "off" | "starting" | "listening" | "hearing" | "understanding";
+  /** The talk shortcut is held down. */
+  held: boolean;
+  /** What was understood, when Sky-Dev did not simply do it. */
+  heard: string | null;
+  /** What Sky-Dev made of it. */
+  note: string | null;
+  /** Why Sky-Dev does not listen, and what would help. */
+  problem: { text: string; help: "retry" | "agree" | "settings" | "microphone" } | null;
+}
+
+/** How the user talks to Sky-Dev, for the settings. */
+export interface VoiceStatus {
+  /** The talk shortcut as the core reads it. */
+  shortcut: string;
+  /** The same keys as they are printed on a keyboard. */
+  shortcutName: string;
+  /**
+   * This system names a key by what the keyboard layout prints on it (Windows),
+   * and not by where it is (a Mac).
+   */
+  keysByLabel: boolean;
+  onOpen: boolean;
+  whileWorking: boolean;
+  /** Why the talk shortcut does not work, if it does not. */
+  shortcutProblem: string | null;
 }
 
 /** What the panel shows, mirroring agent/view.rs. */
@@ -138,6 +170,11 @@ export interface PanelStatus extends Preferences {
   missing: string | null;
   /** Who gets what Sky-Dev sees. */
   receivers: string[];
+  /** Who gets what the user says, if a model for speech was chosen. */
+  speech: string | null;
+  voice: Voice;
+  /** The keys that are held down to talk, as they are printed on a keyboard. */
+  shortcut: string;
 }
 
 /** Where a step happens on one display. */
@@ -155,6 +192,8 @@ export const requestPermission = (permission: Permission) =>
   invoke<string | null>("request_permission", { permission });
 export const checkCapture = () => invoke<Report>("check_capture");
 export const checkControls = () => invoke<Report>("check_controls");
+/** Listens for a few seconds. Nothing is recorded or sent. */
+export const checkMicrophone = () => invoke<Report>("check_microphone");
 export const checkOverlay = () => invoke<Report>("check_overlay");
 export const checkShortcut = (shortcut: string) => invoke<Report>("check_shortcut", { shortcut });
 /** Waits until the user presses Esc twice. */
@@ -171,6 +210,9 @@ export const agree = () => invoke("agree");
 export const startTask = (text: string, mode: Mode) => invoke("start_task", { text, mode });
 export const getPreferences = () => invoke<Preferences>("preferences");
 export const allowControl = (allowed: boolean) => invoke("allow_control", { allowed });
+export const allowMicrophone = (allowed: boolean) => invoke("allow_microphone", { allowed });
+/** A task that is spoken works the way the bar is set. */
+export const saveMode = (mode: Mode) => invoke("set_mode", { mode });
 export const setCaution = (caution: Caution) => invoke("set_caution", { caution });
 export const tellTask = (text: string) => invoke("tell_task", { text });
 /** `null` means no. */
@@ -180,6 +222,17 @@ export const answer = async (id: number, text: string | null) => {
 export const pauseTask = () => invoke("pause_task");
 export const continueTask = () => invoke("continue_task");
 export const stopTask = () => invoke("stop_task");
+
+export const startListening = () => invoke("listen");
+/** Also puts away what the bar said about listening. */
+export const stopListening = () => invoke("stop_listening");
+export const getVoiceStatus = () => invoke<VoiceStatus>("voice_status");
+export const setVoiceOptions = (onOpen: boolean, whileWorking: boolean) =>
+  invoke("set_voice_options", { onOpen, whileWorking });
+/** Rejects with a message for the user if the keys cannot be used. */
+export const setTalkShortcut = (shortcut: string) => invoke("set_talk_shortcut", { shortcut });
+/** While the settings wait for new keys, the old ones must not start listening. */
+export const holdTalkShortcut = (held: boolean) => invoke("hold_talk_shortcut", { held });
 
 // These reject with a message for the user. None of them returns a key.
 export const getModelsStatus = () => invoke<ModelsStatus>("models_status");
@@ -191,8 +244,9 @@ export const setServerAddress = (address: string) =>
   invoke<string>("set_server_address", { address });
 export const testConnection = (provider: ProviderId) =>
   invoke<string>("test_connection", { provider });
-export const listModels = (provider: ProviderId) =>
-  invoke<ModelInfo[]>("list_models", { provider });
+/** For a Transcriber, only the models that turn speech into text. */
+export const listModels = (provider: ProviderId, role: Role) =>
+  invoke<ModelInfo[]>("list_models", { provider, role });
 export const setRole = (role: Role, provider: ProviderId, model: ModelInfo) =>
   invoke<null>("set_role", { role, provider, model });
 export const checkRole = (role: Role) => invoke<string>("check_role", { role });

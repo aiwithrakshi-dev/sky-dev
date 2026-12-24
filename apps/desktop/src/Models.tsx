@@ -77,6 +77,14 @@ export function Models() {
                 providers={usable}
                 refresh={refresh}
               />
+              <RolePicker
+                job="transcriber"
+                title="Transcriber"
+                description="Turns what you say into text, so that you can talk to Sky-Dev. Without it, you type."
+                choice={status.roles.transcriber}
+                providers={usable}
+                refresh={refresh}
+              />
             </div>
           )}
         </>

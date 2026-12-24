@@ -1,13 +1,26 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { CloseIcon, MarkIcon, PauseIcon, PlayIcon, SendIcon, StopIcon } from "./icons";
-import { continueTask, hidePanel, pauseTask, stopTask, type Task } from "./ipc";
+import { CloseIcon, MarkIcon, MicIcon, PauseIcon, PlayIcon, SendIcon, StopIcon } from "./icons";
+import {
+  continueTask,
+  hidePanel,
+  pauseTask,
+  startListening,
+  stopListening,
+  stopTask,
+  type Task,
+  type Voice,
+} from "./ipc";
 
 interface Props {
   task: Task;
+  voice: Voice;
   busy: boolean;
   /** Nothing can start yet, for example because no model is chosen. */
   blocked: boolean;
+  /** The user has allowed Sky-Dev to work, so the microphone can be asked for. */
+  canListen: boolean;
   optionsOpen: boolean;
   onOptions: () => void;
   /** Starts a task, or changes the one that is running. */
@@ -18,11 +31,21 @@ const round = "grid size-10 shrink-0 place-items-center rounded-full transition-
 const main = `${round} bg-teal-700 text-white hover:bg-teal-800`;
 const quiet = `${round} text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800`;
 
-/** One line to type in, with play, pause and stop. */
-export function Bar({ task, busy, blocked, optionsOpen, onOptions, onSend }: Props) {
+/** One line to type in or talk to, with play, pause and stop. */
+export function Bar({
+  task,
+  voice,
+  busy,
+  blocked,
+  canListen,
+  optionsOpen,
+  onOptions,
+  onSend,
+}: Props) {
   const [text, setText] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   const running = task.phase === "working" || task.phase === "paused";
+  const listening = voice.state !== "off";
   const label = running ? "Change the task" : "What should Sky-Dev do?";
   const canSend = text.trim() !== "" && !busy && !blocked;
 
@@ -67,16 +90,21 @@ export function Bar({ task, busy, blocked, optionsOpen, onOptions, onSend }: Pro
       >
         <MarkIcon />
       </button>
-      <State task={task} />
+      <State task={task} voice={voice} />
       <textarea
         ref={box}
         aria-label={label}
-        placeholder={label}
+        placeholder={listening && !running ? "Say or type what Sky-Dev should do" : label}
         rows={1}
         className="field-sizing-content max-h-24 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-5 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
         value={text}
         onChange={(event) => {
-          setText(event.target.value);
+          const typed = event.target.value;
+          // Whoever starts to type a request is not going to say it, and the
+          // keys should not be heard as one. During a task Sky-Dev goes on
+          // listening for "stop".
+          if (text === "" && typed !== "" && listening && !running) void stopListening();
+          setText(typed);
         }}
         onKeyDown={(event) => {
           // Enter also confirms a word in Japanese and Chinese input.
@@ -89,6 +117,7 @@ export function Bar({ task, busy, blocked, optionsOpen, onOptions, onSend }: Pro
           if (event.key === "Escape" && !running) void hidePanel();
         }}
       />
+      <MicButton voice={voice} disabled={!canListen} />
       {running ? (
         <>
           {text.trim() !== "" && (
@@ -131,19 +160,85 @@ export function Bar({ task, busy, blocked, optionsOpen, onOptions, onSend }: Pro
   );
 }
 
-/** What Sky-Dev is doing, in one word. */
-function State({ task }: { task: Task }) {
-  let word: string;
-  let dot: string;
-  if (task.phase === "paused") [word, dot] = ["Paused", "bg-amber-500"];
-  else if (task.phase !== "working") return null;
-  else if (task.question) [word, dot] = ["Needs you", "bg-amber-500"];
-  else [word, dot] = ["Working", "bg-teal-500 motion-safe:animate-pulse"];
+const PULSE = "bg-teal-500 motion-safe:animate-pulse";
+/** What the microphone is doing, in a word, and the dot that goes with it. */
+const HEARING: Record<Voice["state"], [string, string] | null> = {
+  off: null,
+  starting: ["Starting", "bg-neutral-400"],
+  listening: ["Listening", PULSE],
+  hearing: ["Hearing you", "bg-teal-500"],
+  understanding: ["Understanding", "bg-amber-500 motion-safe:animate-pulse"],
+};
+
+/**
+ * What Sky-Dev is doing, in a word. A task comes first: while one runs, the
+ * microphone button shows that Sky-Dev listens.
+ */
+function State({ task, voice }: { task: Task; voice: Voice }) {
+  let shown: [string, string] | null;
+  if (task.phase === "paused") shown = ["Paused", "bg-amber-500"];
+  else if (task.phase !== "working") shown = HEARING[voice.state];
+  else if (task.question) shown = ["Needs you", "bg-amber-500"];
+  else shown = ["Working", PULSE];
   return (
-    <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-neutral-100 py-1 pr-2.5 pl-2 text-xs font-medium dark:bg-neutral-800">
-      <span className={`size-2 rounded-full ${dot}`} />
-      {word}
+    // Always there, so that screen readers say the changes.
+    <span role="status" className="shrink-0 empty:hidden">
+      {shown && (
+        <span className="flex items-center gap-1.5 rounded-full bg-neutral-100 py-1 pr-2.5 pl-2 text-xs font-medium dark:bg-neutral-800">
+          <span className={`size-2 rounded-full ${shown[1]}`} />
+          {shown[0]}
+        </span>
+      )}
     </span>
+  );
+}
+
+/** How loud it is, from 0 to 1, while Sky-Dev listens. */
+function useLevel(on: boolean) {
+  const [level, setLevel] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const events = listen<number>("voice-level", ({ payload }) => {
+      setLevel(payload);
+    });
+    return () => {
+      void events.then((stop) => {
+        stop();
+      });
+    };
+  }, [on]);
+  return on ? level : 0;
+}
+
+/** A quiet room is about 0.2 and a voice about 0.7. */
+const ringSize = (level: number) => 0.6 + Math.min(1, Math.max(0, (level - 0.2) / 0.6)) * 0.5;
+
+/** Turns listening on and off, and moves with the sound while it is on. */
+function MicButton({ voice, disabled }: { voice: Voice; disabled: boolean }) {
+  const on = voice.state !== "off";
+  const level = useLevel(on);
+  const name = on ? "Stop listening" : "Listen";
+  const look = on ? `${round} text-teal-800 dark:text-teal-300` : quiet;
+  return (
+    <button
+      type="button"
+      title={name}
+      aria-label={name}
+      disabled={disabled}
+      className={`${look} relative disabled:text-neutral-400 disabled:hover:bg-transparent dark:disabled:text-neutral-600`}
+      onClick={() => void (on ? stopListening() : startListening())}
+    >
+      {on && (
+        <span
+          aria-hidden="true"
+          className={`absolute inset-0 rounded-full transition-transform duration-100 ${voice.held ? "bg-teal-600/40 dark:bg-teal-400/40" : "bg-teal-600/20 dark:bg-teal-400/25"}`}
+          style={{ transform: `scale(${ringSize(level).toFixed(2)})` }}
+        />
+      )}
+      <span className="relative">
+        <MicIcon />
+      </span>
+    </button>
   );
 }
 

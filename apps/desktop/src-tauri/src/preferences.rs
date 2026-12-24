@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use sky_core::Caution;
 use tauri::AppHandle;
 
-use crate::models::{Models, Result, blocking};
+use crate::{
+    models::{Models, Result, blocking},
+    voice,
+};
 
 const SETTING: &str = "preferences";
 
@@ -28,6 +31,9 @@ pub struct Preferences {
     /// what it sees to the chosen provider, and use the mouse and keyboard.
     #[serde(alias = "controlAllowed")]
     pub allowed: bool,
+    /// Sky-Dev may listen through the microphone, and send what is said to
+    /// the chosen provider.
+    pub hears: bool,
     /// The one used last.
     pub mode: ModeName,
     /// When to ask before a step.
@@ -38,6 +44,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             allowed: false,
+            hears: false,
             mode: ModeName::default(),
             caution: Caution::Dangerous,
         }
@@ -53,11 +60,24 @@ impl Preferences {
         Ok(models.database.save_setting(SETTING, self)?)
     }
 
-    /// Gives or takes back the one permission.
+    /// The user pressed Allow in the bar: everything Sky-Dev is for.
+    pub fn agree(models: &Models) -> Result<()> {
+        Self {
+            allowed: true,
+            hears: true,
+            mode: ModeName::Control,
+            ..Self::load(models)?
+        }
+        .save(models)
+    }
+
+    /// Gives or takes back seeing the screen and acting on it.
     pub fn allow(models: &Models, allowed: bool) -> Result<()> {
         let before = Self::load(models)?;
         Self {
             allowed,
+            // Without it there is nothing to say to Sky-Dev.
+            hears: before.hears && allowed,
             // Whoever allows it wants Sky-Dev to act.
             mode: if allowed {
                 ModeName::Control
@@ -75,10 +95,44 @@ pub async fn preferences(app: AppHandle) -> Result<Preferences> {
     blocking(&app, Preferences::load).await
 }
 
-/// The switch in the settings for the one permission.
+/// The switch in the settings for seeing the screen and acting on it.
 #[tauri::command]
 pub async fn allow_control(app: AppHandle, allowed: bool) -> Result<()> {
-    blocking(&app, move |models| Preferences::allow(models, allowed)).await
+    blocking(&app, move |models| Preferences::allow(models, allowed)).await?;
+    if !allowed {
+        voice::stop(&app);
+    }
+    Ok(())
+}
+
+/// The switch for listening, in the settings and in the bar.
+#[tauri::command]
+pub async fn allow_microphone(app: AppHandle, allowed: bool) -> Result<()> {
+    blocking(&app, move |models| {
+        Preferences {
+            hears: allowed,
+            ..Preferences::load(models)?
+        }
+        .save(models)
+    })
+    .await?;
+    if !allowed {
+        voice::stop(&app);
+    }
+    Ok(())
+}
+
+/// The bar's choice of how to work. A task that is spoken uses it, too.
+#[tauri::command]
+pub async fn set_mode(app: AppHandle, mode: ModeName) -> Result<()> {
+    blocking(&app, move |models| {
+        Preferences {
+            mode,
+            ..Preferences::load(models)?
+        }
+        .save(models)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -103,6 +157,7 @@ mod tests {
     fn nothing_is_allowed_by_default() {
         let fresh: Preferences = serde_json::from_str("{}").unwrap();
         assert!(!fresh.allowed);
+        assert!(!fresh.hears);
         assert_eq!(fresh.mode, ModeName::Preview);
         assert_eq!(fresh.caution, Caution::Dangerous);
     }
@@ -112,11 +167,14 @@ mod tests {
         let old = r#"{"controlAllowed":true,"mode":"control"}"#;
         let preferences: Preferences = serde_json::from_str(old).unwrap();
         assert!(preferences.allowed);
+        // Whoever allowed the screen before voice came was not asked about
+        // the microphone.
+        assert!(!preferences.hears);
         assert_eq!(preferences.mode, ModeName::Control);
         let saved = serde_json::to_string(&preferences).unwrap();
         assert_eq!(
             saved,
-            r#"{"allowed":true,"mode":"control","caution":"dangerous"}"#
+            r#"{"allowed":true,"hears":false,"mode":"control","caution":"dangerous"}"#
         );
     }
 }

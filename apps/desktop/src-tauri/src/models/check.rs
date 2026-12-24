@@ -5,7 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use sky_platform::{Display, Frame, Rect};
-use sky_providers::{Client, Decider, Input, Planner, Question, Request, Stop, Tool, Turn};
+use sky_providers::{
+    Client, Decider, Input, Planner, Question, Request, Stop, Tool, Transcriber, Turn,
+};
 
 use super::{Choice, Models, ModelsError, Result, Role, log_speed, never};
 
@@ -26,6 +28,7 @@ pub async fn run(models: &Models, client: &Client, role: Role, choice: &Choice) 
     match role {
         Role::Planner => planner(models, client, choice).await,
         Role::Decider => decider(models, client, choice).await,
+        Role::Transcriber => transcriber(models, client, choice).await,
     }
 }
 
@@ -62,7 +65,7 @@ async fn planner(models: &Models, client: &Client, choice: &Choice) -> Result<St
         .await
         .map_err(ModelsError::provider(choice.provider))?;
     models.record(TASK, choice, reply.usage)?;
-    log_speed("planner test", choice, &reply);
+    log_speed("planner test", choice, reply.timing);
 
     let answer = (reply.stop == Stop::CallsTools)
         .then(|| reply.calls.iter().find(|call| call.name == TOOL))
@@ -105,6 +108,21 @@ async fn decider(models: &Models, client: &Client, choice: &Choice) -> Result<St
             "This model did not recognize a risky action. Choose a more capable model.".to_owned(),
         ))
     }
+}
+
+async fn transcriber(models: &Models, client: &Client, choice: &Choice) -> Result<String> {
+    // A plain tone, so that nobody's voice is sent. Whatever the model makes
+    // of it, taking it shows that it is a model for speech.
+    let transcript = client
+        .transcribe(&choice.model.id, &sky_voice::test_sound(), &never())
+        .await
+        .map_err(ModelsError::provider(choice.provider))?;
+    models.record(TASK, choice, transcript.usage)?;
+    log_speed("transcriber test", choice, transcript.timing);
+    Ok(format!(
+        "It took a short test sound, in {:.1} seconds.",
+        transcript.timing.total.as_secs_f64()
+    ))
 }
 
 fn picture(pixel: [u8; 4]) -> Result<Vec<u8>> {

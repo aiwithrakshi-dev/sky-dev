@@ -8,12 +8,15 @@ import {
   fitPanel,
   getPanelStatus,
   openSettings,
+  saveMode,
   startTask,
   tellTask,
   type Caution,
   type Mode,
   type Task,
+  type Voice,
 } from "./ipc";
+import { Listening } from "./Listening";
 import { ModePicker } from "./ModePicker";
 import { MODES } from "./modes";
 import { QuestionCard } from "./QuestionCard";
@@ -24,6 +27,10 @@ import { OutcomeText, useAction } from "./useAction";
 interface Setup {
   missing: string | null;
   receivers: string[];
+  /** Who gets what the user says, if a model for speech was chosen. */
+  speech: string | null;
+  /** The keys that are held down to talk. */
+  shortcut: string;
   allowed: boolean;
   caution: Caution;
 }
@@ -31,6 +38,7 @@ interface Setup {
 export function Panel() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [task, setTask] = useState<Task | null>(null);
+  const [voice, setVoice] = useState<Voice | null>(null);
   const [mode, setMode] = useState<Mode>("preview");
   const [options, setOptions] = useState(false);
   /** Typed before Sky-Dev was allowed to do anything. */
@@ -42,20 +50,26 @@ export function Panel() {
   const allowedBefore = useRef<boolean | null>(null);
 
   const load = useCallback(async () => {
-    const { task, mode: saved, ...setup } = await getPanelStatus();
+    const { task, voice, mode: saved, ...setup } = await getPanelStatus();
     setSetup(setup);
     // Follows a change in the settings, and otherwise keeps what was picked.
     if (allowedBefore.current !== setup.allowed) setMode(saved);
     allowedBefore.current = setup.allowed;
     // An event may have brought a newer one in the meantime.
     setTask((newer) => newer ?? task);
+    setVoice((newer) => newer ?? voice);
     return saved;
   }, []);
 
   useEffect(() => {
-    const events = listen<Task>("task", ({ payload }) => {
-      setTask(payload);
-    });
+    const events = [
+      listen<Task>("task", ({ payload }) => {
+        setTask(payload);
+      }),
+      listen<Voice>("voice", ({ payload }) => {
+        setVoice(payload);
+      }),
+    ];
     // The user may come back from the settings.
     const look = () =>
       void run(async () => {
@@ -66,9 +80,11 @@ export function Panel() {
     window.addEventListener("focus", look);
     return () => {
       window.removeEventListener("focus", look);
-      void events.then((stop) => {
-        stop();
-      });
+      for (const event of events) {
+        void event.then((stop) => {
+          stop();
+        });
+      }
     };
   }, [run, load]);
 
@@ -83,7 +99,7 @@ export function Panel() {
     };
   }, []);
 
-  if (!setup || !task) return <main ref={page} />;
+  if (!setup || !task || !voice) return <main ref={page} />;
   const running = task.phase === "working" || task.phase === "paused";
   const send = (text: string) =>
     run(async () => {
@@ -111,8 +127,10 @@ export function Panel() {
       <h1 className="sr-only">Ask Sky-Dev</h1>
       <Bar
         task={task}
+        voice={voice}
         busy={busy}
         blocked={setup.missing !== null}
+        canListen={setup.missing === null && setup.allowed}
         optionsOpen={options}
         onOptions={() => {
           setOptions(!options);
@@ -134,6 +152,7 @@ export function Panel() {
         <div className={sheet}>
           <Allow
             receivers={setup.receivers}
+            speech={setup.speech}
             caution={setup.caution}
             pending={pending}
             busy={busy}
@@ -143,15 +162,32 @@ export function Panel() {
       )}
       {options && (
         <section aria-label="Options" className={sheet}>
-          {setup.allowed && <ModePicker mode={mode} disabled={running} onChange={setMode} />}
+          {setup.allowed && (
+            <ModePicker
+              mode={mode}
+              disabled={running}
+              onChange={(mode) => {
+                setMode(mode);
+                // For a task that is spoken. One that is typed says its mode
+                // itself, so nothing depends on this having worked.
+                void saveMode(mode).catch(() => undefined);
+              }}
+            />
+          )}
           <div className="mt-3 flex items-center justify-between gap-3 first:mt-0">
-            <p className={muted}>Pressing Esc twice stops Sky-Dev, in any app.</p>
+            <div className={muted}>
+              <p>Pressing Esc twice stops Sky-Dev, in any app.</p>
+              {setup.speech !== null && (
+                <p>Hold {setup.shortcut} while you speak to talk to it, in any app.</p>
+              )}
+            </div>
             <button type="button" className={quietButton} onClick={() => void openSettings()}>
               Settings
             </button>
           </div>
         </section>
       )}
+      <Listening voice={voice} allowed={setup.allowed} speech={setup.speech} />
       {setup.allowed && !running && <SystemPermissions />}
       {task.question && (
         <div className={sheet}>

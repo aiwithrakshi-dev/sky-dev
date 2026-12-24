@@ -9,7 +9,11 @@ function Icon({ children }: { children: ReactNode }) {
   );
 }
 
-const LINE = { className: "fill-none stroke-current", strokeWidth: 1.8, strokeLinecap: "round" } as const;
+const LINE = {
+  className: "fill-none stroke-current",
+  strokeWidth: 1.8,
+  strokeLinecap: "round",
+} as const;
 
 /** Sky-Dev's own mark: a horizon with a sun above it. */
 export const MarkIcon = () => (
@@ -53,5 +57,12 @@ export const CloseIcon = () => (
 export const CheckIcon = () => (
   <Icon>
     <path d="M4.5 10.5l3.5 3.5 7.5-8" {...LINE} strokeWidth={2} strokeLinejoin="round" />
+  </Icon>
+);
+
+export const MicIcon = () => (
+  <Icon>
+    <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
+    <path d="M4.8 9.5a5.2 5.2 0 0 0 10.4 0M10 14.7v2.8" {...LINE} />
   </Icon>
 );

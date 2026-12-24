@@ -27,7 +27,7 @@ use crate::{
     overlay,
     platform::System,
     preferences::{ModeName, Preferences},
-    settings_window,
+    settings_window, voice,
 };
 use aside::KeepsAside;
 use desktop::ScreenDesktop;
@@ -136,6 +136,55 @@ pub fn stop(app: &AppHandle) {
     task.session.stop();
 }
 
+/// Pauses the running task until the user says to go on.
+pub fn pause(app: &AppHandle) {
+    if let Some(task) = app.state::<Current>().task() {
+        task.pause(app);
+    }
+}
+
+pub fn resume(app: &AppHandle) {
+    if let Some(task) = app.state::<Current>().task() {
+        task.resume(app);
+    }
+}
+
+/// Changes the running task. It goes on with the new instruction at once.
+pub fn tell(app: &AppHandle, text: &str) -> Result<(), ModelsError> {
+    let text = commands::checked(text)?;
+    let task = app
+        .state::<Current>()
+        .task()
+        .ok_or_else(|| ModelsError::Told("That task has already ended.".to_owned()))?;
+    task.session.instruct(text);
+    task.resume(app);
+    Ok(())
+}
+
+/// Starts a task the user asked for by voice, the way the bar is set.
+pub async fn start_spoken(app: &AppHandle, text: &str) -> Result<(), ModelsError> {
+    let text = commands::checked(text)?;
+    let mode = blocking(app, |models| Ok(Preferences::load(models)?.mode)).await?;
+    start(app, text, mode).await
+}
+
+/// What the words "stop", "pause" and "continue" can mean right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Situation {
+    /// No task runs.
+    Idle,
+    Working,
+    Paused,
+}
+
+pub fn situation(app: &AppHandle) -> Situation {
+    match app.state::<Current>().task() {
+        None => Situation::Idle,
+        Some(task) if task.session.is_paused() => Situation::Paused,
+        Some(_) => Situation::Working,
+    }
+}
+
 /// What a task needs before it can start.
 struct Ready {
     planner: Choice,
@@ -215,6 +264,7 @@ async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), Mode
     task.used_panel();
     app.state::<Current>().begin(&task)?;
     view::update(app, |view| view.start(&text, mode));
+    voice::task_started(app);
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -229,6 +279,7 @@ async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), Mode
         .await;
         view::update(&app, |view| view.end(outcome));
         app.state::<Current>().end();
+        voice::task_ended(&app);
     });
     Ok(())
 }

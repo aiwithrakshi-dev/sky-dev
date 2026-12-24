@@ -2,7 +2,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
-import type { ModelInfo, ModelsStatus, UsageSummary } from "./ipc";
+import type { ModelInfo, ModelsStatus, ProviderId, Role, UsageSummary } from "./ipc";
 import { Models } from "./Models";
 import { Usage } from "./Usage";
 
@@ -136,6 +136,44 @@ test("chooses and tests a planner, leaving out models that cannot see", async ()
   expect(await planner.findByText("✓ Tested")).toBeTruthy();
   expect(planner.getByText(/saw the test picture/)).toBeTruthy();
   expect(calls.filter(([command]) => command === "check_role")).toHaveLength(1);
+  expect(calls).toContainEqual(["list_models", { provider: "openAi", role: "planner" }]);
+});
+
+test("chooses a transcriber from the models for speech", async () => {
+  const { status, calls } = core({
+    // The core lists only what turns speech into text.
+    list_models: ({ role }: { role: Role }) =>
+      role === "transcriber" ? [model("whisper-1")] : [model("chat")],
+    set_role: (chosen: { role: Role; provider: ProviderId; model: ModelInfo }) => {
+      status.roles[chosen.role] = { provider: chosen.provider, model: chosen.model, tested: false };
+      return null;
+    },
+  });
+  render(<Models />);
+  const transcriber = await section("Transcriber");
+  fireEvent.click(transcriber.getByRole("button", { name: "Choose Transcriber" }));
+  fireEvent.change(transcriber.getByLabelText("Provider"), { target: { value: "openAi" } });
+  const list = await transcriber.findByLabelText("Model");
+  expect([...list.children].map((option) => option.textContent)).toEqual(["whisper-1"]);
+  expect(calls).toContainEqual(["list_models", { provider: "openAi", role: "transcriber" }]);
+
+  fireEvent.change(list, { target: { value: "whisper-1" } });
+  expect(transcriber.getByText(/bills speech by its length/)).toBeTruthy();
+  fireEvent.click(transcriber.getByRole("button", { name: "Use this model" }));
+  expect(await transcriber.findByRole("button", { name: "Test model" })).toBeTruthy();
+  expect(status.roles.transcriber?.model.id).toBe("whisper-1");
+  // Pictures and tools have nothing to do with speech.
+  expect(transcriber.queryByText(/Pictures:/)).toBeNull();
+});
+
+test("says so when a provider has no models for speech", async () => {
+  core({ list_models: () => [] });
+  render(<Models />);
+  const transcriber = await section("Transcriber");
+  fireEvent.click(transcriber.getByRole("button", { name: "Choose Transcriber" }));
+  fireEvent.change(transcriber.getByLabelText("Provider"), { target: { value: "openAi" } });
+  expect(await transcriber.findByText(/no models that turn speech into text/)).toBeTruthy();
+  expect(transcriber.queryByLabelText("Model")).toBeNull();
 });
 
 test("shows usage, and says which costs are missing", async () => {

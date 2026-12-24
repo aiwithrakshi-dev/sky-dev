@@ -137,16 +137,24 @@ pub async fn set_server_address(app: AppHandle, address: String) -> Result<Strin
 
 #[tauri::command]
 pub async fn test_connection(app: AppHandle, provider: ProviderId) -> Result<String> {
-    Ok(connected(&list_models(app, provider).await?))
+    Ok(connected(&list_models(app, provider, None).await?))
 }
 
+/// The models of a provider. With a role, only the ones that can do that
+/// work, as far as the provider says.
 #[tauri::command]
-pub async fn list_models(app: AppHandle, provider: ProviderId) -> Result<Vec<ModelInfo>> {
+pub async fn list_models(
+    app: AppHandle,
+    provider: ProviderId,
+    role: Option<Role>,
+) -> Result<Vec<ModelInfo>> {
     let client = blocking(&app, move |models| models.client(provider)).await?;
-    client
-        .models(&never())
-        .await
-        .map_err(ModelsError::provider(provider))
+    let found = match role {
+        Some(Role::Transcriber) => client.speech_models(&never()).await,
+        // For the others, the list shows what each model can do.
+        Some(Role::Planner | Role::Decider) | None => client.models(&never()).await,
+    };
+    found.map_err(ModelsError::provider(provider))
 }
 
 #[tauri::command]

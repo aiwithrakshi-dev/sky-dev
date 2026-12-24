@@ -5,6 +5,8 @@ import { button, muted, quietButton } from "./ui";
 interface Props {
   /** Who gets what Sky-Dev sees. */
   receivers: string[];
+  /** Who gets what the user says, if a model for speech was chosen. */
+  speech: string | null;
   caution: Caution;
   /** What the user typed before allowing. It starts once they do. */
   pending: string | null;
@@ -19,7 +21,7 @@ const AFTERWARDS: Record<Caution, string> = {
 };
 
 /** The one permission. Keep it in step with docs/PRIVACY.md. */
-export function Allow({ receivers, caution, pending, busy, onAllow }: Props) {
+export function Allow({ receivers, speech, caution, pending, busy, onAllow }: Props) {
   return (
     <section aria-labelledby="allow">
       <h2 id="allow" className="text-base font-semibold">
@@ -31,6 +33,10 @@ export function Allow({ receivers, caution, pending, busy, onAllow }: Props) {
           text="It takes pictures of your displays while it works on a task."
         />
         <Line title="Use your mouse and keyboard" text="It clicks and types for you." />
+        <Line
+          title="Hear you"
+          text={`It listens while this bar is open, while it works on a task and while you hold the talk shortcut. What you say goes to ${speech ?? "the provider of the Transcriber model you choose in Settings"}.`}
+        />
         <Line
           title={`Send what it sees to ${receivers.join(" and ")}`}
           text="Straight to the AI provider you chose. Nothing goes to us."
@@ -48,6 +54,10 @@ export function Allow({ receivers, caution, pending, busy, onAllow }: Props) {
             front, and what you ask.
           </li>
           <li>Password fields are not read, and known password managers are blacked out.</li>
+          <li>
+            What the microphone picks up while Sky-Dev listens, as short recordings of the parts
+            that sound like speech. Sky-Dev does not keep them.
+          </li>
           <li>
             Everything else on your displays can be in the pictures. Close what you do not want to
             share.
