@@ -1,10 +1,12 @@
 //! The Sky-Dev desktop shell: tray icon, windows, logging and Doctor.
 
+mod agent;
 mod commands;
 mod doctor;
 mod logging;
 mod models;
 mod overlay;
+mod panel;
 mod platform;
 mod settings_window;
 mod tray;
@@ -32,17 +34,28 @@ pub fn run() -> tauri::Result<()> {
         .manage(doctor::Turn::default())
         .manage(doctor::TestPageState::default())
         .manage(overlay::Painted::default())
+        .manage(agent::Current::default())
         .setup(|app| {
             start(app);
             Ok(())
         })
         .on_window_event(settings_window::hide_on_close)
         .invoke_handler(tauri::generate_handler![
+            agent::commands::agree,
+            agent::commands::answer,
+            agent::commands::continue_task,
+            agent::commands::panel_status,
+            agent::commands::start_task,
+            agent::commands::stop_task,
+            agent::commands::tell_task,
             commands::app_info,
+            commands::open_panel,
+            commands::open_settings,
             doctor::check_capture,
             doctor::check_controls,
             doctor::check_overlay,
             doctor::check_shortcut,
+            doctor::check_stop,
             doctor::doctor_status,
             doctor::request_permission,
             doctor::controls::test_page_changed,
@@ -90,6 +103,15 @@ fn start(app: &mut App) {
             stop_with_message(app, &format!("Sky-Dev could not open its data. {error}"));
             return;
         }
+    }
+
+    if let Err(error) = panel::create(app.handle()) {
+        tracing::error!(%error, "could not create the panel");
+        stop_with_message(
+            app,
+            "Sky-Dev could not open its windows. Restart your computer, then open Sky-Dev again.",
+        );
+        return;
     }
 
     // Without a tray icon there would be no way to reopen or quit the app.

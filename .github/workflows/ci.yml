@@ -59,12 +59,22 @@ jobs:
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle
       # Runs every Doctor check for real: captures the screen, clicks, types and
-      # reads a window.
+      # reads a window. For the last one, this script plays the user and presses
+      # Esc twice.
       - name: Self-test
         shell: pwsh
         run: |
           $app = Start-Process target/release/sky-dev.exe -ArgumentList '--self-test', 'self-test.json' -PassThru
-          if (-not $app.WaitForExit(120000)) { $app.Kill(); Write-Host 'The self-test did not finish.' }
+          Add-Type -AssemblyName System.Windows.Forms
+          foreach ($second in 1..120) {
+            if ((Test-Path self-test.json.waiting) -or $app.WaitForExit(1000)) { break }
+          }
+          Start-Sleep 2
+          foreach ($press in 1..2) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Milliseconds 200
+          }
+          if (-not $app.WaitForExit(30000)) { $app.Kill(); Write-Host 'The self-test did not finish.' }
           if (Test-Path self-test.json) { Get-Content self-test.json }
           Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log"
           if ($app.ExitCode -ne 0) { throw "The self-test failed with exit code $($app.ExitCode)." }

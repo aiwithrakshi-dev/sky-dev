@@ -7,7 +7,8 @@ use std::{
 
 use sky_platform::{Element, Key, MouseButton, PlatformError, Point};
 use sky_providers::{
-    Decider, Input, Planner, ProviderError, Reply, Request, Stop, ToolCall, ToolResult, Turn, Usage,
+    Decider, Input, Planner, ProviderError, Reply, Request, Stop, Timing, ToolCall, ToolResult,
+    Turn, Usage,
 };
 use tokio::time::{sleep, timeout};
 
@@ -107,8 +108,8 @@ pub enum Event {
     Says(String),
     Step(StepReport),
     /// The model named in the settings used this much.
-    PlannerUsed(Usage),
-    DeciderUsed(Usage),
+    PlannerUsed(Usage, Timing),
+    DeciderUsed(Usage, Timing),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,7 +238,8 @@ impl Agent {
                 Ok(reply) => reply,
                 Err(error) => return Outcome::PlannerFailed(error),
             };
-            self.person.tell(Event::PlannerUsed(reply.usage));
+            self.person
+                .tell(Event::PlannerUsed(reply.usage, reply.timing));
 
             let calls = reply.calls.clone();
             let (stop, text) = (reply.stop, reply.text.clone());
@@ -426,7 +428,8 @@ impl Agent {
             .await;
         match decision {
             Ok(decision) => {
-                self.person.tell(Event::DeciderUsed(decision.usage));
+                self.person
+                    .tell(Event::DeciderUsed(decision.usage, decision.timing));
                 if decision.answer == prompt::ALLOW {
                     Verdict::Allow
                 } else {

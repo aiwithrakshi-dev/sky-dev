@@ -1,11 +1,14 @@
 //! Runs every check without a user: `sky-dev --self-test report.json`.
+//!
+//! For the last one, something else has to press Esc twice. The file
+//! `report.json.waiting` appears when it is time.
 
 use std::{ffi::OsString, path::PathBuf};
 
 use sky_platform::parse_keys;
 use tauri::AppHandle;
 
-use super::{Report, capture, controls, finish, overlay, shortcut};
+use super::{Report, capture, controls, finish, overlay, shortcut, stop};
 
 /// Not used by common apps, so nothing else reacts to it.
 const SHORTCUT: &str = "Ctrl+Shift+F9";
@@ -21,7 +24,7 @@ pub fn requested(mut arguments: impl Iterator<Item = OsString>) -> Option<PathBu
 /// Writes the report, then quits. The exit code is 0 only if all checks pass.
 pub async fn run(app: AppHandle, path: PathBuf) {
     let keys = parse_keys(SHORTCUT).ok();
-    let checks: [(&str, Report); 4] = [
+    let checks: [(&str, Report); 5] = [
         (
             "capture",
             finish(&app, "capture", capture::check(&app)).await,
@@ -38,6 +41,14 @@ pub async fn run(app: AppHandle, path: PathBuf) {
             "shortcut",
             finish(&app, "shortcut", shortcut::check(&app, SHORTCUT, keys)).await,
         ),
+        ("stop", {
+            let mut waiting = path.clone().into_os_string();
+            waiting.push(".waiting");
+            if let Err(error) = std::fs::write(waiting, "") {
+                tracing::error!(%error, "could not ask for the Esc key");
+            }
+            finish(&app, "stop", stop::check(&app)).await
+        }),
     ];
     let passed = checks.iter().all(|(_, report)| report.passed);
     // Pictures of the screen do not belong in a file.

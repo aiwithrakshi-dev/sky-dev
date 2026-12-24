@@ -16,6 +16,7 @@ use tauri::Manager;
 /// The name next to the keys in Keychain Access and Credential Manager.
 const KEY_SERVICE: &str = "com.aiwithrakshi.Sky-Dev";
 const SETTING: &str = "models";
+const CONSENT: &str = "consent";
 
 /// What a model is used for. Speech arrives with voice in Phase 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -85,6 +86,31 @@ impl Models {
         })
     }
 
+    /// The model for a role, if one was chosen.
+    pub fn choice(&self, role: Role) -> Result<Option<Choice>> {
+        Ok(self.settings()?.roles.remove(&role))
+    }
+
+    /// Whether the user agreed to send their screen to these providers.
+    pub fn has_consent(&self, providers: &[ProviderId]) -> Result<bool> {
+        let agreed = self.agreed()?;
+        Ok(providers.iter().all(|provider| agreed.contains(provider)))
+    }
+
+    pub fn save_consent(&self, providers: &[ProviderId]) -> Result<()> {
+        let mut agreed = self.agreed()?;
+        for provider in providers {
+            if !agreed.contains(provider) {
+                agreed.push(*provider);
+            }
+        }
+        Ok(self.database.save_setting(CONSENT, &agreed)?)
+    }
+
+    fn agreed(&self) -> Result<Vec<ProviderId>> {
+        Ok(self.database.setting(CONSENT)?.unwrap_or_default())
+    }
+
     fn settings(&self) -> Result<ModelSettings> {
         Ok(self.database.setting(SETTING)?.unwrap_or_default())
     }
@@ -99,7 +125,7 @@ impl Models {
         Ok(self.keys.load(key_name(provider))?)
     }
 
-    fn client(&self, provider: ProviderId) -> Result<Client> {
+    pub fn client(&self, provider: ProviderId) -> Result<Client> {
         self.client_with(provider, self.key(provider)?)
     }
 
@@ -120,7 +146,7 @@ impl Models {
         Client::new(provider, key, address.as_deref()).map_err(ModelsError::provider(provider))
     }
 
-    fn record(&self, task: &str, choice: &Choice, usage: Usage) -> Result<()> {
+    pub fn record(&self, task: &str, choice: &Choice, usage: Usage) -> Result<()> {
         Ok(self.database.add_usage(&UsageRecord {
             task: task.to_owned(),
             provider: choice.provider.name().to_owned(),
@@ -143,7 +169,7 @@ const fn key_name(provider: ProviderId) -> &'static str {
 }
 
 /// Runs work that may block on a thread where it cannot freeze the windows.
-async fn blocking<T: Send + 'static>(
+pub async fn blocking<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce(&Models) -> Result<T> + Send + 'static,
 ) -> Result<T> {

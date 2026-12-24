@@ -16,9 +16,11 @@ const SETTLE: Duration = Duration::from_millis(400);
 const SHOW: Duration = Duration::from_secs(2);
 
 pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
-    let windows = overlay::open(app).await?.ok_or(CheckError::Stopped(
-        "The overlay took too long to draw. Close some apps, then try again.",
-    ))?;
+    let windows = overlay::open(app, overlay::Kind::Test)
+        .await?
+        .ok_or(CheckError::Stopped(
+            "The overlay took too long to draw. Close some apps, then try again.",
+        ))?;
     let items = compare(app, &windows).await;
     sleep(SHOW).await;
     overlay::close(windows);

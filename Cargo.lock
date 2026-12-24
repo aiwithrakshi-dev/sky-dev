@@ -3824,11 +3824,13 @@ name = "sky-dev"
 version = "0.3.0"
 dependencies = [
  "arboard",
+ "async-trait",
  "base64 0.23.1",
  "regex",
  "secrecy",
  "serde",
  "serde_json",
+ "sky-core",
  "sky-platform",
  "sky-platform-macos",
  "sky-platform-windows",
