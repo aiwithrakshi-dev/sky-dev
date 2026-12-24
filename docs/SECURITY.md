@@ -51,7 +51,7 @@ Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
 
 - Control is off until you turn it on in the settings. It does not start if
   Sky-Dev cannot hear the Esc key.
-- In Control, a pause lasts until you press Continue.
+- In Control, a pause lasts until you press Play.
 - Sky-Dev only opens apps that are installed, by name. It never runs a file or a
   command to do so.
 - It cannot click its own panel or settings, so it cannot give itself permission.

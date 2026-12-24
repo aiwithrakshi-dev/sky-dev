@@ -13,7 +13,8 @@ step with your own model, and works in one of three modes:
 | Background | Works in one window. Your mouse and keyboard stay yours |
 | Control | Uses the mouse and keyboard. Off until you turn it on in the settings |
 
-It asks before risky steps, and Esc twice stops it. Voice is Phase 5.
+You type the task into a small bar and press Play. Pause holds it, and Stop or
+Esc twice ends it. It asks before risky steps. Voice is Phase 5.
 
 ## Run it
 
