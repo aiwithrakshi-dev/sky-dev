@@ -14,9 +14,12 @@ const STATUS: DoctorStatus = {
   blockedWindows: ["Registry Editor"],
 };
 
+/** What the core has saved. */
+let preferences: Preferences;
+
 /** Answers each command, and returns the commands that were called. */
 function answer(answers: Record<string, unknown>) {
-  const preferences: Preferences = { allowed: false, mode: "preview", caution: "dangerous" };
+  preferences = { allowed: false, mode: "preview", caution: "dangerous" };
   const calls: [string, unknown][] = [];
   mockIPC((command, payload) => {
     calls.push([command, payload]);
@@ -76,6 +79,20 @@ test("gives and takes back the one permission, and chooses when to be asked", as
     expect(never).toHaveProperty("checked", true);
   });
   expect(calls).toContainEqual(["set_caution", { caution: "never" }]);
+});
+
+test("shows a permission that was given in the pill", async () => {
+  answer({ app_info: INFO });
+  render(<SettingsWindow />);
+  const box = await screen.findByRole("checkbox", { name: /see my screen and use my mouse/ });
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("disabled", false);
+  });
+  preferences.allowed = true;
+  fireEvent.focus(window);
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("checked", true);
+  });
 });
 
 test("lists permissions and asks for a missing one", async () => {

@@ -31,10 +31,17 @@ export function Access() {
   const { busy, outcome, run } = useAction();
 
   useEffect(() => {
-    void run(async () => {
-      setPreferences(await getPreferences());
-      return null;
-    });
+    const load = () =>
+      void run(async () => {
+        setPreferences(await getPreferences());
+        return null;
+      });
+    load();
+    // The permission is also given in the pill.
+    window.addEventListener("focus", load);
+    return () => {
+      window.removeEventListener("focus", load);
+    };
   }, [run]);
 
   const change = (save: () => Promise<unknown>) =>

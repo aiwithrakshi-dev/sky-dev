@@ -32,6 +32,16 @@ Every step a model plans passes through it. Fixed rules decide first:
 | Scrolls, waits or shows a note | Allowed |
 | Anything the rules do not cover | The Decider model may allow it. If it is unsure or fails, Sky-Dev asks you |
 
+You choose in the settings how often Sky-Dev asks:
+
+| Level | Asks before |
+|---|---|
+| Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command and changing system settings. Also whatever the Decider finds risky |
+| Before every risky step | The same, and closing something or saving over a file |
+| Never | Nothing. A mistake, or a page that tricks the model, can then cost money or files |
+
+Passwords and one-time codes are left to you at every level.
+
 The rules look for English words in the names of controls. In an app in another
 language or with unusual names they often find nothing, and then only the Decider
 stands in between. That is why Sky-Dev also has to
@@ -49,8 +59,13 @@ Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
 
 ## Control and Background mode
 
-- Control is off until you turn it on in the settings. It does not start if
-  Sky-Dev cannot hear the Esc key.
+- Sky-Dev does nothing until you press Allow, once. That one permission covers
+  seeing the screen, sending it to your provider, and using the mouse and
+  keyboard. You can take it back in the settings.
+- Control does not start if Sky-Dev cannot hear the Esc key.
+- A model may send up to five steps in one reply. The gate still judges each one,
+  against a fresh look at the screen. The rest are dropped as soon as one is not
+  done, the screen no longer matches, or you take over.
 - In Control, a pause lasts until you press Play.
 - Sky-Dev only opens apps that are installed, by name. It never runs a file or a
   command to do so.

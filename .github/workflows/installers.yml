@@ -284,7 +284,18 @@ jobs:
           Start-Sleep 2
           $window = $settingsWindow
           Press 'General'
-          Wait-For 'Sky-Dev may see my screen and use my mouse and keyboard'
+          # They show what was allowed in the pill.
+          $box = $window.FindFirst('Descendants', [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::NameProperty, 'Sky-Dev may see my screen and use my mouse and keyboard'),
+            [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)))
+          foreach ($attempt in 1..10) {
+            $ticked = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+            if ($ticked -eq 'On') { break }
+            Start-Sleep -Milliseconds 500
+          }
+          if ($ticked -ne 'On') { throw 'The settings do not show that Sky-Dev was allowed' }
           Photograph 'windows-control.png'
           Press 'Usage'
           Start-Sleep 1

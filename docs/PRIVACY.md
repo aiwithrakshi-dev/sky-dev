@@ -2,9 +2,10 @@
 
 ## While a task runs
 
-Before your first task, Sky-Dev tells you what it sends and to whom. Nothing is
-captured or sent for a task before you agree. If you choose a model from another
-provider later, it asks again.
+The first time, Sky-Dev asks once whether it may use the computer, and says what
+it sends and to whom. Nothing is captured or sent before you press Allow. It does
+not ask again. If you choose a model from another provider in the settings later,
+what it sees goes there instead. You can take the permission back in the settings.
 
 Then, for each step of a task, it sends the provider of your Planner model:
 

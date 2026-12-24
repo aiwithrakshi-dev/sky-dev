@@ -54,8 +54,9 @@ providers' `Planner` and `Decider`.
   controls of the front window. A picture that looks the same as last time is
   not sent again. The conversation only grows at its end, so that providers can
   reuse what they have already read.
-- **Plan.** The model calls one tool. `action::parse` turns the call into an
-  `Action` or a message that tells the model what was wrong.
+- **Plan.** The model calls up to five tools in one reply, which saves most of the
+  waiting. `action::parse` turns each call into an `Action`, or a message that
+  tells the model what was wrong.
 - **Check.** `gate::judge` applies fixed rules first. Only steps they do not cover
   go to the Decider. If it fails or is unsure, the answer is to ask the user.
 - **Act.** `Mode::Preview` holds no `Hands`, so there is nothing in it that could
@@ -72,9 +73,20 @@ than Esc, and `TakeoverWatch` decides whether that means stop or pause.
 
 In the app, `agent/` connects all this. `agent/view.rs` holds everything the panel
 shows, and the page only draws it.
-The panel is a bar with Play, Pause and Stop. The page tells Rust how much room it
-needs, and the window grows and shrinks with it. Pressing Pause holds the session
+The panel is a pill with Play, Pause and Stop, in a see-through window. The page
+tells Rust how much room it needs, and the window grows and shrinks with it. Pressing Pause holds the session
 until Play, in every mode.
+
+## Several steps in one reply
+
+Steps from one reply run in order. Before each one after the first, the agent
+looks at the screen again, and the gate judges the step by what is there now. A
+step that names a spot in a picture is dropped if the picture has changed since
+the model saw it. The rest are dropped as soon as one is not done. `done` and
+`ask_user` have to come alone, so the model sees the result of its steps first.
+
+`Caution` says what this user wants to be asked about. It can make the gate ask
+less, but never lets it type a password.
 
 ## Acting
 

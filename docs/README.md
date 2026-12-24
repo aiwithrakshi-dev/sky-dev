@@ -11,10 +11,12 @@ step with your own model, and works in one of three modes:
 |---|---|
 | Preview | Shows each step on the screen. Touches nothing |
 | Background | Works in one window. Your mouse and keyboard stay yours |
-| Control | Uses the mouse and keyboard. Off until you turn it on in the settings |
+| Control | Uses the mouse and keyboard |
 
-You type the task into a small bar and press Play. Pause holds it, and Stop or
-Esc twice ends it. It asks before risky steps. Voice is Phase 5.
+Sky-Dev opens as one small pill. The first time, it asks once whether it may use
+the computer. After that you type a task and press Play. Pause holds it, and Stop
+or Esc twice ends it. It asks before dangerous steps, such as paying, deleting or
+sending. Voice is Phase 5.
 
 ## Run it
 
