@@ -12,7 +12,8 @@ use sky_providers::{
 /// What a scripted model does when it is asked.
 pub enum Script {
     /// Calls these tools. A `"$Name"` argument becomes the number of the
-    /// control called Name in the latest list.
+    /// control called Name in the latest list. `"$button/Name"` also asks for
+    /// its role.
     Call(Vec<(&'static str, Value)>),
     Say(String),
     Fail(ProviderError),
@@ -87,12 +88,19 @@ fn contents(turn: &Turn) -> (String, usize) {
 }
 
 /// Reads the number of a control from the latest list that has it.
-fn number_of(name: &str, request: &Request) -> Option<u32> {
+fn number_of(wanted: &str, request: &Request) -> Option<u32> {
+    let (role, name) = wanted.split_once('/').unwrap_or(("", wanted));
+    let start = format!("{name:?}");
+    // For example: [12] button "Send" at 100,200
+    let number = |line: &str| -> Option<u32> {
+        let (number, control) = line.strip_prefix('[')?.split_once("] ")?;
+        let (its_role, rest) = control.split_at(control.find('"')?);
+        ((role.is_empty() || its_role.trim_end() == role) && rest.starts_with(&start))
+            .then(|| number.parse().ok())?
+    };
     request.turns.iter().rev().find_map(|turn| {
         let (text, _) = contents(turn);
-        text.lines()
-            .find(|line| line.contains(&format!(" {name:?} at ")))
-            .and_then(|line| line.strip_prefix('[')?.split_once(']')?.0.parse().ok())
+        text.lines().find_map(number)
     })
 }
 

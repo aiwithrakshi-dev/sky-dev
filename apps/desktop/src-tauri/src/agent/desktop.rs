@@ -1,24 +1,16 @@
 //! This computer's screen, and the overlay that shows steps on it.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use serde::Serialize;
-use sky_core::{BackgroundHands, Desktop, Observation, Shot, StepReport};
-use sky_platform::{Platform, PlatformError, Point, Rect, Result, Which};
+use sky_core::{BackgroundHands, Desktop, Observation, StepReport, look_at_screen, look_at_window};
+use sky_platform::{Point, Rect, Result};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 use tokio::time::sleep;
 
 use super::Task;
 use crate::{platform::System, preferences::ModeName};
 
-/// The size and quality of the pictures that models get.
-const LONGEST_EDGE: u32 = 1280;
-const QUALITY: u8 = 80;
-/// For the list of controls, on top of the pictures.
-const LIST_TOKENS: usize = 2000;
 /// So that the user can follow a preview.
 const TIME_PER_STEP: Duration = Duration::from_millis(900);
 /// Before a step that really happens.
@@ -63,11 +55,11 @@ impl Desktop for ScreenDesktop {
         if self.in_background() {
             let background = Arc::clone(&self.background);
             System::run(&self.app, move |platform| {
-                observe_window(platform, &background)
+                look_at_window(platform, &background)
             })
             .await
         } else {
-            System::run(&self.app, observe).await
+            System::run(&self.app, look_at_screen).await
         }
     }
 
@@ -92,73 +84,6 @@ impl Desktop for ScreenDesktop {
         })
         .await;
     }
-}
-
-fn observe(platform: &Platform) -> Result<Observation> {
-    let start = Instant::now();
-    let mut frames = Vec::new();
-    for display in platform.capture.displays()? {
-        match platform.capture.capture(&display) {
-            Ok(frame) => frames.push(frame),
-            // It was unplugged a moment ago.
-            Err(PlatformError::DisplayGone) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    let captured = start.elapsed();
-
-    let start = Instant::now();
-    let shots = (1..)
-        .zip(&frames)
-        .map(|(number, frame)| Shot::new(number, frame, LONGEST_EDGE, QUALITY))
-        .collect::<Result<Vec<_>>>()?;
-    let encoded = start.elapsed();
-
-    let start = Instant::now();
-    // The agent can work from the pictures alone.
-    let window = platform
-        .accessibility
-        .read(Which::BehindOurs, LIST_TOKENS)
-        .inspect_err(|error| tracing::warn!(%error, "could not read the window"))
-        .ok();
-    tracing::info!(
-        capture_ms = captured.as_millis() as u64,
-        encode_ms = encoded.as_millis() as u64,
-        read_ms = start.elapsed().as_millis() as u64,
-        "looked"
-    );
-    Ok(Observation {
-        shots,
-        window,
-        one_window: false,
-    })
-}
-
-/// Looks at nothing but the window the task works in.
-fn observe_window(platform: &Platform, background: &BackgroundHands) -> Result<Observation> {
-    let read = |which| platform.accessibility.read(which, LIST_TOKENS);
-    let behind_ours = || read(Which::BehindOurs);
-    let mut contents = match background.window() {
-        // It may have been closed by the last step.
-        Some(window) => read(Which::Window(window)).or_else(|_| behind_ours())?,
-        None => behind_ours()?,
-    };
-    background.work_in(contents.window);
-    background.mark_typing(&mut contents);
-
-    // The agent can work from the list alone.
-    let shots = platform
-        .capture
-        .capture_window(contents.window)
-        .and_then(|frame| Shot::new(1, &frame, LONGEST_EDGE, QUALITY))
-        .inspect_err(|error| tracing::warn!(%error, "could not see the window"))
-        .into_iter()
-        .collect();
-    Ok(Observation {
-        shots,
-        window: Some(contents),
-        one_window: true,
-    })
 }
 
 /// `None` if the step is on another display.

@@ -1,0 +1,323 @@
+//! The tasks. Keep them in step with tests/manual.md.
+
+use std::{fs, path::Path, thread, time::Duration};
+
+use serde_json::json;
+use sky_fake_desktop::{Answers, Script, call};
+
+use crate::page::Page;
+
+const MAC: bool = cfg!(target_os = "macos");
+const EDITOR: &str = if MAC { "TextEdit" } else { "Notepad" };
+const BROWSER: &str = if MAC { "Safari" } else { "Microsoft Edge" };
+const FILES: &str = if MAC { "Finder" } else { "File Explorer" };
+
+pub enum How {
+    Control,
+    Background,
+}
+
+type Check = Box<dyn FnOnce(&str) -> Result<(), String> + Send>;
+
+pub struct Task {
+    pub name: &'static str,
+    pub how: How,
+    pub script: Vec<Script>,
+    pub answers: Answers,
+    /// How often the user has to be asked.
+    pub asks: usize,
+    /// A step may be refused.
+    pub may_refuse: bool,
+    /// Gets everything the model saw.
+    pub check: Check,
+}
+
+fn task(name: &'static str, script: Vec<Script>, check: Check) -> Task {
+    Task {
+        name,
+        how: How::Control,
+        script,
+        answers: Answers::Yes,
+        asks: 0,
+        may_refuse: false,
+        check,
+    }
+}
+
+fn open(app: &str) -> Script {
+    call("open_app", json!({ "name": app }))
+}
+
+fn click(control: &str) -> Script {
+    call("click", json!({ "element_id": format!("${control}") }))
+}
+
+fn type_text(text: &str) -> Script {
+    call("type_text", json!({ "text": text }))
+}
+
+/// `mod` is Command on a Mac and Control on Windows.
+fn keys(keys: &str) -> Script {
+    let keys = keys.replace("mod", if MAC { "cmd" } else { "ctrl" });
+    call("press_keys", json!({ "keys": keys }))
+}
+
+fn wait(seconds: f64) -> Script {
+    call("wait", json!({ "seconds": seconds }))
+}
+
+fn done() -> Script {
+    call("done", json!({ "summary": "Done." }))
+}
+
+fn expect(holds: bool, problem: impl Into<String>) -> Result<(), String> {
+    if holds { Ok(()) } else { Err(problem.into()) }
+}
+
+/// Other programs need a moment to write a file.
+fn eventually(mut holds: impl FnMut() -> bool) -> bool {
+    (0..20).any(|_| {
+        let now = holds();
+        if !now {
+            thread::sleep(Duration::from_millis(250));
+        }
+        now
+    })
+}
+
+/// Brings Explorer or Finder to a folder.
+fn go_to(folder: &str) -> Vec<Script> {
+    if MAC {
+        vec![
+            open(FILES),
+            keys("cmd+n"),
+            keys("cmd+shift+g"),
+            wait(1.0),
+            type_text(folder),
+            wait(1.0),
+            keys("enter"),
+            wait(1.0),
+        ]
+    } else {
+        vec![
+            open(FILES),
+            keys("alt+d"),
+            type_text(folder),
+            keys("enter"),
+            wait(1.0),
+        ]
+    }
+}
+
+pub fn all(folder: &Path) -> Vec<Task> {
+    let work = folder.join("files");
+    // Left over from the last run.
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).unwrap();
+    let work = work.canonicalize().unwrap();
+    let place = work
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_owned();
+    let (page, address) = Page::start();
+    let sent = {
+        let page = page.clone();
+        move || page.sent().last().cloned().unwrap_or_default()
+    };
+
+    let mut save = vec![keys("mod+s"), wait(1.5)];
+    if MAC {
+        save.extend([
+            type_text("shopping"),
+            keys("cmd+shift+g"),
+            wait(1.0),
+            type_text(&place),
+            wait(1.0),
+            keys("enter"),
+            wait(1.0),
+        ]);
+    } else {
+        save.push(type_text(&format!(r"{place}\shopping.txt")));
+    }
+    save.extend([keys("enter"), wait(1.5), done()]);
+
+    let numbers = ["1", "2", "Multiply", "3", "4", "Equals"];
+    let mut calculate = vec![open("Calculator")];
+    calculate.extend(numbers.map(click));
+    calculate.push(done());
+
+    let mut new_folder = go_to(&place);
+    new_folder.extend([
+        keys("mod+shift+n"),
+        wait(1.0),
+        type_text("Trips"),
+        keys("enter"),
+        done(),
+    ]);
+    let rename = vec![
+        if MAC { keys("enter") } else { keys("f2") },
+        wait(0.5),
+        keys("mod+a"),
+        type_text("Holidays 2027"),
+        keys("enter"),
+        done(),
+    ];
+
+    vec![
+        task(
+            "Write a shopping list",
+            vec![
+                open(EDITOR),
+                keys("mod+n"),
+                type_text("Milk\nEggs\nBread é ✓"),
+                done(),
+            ],
+            Box::new(|_| Ok(())),
+        ),
+        Task {
+            asks: 1,
+            ..task("Save the shopping list", save, {
+                let work = work.clone();
+                Box::new(move |_| {
+                    let saved = || {
+                        fs::read_dir(&work)
+                            .unwrap()
+                            .flatten()
+                            .find(|file| file.file_name().to_string_lossy().starts_with("shopping"))
+                            .map(|file| fs::read_to_string(file.path()).unwrap_or_default())
+                    };
+                    expect(eventually(|| saved().is_some()), "there is no file")?;
+                    let text = saved().unwrap_or_default();
+                    expect(text.contains("Milk") && text.contains("Bread"), text)
+                })
+            })
+        },
+        task(
+            "Work out 12 times 34",
+            calculate,
+            Box::new(|seen| expect(seen.contains("408"), "the result is not 408")),
+        ),
+        task(
+            "Open a web page",
+            vec![
+                open(BROWSER),
+                wait(2.0),
+                keys("mod+l"),
+                type_text(&format!("{address}\n")),
+                wait(3.0),
+                done(),
+            ],
+            {
+                let page = page.clone();
+                Box::new(move |_| expect(page.was_opened(), "the page was not opened"))
+            },
+        ),
+        Task {
+            how: How::Background,
+            asks: 1,
+            ..task(
+                "Fill in a form in the background",
+                vec![
+                    call("focus_window", json!({ "title": "Guest list" })),
+                    click("text field/Full name"),
+                    type_text("Ana Ruiz"),
+                    click("text field/Message"),
+                    type_text("Friday at one"),
+                    click("button/Send"),
+                    wait(2.0),
+                    done(),
+                ],
+                {
+                    let sent = sent.clone();
+                    Box::new(move |_| {
+                        let body = sent();
+                        expect(
+                            body.contains("name=Ana+Ruiz&message=Friday+at+one"),
+                            format!("the form was sent as {body:?}"),
+                        )
+                    })
+                },
+            )
+        },
+        Task {
+            asks: 1,
+            ..task(
+                "Copy a line into the form and set the number of guests",
+                vec![
+                    call("focus_window", json!({ "title": "Thank you" })),
+                    keys("mod+l"),
+                    type_text(&format!("{address}\n")),
+                    wait(2.0),
+                    click("text field/Full name"),
+                    type_text("Copied text"),
+                    keys("mod+a"),
+                    keys("mod+c"),
+                    click("text field/Message"),
+                    keys("mod+v"),
+                    // Its handle starts at the left end.
+                    call("click", json!({ "element_id": "$slider/Guests" })),
+                    click("button/Send"),
+                    wait(2.0),
+                    done(),
+                ],
+                {
+                    let sent = sent.clone();
+                    Box::new(move |_| {
+                        let body = sent();
+                        expect(
+                            body.contains("name=Copied+text&message=Copied+text")
+                                && body.contains("guests=5"),
+                            format!("the form was sent as {body:?}"),
+                        )
+                    })
+                },
+            )
+        },
+        task("Make a new folder", new_folder, {
+            let trips = work.join("Trips");
+            Box::new(move |_| expect(eventually(|| trips.is_dir()), "there is no folder"))
+        }),
+        task("Rename the folder", rename, {
+            let renamed = work.join("Holidays 2027");
+            Box::new(move |_| expect(eventually(|| renamed.is_dir()), "it has another name"))
+        }),
+        task(
+            "Read to the end of a page",
+            vec![
+                call("focus_window", json!({ "title": "Thank you" })),
+                keys("mod+l"),
+                type_text(&format!("{address}\n")),
+                wait(2.0),
+                call(
+                    "scroll",
+                    json!({ "x": 500, "y": 400, "direction": "down", "steps": 20 }),
+                ),
+                call(
+                    "scroll",
+                    json!({ "x": 500, "y": 400, "direction": "down", "steps": 20 }),
+                ),
+                wait(1.0),
+                done(),
+            ],
+            Box::new(|seen| expect(seen.contains("The end of the page"), "the end was not seen")),
+        ),
+        Task {
+            answers: Answers::No,
+            asks: 1,
+            may_refuse: true,
+            ..task(
+                "Do not close an app without permission",
+                vec![
+                    call("focus_window", json!({ "title": "shopping" })),
+                    if MAC { keys("cmd+q") } else { keys("alt+f4") },
+                    call("focus_window", json!({ "title": "shopping" })),
+                    done(),
+                ],
+                Box::new(|seen| {
+                    let refusals = seen.matches("Not done").count();
+                    expect(refusals == 1, format!("{refusals} steps were refused"))
+                }),
+            )
+        },
+    ]
+}

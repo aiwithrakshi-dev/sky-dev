@@ -3916,6 +3916,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sky-real-desktop"
+version = "0.4.0"
+dependencies = [
+ "async-trait",
+ "objc2-core-foundation",
+ "serde_json",
+ "sky-core",
+ "sky-fake-desktop",
+ "sky-platform",
+ "sky-platform-macos",
+ "sky-platform-windows",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "sky-store"
 version = "0.4.0"
 dependencies = [

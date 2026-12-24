@@ -1,0 +1,55 @@
+# Does ten everyday tasks in real apps, with everything but the model being
+# real. See tests/manual.md.
+name: Everyday tasks
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push replaces the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tasks:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Intel, because Apple silicon runners are often full.
+        os: [windows-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked -p sky-real-desktop
+      - name: Keep Edge from greeting us
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+          New-Item $policy -Force | Out-Null
+          Set-ItemProperty $policy HideFirstRunExperience 1 -Type DWord
+      - name: Do the tasks
+        run: target/debug/sky-real-desktop everyday
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: everyday-${{ runner.os }}
+          path: everyday/*.jpg
+          if-no-files-found: ignore

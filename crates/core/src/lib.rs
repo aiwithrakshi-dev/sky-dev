@@ -8,6 +8,7 @@ mod action;
 mod agent;
 mod gate;
 mod hands;
+mod look;
 mod prompt;
 mod screen;
 mod session;
@@ -19,6 +20,7 @@ pub use agent::{
 };
 pub use gate::{Risk, Target, Verdict, judge};
 pub use hands::{Access, BackgroundHands, ControlHands, HandedOver};
+pub use look::{look_at_screen, look_at_window};
 pub use screen::{Observation, Shot};
 pub use session::Session;
 pub use takeover::{Reaction, TakeoverWatch};
