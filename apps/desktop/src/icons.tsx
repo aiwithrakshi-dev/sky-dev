@@ -14,8 +14,8 @@ const LINE = { className: "fill-none stroke-current", strokeWidth: 1.8, strokeLi
 /** Sky-Dev's own mark: a horizon with a sun above it. */
 export const MarkIcon = () => (
   <Icon>
-    <path d="M3 14.5a7 7 0 0 1 14 0" {...LINE} strokeWidth={2.2} />
-    <circle cx="10" cy="6.5" r="2.2" />
+    <path d="M3.5 16.5a6.5 6.5 0 0 1 13 0" {...LINE} strokeWidth={2.2} />
+    <circle cx="10" cy="4.8" r="2.1" />
   </Icon>
 );
 

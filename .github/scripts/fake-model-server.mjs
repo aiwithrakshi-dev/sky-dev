@@ -3,14 +3,15 @@
 //
 // Plans one task the same way every time. A task that contains "never answer"
 // gets no reply at all, so that stopping it can be tested. One that contains
-// "take your time" gets slow replies, so that the user can take over.
+// "take your time" gets slow replies, so that the user can take over. One that
+// contains "in one go" gets its first two steps in one reply.
 import { createServer } from "node:http";
 
 const PLAN = [
   ["open_app", { name: "Notepad", purpose: "To write the note." }],
   ["type_text", { text: "Lunch on Friday", purpose: "The note you asked for." }],
-  ["press_keys", { keys: "alt+f4", purpose: "To close Notepad again." }],
-  ["done", { summary: "The plan is to write the note in Notepad and close it." }],
+  ["press_keys", { keys: "shift+delete", purpose: "To remove the line again." }],
+  ["done", { summary: "The plan is to write the note in Notepad." }],
 ];
 const MODELS = { object: "list", data: [{ id: "test-model" }, { id: "another-model" }] };
 
@@ -47,17 +48,16 @@ createServer(async (request, response) => {
     await new Promise((done) => setTimeout(done, 3000));
   }
 
-  const [name, input] = PLAN[Math.min(steps, PLAN.length - 1)];
+  const together = steps === 0 && text.toLowerCase().includes("in one go");
+  const calls = together ? PLAN.slice(0, 2) : [PLAN[Math.min(steps, PLAN.length - 1)]];
   const delta = body.tools
     ? {
-        tool_calls: [
-          {
-            index: 0,
-            id: `call_${steps}`,
-            type: "function",
-            function: { name, arguments: JSON.stringify(input) },
-          },
-        ],
+        tool_calls: calls.map(([name, input], index) => ({
+          index,
+          id: `call_${steps + index}`,
+          type: "function",
+          function: { name, arguments: JSON.stringify(input) },
+        })),
       }
     : { content: JSON.stringify({ answer: "allow" }) };
   const events = [
