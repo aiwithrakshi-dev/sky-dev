@@ -207,7 +207,10 @@ jobs:
           $note = [System.Windows.Automation.AutomationElement]::FromHandle($notepad.MainWindowHandle).FindFirst(
             'Descendants', [System.Windows.Automation.PropertyCondition]::new(
               [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
-          $text = $note.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Trim()
+          Add-Type -Namespace Win32 -Name Text -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr length, System.Text.StringBuilder text);'
+          $written = [System.Text.StringBuilder]::new(500)
+          $null = [Win32.Text]::SendMessage([IntPtr]$note.Current.NativeWindowHandle, 0x000D, [IntPtr]500, $written)
+          $text = $written.ToString()
           "Notepad says: $text"
           if ($text -ne 'Lunch on Friday') { throw 'The note is wrong' }
           Photograph 'windows-notepad.png'
