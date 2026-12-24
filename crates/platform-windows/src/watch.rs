@@ -7,7 +7,10 @@ use std::{
     time::Instant,
 };
 
-use ::windows::Win32::{
+use sky_platform::{
+    INPUT_TAG, PlatformError, Point, Result, UserEvent, UserInput, Watch, Watching,
+};
+use windows::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
@@ -22,11 +25,8 @@ use ::windows::Win32::{
         },
     },
 };
-use sky_platform::{
-    INPUT_TAG, PlatformError, Point, Result, UserEvent, UserInput, Watch, Watching,
-};
 
-use crate::{failed, windows::is_ours};
+use crate::{failed, open_windows::is_ours};
 
 const ACTION: &str = "Listening for the Esc key";
 

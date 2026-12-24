@@ -200,17 +200,27 @@ jobs:
         env:
           # A local signature. Apple silicon refuses to run apps with none.
           APPLE_SIGNING_IDENTITY: "-"
-        run: npm run tauri -- build --target universal-apple-darwin --bundles app,dmg
+        # Tauri lays out the disk image by remote-controlling Finder, which can
+        # hang on a machine without a user. A plain one is made below.
+        run: npm run tauri -- build --target universal-apple-darwin --bundles app
+        timeout-minutes: 40
+      - name: Make a disk image
+        run: |
+          mkdir image && cp -R target/universal-apple-darwin/release/bundle/macos/Sky-Dev.app image/
+          ln -s /Applications image/Applications
+          hdiutil create -volname Sky-Dev -srcfolder image -format UDZO Sky-Dev-Mac.dmg
+        timeout-minutes: 5
       - uses: actions/upload-artifact@v7
         with:
           name: installer-macos
-          path: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: Sky-Dev-Mac.dmg
           if-no-files-found: error
 
       - name: Install and open the app
+        timeout-minutes: 5
         run: |
           set -euo pipefail
-          hdiutil attach target/universal-apple-darwin/release/bundle/dmg/*.dmg -mountpoint /tmp/sky-dev -nobrowse
+          hdiutil attach Sky-Dev-Mac.dmg -mountpoint /tmp/sky-dev -nobrowse
           cp -R /tmp/sky-dev/Sky-Dev.app /Applications/
           hdiutil detach /tmp/sky-dev
           codesign --verify --deep --strict --verbose=2 /Applications/Sky-Dev.app
@@ -224,6 +234,7 @@ jobs:
       # Informational: these machines may not have granted the permissions.
       - name: Self-test
         continue-on-error: true
+        timeout-minutes: 5
         run: |
           status=0
           /Applications/Sky-Dev.app/Contents/MacOS/sky-dev --self-test "$PWD/self-test.json" || status=$?

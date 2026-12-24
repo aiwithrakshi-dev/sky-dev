@@ -223,7 +223,7 @@ fn tool(
 /// Checks a call from a model. The error is written for the model, so that it
 /// can correct itself.
 pub fn parse(call: &ToolCall) -> Result<Step, String> {
-    let click = |kind| {
+    let click = |kind| -> Result<_, String> {
         let fields: Pointing = read(call)?;
         Ok((
             Action::Click {

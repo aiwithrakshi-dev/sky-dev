@@ -1,6 +1,7 @@
 //! Windows only asks about the microphone.
 
-use ::windows::{
+use sky_platform::{Access, Permission, PermissionStatus, Permissions, PlatformError, Result};
+use windows::{
     Win32::{
         Foundation::ERROR_SUCCESS,
         System::Registry::{
@@ -10,7 +11,6 @@ use ::windows::{
     },
     core::{HSTRING, PCWSTR, w},
 };
-use sky_platform::{Access, Permission, PermissionStatus, Permissions, PlatformError, Result};
 
 const MICROPHONE: &str =
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";

@@ -1,6 +1,7 @@
 //! Finds windows and tells what they belong to.
 
-use ::windows::{
+use sky_platform::{OVERLAY_TITLE, Rect, Result, is_password_manager};
+use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT},
         Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
@@ -10,7 +11,6 @@ use ::windows::{
     },
     core::BOOL,
 };
-use sky_platform::{OVERLAY_TITLE, Rect, Result, is_password_manager};
 
 use crate::{failed, process};
 

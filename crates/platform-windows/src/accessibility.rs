@@ -2,7 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use ::windows::{
+use sky_platform::{
+    Accessibility, ElementIds, Found, PlatformError, Rect, Result, Whose, WindowContents,
+    is_password_manager,
+};
+use windows::{
     Win32::{
         Foundation::HWND,
         System::{
@@ -14,14 +18,11 @@ use ::windows::{
     },
     core::BSTR,
 };
-use sky_platform::{
-    Accessibility, ElementIds, Found, PlatformError, Rect, Result, Whose, WindowContents,
-    is_password_manager,
-};
 
 use crate::{
-    failed, process,
-    windows::{self as open, title},
+    failed,
+    open_windows::{self, title},
+    process,
     worker::Worker,
 };
 
@@ -56,7 +57,7 @@ impl Accessibility for WindowReader {
     }
 
     fn blocked_windows(&self) -> Result<Vec<String>> {
-        Ok(open::shown()?
+        Ok(open_windows::shown()?
             .into_iter()
             .filter(|window| !title(*window).is_empty())
             .filter(|window| process::has_more_rights_than_us(process::id_of(*window)))
@@ -69,10 +70,10 @@ impl Reader {
     fn read(&mut self, whose: Whose, token_budget: usize) -> Result<WindowContents> {
         // SAFETY: takes no arguments.
         let mut window = unsafe { GetForegroundWindow() };
-        if whose == Whose::OtherApps && open::is_ours(window) {
-            window = open::shown()?
+        if whose == Whose::OtherApps && open_windows::is_ours(window) {
+            window = open_windows::shown()?
                 .into_iter()
-                .find(|window| !open::is_ours(*window) && !title(*window).is_empty())
+                .find(|window| !open_windows::is_ours(*window) && !title(*window).is_empty())
                 .ok_or(PlatformError::NoWindow)?;
         }
         if window.is_invalid() {
@@ -97,7 +98,7 @@ impl Reader {
     }
 }
 
-fn connect() -> ::windows::core::Result<IUIAutomation2> {
+fn connect() -> windows::core::Result<IUIAutomation2> {
     // SAFETY: COM is running on this thread.
     unsafe {
         let automation: IUIAutomation2 =
@@ -112,7 +113,7 @@ fn connect() -> ::windows::core::Result<IUIAutomation2> {
 fn controls(
     automation: &IUIAutomation2,
     window: HWND,
-) -> ::windows::core::Result<Vec<Found<Vec<i32>>>> {
+) -> windows::core::Result<Vec<Found<Vec<i32>>>> {
     // Fetching everything in one call matters: each call to another app takes
     // around a millisecond.
     //
@@ -153,7 +154,7 @@ fn controls(
 /// # Safety
 ///
 /// Must run on the thread that fetched the element.
-unsafe fn control(element: &IUIAutomationElement) -> ::windows::core::Result<Found<Vec<i32>>> {
+unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found<Vec<i32>>> {
     // SAFETY: the caller is on the right thread.
     unsafe {
         let kind = element.CachedControlType()?;
@@ -192,12 +193,12 @@ unsafe fn control(element: &IUIAutomationElement) -> ::windows::core::Result<Fou
 /// # Safety
 ///
 /// Must run on the thread that fetched the element.
-unsafe fn runtime_id(element: &IUIAutomationElement) -> ::windows::core::Result<Vec<i32>> {
+unsafe fn runtime_id(element: &IUIAutomationElement) -> windows::core::Result<Vec<i32>> {
     // SAFETY: the array belongs to us until it is destroyed, and is only read
     // within its own bounds.
     unsafe {
         let array: *mut SAFEARRAY = element.GetRuntimeId()?;
-        let numbers = || -> ::windows::core::Result<Vec<i32>> {
+        let numbers = || -> windows::core::Result<Vec<i32>> {
             (SafeArrayGetLBound(array, 1)?..=SafeArrayGetUBound(array, 1)?)
                 .map(|index| {
                     let mut number = 0_i32;

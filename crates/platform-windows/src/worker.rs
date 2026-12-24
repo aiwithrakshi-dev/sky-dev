@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use ::windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use sky_platform::{PlatformError, Result};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
 type Job<S> = Box<dyn FnOnce(&mut S) + Send>;
 
