@@ -61,8 +61,6 @@ impl Client {
         };
         let base = parse_address(address.unwrap_or(default))?;
 
-        // Fails if something else in the app chose first, which is fine too.
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let is_local = is_local(&base);
         let mut http = reqwest::Client::builder()
             .user_agent(concat!("Sky-Dev/", env!("CARGO_PKG_VERSION")))
@@ -262,7 +260,7 @@ impl Planner for Client {
     async fn plan(
         &self,
         request: &Request,
-        on_text: &(dyn Fn(&str) + Send + Sync),
+        on_text: &(dyn for<'t> Fn(&'t str) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<Reply> {
         or_cancelled(cancel, self.reply(request, on_text)).await

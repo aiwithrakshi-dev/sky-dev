@@ -33,7 +33,7 @@ pub trait Planner: Send + Sync {
     async fn plan(
         &self,
         request: &Request,
-        on_text: &(dyn Fn(&str) + Send + Sync),
+        on_text: &(dyn for<'t> Fn(&'t str) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<Reply>;
 }
