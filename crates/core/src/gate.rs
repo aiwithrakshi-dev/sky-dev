@@ -297,7 +297,7 @@ fn has_card_number(text: &str) -> bool {
                     (_, double) => double / 10 + double % 10,
                 })
                 .sum();
-            (13..=19).contains(&digits.len()) && sum % 10 == 0
+            (13..=19).contains(&digits.len()) && sum.is_multiple_of(10)
         })
 }
 
