@@ -124,8 +124,10 @@ jobs:
       - name: Start Ollama with a small model
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          # The installer returns before the server is ready.
-          timeout 60 sh -c 'until ollama --version && ollama list; do sleep 1; done'
+          # The installer returns before the server is ready, and sometimes it
+          # does not start one at all.
+          timeout 20 sh -c 'until ollama list; do sleep 1; done' || (nohup ollama serve > ollama.log 2>&1 &)
+          timeout 60 sh -c 'until ollama list; do sleep 1; done'
           ollama pull qwen3:0.6b
       - name: Use it
         run: cargo test --locked -p sky-providers --test ollama -- --ignored --nocapture
