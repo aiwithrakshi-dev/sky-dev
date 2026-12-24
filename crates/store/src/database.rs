@@ -1,0 +1,256 @@
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::{Result, StoreError};
+
+/// Each entry upgrades the database by one version. Never change one that has
+/// shipped; add another.
+const MIGRATIONS: &[&str] = &["
+    CREATE TABLE setting (
+        name TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE usage (
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL DEFAULT (unixepoch()),
+        task TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        nanodollars INTEGER
+    ) STRICT;
+    CREATE INDEX usage_at ON usage (at);
+"];
+
+/// Settings and usage. Never holds a key.
+pub struct Database(Mutex<Connection>);
+
+/// The usage of one request to a model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageRecord {
+    pub task: String,
+    pub provider: String,
+    pub model: String,
+    /// Everything the model read, cached or not.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// `None` if the price is not known. A billionth of a dollar is small
+    /// enough to add up single tokens without rounding.
+    pub nanodollars: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Totals {
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub nanodollars: u64,
+    /// Requests whose price is not known, and which `nanodollars` leaves out.
+    pub unpriced_requests: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TaskTotal {
+    pub task: String,
+    #[serde(flatten)]
+    pub totals: Totals,
+}
+
+impl Database {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::prepare(Connection::open(path)?)
+    }
+
+    fn prepare(mut connection: Connection) -> Result<Self> {
+        let version: usize = connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?
+            as usize;
+        if version > MIGRATIONS.len() {
+            return Err(StoreError::TooNew);
+        }
+        for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
+            let change = connection.transaction()?;
+            change.execute_batch(migration)?;
+            change.pragma_update(None, "user_version", index as u32 + 1)?;
+            change.commit()?;
+        }
+        Ok(Self(Mutex::new(connection)))
+    }
+
+    fn connection(&self) -> MutexGuard<'_, Connection> {
+        // SQLite undoes an unfinished change, so the data is intact after a
+        // panic.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn setting<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        let value: Option<String> = self
+            .connection()
+            .query_row("SELECT value FROM setting WHERE name = ?1", [name], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(value
+            .map(|value| serde_json::from_str(&value))
+            .transpose()?)
+    }
+
+    pub fn save_setting<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
+        self.connection().execute(
+            "INSERT INTO setting (name, value) VALUES (?1, ?2)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            params![name, serde_json::to_string(value)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn add_usage(&self, record: &UsageRecord) -> Result<()> {
+        self.connection().execute(
+            "INSERT INTO usage (task, provider, model, input_tokens, output_tokens, nanodollars)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                record.task,
+                record.provider,
+                record.model,
+                signed(record.input_tokens),
+                signed(record.output_tokens),
+                record.nanodollars.map(signed),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Since midnight, in the user's own time zone.
+    pub fn usage_today(&self) -> Result<Totals> {
+        Ok(self.connection().query_row(
+            &format!(
+                "SELECT {TOTALS} FROM usage
+                 WHERE at >= unixepoch('now', 'localtime', 'start of day', 'utc')"
+            ),
+            [],
+            |row| totals(row, 0),
+        )?)
+    }
+
+    /// The latest tasks, newest first.
+    pub fn usage_by_task(&self, limit: u32) -> Result<Vec<TaskTotal>> {
+        let connection = self.connection();
+        let mut query = connection.prepare(&format!(
+            "SELECT task, {TOTALS} FROM usage GROUP BY task ORDER BY max(id) DESC LIMIT ?1"
+        ))?;
+        let rows = query.query_map([limit], |row| {
+            Ok(TaskTotal {
+                task: row.get(0)?,
+                totals: totals(row, 1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+const TOTALS: &str = "count(*), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), \
+                      coalesce(sum(nanodollars), 0), count(*) - count(nanodollars)";
+
+fn totals(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Totals> {
+    let number = |offset| Ok(row.get::<_, i64>(first + offset)?.unsigned_abs());
+    Ok(Totals {
+        requests: number(0)?,
+        input_tokens: number(1)?,
+        output_tokens: number(2)?,
+        nanodollars: number(3)?,
+        unpriced_requests: number(4)?,
+    })
+}
+
+/// SQLite only has signed numbers.
+fn signed(number: u64) -> i64 {
+    i64::try_from(number).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database() -> Database {
+        Database::prepare(Connection::open_in_memory().unwrap()).unwrap()
+    }
+
+    fn record(task: &str, nanodollars: Option<u64>) -> UsageRecord {
+        UsageRecord {
+            task: task.into(),
+            provider: "test".into(),
+            model: "model".into(),
+            input_tokens: 100,
+            output_tokens: 10,
+            nanodollars,
+        }
+    }
+
+    #[test]
+    fn settings_are_replaced_and_missing_ones_are_none() {
+        let database = database();
+        assert_eq!(database.setting::<Vec<u8>>("list").unwrap(), None);
+        database.save_setting("list", &vec![1, 2]).unwrap();
+        database.save_setting("list", &vec![3]).unwrap();
+        assert_eq!(database.setting("list").unwrap(), Some(vec![3]));
+        assert!(matches!(
+            database.setting::<String>("list"),
+            Err(StoreError::Setting(_))
+        ));
+    }
+
+    #[test]
+    fn usage_adds_up_by_day_and_by_task() {
+        let database = database();
+        assert_eq!(database.usage_today().unwrap(), Totals::default());
+        for record in [
+            record("one", Some(5)),
+            record("two", None),
+            record("one", Some(7)),
+        ] {
+            database.add_usage(&record).unwrap();
+        }
+        database
+            .connection()
+            .execute("UPDATE usage SET at = at - 172800 WHERE id = 1", [])
+            .unwrap();
+
+        let today = database.usage_today().unwrap();
+        assert_eq!((today.requests, today.nanodollars), (2, 7));
+        assert_eq!((today.input_tokens, today.output_tokens), (200, 20));
+        assert_eq!(today.unpriced_requests, 1);
+
+        let tasks = database.usage_by_task(10).unwrap();
+        let summary: Vec<_> = tasks
+            .iter()
+            .map(|task| (&*task.task, task.totals.nanodollars))
+            .collect();
+        assert_eq!(summary, [("one", 12), ("two", 0)]);
+        assert_eq!(database.usage_by_task(1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn data_survives_reopening_and_newer_data_is_refused() {
+        let path = std::env::temp_dir().join(format!("sky-dev-{}.db", std::process::id()));
+        Database::open(&path)
+            .unwrap()
+            .save_setting("kept", &true)
+            .unwrap();
+        let again = Database::open(&path).unwrap();
+        assert_eq!(again.setting("kept").unwrap(), Some(true));
+        again
+            .connection()
+            .pragma_update(None, "user_version", 99)
+            .unwrap();
+        drop(again);
+        assert!(matches!(Database::open(&path), Err(StoreError::TooNew)));
+        std::fs::remove_file(&path).unwrap();
+    }
+}

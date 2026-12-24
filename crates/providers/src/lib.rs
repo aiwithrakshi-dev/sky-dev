@@ -1,2 +1,51 @@
-//! One module per model provider, behind the `Planner`, `Decider`,
-//! `Transcriber` and `Speaker` traits. Code lands in Phase 2.
+//! Talks to model providers over plain HTTP, with keys the user brings.
+//!
+//! [`Client`] speaks to every provider. The modules named after a wire format
+//! only translate between JSON and the types in `types`, so they are tested
+//! without a network.
+
+mod anthropic;
+mod chat;
+mod client;
+mod error;
+mod openai;
+mod price;
+mod sse;
+mod types;
+mod wire;
+
+pub use client::Client;
+pub use error::ProviderError;
+pub use price::{PRICES_FROM, Price};
+pub use tokio_util::sync::CancellationToken;
+pub use types::{
+    Decision, Input, ModelInfo, ProviderId, Question, Reply, Request, Stop, Tool, ToolCall,
+    ToolResult, Turn, Usage,
+};
+
+pub type Result<T> = std::result::Result<T, ProviderError>;
+
+/// Plans the next step from the conversation, the screen and the tools.
+#[async_trait::async_trait]
+pub trait Planner: Send + Sync {
+    /// Calls `on_text` with each piece of text as it arrives. Dropping out
+    /// through `cancel` closes the connection at once.
+    async fn plan(
+        &self,
+        request: &Request,
+        on_text: &(dyn Fn(&str) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<Reply>;
+}
+
+/// Picks one of a few answers, quickly.
+#[async_trait::async_trait]
+pub trait Decider: Send + Sync {
+    /// An error means there is no answer. Treat it as the safest option.
+    async fn decide(
+        &self,
+        model: &str,
+        question: &Question,
+        cancel: &CancellationToken,
+    ) -> Result<Decision>;
+}

@@ -1,0 +1,693 @@
+//! Runs the real client against a server on this computer that gives prepared
+//! answers. See `fixtures/README.md` for where the answers come from.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use sky_providers::{
+    CancellationToken, Client, Decider, Input, Planner, ProviderError, ProviderId, Question, Reply,
+    Request, Stop, Tool, ToolResult, Turn,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+const KEY: &str = "sk-test-CANARY";
+
+const ANTHROPIC_CALL: &str = include_str!("fixtures/documented/anthropic-tool-call.sse");
+const OPENAI_CALL: &str = include_str!("fixtures/documented/openai-tool-call.sse");
+const OPENROUTER_CALL: &str = include_str!("fixtures/documented/openrouter-tool-call.sse");
+const OPENROUTER_MODELS: &str = include_str!("fixtures/live/openrouter-models.json");
+const ANTHROPIC_BAD_KEY: &str = include_str!("fixtures/live/anthropic-bad-key.json");
+const OPENAI_BAD_KEY: &str = include_str!("fixtures/live/openai-bad-key.json");
+const OPENROUTER_BAD_KEY: &str = include_str!("fixtures/live/openrouter-bad-key.json");
+
+/// One prepared answer.
+struct Answer {
+    status: u16,
+    headers: &'static str,
+    body: String,
+    /// Keep the connection open and say nothing more.
+    hang: bool,
+}
+
+fn answer(status: u16, body: impl Into<String>) -> Answer {
+    Answer {
+        status,
+        headers: "",
+        body: body.into(),
+        hang: false,
+    }
+}
+
+struct Received {
+    head: String,
+    body: Value,
+}
+
+struct Server {
+    address: String,
+    received: Arc<Mutex<Vec<Received>>>,
+}
+
+impl Server {
+    /// Gives each answer once, in order.
+    async fn start(answers: Vec<Answer>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&received);
+        tokio::spawn(async move {
+            for answer in answers {
+                let (mut connection, _) = listener.accept().await.unwrap();
+                log.lock().unwrap().push(read(&mut connection).await);
+                let length = if answer.hang {
+                    String::new()
+                } else {
+                    format!("Content-Length: {}\r\n", answer.body.len())
+                };
+                let head = format!(
+                    "HTTP/1.1 {} Test\r\nConnection: close\r\n{length}{}\r\n",
+                    answer.status, answer.headers
+                );
+                connection.write_all(head.as_bytes()).await.unwrap();
+                connection.write_all(answer.body.as_bytes()).await.unwrap();
+                if answer.hang {
+                    // Until the client hangs up.
+                    let _ = connection.read(&mut [0]).await;
+                }
+            }
+        });
+        Self { address, received }
+    }
+
+    fn client(&self, provider: ProviderId) -> Client {
+        Client::new(provider, Some(KEY.into()), Some(&self.address)).unwrap()
+    }
+
+    fn requests(&self) -> usize {
+        self.received.lock().unwrap().len()
+    }
+
+    fn body(&self, index: usize) -> Value {
+        self.received.lock().unwrap()[index].body.clone()
+    }
+
+    fn head(&self, index: usize) -> String {
+        self.received.lock().unwrap()[index].head.clone()
+    }
+}
+
+async fn read(connection: &mut TcpStream) -> Received {
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = connection.read(&mut buffer).await.unwrap();
+        bytes.extend_from_slice(&buffer[..count]);
+        let text = String::from_utf8_lossy(&bytes);
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            assert_ne!(count, 0, "the request was cut off");
+            continue;
+        };
+        let head = head.to_lowercase();
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .map_or(0, |length| length.parse().unwrap());
+        if body.len() >= length {
+            return Received {
+                body: serde_json::from_str(body).unwrap_or(Value::Null),
+                head,
+            };
+        }
+    }
+}
+
+fn request() -> Request {
+    Request {
+        model: "a-model".into(),
+        system: "Be brief.".into(),
+        turns: vec![Turn::User(vec![
+            Input::Text("What is the weather?".into()),
+            Input::Jpeg(vec![1, 2, 3]),
+        ])],
+        tools: vec![Tool {
+            name: "get_weather",
+            description: "Gets the weather",
+            schema: json!({
+                "type": "object",
+                "properties": { "location": { "type": "string" } },
+                "required": ["location"],
+            }),
+        }],
+        answer_schema: None,
+        max_tokens: 1000,
+    }
+}
+
+async fn plan(client: &Client, request: &Request) -> Result<(Reply, String), ProviderError> {
+    let text = Mutex::new(String::new());
+    let reply = client
+        .plan(
+            request,
+            &|piece| text.lock().unwrap().push_str(piece),
+            &CancellationToken::new(),
+        )
+        .await?;
+    Ok((reply, text.into_inner().unwrap()))
+}
+
+#[tokio::test]
+async fn a_tool_call_is_understood_in_every_format() {
+    for (provider, stream, location, text) in [
+        (
+            ProviderId::Anthropic,
+            ANTHROPIC_CALL,
+            "San Francisco, CA",
+            "Okay, let's check the weather for San Francisco, CA:",
+        ),
+        (
+            ProviderId::OpenAi,
+            OPENAI_CALL,
+            "Paris, France",
+            "Checking.",
+        ),
+        (
+            ProviderId::OpenRouter,
+            OPENROUTER_CALL,
+            "Paris",
+            "Checking.",
+        ),
+        (
+            ProviderId::Compatible,
+            OPENROUTER_CALL,
+            "Paris",
+            "Checking.",
+        ),
+    ] {
+        let server = Server::start(vec![answer(200, stream)]).await;
+        let (reply, streamed) = plan(&server.client(provider), &request()).await.unwrap();
+        assert_eq!(reply.stop, Stop::CallsTools, "{provider:?}");
+        assert_eq!(reply.text, text, "{provider:?}");
+        assert_eq!(streamed, text, "{provider:?}");
+        assert_eq!(reply.calls.len(), 1, "{provider:?}");
+        assert_eq!(reply.calls[0].name, "get_weather");
+        assert_eq!(reply.calls[0].arguments, json!({ "location": location }));
+        assert!(reply.usage.output > 0, "{provider:?}");
+        assert!(reply.timing.first <= reply.timing.total);
+    }
+}
+
+#[tokio::test]
+async fn usage_does_not_count_cached_tokens_twice() {
+    let server = Server::start(vec![answer(200, OPENAI_CALL), answer(200, OPENROUTER_CALL)]).await;
+    let (openai, _) = plan(&server.client(ProviderId::OpenAi), &request())
+        .await
+        .unwrap();
+    assert_eq!(openai.usage.input, 376);
+    assert_eq!(openai.usage.cached_input, 1024);
+    assert_eq!(openai.usage.cache_write, 100);
+    assert_eq!(openai.usage.total_input(), 1500);
+
+    let (openrouter, _) = plan(&server.client(ProviderId::OpenRouter), &request())
+        .await
+        .unwrap();
+    assert_eq!(openrouter.usage.input, 8);
+    assert_eq!(openrouter.usage.nanodollars(None), Some(1_200_000));
+}
+
+#[tokio::test]
+async fn requests_have_the_shape_each_provider_documents() {
+    let server = Server::start(vec![
+        answer(200, ANTHROPIC_CALL),
+        answer(200, OPENAI_CALL),
+        answer(200, OPENROUTER_CALL),
+    ])
+    .await;
+    for provider in [
+        ProviderId::Anthropic,
+        ProviderId::OpenAi,
+        ProviderId::OpenRouter,
+    ] {
+        plan(&server.client(provider), &request()).await.unwrap();
+    }
+
+    let (head, body) = (server.head(0), server.body(0));
+    assert!(head.starts_with("post /v1/messages "));
+    assert!(head.contains("anthropic-version: 2026-10-21"));
+    assert!(head.contains("x-api-key: sk-test-canary"));
+    assert_eq!(body["system"], "Be brief.");
+    assert_eq!(body["messages"][0]["content"][1]["source"]["data"], "AQID");
+    assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+
+    let (head, body) = (server.head(1), server.body(1));
+    assert!(head.starts_with("post /v1/responses "));
+    assert!(head.contains("authorization: bearer sk-test-canary"));
+    assert_eq!(body["instructions"], "Be brief.");
+    assert_eq!(body["store"], false);
+    assert_eq!(
+        body["input"][0]["content"][1]["image_url"],
+        "data:image/jpeg;base64,AQID"
+    );
+    assert_eq!(body["tools"][0]["name"], "get_weather");
+
+    let (head, body) = (server.head(2), server.body(2));
+    assert!(head.starts_with("post /v1/chat/completions "));
+    assert_eq!(body["messages"][0]["role"], "system");
+    assert_eq!(
+        body["messages"][1]["content"][1]["image_url"]["url"],
+        "data:image/jpeg;base64,AQID"
+    );
+    assert_eq!(body["tools"][0]["function"]["name"], "get_weather");
+}
+
+/// A conversation continues with the original reply, thinking included.
+#[tokio::test]
+async fn replies_are_sent_back_unchanged() {
+    for (provider, stream, pointer) in [
+        (ProviderId::Anthropic, ANTHROPIC_CALL, "/messages"),
+        (ProviderId::OpenAi, OPENAI_CALL, "/input"),
+        (ProviderId::OpenRouter, OPENROUTER_CALL, "/messages"),
+    ] {
+        let server = Server::start(vec![answer(200, stream), answer(200, stream)]).await;
+        let client = server.client(provider);
+        let mut request = request();
+        let (reply, _) = plan(&client, &request).await.unwrap();
+        let result = ToolResult {
+            call_id: reply.calls[0].id.clone(),
+            content: vec![Input::Text("Sunny".into()), Input::Jpeg(vec![1, 2, 3])],
+            failed: false,
+        };
+        request.turns.push(Turn::Model(reply.clone()));
+        request.turns.push(Turn::ToolResults(vec![result]));
+        plan(&client, &request).await.unwrap();
+
+        let body = server.body(1);
+        let sent = body.pointer(pointer).unwrap().to_string();
+        assert!(sent.contains("Sunny"), "{provider:?}");
+        match provider {
+            ProviderId::Anthropic => {
+                assert_eq!(body["messages"][1]["content"], reply.original);
+                assert_eq!(
+                    body["messages"][1]["content"][1]["input"]["location"],
+                    "San Francisco, CA"
+                );
+                assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
+            }
+            ProviderId::OpenAi => {
+                assert_eq!(body["input"][1]["encrypted_content"], "gAAAA");
+                assert_eq!(body["input"][4]["call_id"], "call_1234xyz");
+            }
+            _ => {
+                let details = &body["messages"][2]["reasoning_details"];
+                assert_eq!(details.as_array().unwrap().len(), 1);
+                assert_eq!(details[0]["text"], "The user wants weather.");
+                assert_eq!(details[0]["signature"], "abc");
+                assert_eq!(body["messages"][3]["role"], "tool");
+                assert_eq!(body["messages"][4]["role"], "user");
+            }
+        }
+    }
+}
+
+/// The user may switch to another provider in the middle of a task.
+#[tokio::test]
+async fn a_reply_from_another_provider_is_translated() {
+    let server = Server::start(vec![
+        answer(200, ANTHROPIC_CALL),
+        answer(200, OPENAI_CALL),
+        answer(200, OPENROUTER_CALL),
+        answer(200, ANTHROPIC_CALL),
+    ])
+    .await;
+    let mut request = request();
+    let (first, _) = plan(&server.client(ProviderId::Anthropic), &request)
+        .await
+        .unwrap();
+    request.turns.push(Turn::Model(first));
+    let (second, _) = plan(&server.client(ProviderId::OpenAi), &request)
+        .await
+        .unwrap();
+    plan(&server.client(ProviderId::OpenRouter), &request)
+        .await
+        .unwrap();
+    request.turns[1] = Turn::Model(second);
+    plan(&server.client(ProviderId::Anthropic), &request)
+        .await
+        .unwrap();
+
+    assert_eq!(server.body(1)["input"][2]["name"], "get_weather");
+    let call = &server.body(2)["messages"][2]["tool_calls"][0];
+    assert_eq!(call["function"]["name"], "get_weather");
+    let block = &server.body(3)["messages"][1]["content"][1];
+    assert_eq!(block["input"]["location"], "Paris, France");
+    assert!(!server.body(3).to_string().contains("gAAAA"));
+}
+
+#[tokio::test]
+async fn refused_keys_are_recognised_and_never_repeated() {
+    for (provider, status, body) in [
+        (ProviderId::Anthropic, 401, ANTHROPIC_BAD_KEY),
+        (ProviderId::OpenAi, 401, OPENAI_BAD_KEY),
+        (ProviderId::OpenRouter, 401, OPENROUTER_BAD_KEY),
+    ] {
+        let server = Server::start(vec![answer(status, body)]).await;
+        let error = server
+            .client(provider)
+            .models(&CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error, ProviderError::BadKey);
+        assert_eq!(server.requests(), 1, "a bad key is not tried again");
+        assert!(!error.explain(provider).contains("sk-"));
+    }
+
+    let echo = json!({ "error": { "message": format!("{KEY} is odd. {}", "x".repeat(999)) } });
+    let server = Server::start(vec![answer(400, echo.to_string())]).await;
+    let error = plan(&server.client(ProviderId::OpenAi), &request())
+        .await
+        .unwrap_err();
+    let shown = error.explain(ProviderId::OpenAi);
+    assert!(shown.contains("[key] is odd"), "{shown}");
+    assert!(!format!("{shown}{error:?}").contains(KEY));
+    assert!(shown.len() < 400);
+}
+
+#[tokio::test]
+async fn errors_are_told_apart() {
+    let anthropic = |kind: &str, code: &str| {
+        json!({ "type": "error", "error": {
+            "type": kind, "message": "m", "details": { "error_code": code }
+        }})
+    };
+    let openai = |code: &str| json!({ "error": { "message": "m", "type": "t", "code": code } });
+    let openrouter = |code: u16| json!({ "error": { "message": "m", "code": code } });
+    use ProviderError::*;
+    use ProviderId::*;
+    for (provider, status, body, expected) in [
+        (Anthropic, 402, anthropic("billing_error", ""), NoCredit),
+        (
+            Anthropic,
+            429,
+            anthropic("rate_limit_error", "enforced_spend_limit_reached"),
+            NoCredit,
+        ),
+        (
+            Anthropic,
+            403,
+            anthropic("permission_error", ""),
+            NotAllowed,
+        ),
+        (
+            Anthropic,
+            404,
+            anthropic("not_found_error", ""),
+            NoSuchModel,
+        ),
+        (Anthropic, 413, anthropic("request_too_large", ""), TooLarge),
+        (OpenAi, 429, openai("credit_balance_exhausted"), NoCredit),
+        (
+            OpenAi,
+            429,
+            openai("project_spend_limit_exceeded"),
+            NoCredit,
+        ),
+        (
+            OpenAi,
+            429,
+            openai("organization_usage_limit_exceeded"),
+            NoCredit,
+        ),
+        (OpenAi, 404, openai("model_not_found"), NoSuchModel),
+        (OpenAi, 400, openai("invalid_value"), Rejected("m".into())),
+        (OpenRouter, 402, openrouter(402), NoCredit),
+        (OpenRouter, 403, openrouter(403), NotAllowed),
+        (Compatible, 404, json!("not found"), NoSuchModel),
+    ] {
+        let server = Server::start(vec![answer(status, body.to_string())]).await;
+        let error = plan(&server.client(provider), &request())
+            .await
+            .unwrap_err();
+        assert_eq!(error, expected, "{provider:?} {status} {body}");
+    }
+}
+
+#[tokio::test]
+async fn temporary_errors_are_tried_again() {
+    let overloaded = || {
+        answer(
+            529,
+            r#"{"type":"error","error":{"type":"overloaded_error"}}"#,
+        )
+    };
+    let server = Server::start(vec![
+        overloaded(),
+        overloaded(),
+        answer(200, ANTHROPIC_CALL),
+    ])
+    .await;
+    plan(&server.client(ProviderId::Anthropic), &request())
+        .await
+        .unwrap();
+    assert_eq!(server.requests(), 3);
+
+    let server = Server::start(vec![overloaded(), overloaded(), overloaded()]).await;
+    let error = plan(&server.client(ProviderId::Anthropic), &request())
+        .await
+        .unwrap_err();
+    assert_eq!(error, ProviderError::Overloaded);
+    assert_eq!(server.requests(), 3);
+}
+
+#[tokio::test]
+async fn the_provider_decides_how_long_to_wait() {
+    let limited = |headers| Answer {
+        headers,
+        ..answer(429, r#"{"error":{"code":"rate_limit_exceeded"}}"#)
+    };
+    let server = Server::start(vec![
+        limited("Retry-After: 1\r\n"),
+        answer(200, OPENAI_CALL),
+    ])
+    .await;
+    let start = Instant::now();
+    plan(&server.client(ProviderId::OpenAi), &request())
+        .await
+        .unwrap();
+    assert!(start.elapsed() >= Duration::from_secs(1));
+
+    // Too long to wait without telling the user.
+    let server = Server::start(vec![limited("Retry-After: 90\r\n")]).await;
+    let error = plan(&server.client(ProviderId::OpenAi), &request())
+        .await
+        .unwrap_err();
+    assert!(error.explain(ProviderId::OpenAi).contains("2 minutes"));
+
+    let server = Server::start(vec![limited("X-Should-Retry: false\r\n")]).await;
+    plan(&server.client(ProviderId::OpenAi), &request())
+        .await
+        .unwrap_err();
+    assert_eq!(server.requests(), 1);
+}
+
+#[tokio::test]
+async fn stopping_takes_effect_at_once() {
+    let start_of_reply = &ANTHROPIC_CALL[..ANTHROPIC_CALL.find("event: ping").unwrap()];
+    for body in ["", start_of_reply] {
+        let server = Server::start(vec![Answer {
+            hang: true,
+            ..answer(200, body)
+        }])
+        .await;
+        let client = server.client(ProviderId::Anthropic);
+        let cancel = CancellationToken::new();
+        let stopper = cancel.clone();
+        let stopped = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            stopper.cancel();
+            Instant::now()
+        });
+        let error = client.plan(&request(), &|_| {}, &cancel).await.unwrap_err();
+        let delay = stopped.await.unwrap().elapsed();
+        assert_eq!(error, ProviderError::Cancelled);
+        assert!(delay < Duration::from_millis(100), "took {delay:?}");
+    }
+}
+
+#[tokio::test]
+async fn half_a_reply_is_never_acted_on() {
+    // The connection ends before the reply does.
+    for (provider, stream) in [
+        (ProviderId::Anthropic, ANTHROPIC_CALL),
+        (ProviderId::OpenAi, OPENAI_CALL),
+        (ProviderId::OpenRouter, OPENROUTER_CALL),
+    ] {
+        let half = &stream[..stream.len() / 2];
+        let server = Server::start(vec![answer(200, half)]).await;
+        let error = plan(&server.client(provider), &request())
+            .await
+            .unwrap_err();
+        assert_eq!(error, ProviderError::Interrupted, "{provider:?}");
+    }
+
+    // The model ran out of tokens in the middle of a call.
+    for (provider, stream) in [
+        (
+            ProviderId::Anthropic,
+            ANTHROPIC_CALL
+                .replace(
+                    r#""stop_reason":"tool_use""#,
+                    r#""stop_reason":"max_tokens""#,
+                )
+                .replace(r#" CA\"}"#, ""),
+        ),
+        (
+            ProviderId::OpenRouter,
+            OPENROUTER_CALL
+                .replace(r#""tool_calls"}"#, r#""length"}"#)
+                .replace(r#"\"Paris\"}"#, ""),
+        ),
+    ] {
+        let server = Server::start(vec![answer(200, stream)]).await;
+        let (reply, _) = plan(&server.client(provider), &request()).await.unwrap();
+        assert_eq!(reply.stop, Stop::TooLong, "{provider:?}");
+        assert!(reply.calls.is_empty(), "{provider:?}");
+    }
+}
+
+#[tokio::test]
+async fn errors_in_the_middle_of_a_reply_are_noticed() {
+    for (provider, event, expected) in [
+        (
+            ProviderId::Anthropic,
+            r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
+            ProviderError::Overloaded,
+        ),
+        (
+            ProviderId::OpenAi,
+            r#"{"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"m"}}}"#,
+            ProviderError::Overloaded,
+        ),
+        (
+            ProviderId::OpenRouter,
+            r#"{"error":{"code":402,"message":"m"},"choices":[{"delta":{},"finish_reason":"error"}]}"#,
+            ProviderError::NoCredit,
+        ),
+    ] {
+        let server = Server::start(vec![answer(200, format!("data: {event}\n\n"))]).await;
+        let error = plan(&server.client(provider), &request())
+            .await
+            .unwrap_err();
+        assert_eq!(error, expected, "{provider:?}");
+    }
+}
+
+#[tokio::test]
+async fn keys_do_not_follow_a_redirect() {
+    let other = Server::start(vec![answer(200, "{}")]).await;
+    let headers = format!("Location: {}/models\r\n", other.address);
+    let server = Server::start(vec![Answer {
+        headers: headers.leak(),
+        ..answer(302, "")
+    }])
+    .await;
+    server
+        .client(ProviderId::OpenAi)
+        .models(&CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(other.requests(), 0);
+}
+
+#[tokio::test]
+async fn models_are_listed_with_what_the_provider_says_about_them() {
+    let server = Server::start(vec![
+        answer(200, "{}"),
+        answer(200, OPENROUTER_MODELS),
+        answer(200, r#"{"object":"list","data":[{"id":"llama3.2"}]}"#),
+        answer(
+            200,
+            r#"{"data":[{"id":"claude-opus-5-6","display_name":"Claude Opus 5.6",
+                "capabilities":{"image_input":{"supported":true}}}]}"#,
+        ),
+        answer(200, r#"{"data":[{"id":"gpt-6-luna"}]}"#),
+    ])
+    .await;
+    let cancel = CancellationToken::new();
+    let list = async |provider| server.client(provider).models(&cancel).await.unwrap();
+
+    let models = list(ProviderId::OpenRouter).await;
+    // The list is public, so the key is checked separately.
+    assert!(server.head(0).starts_with("get /v1/key "));
+    let haiku = &models[0];
+    assert_eq!(haiku.name, "Anthropic: Claude Haiku 5.5");
+    assert_eq!((haiku.vision, haiku.tools), (Some(true), Some(true)));
+    let price = haiku.price.unwrap();
+    assert_eq!((price.input, price.output), (0.1, 0.5));
+    assert_eq!((price.cached_input, price.cache_write), (0.01, 0.125));
+    assert!(models.iter().any(|model| model.tools == Some(false)));
+
+    let models = list(ProviderId::Compatible).await;
+    assert_eq!(models[0].name, "llama3.2");
+    assert_eq!((models[0].vision, models[0].price), (None, None));
+
+    let models = list(ProviderId::Anthropic).await;
+    assert_eq!(models[0].name, "Claude Opus 5.6");
+    assert_eq!(models[0].vision, Some(true));
+    assert_eq!(models[0].price.unwrap().input, 4.0);
+
+    let models = list(ProviderId::OpenAi).await;
+    assert_eq!((models[0].vision, models[0].tools), (None, None));
+}
+
+#[tokio::test]
+async fn a_wrong_address_or_missing_server_is_explained() {
+    let server = Server::start(vec![answer(404, "nothing here"), answer(200, "<html>")]).await;
+    let client = server.client(ProviderId::Compatible);
+    for _ in 0..2 {
+        let error = client.models(&CancellationToken::new()).await.unwrap_err();
+        assert_eq!(error, ProviderError::Unreadable);
+        assert!(error.explain(ProviderId::Compatible).contains("/v1"));
+    }
+
+    let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", nobody.local_addr().unwrap());
+    drop(nobody);
+    let client = Client::new(ProviderId::Compatible, None, Some(&address)).unwrap();
+    let error = client.models(&CancellationToken::new()).await.unwrap_err();
+    assert_eq!(error, ProviderError::Unreachable);
+}
+
+#[tokio::test]
+async fn decisions_accept_only_the_given_answers() {
+    let question = Question {
+        instructions: "Is this risky?".into(),
+        facts: "Click “Delete”".into(),
+        answers: vec!["yes", "no"],
+    };
+    let reply = |text: &str| {
+        let piece =
+            json!({ "choices": [{ "delta": { "content": text }, "finish_reason": "stop" }] });
+        answer(200, format!("data: {piece}\n\ndata: [DONE]\n\n"))
+    };
+    let server = Server::start(vec![
+        reply(r#"{"answer":"yes"}"#),
+        reply(r#"{"answer":"maybe"}"#),
+        reply("yes"),
+    ])
+    .await;
+    let client = server.client(ProviderId::Compatible);
+    let cancel = CancellationToken::new();
+    let decision = client.decide("m", &question, &cancel).await.unwrap();
+    assert_eq!(decision.answer, "yes");
+    let schema = &server.body(0)["response_format"]["json_schema"]["schema"];
+    assert_eq!(schema["properties"]["answer"]["enum"], json!(["yes", "no"]));
+    for _ in 0..2 {
+        let error = client.decide("m", &question, &cancel).await.unwrap_err();
+        assert_eq!(error, ProviderError::Unreadable);
+    }
+}
