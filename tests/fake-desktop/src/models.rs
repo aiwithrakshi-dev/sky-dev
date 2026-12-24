@@ -13,7 +13,7 @@ use sky_providers::{
 pub enum Script {
     /// Calls these tools. A `"$Name"` argument becomes the number of the
     /// control called Name in the latest list. `"$button/Name"` also asks for
-    /// its role.
+    /// its role, and `"$button/*"` takes the first with that role.
     Call(Vec<(&'static str, Value)>),
     Say(String),
     Fail(ProviderError),
@@ -95,8 +95,9 @@ fn number_of(wanted: &str, request: &Request) -> Option<u32> {
     let number = |line: &str| -> Option<u32> {
         let (number, control) = line.strip_prefix('[')?.split_once("] ")?;
         let (its_role, rest) = control.split_at(control.find('"')?);
-        ((role.is_empty() || its_role.trim_end() == role) && rest.starts_with(&start))
-            .then(|| number.parse().ok())?
+        ((role.is_empty() || its_role.trim_end() == role)
+            && (name == "*" || rest.starts_with(&start)))
+        .then(|| number.parse().ok())?
     };
     request.turns.iter().rev().find_map(|turn| {
         let (text, _) = contents(turn);

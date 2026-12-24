@@ -47,9 +47,18 @@ Press Esc twice within a second, use Stop in the panel, or Stop in the tray menu
 Using the mouse or keyboard yourself pauses a task. If the system does not let
 Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
 
-## Planned
+## Control and Background mode
 
-Sky-Dev only plans and shows. Control mode, where it acts, arrives with Phase 4.
+- Control is off until you turn it on in the settings. It does not start if
+  Sky-Dev cannot hear the Esc key.
+- In Control, a pause lasts until you press Continue.
+- Sky-Dev only opens apps that are installed, by name. It never runs a file or a
+  command to do so.
+- It cannot click its own panel or settings, so it cannot give itself permission.
+- Background mode does not pause when you use the computer, because it does not
+  need your mouse. Esc twice and Stop still work.
+- On Windows, apps that run as administrator cannot be controlled. Sky-Dev does not
+  ask for those rights.
 
 ## Reporting a problem
 

@@ -175,6 +175,20 @@ pub fn all(folder: &Path) -> Vec<Task> {
             Box::new(|_| Ok(())),
         ),
         Task {
+            how: How::Background,
+            ..task(
+                "Add a line to the list in the background",
+                vec![
+                    call("focus_window", json!({ "title": "Untitled" })),
+                    click(if MAC { "text field/*" } else { "document/*" }),
+                    type_text("\nButter"),
+                    done(),
+                ],
+                // The next task looks at the text.
+                Box::new(|_| Ok(())),
+            )
+        },
+        Task {
             asks: 1,
             ..task("Save the shopping list", save, {
                 let work = work.clone();
@@ -188,7 +202,10 @@ pub fn all(folder: &Path) -> Vec<Task> {
                     };
                     expect(eventually(|| saved().is_some()), "there is no file")?;
                     let text = saved().unwrap_or_default();
-                    expect(text.contains("Milk") && text.contains("Bread"), text)
+                    let complete = ["Milk", "Bread", "Butter"]
+                        .iter()
+                        .all(|line| text.contains(line));
+                    expect(complete, text)
                 })
             })
         },

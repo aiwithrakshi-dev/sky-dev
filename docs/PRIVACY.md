@@ -13,6 +13,12 @@ Then, for each step of a task, it sends the provider of your Planner model:
 - the name of the front window and its app, and the names and contents of its
   controls
 
+In Background mode it sends the picture and the controls of the one window it
+works in, and nothing of the rest of your screen.
+
+If the model asks for a window that is not open, it gets the titles of up to 15
+windows that are.
+
 The provider of your Decider model gets what you typed, a description of the step
 and the names of the app and window. It gets no pictures.
 

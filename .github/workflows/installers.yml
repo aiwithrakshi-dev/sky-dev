@@ -207,7 +207,7 @@ jobs:
           $note = [System.Windows.Automation.AutomationElement]::FromHandle($notepad.MainWindowHandle).FindFirst(
             'Descendants', [System.Windows.Automation.PropertyCondition]::new(
               [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
-          $text = $note.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+          $text = $note.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Trim()
           "Notepad says: $text"
           if ($text -ne 'Lunch on Friday') { throw 'The note is wrong' }
           Photograph 'windows-notepad.png'

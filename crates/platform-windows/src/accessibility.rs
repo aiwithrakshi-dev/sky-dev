@@ -11,15 +11,22 @@ use sky_platform::{
 };
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, LPARAM, WPARAM},
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, SAFEARRAY},
             Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
             Variant::VARIANT,
         },
-        UI::{Accessibility::*, WindowsAndMessaging::GetForegroundWindow},
+        UI::{
+            Accessibility::*,
+            Controls::EM_REPLACESEL,
+            WindowsAndMessaging::{
+                ES_READONLY, GWL_STYLE, GetForegroundWindow, GetWindowLongW, SMTO_ABORTIFHUNG,
+                SendMessageTimeoutW,
+            },
+        },
     },
-    core::{BSTR, Interface},
+    core::{BSTR, HSTRING, Interface},
 };
 
 use crate::{
@@ -334,17 +341,55 @@ unsafe fn perform(element: &IUIAutomationElement, gesture: &Gesture) -> windows:
                 if element.CurrentIsPassword()?.as_bool() {
                     return Err(impossible());
                 }
-                let pattern: IUIAutomationValuePattern = pattern(element, UIA_ValuePatternId)?;
+                let text = text.replace('\n', "\r\n");
+                let Ok(pattern) = pattern::<IUIAutomationValuePattern>(element, UIA_ValuePatternId)
+                else {
+                    return insert_directly(element, &text);
+                };
                 if pattern.CurrentIsReadOnly()?.as_bool() {
                     return Err(impossible());
                 }
                 let before = pattern.CurrentValue()?.to_string();
-                let text = text.replace('\n', "\r\n");
                 pattern.SetValue(&BSTR::from(format!("{before}{text}")))
             }
             Gesture::Confirm => Err(impossible()),
             Gesture::Scroll { right, down } => scroll(element, *right, *down),
         }
+    }
+}
+
+/// Windows' own text boxes for longer texts, such as the one in Notepad, take
+/// text as a message.
+///
+/// # Safety
+///
+/// Must run on the thread that fetched the element.
+unsafe fn insert_directly(element: &IUIAutomationElement, text: &str) -> windows::core::Result<()> {
+    // SAFETY: the caller is on the right thread. Windows copies the text of
+    // this message to the other program, and `text` outlives the call.
+    unsafe {
+        let window = element.CurrentNativeWindowHandle()?;
+        let class = element.CurrentClassName()?.to_string();
+        let known = class == "Edit" || class.starts_with("RichEdit");
+        let read_only = GetWindowLongW(window, GWL_STYLE) & ES_READONLY != 0;
+        if window.is_invalid() || !known || read_only {
+            return Err(impossible());
+        }
+        let text = HSTRING::from(text);
+        const CAN_BE_UNDONE: WPARAM = WPARAM(1);
+        let sent = SendMessageTimeoutW(
+            window,
+            EM_REPLACESEL,
+            CAN_BE_UNDONE,
+            LPARAM(text.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            TIME_LIMIT.as_millis() as u32,
+            None,
+        );
+        if sent.0 == 0 {
+            return Err(windows::core::Error::from_thread());
+        }
+        Ok(())
     }
 }
 
