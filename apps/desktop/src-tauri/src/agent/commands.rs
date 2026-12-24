@@ -7,7 +7,10 @@ use super::{
     Current, ready,
     view::{self, View},
 };
-use crate::models::{ModelsError, blocking};
+use crate::{
+    models::{ModelsError, blocking},
+    preferences::{ModeName, Preferences},
+};
 
 const LONGEST_REQUEST: usize = 4000;
 
@@ -19,6 +22,8 @@ pub struct PanelStatus {
     missing: Option<String>,
     /// Who gets the screen, if the user has not agreed to that yet.
     consent_for: Vec<&'static str>,
+    #[serde(flatten)]
+    preferences: Preferences,
 }
 
 #[tauri::command]
@@ -42,6 +47,7 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
             task,
             missing,
             consent_for,
+            preferences: Preferences::load(models)?,
         })
     })
     .await
@@ -57,8 +63,8 @@ pub async fn agree(app: AppHandle) -> Result<(), ModelsError> {
 }
 
 #[tauri::command]
-pub async fn start_task(app: AppHandle, text: String) -> Result<(), ModelsError> {
-    super::start(&app, checked(&text)?).await
+pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
+    super::start(&app, checked(&text)?, mode).await
 }
 
 /// Changes the running task.
@@ -71,6 +77,7 @@ pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> 
         .ok_or_else(|| ModelsError::Told("That task has already ended.".to_owned()))?;
     task.used_panel();
     task.session.instruct(text);
+    view::update(&app, |view| view.set_paused(false));
     Ok(())
 }
 
@@ -78,17 +85,15 @@ pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> 
 #[tauri::command]
 pub async fn answer(app: AppHandle, id: u64, text: Option<String>) {
     if let Some(task) = app.state::<Current>().task() {
-        task.used_panel();
         task.person.receive(id, text);
-        task.session.resume();
+        task.resume(&app);
     }
 }
 
 #[tauri::command]
 pub async fn continue_task(app: AppHandle) {
     if let Some(task) = app.state::<Current>().task() {
-        task.used_panel();
-        task.session.resume();
+        task.resume(&app);
     }
 }
 

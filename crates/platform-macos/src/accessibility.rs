@@ -1,100 +1,98 @@
-//! Reads the controls of a window through the macOS accessibility API.
+//! Reads and uses the controls of a window through the macOS accessibility API.
 
 use std::{
     collections::VecDeque,
-    ffi::c_void,
-    hash::{Hash, Hasher},
     ptr::{self, NonNull},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
     time::{Duration, Instant},
 };
 
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_application_services::{
-    AXCopyMultipleAttributeOptions, AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType,
+    AXCopyMultipleAttributeOptions, AXError, AXIsProcessTrusted, AXUIElement,
 };
-use objc2_core_foundation::{
-    CFArray, CFBoolean, CFRetained, CFString, CFType, CGPoint, CGSize, ConcreteType,
-};
+use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType};
 use sky_platform::{
-    Accessibility, ElementIds, Found, PlatformError, Rect, Result, Whose, WindowContents,
-    is_password_manager,
+    Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Result, Which,
+    WindowContents, is_password_manager,
+};
+
+use crate::{
+    apps,
+    ax::{self, Control, KnownWindows, attribute, cast, flag, text},
 };
 
 const ACTION: &str = "Reading the window";
 const TIME_LIMIT: Duration = Duration::from_secs(2);
 const MOST_ELEMENTS: usize = 2000;
+/// Apps take a moment to show text they were given.
+const SETTLE: Duration = Duration::from_millis(100);
+/// How far one step of the wheel scrolls, in points.
+const WHEEL_STEP: f64 = 48.0;
 
-#[derive(Default)]
 pub struct WindowReader {
+    pub known: Arc<KnownWindows>,
     ids: Mutex<ElementIds<Control>>,
 }
 
-/// A control in another app. Two are equal if macOS says they are the same.
-struct Control(CFRetained<AXUIElement>);
+impl WindowReader {
+    pub fn new(known: Arc<KnownWindows>) -> Self {
+        Self {
+            known,
+            ids: Mutex::default(),
+        }
+    }
 
-impl PartialEq for Control {
-    fn eq(&self, other: &Self) -> bool {
-        *self.0 == *other.0
+    fn ids(&self) -> MutexGuard<'_, ElementIds<Control>> {
+        self.ids.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn control(&self, id: u32) -> Result<CFRetained<AXUIElement>> {
+        self.ids()
+            .key(id)
+            .map(|control| control.0.clone())
+            .ok_or(PlatformError::ControlGone)
     }
 }
 
-impl Eq for Control {}
-
-impl Hash for Control {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        (*self.0).hash(state);
+fn require_permission() -> Result<()> {
+    // SAFETY: takes no arguments.
+    if unsafe { AXIsProcessTrusted() } {
+        Ok(())
+    } else {
+        Err(PlatformError::NotAllowed("read other apps"))
     }
 }
-
-// SAFETY: an accessibility element never changes after it is created, and
-// macOS allows using it from any thread.
-unsafe impl Send for Control {}
 
 impl Accessibility for WindowReader {
-    fn front_window(&self, whose: Whose, token_budget: usize) -> Result<WindowContents> {
-        // SAFETY: takes no arguments.
-        if !unsafe { AXIsProcessTrusted() } {
-            return Err(PlatformError::NotAllowed("read other apps"));
-        }
-        let workspace = NSWorkspace::sharedWorkspace();
-        let app = workspace
-            .frontmostApplication()
-            .filter(|app| {
-                whose == Whose::Anyones
-                    || u32::try_from(app.processIdentifier()) != Ok(std::process::id())
-            })
-            // Sky-Dev has no menu bar of its own, so while its panel is in use
-            // the bar still belongs to the app behind it.
-            .or_else(|| workspace.menuBarOwningApplication())
-            .ok_or(PlatformError::NoWindow)?;
-        let name = app
-            .localizedName()
-            .map(|name| name.to_string())
-            .unwrap_or_default();
+    fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents> {
+        require_permission()?;
+        let (app, window) = if let Which::Window(id) = which {
+            let known = self.known.find(id).ok_or(PlatformError::NoWindow)?;
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(known.process)
+                .ok_or(PlatformError::NoWindow)?;
+            (app, known.element.0)
+        } else {
+            let app = apps::front()
+                .filter(|app| which == Which::InFront || !apps::is_ours(app))
+                // Sky-Dev has no menu bar of its own, so while its panel is in
+                // use the bar still belongs to the app behind it.
+                .or_else(|| NSWorkspace::sharedWorkspace().menuBarOwningApplication())
+                .ok_or(PlatformError::NoWindow)?;
+            let window = apps::main_window(&apps::connect(app.processIdentifier()))
+                .ok_or(PlatformError::NoWindow)?;
+            (app, window)
+        };
+        let id = self.known.id_of(window.clone(), app.processIdentifier());
+        let name = apps::name(&app);
         if is_password_manager(&name) {
-            return Ok(WindowContents::withheld(name));
+            return Ok(WindowContents::withheld(id, name));
         }
-        // SAFETY: any process number is allowed. Calls to it fail if it is
-        // gone.
-        let element = unsafe { AXUIElement::new_application(app.processIdentifier()) };
-        // SAFETY: a plain setting. Children inherit it.
-        let limited = unsafe { element.set_messaging_timeout(0.5) };
-        if limited != AXError::Success {
-            tracing::debug!(code = limited.0, "could not limit the waiting time");
-        }
-
-        let window = attribute(&element, "AXFocusedWindow")
-            .or_else(|| attribute(&element, "AXMainWindow"))
-            .and_then(cast::<AXUIElement>)
-            .ok_or(PlatformError::NoWindow)?;
         let title = text(attribute(&window, "AXTitle"));
-        let (elements, truncated) = self
-            .ids
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .snapshot(controls(window)?, token_budget);
+        let (elements, truncated) = self.ids().snapshot(controls(window)?, token_budget);
         Ok(WindowContents {
+            window: id,
             app: name,
             title,
             elements,
@@ -106,24 +104,133 @@ impl Accessibility for WindowReader {
     fn blocked_windows(&self) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
+
+    fn check(&self, control: u32) -> Result<Element> {
+        let element = self.control(control)?;
+        let values = Values::of(&element).map_err(|_| PlatformError::ControlGone)?;
+        values
+            .describe(element)
+            .map(|found| found.into_element(control).1)
+            .ok_or(PlatformError::ControlGone)
+    }
+
+    fn typing_is_secret(&self) -> Result<bool> {
+        require_permission()?;
+        // SAFETY: takes no arguments.
+        let system = unsafe { AXUIElement::new_system_wide() };
+        ax::element(attribute(&system, "AXFocusedUIElement"))
+            .map(|focused| is_secure(&focused))
+            .ok_or_else(|| PlatformError::system(ACTION, "no control has the keyboard"))
+    }
+
+    fn perform(&self, control: u32, gesture: &Gesture) -> Result<()> {
+        require_permission()?;
+        let element = self.control(control)?;
+        let status = match gesture {
+            Gesture::Press => press(&element),
+            Gesture::Open => ax::act(&element, "AXOpen"),
+            Gesture::ShowMenu => ax::act(&element, "AXShowMenu"),
+            Gesture::Confirm => ax::act(&element, "AXConfirm"),
+            Gesture::Insert(text) => insert(&element, text)?,
+            Gesture::Scroll { right, down } => scroll(&element, *right, *down),
+        };
+        match status {
+            // The app is busy with what it was asked to do, for example
+            // showing a dialog. The next look at it tells.
+            AXError::Success | AXError::CannotComplete => Ok(()),
+            AXError::InvalidUIElement => Err(PlatformError::ControlGone),
+            other => {
+                tracing::debug!(code = other.0, "not possible in the background");
+                Err(PlatformError::NeedsControl)
+            }
+        }
+    }
+}
+
+fn is_secure(element: &AXUIElement) -> bool {
+    text(attribute(element, "AXSubrole")) == "AXSecureTextField"
+}
+
+fn press(element: &AXUIElement) -> AXError {
+    // Rows and cells are chosen, not pressed.
+    let role = text(attribute(element, "AXRole"));
+    if ["AXRow", "AXCell"].contains(&role.as_str()) {
+        return ax::set(element, "AXSelected", CFBoolean::new(true));
+    }
+    match ax::act(element, "AXPress") {
+        AXError::ActionUnsupported => ax::act(element, "AXPick"),
+        status => status,
+    }
+}
+
+/// Adds text where the text cursor is, or at the end if the app does not say.
+fn insert(element: &AXUIElement, addition: &str) -> Result<AXError> {
+    // Checked here as well: nothing may get around it.
+    if is_secure(element) {
+        return Err(PlatformError::PasswordField);
+    }
+    let before = text(attribute(element, "AXValue"));
+    ax::set(element, "AXFocused", CFBoolean::new(true));
+    ax::set(element, "AXSelectedText", &CFString::from_str(addition));
+    thread::sleep(SETTLE);
+    // Some apps accept this and do nothing.
+    if text(attribute(element, "AXValue")) != before {
+        return Ok(AXError::Success);
+    }
+    let whole = format!("{before}{addition}");
+    let status = ax::set(element, "AXValue", &CFString::from_str(&whole));
+    thread::sleep(SETTLE);
+    Ok(if text(attribute(element, "AXValue")) == before {
+        AXError::AttributeUnsupported
+    } else {
+        status
+    })
+}
+
+/// Moves the scroll bar of the nearest area around the control that has one.
+fn scroll(element: &AXUIElement, right: i32, down: i32) -> AXError {
+    const MOST_PARENTS: usize = 20;
+    let (bar, steps, height) = if down == 0 {
+        ("AXHorizontalScrollBar", right, false)
+    } else {
+        ("AXVerticalScrollBar", down, true)
+    };
+    let length = |element: &AXUIElement| {
+        ax::bounds(
+            attribute(element, "AXPosition"),
+            attribute(element, "AXSize"),
+        )
+        .map(|bounds| if height { bounds.height } else { bounds.width })
+    };
+
+    let mut area: CFRetained<AXUIElement> = element.retain();
+    for _ in 0..MOST_PARENTS {
+        if let Some(bar) = ax::element(attribute(&area, bar))
+            && let Some(visible) = length(&area)
+            && let Some(whole) = ax::elements(attribute(&area, "AXContents"))
+                .first()
+                .and_then(|contents| length(contents))
+            && let Some(position) = attribute(&bar, "AXValue")
+                .and_then(cast::<CFNumber>)
+                .and_then(|value| value.as_f64())
+        {
+            let hidden = whole - visible;
+            if hidden <= 0.0 {
+                return AXError::ActionUnsupported;
+            }
+            let position = position + f64::from(steps) * WHEEL_STEP / hidden;
+            let position = CFNumber::new_f64(position.clamp(0.0, 1.0));
+            return ax::set(&bar, "AXValue", &position);
+        }
+        let Some(parent) = ax::element(attribute(&area, "AXParent")) else {
+            break;
+        };
+        area = parent;
+    }
+    AXError::ActionUnsupported
 }
 
 fn controls(window: CFRetained<AXUIElement>) -> Result<Vec<Found<Control>>> {
-    // `AXValue` is not in this list, so a password is never even requested.
-    let names = [
-        "AXRole",
-        "AXSubrole",
-        "AXTitle",
-        "AXDescription",
-        "AXPosition",
-        "AXSize",
-        "AXEnabled",
-        "AXFocused",
-        "AXChildren",
-    ]
-    .map(CFString::from_static_str);
-    let names = CFArray::from_retained_objects(&names);
-
     let deadline = Instant::now() + TIME_LIMIT;
     let mut found = Vec::new();
     let mut waiting = VecDeque::from([window]);
@@ -133,6 +240,44 @@ fn controls(window: CFRetained<AXUIElement>) -> Result<Vec<Found<Control>>> {
         if found.len() >= MOST_ELEMENTS || Instant::now() > deadline {
             break;
         }
+        let values = match Values::of(&element) {
+            Ok(values) => values,
+            Err(status) if found.is_empty() => {
+                return Err(PlatformError::system(
+                    ACTION,
+                    format!("the app did not answer (error {})", status.0),
+                ));
+            }
+            // This control disappeared while the window was being read.
+            Err(_) => continue,
+        };
+        for child in ax::elements(values.get(8)).into_iter().rev() {
+            waiting.push_front(child);
+        }
+        found.extend(values.describe(element));
+    }
+    Ok(found)
+}
+
+/// What macOS says about one control, fetched in one call.
+struct Values(CFRetained<CFArray<CFType>>);
+
+impl Values {
+    /// `AXValue` is not in this list, so a password is never even requested.
+    const NAMES: [&'static str; 9] = [
+        "AXRole",
+        "AXSubrole",
+        "AXTitle",
+        "AXDescription",
+        "AXPosition",
+        "AXSize",
+        "AXEnabled",
+        "AXFocused",
+        "AXChildren",
+    ];
+
+    fn of(element: &AXUIElement) -> std::result::Result<Self, AXError> {
+        let names = CFArray::from_retained_objects(&Self::NAMES.map(CFString::from_static_str));
         let mut values: *const CFArray = ptr::null();
         // SAFETY: the names are strings and `values` outlives the call.
         let status = unsafe {
@@ -142,102 +287,40 @@ fn controls(window: CFRetained<AXUIElement>) -> Result<Vec<Found<Control>>> {
                 NonNull::from(&mut values),
             )
         };
-        let Some(values) = NonNull::new(values.cast_mut()).filter(|_| status == AXError::Success)
-        else {
-            if found.is_empty() {
-                return Err(PlatformError::system(
-                    ACTION,
-                    format!("the app did not answer (error {})", status.0),
-                ));
-            }
-            // This control disappeared while the window was being read.
-            continue;
-        };
-        // SAFETY: the array is ours to release, and holds one object for each
-        // name.
-        let values: CFRetained<CFArray<CFType>> =
-            unsafe { CFRetained::cast_unchecked(CFRetained::from_raw(values)) };
-        let value = |index| values.get(index);
+        NonNull::new(values.cast_mut())
+            .filter(|_| status == AXError::Success)
+            // SAFETY: the array is ours to release, and holds one object for
+            // each name.
+            .map(|values| Self(unsafe { CFRetained::cast_unchecked(CFRetained::from_raw(values)) }))
+            .ok_or(status)
+    }
 
-        for child in children(value(8)).into_iter().rev() {
-            waiting.push_front(child);
-        }
+    fn get(&self, index: usize) -> Option<CFRetained<CFType>> {
+        self.0.get(index)
+    }
 
-        let (role, interactive, has_value) = role(&text(value(0)));
-        let secure = text(value(1)) == "AXSecureTextField";
-        let label = Some(text(value(2)))
+    /// `None` for something that has no place on the screen.
+    fn describe(&self, element: CFRetained<AXUIElement>) -> Option<Found<Control>> {
+        let (role, interactive, has_value) = role(&text(self.get(0)));
+        let secure = text(self.get(1)) == "AXSecureTextField";
+        let label = Some(text(self.get(2)))
             .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| text(value(3)));
-        let position: Option<CGPoint> = number(value(4), AXValueType::CGPoint);
-        let size: Option<CGSize> = number(value(5), AXValueType::CGSize);
-        let (Some(position), Some(size)) = (position, size) else {
-            continue;
-        };
-        let own_value = if has_value && !secure {
-            Some(text(attribute(&element, "AXValue")))
-        } else {
-            None
-        };
-        found.push(Found {
+            .unwrap_or_else(|| text(self.get(3)));
+        let bounds = ax::bounds(self.get(4), self.get(5))?;
+        let value = (has_value && !secure).then(|| text(attribute(&element, "AXValue")));
+        Some(Found {
             role,
             interactive,
             label,
-            value: own_value,
-            bounds: Rect::new(position.x, position.y, size.width, size.height),
+            value,
+            bounds,
             // Most controls that cannot be disabled do not say so.
-            enabled: flag(value(6)).unwrap_or(true),
-            focused: flag(value(7)).unwrap_or(false),
+            enabled: flag(self.get(6)).unwrap_or(true),
+            focused: flag(self.get(7)).unwrap_or(false),
             secure,
             key: Control(element),
-        });
+        })
     }
-    Ok(found)
-}
-
-fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {
-    let mut value: *const CFType = ptr::null();
-    // SAFETY: `value` outlives the call.
-    let status = unsafe {
-        element.copy_attribute_value(&CFString::from_static_str(name), NonNull::from(&mut value))
-    };
-    NonNull::new(value.cast_mut())
-        .filter(|_| status == AXError::Success)
-        // SAFETY: "copy" functions hand over ownership.
-        .map(|value| unsafe { CFRetained::from_raw(value) })
-}
-
-fn cast<T: ConcreteType>(value: CFRetained<CFType>) -> Option<CFRetained<T>> {
-    value.downcast::<T>().ok()
-}
-
-fn children(value: Option<CFRetained<CFType>>) -> Vec<CFRetained<AXUIElement>> {
-    let Some(list) = value.and_then(cast::<CFArray>) else {
-        return Vec::new();
-    };
-    // SAFETY: accessibility arrays hold CoreFoundation objects.
-    let list: CFRetained<CFArray<CFType>> = unsafe { CFRetained::cast_unchecked(list) };
-    list.iter().filter_map(cast::<AXUIElement>).collect()
-}
-
-/// Missing attributes and attributes of another type give an empty text.
-fn text(value: Option<CFRetained<CFType>>) -> String {
-    value
-        .and_then(cast::<CFString>)
-        .map(|text| text.to_string())
-        .unwrap_or_default()
-}
-
-fn flag(value: Option<CFRetained<CFType>>) -> Option<bool> {
-    value.and_then(cast::<CFBoolean>).map(|flag| flag.as_bool())
-}
-
-fn number<T: Default>(value: Option<CFRetained<CFType>>, kind: AXValueType) -> Option<T> {
-    let value = value.and_then(cast::<AXValue>)?;
-    let mut number = T::default();
-    let target = NonNull::from(&mut number).cast::<c_void>();
-    // SAFETY: both callers pass the type that belongs to `kind`. macOS checks
-    // `kind` against the value and writes nothing if they differ.
-    unsafe { value.value(kind, target) }.then_some(number)
 }
 
 /// The name a model sees, whether the control reacts to the user, and whether

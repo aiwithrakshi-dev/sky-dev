@@ -58,6 +58,8 @@ pub trait Person: Send + Sync {
 pub enum Move {
     Click {
         at: Point,
+        /// The control there, as it was when the step was checked.
+        element: Option<Element>,
         button: MouseButton,
         count: u8,
     },
@@ -67,6 +69,7 @@ pub enum Move {
     },
     Scroll {
         at: Option<Point>,
+        element: Option<Element>,
         right: i32,
         down: i32,
     },
@@ -129,7 +132,15 @@ pub enum Outcome {
 pub enum Mode {
     /// Plans and shows. There is nothing here that could act.
     Preview,
+    /// Uses the mouse and keyboard.
     Control(Arc<dyn Hands>),
+    /// Leaves them to the user.
+    Background {
+        hands: Arc<dyn Hands>,
+        /// To continue with if a step needs the mouse or keyboard and the user
+        /// allows it.
+        control: Option<Arc<dyn Hands>>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +160,14 @@ pub struct Agent {
     pub person: Arc<dyn Person>,
     pub mode: Mode,
     pub settings: Settings,
+}
+
+/// What the agent works with right now.
+struct Reach<'a> {
+    /// `None` in a preview.
+    hands: Option<&'a Arc<dyn Hands>>,
+    /// What the user can still allow.
+    control: Option<&'a Arc<dyn Hands>>,
 }
 
 /// How a step ended, in words for the model.
@@ -193,11 +212,25 @@ impl Agent {
     async fn work(&self, task: &str, session: &Session) -> Outcome {
         let mut request = Request {
             model: self.settings.planner_model.clone(),
-            system: prompt::system(matches!(self.mode, Mode::Preview)),
+            system: prompt::system(&self.mode),
             turns: Vec::new(),
             tools: tools(),
             answer_schema: None,
             max_tokens: REPLY_TOKENS,
+        };
+        let mut reach = match &self.mode {
+            Mode::Preview => Reach {
+                hands: None,
+                control: None,
+            },
+            Mode::Control(hands) => Reach {
+                hands: Some(hands),
+                control: None,
+            },
+            Mode::Background { hands, control } => Reach {
+                hands: Some(hands),
+                control: control.as_ref(),
+            },
         };
         // What the user wants, including later changes.
         let mut wishes = vec![task.to_owned()];
@@ -218,6 +251,7 @@ impl Agent {
                 wishes.push(wish);
             }
 
+            let pauses = session.pauses();
             self.person.tell(Event::Looking);
             let now = match self.desktop.observe().await {
                 Ok(now) => now,
@@ -275,7 +309,9 @@ impl Agent {
                     if session.has_instructions() {
                         After::failed("Not done: the person has just said something new.")
                     } else {
-                        self.take_step(steps, step, current, &wishes).await
+                        let taken_over = || session.pauses() != pauses;
+                        self.take_step(steps, step, current, &wishes, &mut reach, &taken_over)
+                            .await
                     }
                 }
                 Err(problem) => {
@@ -311,6 +347,8 @@ impl Agent {
         step: Step,
         screen: &Observation,
         wishes: &[String],
+        reach: &mut Reach<'_>,
+        taken_over: &(dyn Fn() -> bool + Send + Sync),
     ) -> After {
         match &step.action {
             Action::Done(summary) => return After::End(Outcome::Finished(summary.clone())),
@@ -358,19 +396,19 @@ impl Agent {
         };
         tracing::info!(number, ?verdict, "step checked");
 
-        let (Mode::Control(hands), Some(movement)) = (&self.mode, located.movement) else {
+        let (Some(hands), Some(movement)) = (reach.hands, located.movement) else {
             report.would_ask = match verdict {
                 Verdict::Ask(risk) => Some(risk.reason()),
                 _ => None,
             };
             report.for_the_user = verdict == Verdict::HandOver;
             self.show(report).await;
-            return After::worked(match (&self.mode, verdict) {
-                (Mode::Control(_), _) => "Shown to the person.",
-                (Mode::Preview, Verdict::HandOver) => {
+            return After::worked(match (reach.hands, verdict) {
+                (Some(_), _) => "Shown to the person.",
+                (None, Verdict::HandOver) => {
                     "Preview: shown to the person as a step only they may do. Continue as if they had done it."
                 }
-                (Mode::Preview, _) => {
+                (None, _) => {
                     "Preview: shown to the person and not carried out. Continue as if it had worked."
                 }
             });
@@ -384,13 +422,7 @@ impl Agent {
                 );
             }
             Verdict::Ask(risk) => {
-                let confirmation = Confirmation {
-                    step: description,
-                    reason: risk.reason(),
-                    time: self.settings.time_to_confirm,
-                };
-                let answer = timeout(confirmation.time, self.person.confirm(&confirmation)).await;
-                if answer != Ok(true) {
+                if !self.may(description, risk.reason()).await {
                     return After::failed(
                         "Not done: the person did not allow this. Do not try to reach the same result another way.",
                     );
@@ -401,14 +433,55 @@ impl Agent {
         }
 
         self.show(report).await;
+        // Showing and asking take time.
+        if taken_over() {
+            return After::failed(
+                "Not done: the person used the computer in the meantime. Look at the screen again.",
+            );
+        }
         let start = Instant::now();
-        match hands.act(&movement).await {
+        let mut result = hands.act(&movement).await;
+        if result == Err(PlatformError::NeedsControl) {
+            // Asked once. After a no, the task goes on without.
+            let Some(control) = reach.control.take() else {
+                return After::failed(
+                    "Not done: this needs the mouse or keyboard, which Sky-Dev may not use for this task. Find another way, or end the task and say what is missing.",
+                );
+            };
+            let allowed = self
+                .may(
+                    "Use your mouse and keyboard for the rest of this task".to_owned(),
+                    "the next step is not possible in the background",
+                )
+                .await;
+            if !allowed {
+                return After::failed(
+                    "Not done: the person wants to keep the mouse and keyboard. Find another way, or end the task and say what is missing.",
+                );
+            }
+            reach.hands = Some(control);
+            result = control.act(&movement).await;
+        }
+        match result {
             Ok(()) => {
                 tracing::info!(number, ms = start.elapsed().as_millis() as u64, "acted");
                 After::worked("Done. Check the effect.")
             }
-            Err(error) => After::failed(format!("Not done: {error}")),
+            Err(error) => {
+                tracing::info!(number, %error, "not done");
+                After::failed(format!("Not done: {error}"))
+            }
         }
+    }
+
+    /// Asks the user for permission. No answer in time means no.
+    async fn may(&self, step: String, reason: &'static str) -> bool {
+        let confirmation = Confirmation {
+            step,
+            reason,
+            time: self.settings.time_to_confirm,
+        };
+        timeout(confirmation.time, self.person.confirm(&confirmation)).await == Ok(true)
     }
 
     async fn show(&self, report: StepReport) {
@@ -530,7 +603,12 @@ fn locate<'a>(action: &Action, screen: &'a Observation) -> Result<Located<'a>, S
             Located {
                 at: Some(at),
                 element,
-                movement: Some(Move::Click { at, button, count }),
+                movement: Some(Move::Click {
+                    at,
+                    element: element.cloned(),
+                    button,
+                    count,
+                }),
             }
         }
         Action::Drag { from, to } => {
@@ -556,10 +634,16 @@ fn locate<'a>(action: &Action, screen: &'a Observation) -> Result<Located<'a>, S
                 Direction::Right => (steps, 0),
             };
             let at = found.map(|(at, _)| at);
+            let element = found.and_then(|(_, element)| element);
             Located {
                 at,
-                element: found.and_then(|(_, element)| element),
-                movement: Some(Move::Scroll { at, right, down }),
+                element,
+                movement: Some(Move::Scroll {
+                    at,
+                    element: element.cloned(),
+                    right,
+                    down,
+                }),
             }
         }
         Action::Annotate { place, .. } => {

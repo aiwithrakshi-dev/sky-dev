@@ -1,6 +1,7 @@
 //! Runs tasks: connects the agent in `sky-core` to this computer, the chosen
 //! models and the panel.
 
+mod aside;
 pub mod commands;
 mod desktop;
 mod person;
@@ -11,7 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_core::{Agent, Mode, Outcome, Reaction, Session, Settings, TakeoverWatch};
+use sky_core::{
+    Access, Agent, BackgroundHands, ControlHands, HandedOver, Hands, Mode, Outcome, Reaction,
+    Session, Settings, TakeoverWatch,
+};
 use sky_platform::{UserEvent, Watching};
 use sky_providers::ProviderId;
 use tauri::{AppHandle, Manager};
@@ -22,7 +26,10 @@ use crate::{
     models::{Choice, Models, ModelsError, Role, blocking},
     overlay,
     platform::System,
+    preferences::{ModeName, Preferences},
+    settings_window,
 };
+use aside::KeepsAside;
 use desktop::ScreenDesktop;
 use person::PanelPerson;
 use view::View;
@@ -48,6 +55,9 @@ struct Task {
     session: Arc<Session>,
     person: Arc<PanelPerson>,
     takeover: Arc<Mutex<Takeover>>,
+    mode: ModeName,
+    background: Arc<BackgroundHands>,
+    access: Arc<Access>,
 }
 
 #[derive(Default)]
@@ -86,6 +96,17 @@ impl Current {
 impl Task {
     fn takeover(&self) -> std::sync::MutexGuard<'_, Takeover> {
         self.takeover.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn resume(&self, app: &AppHandle) {
+        self.used_panel();
+        self.session.resume();
+        view::update(app, |view| view.set_paused(false));
+    }
+
+    /// Whether the mouse and keyboard are the user's own during this task.
+    fn leaves_input_to_user(&self) -> bool {
+        self.mode == ModeName::Background && self.background.in_background()
     }
 
     /// The user is dealing with us, so that is not taking over.
@@ -132,8 +153,8 @@ impl Ready {
     }
 }
 
-async fn start(app: &AppHandle, text: String) -> Result<(), ModelsError> {
-    let (ready, planner, decider) = blocking(app, |models| {
+async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
+    let (ready, planner, decider, preferences) = blocking(app, move |models| {
         let ready = ready(models)?;
         // Checked here as well as in the panel: nothing is captured or sent
         // without it.
@@ -144,7 +165,15 @@ async fn start(app: &AppHandle, text: String) -> Result<(), ModelsError> {
         }
         let planner = models.client(ready.planner.provider)?;
         let decider = models.client(ready.decider.provider)?;
-        Ok((ready, planner, decider))
+        let mut preferences = Preferences::load(models)?;
+        if mode == ModeName::Control && !preferences.control_allowed {
+            return Err(ModelsError::Told(
+                "Control mode is off. Turn it on under Settings, General.".to_owned(),
+            ));
+        }
+        preferences.mode = mode;
+        preferences.save(models)?;
+        Ok((ready, planner, decider, preferences))
     })
     .await?;
 
@@ -156,20 +185,26 @@ async fn start(app: &AppHandle, text: String) -> Result<(), ModelsError> {
         most_time: MOST_TIME,
         time_to_confirm: TIME_TO_CONFIRM,
     };
+    let session = Arc::<Session>::default();
+    let access = Arc::new(Access::new(System::platform(app), Arc::clone(&session)));
     let task = Task {
-        session: Arc::default(),
+        session,
         person: Arc::new(PanelPerson::new(app.clone(), name, ready)),
         takeover: Arc::default(),
+        mode,
+        background: Arc::new(BackgroundHands::new(Arc::clone(&access))),
+        access,
     };
     task.used_panel();
     app.state::<Current>().begin(&task)?;
-    view::update(app, |view| view.start(&text));
+    view::update(app, |view| view.start(&text, mode));
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let outcome = run(
             &app,
             &task,
+            preferences.control_allowed,
             settings,
             Arc::new(planner),
             Arc::new(decider),
@@ -186,6 +221,7 @@ async fn start(app: &AppHandle, text: String) -> Result<(), ModelsError> {
 async fn run(
     app: &AppHandle,
     task: &Task,
+    control_allowed: bool,
     settings: Settings,
     planner: Arc<sky_providers::Client>,
     decider: Arc<sky_providers::Client>,
@@ -200,9 +236,19 @@ async fn run(
     };
     let watching = watch(app, task).await;
     if watching.is_none() {
+        // Without a way to stop it at once, Sky-Dev does not touch the mouse.
+        if task.mode == ModeName::Control {
+            return (
+                false,
+                "Sky-Dev cannot hear the Esc key, so it did not start in Control mode. Open Settings, then Doctor, and check the permissions.".to_owned(),
+            );
+        }
         view::update(app, |view| {
             view.warn("Pressing Esc twice will not stop this. Use the Stop button.");
         });
+    }
+    if task.mode != ModeName::Preview {
+        settings_window::hide(app);
     }
     let overlays = match overlay::open(app, overlay::Kind::Agent).await {
         Ok(overlays) => overlays.unwrap_or_default(),
@@ -217,16 +263,19 @@ async fn run(
     let agent = Agent {
         planner,
         decider,
-        desktop: Arc::new(ScreenDesktop::new(app.clone(), overlays.clone())),
+        desktop: Arc::new(ScreenDesktop::new(app.clone(), overlays.clone(), task)),
         person: task.person.clone(),
-        mode: Mode::Preview,
+        mode: mode(app, task, control_allowed && watching.is_some()),
         settings,
     };
     let outcome = agent.run(text, &task.session).await;
 
     // Nothing may stay pressed, however the task ended.
-    if let Err(error) = System::run(app, |platform| platform.input.release_all()).await {
-        tracing::error!(%error, "could not release the keys");
+    let access = Arc::clone(&task.access);
+    match tauri::async_runtime::spawn_blocking(move || access.let_go()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::error!(%error, "could not release the keys"),
+        Err(error) => tracing::error!(%error, "could not release the keys"),
     }
     if let Some(pressed) = task.takeover().stop_pressed {
         tracing::info!(ms = pressed.elapsed().as_secs_f64() * 1000.0, "stopped");
@@ -234,6 +283,27 @@ async fn run(
     drop(watching);
     overlay::close(overlays);
     describe(&outcome, provider)
+}
+
+fn mode(app: &AppHandle, task: &Task, control_allowed: bool) -> Mode {
+    // Whatever uses the mouse has to stay clear of our own windows.
+    let with_mouse = |hands: Arc<dyn Hands>| -> Arc<dyn Hands> {
+        Arc::new(KeepsAside {
+            app: app.clone(),
+            hands,
+        })
+    };
+    match task.mode {
+        ModeName::Preview => Mode::Preview,
+        ModeName::Control => Mode::Control(with_mouse(Arc::new(ControlHands::new(Arc::clone(
+            &task.access,
+        ))))),
+        ModeName::Background => Mode::Background {
+            hands: task.background.clone(),
+            control: control_allowed
+                .then(|| with_mouse(Arc::new(HandedOver::new(Arc::clone(&task.background))))),
+        },
+    }
 }
 
 fn describe(outcome: &Outcome, planner: ProviderId) -> (bool, String) {
@@ -279,19 +349,23 @@ fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
             takeover.stop_pressed.get_or_insert(event.at);
             task.session.stop();
         }
-        Some(Reaction::Pause) => {
+        Some(Reaction::Pause) if !task.leaves_input_to_user() => {
             takeover.last_use = Some(event.at);
             if !task.session.is_paused() {
                 task.session.pause();
-                tauri::async_runtime::spawn(continue_when_still(app.clone(), task.clone()));
+                tauri::async_runtime::spawn(paused(app.clone(), task.clone()));
             }
         }
-        None => {}
+        _ => {}
     }
 }
 
-async fn continue_when_still(app: AppHandle, task: Task) {
+async fn paused(app: AppHandle, task: Task) {
     view::update(&app, |view| view.set_paused(true));
+    // Two hands on one mouse do not go well, so the user says when to go on.
+    if task.mode != ModeName::Preview {
+        return;
+    }
     while task.session.is_paused() {
         let still_for = task
             .takeover()

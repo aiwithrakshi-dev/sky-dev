@@ -7,6 +7,7 @@
 mod action;
 mod agent;
 mod gate;
+mod hands;
 mod prompt;
 mod screen;
 mod session;
@@ -17,6 +18,7 @@ pub use agent::{
     Agent, Confirmation, Desktop, Event, Hands, Mode, Move, Outcome, Person, Settings, StepReport,
 };
 pub use gate::{Risk, Target, Verdict, judge};
+pub use hands::{Access, BackgroundHands, ControlHands, HandedOver};
 pub use screen::{Observation, Shot};
 pub use session::Session;
 pub use takeover::{Reaction, TakeoverWatch};

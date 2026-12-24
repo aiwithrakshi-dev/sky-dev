@@ -7,7 +7,7 @@ use sky_core::StepReport;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::Current;
-use crate::panel;
+use crate::{panel, preferences::ModeName};
 
 const EVENT: &str = "task";
 
@@ -15,6 +15,7 @@ const EVENT: &str = "task";
 #[serde(rename_all = "camelCase")]
 pub struct View {
     phase: Phase,
+    mode: ModeName,
     /// What the user asked for.
     request: String,
     /// What is happening right now.
@@ -68,9 +69,10 @@ struct TaskResult {
 }
 
 impl View {
-    pub fn start(&mut self, request: &str) {
+    pub fn start(&mut self, request: &str, mode: ModeName) {
         *self = Self {
             phase: Phase::Working,
+            mode,
             request: request.to_owned(),
             activity: "Starting…".to_owned(),
             ..Self::default()

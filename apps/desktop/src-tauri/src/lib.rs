@@ -8,6 +8,7 @@ mod models;
 mod overlay;
 mod panel;
 mod platform;
+mod preferences;
 mod settings_window;
 mod tray;
 
@@ -74,6 +75,8 @@ pub fn run() -> tauri::Result<()> {
             models::commands::test_connection,
             models::commands::usage,
             overlay::overlay_painted,
+            preferences::allow_control,
+            preferences::preferences,
         ])
         .build(tauri::generate_context!())?;
 

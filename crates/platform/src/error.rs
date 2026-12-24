@@ -17,6 +17,22 @@ pub enum PlatformError {
     InputRefused,
     #[error("There is no key for “{0}” on this keyboard layout. Type it as text instead.")]
     NoSuchKey(char),
+    #[error("There is no app called “{0}” on this computer. Check the name.")]
+    NoSuchApp(String),
+    #[error("No window is called “{title}”. Open windows: {open}.")]
+    NoSuchWindow { title: String, open: String },
+    #[error("That control is not there any more. Look at the window again.")]
+    ControlGone,
+    #[error("That control has changed since it was last seen. Look at the window again.")]
+    ControlChanged,
+    #[error("That is a password field. Only the person may type in it.")]
+    PasswordField,
+    #[error("That is one of Sky-Dev's own windows, which it does not use itself.")]
+    OwnWindow,
+    #[error("This is not possible in the background. It needs the mouse or keyboard.")]
+    NeedsControl,
+    #[error("The person started using the computer in the middle of this step.")]
+    Interrupted,
     #[error("{action} failed: {reason}. Try again, and restart your computer if it keeps failing.")]
     System {
         action: &'static str,

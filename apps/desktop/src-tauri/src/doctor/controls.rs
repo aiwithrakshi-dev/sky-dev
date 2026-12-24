@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use sky_platform::{Key, MouseButton, Platform, Point, Rect, Whose, WindowContents};
+use sky_platform::{Key, MouseButton, Platform, Point, Rect, Which, WindowContents};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::{
     sync::watch,
@@ -220,9 +220,7 @@ impl Test<'_> {
         let (contents, elapsed) = loop {
             let (contents, elapsed) = System::run(self.app, |platform| {
                 let start = Instant::now();
-                let contents = platform
-                    .accessibility
-                    .front_window(Whose::Anyones, TOKEN_BUDGET)?;
+                let contents = platform.accessibility.read(Which::InFront, TOKEN_BUDGET)?;
                 Ok((contents, start.elapsed()))
             })
             .await?;

@@ -10,6 +10,15 @@ pub fn show(app: &AppHandle) {
     show_window(app, LABEL);
 }
 
+/// Out of the way while Sky-Dev works.
+pub fn hide(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL)
+        && let Err(error) = window.hide()
+    {
+        tracing::error!(%error, "could not hide the settings");
+    }
+}
+
 /// Shows a window and gives it the keyboard.
 pub fn show_window(app: &AppHandle, label: &str) {
     let Some(window) = app.get_webview_window(label) else {

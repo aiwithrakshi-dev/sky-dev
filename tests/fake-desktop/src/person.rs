@@ -19,6 +19,8 @@ pub struct FakePerson {
     answers: Answers,
     confirmations: Mutex<Vec<Confirmation>>,
     events: Mutex<Vec<Event>>,
+    /// What the user does before answering.
+    when_asked: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Signals every event and question.
     pub noticed: Notify,
 }
@@ -29,8 +31,13 @@ impl FakePerson {
             answers,
             confirmations: Mutex::default(),
             events: Mutex::default(),
+            when_asked: Mutex::default(),
             noticed: Notify::new(),
         }
+    }
+
+    pub fn when_asked(&self, action: impl FnOnce() + Send + 'static) {
+        *self.when_asked.lock().unwrap() = Some(Box::new(action));
     }
 
     pub fn confirmations(&self) -> MutexGuard<'_, Vec<Confirmation>> {
@@ -47,6 +54,10 @@ impl Person for FakePerson {
     async fn confirm(&self, confirmation: &Confirmation) -> bool {
         self.confirmations().push(confirmation.clone());
         self.noticed.notify_one();
+        let action = self.when_asked.lock().unwrap().take();
+        if let Some(action) = action {
+            action();
+        }
         match self.answers {
             Answers::Yes => true,
             Answers::No => false,

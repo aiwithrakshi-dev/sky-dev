@@ -6,6 +6,7 @@
     "settings"
   ],
   "permissions": [
+    "allow-allow-control",
     "allow-app-info",
     "allow-check-capture",
     "allow-check-controls",
@@ -19,6 +20,7 @@
     "allow-open-key-page",
     "allow-open-panel",
     "allow-paste-key",
+    "allow-preferences",
     "allow-remove-key",
     "allow-request-permission",
     "allow-set-role",

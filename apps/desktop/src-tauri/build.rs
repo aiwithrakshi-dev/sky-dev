@@ -2,6 +2,7 @@
 /// capabilities/. Without this, every window could call every command.
 const COMMANDS: &[&str] = &[
     "agree",
+    "allow_control",
     "answer",
     "app_info",
     "check_capture",
@@ -20,6 +21,7 @@ const COMMANDS: &[&str] = &[
     "overlay_painted",
     "panel_status",
     "paste_key",
+    "preferences",
     "remove_key",
     "request_permission",
     "set_role",

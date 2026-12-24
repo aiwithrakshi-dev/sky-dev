@@ -1,10 +1,13 @@
 //! Reads the controls of a window through UI Automation.
 
-use std::time::{Duration, Instant};
+use std::{
+    hash::{Hash, Hasher},
+    time::{Duration, Instant},
+};
 
 use sky_platform::{
-    Accessibility, ElementIds, Found, PlatformError, Rect, Result, Whose, WindowContents,
-    is_password_manager,
+    Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Rect, Result, Which,
+    WindowContents, is_password_manager,
 };
 use windows::{
     Win32::{
@@ -16,7 +19,7 @@ use windows::{
         },
         UI::{Accessibility::*, WindowsAndMessaging::GetForegroundWindow},
     },
-    core::BSTR,
+    core::{BSTR, Interface},
 };
 
 use crate::{
@@ -37,8 +40,28 @@ pub struct WindowReader {
 #[derive(Default)]
 struct Reader {
     automation: Option<IUIAutomation2>,
-    /// Windows identifies a control by a list of numbers.
-    ids: ElementIds<Vec<i32>>,
+    ids: ElementIds<Control>,
+}
+
+/// A control in another app.
+struct Control {
+    /// Windows' own identity for it.
+    id: Vec<i32>,
+    element: IUIAutomationElement,
+}
+
+impl PartialEq for Control {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for Control {}
+
+impl Hash for Control {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
 }
 
 impl WindowReader {
@@ -50,9 +73,45 @@ impl WindowReader {
 }
 
 impl Accessibility for WindowReader {
-    fn front_window(&self, whose: Whose, token_budget: usize) -> Result<WindowContents> {
+    fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents> {
         self.worker.run(TIME_LIMIT * 3, move |reader| {
-            reader.read(whose, token_budget)
+            reader.read(which, token_budget)
+        })
+    }
+
+    fn check(&self, control: u32) -> Result<Element> {
+        self.worker
+            .run(TIME_LIMIT * 2, move |reader| reader.check(control))
+    }
+
+    fn typing_is_secret(&self) -> Result<bool> {
+        self.worker.run(TIME_LIMIT * 2, |reader| {
+            let automation = reader.automation()?;
+            // SAFETY: used on the thread that fetched it.
+            unsafe { automation.GetFocusedElement()?.CurrentIsPassword() }
+                .map(windows::core::BOOL::as_bool)
+                .map_err(failed(ACTION))
+        })
+    }
+
+    fn perform(&self, control: u32, gesture: &Gesture) -> Result<()> {
+        let gesture = gesture.clone();
+        self.worker.run(TIME_LIMIT * 3, move |reader| {
+            let element = &reader.control(control)?.element;
+            // SAFETY: used on the thread that fetched it.
+            match unsafe { perform(element, &gesture) } {
+                // The app is busy with what it was asked to do, for example
+                // showing a dialog. The next look at it tells.
+                Err(error) if error.code().0 as u32 == UIA_E_TIMEOUT => Ok(()),
+                Err(error) if error.code().0 as u32 == UIA_E_ELEMENTNOTAVAILABLE => {
+                    Err(PlatformError::ControlGone)
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "not possible in the background");
+                    Err(PlatformError::NeedsControl)
+                }
+                Ok(()) => Ok(()),
+            }
         })
     }
 
@@ -67,29 +126,54 @@ impl Accessibility for WindowReader {
 }
 
 impl Reader {
-    fn read(&mut self, whose: Whose, token_budget: usize) -> Result<WindowContents> {
+    fn automation(&mut self) -> Result<&IUIAutomation2> {
+        Ok(match &mut self.automation {
+            Some(automation) => automation,
+            empty => empty.insert(connect().map_err(failed(ACTION))?),
+        })
+    }
+
+    fn control(&self, id: u32) -> Result<&Control> {
+        self.ids.key(id).ok_or(PlatformError::ControlGone)
+    }
+
+    fn check(&mut self, id: u32) -> Result<Element> {
+        let element = self.control(id)?.element.clone();
+        let automation = self.automation()?;
+        // SAFETY: used on the thread that fetched it.
+        let found = unsafe {
+            cache_request(automation)
+                .and_then(|request| control(&element.BuildUpdatedCache(&request)?))
+        };
+        // Whatever the reason, it cannot be used like this.
+        found
+            .map(|found| found.into_element(id).1)
+            .map_err(|_| PlatformError::ControlGone)
+    }
+
+    fn read(&mut self, which: Which, token_budget: usize) -> Result<WindowContents> {
         // SAFETY: takes no arguments.
-        let mut window = unsafe { GetForegroundWindow() };
-        if whose == Whose::OtherApps && open_windows::is_ours(window) {
-            window = open_windows::shown()?
-                .into_iter()
-                .find(|window| !open_windows::is_ours(*window) && !title(*window).is_empty())
-                .ok_or(PlatformError::NoWindow)?;
-        }
+        let front = unsafe { GetForegroundWindow() };
+        let window = match which {
+            Which::Window(id) => open_windows::handle(id),
+            Which::BehindOurs if process::id_of(front) == std::process::id() => {
+                *open_windows::of_others()?
+                    .first()
+                    .ok_or(PlatformError::NoWindow)?
+            }
+            Which::InFront | Which::BehindOurs => front,
+        };
         if window.is_invalid() {
             return Err(PlatformError::NoWindow);
         }
         let app = process::name(process::id_of(window)).unwrap_or_default();
         if is_password_manager(&app) {
-            return Ok(WindowContents::withheld(app));
+            return Ok(WindowContents::withheld(open_windows::id(window), app));
         }
-        let automation = match &self.automation {
-            Some(automation) => automation,
-            None => self.automation.insert(connect().map_err(failed(ACTION))?),
-        };
-        let found = controls(automation, window).map_err(failed(ACTION))?;
+        let found = controls(self.automation()?, window).map_err(failed(ACTION))?;
         let (elements, truncated) = self.ids.snapshot(found, token_budget);
         Ok(WindowContents {
+            window: open_windows::id(window),
             app,
             title: title(window),
             elements,
@@ -110,15 +194,17 @@ fn connect() -> windows::core::Result<IUIAutomation2> {
     }
 }
 
-fn controls(
+/// Fetching everything in one call matters: each call to another app takes
+/// around a millisecond.
+///
+/// # Safety
+///
+/// Must run on the thread that made `automation`.
+unsafe fn cache_request(
     automation: &IUIAutomation2,
-    window: HWND,
-) -> windows::core::Result<Vec<Found<Vec<i32>>>> {
-    // Fetching everything in one call matters: each call to another app takes
-    // around a millisecond.
-    //
-    // SAFETY: every object comes from UI Automation and is used on its thread.
-    let list = unsafe {
+) -> windows::core::Result<IUIAutomationCacheRequest> {
+    // SAFETY: the caller is on the right thread.
+    unsafe {
         let request = automation.CreateCacheRequest()?;
         for property in [
             UIA_NamePropertyId,
@@ -130,6 +216,17 @@ fn controls(
         ] {
             request.AddProperty(property)?;
         }
+        Ok(request)
+    }
+}
+
+fn controls(
+    automation: &IUIAutomation2,
+    window: HWND,
+) -> windows::core::Result<Vec<Found<Control>>> {
+    // SAFETY: every object comes from UI Automation and is used on its thread.
+    let list = unsafe {
+        let request = cache_request(automation)?;
         let on_screen =
             automation.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?;
         let wanted =
@@ -154,7 +251,7 @@ fn controls(
 /// # Safety
 ///
 /// Must run on the thread that fetched the element.
-unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found<Vec<i32>>> {
+unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found<Control>> {
     // SAFETY: the caller is on the right thread.
     unsafe {
         let kind = element.CachedControlType()?;
@@ -172,7 +269,10 @@ unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found
             None
         };
         Ok(Found {
-            key: runtime_id(element)?,
+            key: Control {
+                id: runtime_id(element)?,
+                element: element.clone(),
+            },
             role,
             interactive,
             label: element.CachedName()?.to_string(),
@@ -211,6 +311,161 @@ unsafe fn runtime_id(element: &IUIAutomationElement) -> windows::core::Result<Ve
         SafeArrayDestroy(array)?;
         result
     }
+}
+
+/// Asks the app itself, so neither the pointer nor the keyboard is used.
+///
+/// # Safety
+///
+/// Must run on the thread that fetched the element.
+unsafe fn perform(element: &IUIAutomationElement, gesture: &Gesture) -> windows::core::Result<()> {
+    // SAFETY: the caller is on the right thread.
+    unsafe {
+        match gesture {
+            Gesture::Press => press(element),
+            Gesture::Open => pattern::<IUIAutomationInvokePattern>(element, UIA_InvokePatternId)
+                .and_then(|pattern| pattern.Invoke())
+                .or_else(|_| default_action(element)),
+            Gesture::ShowMenu => element.cast::<IUIAutomationElement3>()?.ShowContextMenu(),
+            Gesture::Insert(text) => {
+                // Checked here as well: nothing may get around it.
+                if element.CurrentIsPassword()?.as_bool() {
+                    return Err(impossible());
+                }
+                let pattern: IUIAutomationValuePattern = pattern(element, UIA_ValuePatternId)?;
+                if pattern.CurrentIsReadOnly()?.as_bool() {
+                    return Err(impossible());
+                }
+                let before = pattern.CurrentValue()?.to_string();
+                let text = text.replace('\n', "\r\n");
+                pattern.SetValue(&BSTR::from(format!("{before}{text}")))
+            }
+            Gesture::Confirm => Err(impossible()),
+            Gesture::Scroll { right, down } => scroll(element, *right, *down),
+        }
+    }
+}
+
+/// # Safety
+///
+/// Must run on the thread that fetched the element.
+unsafe fn press(element: &IUIAutomationElement) -> windows::core::Result<()> {
+    // SAFETY: the caller is on the right thread.
+    unsafe {
+        let toggle = || {
+            pattern::<IUIAutomationTogglePattern>(element, UIA_TogglePatternId)
+                .and_then(|pattern| pattern.Toggle())
+        };
+        let select = || {
+            pattern::<IUIAutomationSelectionItemPattern>(element, UIA_SelectionItemPatternId)
+                .and_then(|pattern| pattern.Select())
+        };
+        let invoke = || {
+            pattern::<IUIAutomationInvokePattern>(element, UIA_InvokePatternId)
+                .and_then(|pattern| pattern.Invoke())
+        };
+        let unfold = || {
+            let pattern: IUIAutomationExpandCollapsePattern =
+                pattern(element, UIA_ExpandCollapsePatternId)?;
+            if pattern.CurrentExpandCollapseState()? == ExpandCollapseState_Expanded {
+                pattern.Collapse()
+            } else {
+                pattern.Expand()
+            }
+        };
+        let kind = element.CurrentControlType()?;
+        if kind == UIA_CheckBoxControlTypeId {
+            toggle().or_else(|_| default_action(element))
+        } else if [
+            UIA_RadioButtonControlTypeId,
+            UIA_TabItemControlTypeId,
+            UIA_ListItemControlTypeId,
+            UIA_DataItemControlTypeId,
+            UIA_TreeItemControlTypeId,
+        ]
+        .contains(&kind)
+        {
+            // Invoking these would open them, like a double click.
+            select().or_else(|_| default_action(element))
+        } else {
+            invoke()
+                .or_else(|_| unfold())
+                .or_else(|_| toggle())
+                .or_else(|_| default_action(element))
+        }
+    }
+}
+
+/// What the app itself considers the main action of a control.
+///
+/// # Safety
+///
+/// Must run on the thread that fetched the element.
+unsafe fn default_action(element: &IUIAutomationElement) -> windows::core::Result<()> {
+    // SAFETY: the caller is on the right thread.
+    unsafe {
+        let pattern: IUIAutomationLegacyIAccessiblePattern =
+            pattern(element, UIA_LegacyIAccessiblePatternId)?;
+        // Without one, asking for it does nothing and reports success.
+        if pattern.CurrentDefaultAction()?.is_empty() {
+            return Err(impossible());
+        }
+        pattern.DoDefaultAction()
+    }
+}
+
+/// Scrolls the control, or the nearest one around it that can.
+///
+/// # Safety
+///
+/// Must run on the thread that fetched the element.
+unsafe fn scroll(
+    element: &IUIAutomationElement,
+    right: i32,
+    down: i32,
+) -> windows::core::Result<()> {
+    const MOST_PARENTS: usize = 20;
+    let amount = |steps: i32| match steps {
+        0 => ScrollAmount_NoAmount,
+        1.. => ScrollAmount_SmallIncrement,
+        _ => ScrollAmount_SmallDecrement,
+    };
+    // SAFETY: the caller is on the right thread.
+    unsafe {
+        let automation = connect()?;
+        let walker = automation.ControlViewWalker()?;
+        let mut element = element.clone();
+        for _ in 0..MOST_PARENTS {
+            if let Ok(pattern) =
+                pattern::<IUIAutomationScrollPattern>(&element, UIA_ScrollPatternId)
+                && (down == 0 || pattern.CurrentVerticallyScrollable()?.as_bool())
+                && (right == 0 || pattern.CurrentHorizontallyScrollable()?.as_bool())
+            {
+                // One step of the wheel is three lines.
+                for _ in 0..right.abs().max(down.abs()) * 3 {
+                    pattern.Scroll(amount(right), amount(down))?;
+                }
+                return Ok(());
+            }
+            element = walker.GetParentElement(&element)?;
+        }
+        Err(impossible())
+    }
+}
+
+/// # Safety
+///
+/// Must run on the thread that fetched the element.
+unsafe fn pattern<T: Interface>(
+    element: &IUIAutomationElement,
+    id: UIA_PATTERN_ID,
+) -> windows::core::Result<T> {
+    // SAFETY: the caller is on the right thread.
+    unsafe { element.GetCurrentPatternAs(id) }
+}
+
+fn impossible() -> windows::core::Error {
+    windows::core::Error::from_hresult(windows::Win32::Foundation::E_NOTIMPL)
 }
 
 fn has_value(kind: UIA_CONTROLTYPE_ID) -> bool {

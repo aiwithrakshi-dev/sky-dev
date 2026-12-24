@@ -49,7 +49,7 @@ pub struct ModelSettings {
 
 pub struct Models {
     keys: Keys,
-    database: Database,
+    pub database: Database,
 }
 
 /// Why a command did not work, in words the user can act on.

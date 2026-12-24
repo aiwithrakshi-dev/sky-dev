@@ -9,11 +9,12 @@ use std::{
 };
 
 use serde_json::json;
-use sky_core::{Agent, Event, Mode, Outcome, Session, Settings};
+use sky_core::{Agent, Event, Hands, Mode, Move, Outcome, Session, Settings};
 use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
     says,
 };
+use sky_platform::PlatformError;
 use sky_providers::ProviderError;
 use tokio::time::{sleep, timeout};
 
@@ -462,4 +463,81 @@ async fn plain_answers_and_errors_end_the_task() {
         test.run().await,
         Outcome::PlannerFailed(ProviderError::NoCredit)
     );
+}
+
+/// For an app that offers nothing in the background.
+struct Helpless;
+
+#[async_trait::async_trait]
+impl Hands for Helpless {
+    async fn act(&self, _: &Move) -> Result<(), PlatformError> {
+        Err(PlatformError::NeedsControl)
+    }
+}
+
+#[tokio::test]
+async fn the_background_asks_once_before_it_uses_the_mouse() {
+    for (answers, allowed_in_settings, asked) in [
+        (Answers::Yes, true, 1),
+        (Answers::No, true, 1),
+        (Answers::Never, true, 1),
+        (Answers::Yes, false, 0),
+    ] {
+        let test = Test::new(
+            answers,
+            [
+                call("click", json!({ "element_id": "$New message" })),
+                call("click", json!({ "element_id": "$To" })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        let agent = Agent {
+            mode: Mode::Background {
+                hands: Arc::new(Helpless),
+                control: allowed_in_settings.then(|| test.mail.clone() as Arc<dyn Hands>),
+            },
+            ..test.agent()
+        };
+        agent.run("Write to Sam", &test.session).await;
+
+        let confirmations = test.person.confirmations().clone();
+        assert_eq!(confirmations.len(), asked, "{answers:?}");
+        if asked > 0 {
+            assert!(confirmations[0].step.contains("mouse and keyboard"));
+        }
+        let expected = if answers == Answers::Yes && allowed_in_settings {
+            2
+        } else {
+            0
+        };
+        assert_eq!(test.mail.moves().len(), expected, "{answers:?}");
+        assert!(test.planner.requests()[0].system.contains("background"));
+    }
+}
+
+#[tokio::test]
+async fn a_plan_from_before_the_user_took_over_is_not_carried_out() {
+    // The user uses the computer while Sky-Dev asks for permission, and only
+    // then says yes.
+    let test = Test {
+        settings: Settings {
+            time_to_confirm: Duration::from_secs(5),
+            ..Test::new(Answers::Yes, []).settings
+        },
+        ..Test::new(
+            Answers::Yes,
+            [
+                call("click", json!({ "element_id": "$Delete all mail" })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        )
+    };
+    let session = test.session.clone();
+    test.person.when_asked(move || {
+        session.pause();
+        session.resume();
+    });
+    test.run().await;
+    assert!(!test.mail.emptied());
+    assert!(test.planner.news(1).0.contains("in the meantime"));
 }
