@@ -54,9 +54,21 @@ jobs:
         run: |
           defaults write -g NSDocumentSaveNewDocumentsToCloud -bool false
           defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledFile -bool false
+      - name: Does TextEdit work here without us?
+        if: runner.os == 'macOS'
+        run: |
+          open -a TextEdit; sleep 10
+          osascript -e 'with timeout of 5 seconds' -e 'tell application "System Events" to get name of windows of process "TextEdit"' -e 'end timeout' || echo "TextEdit does not answer"
+          osascript -e 'tell application "System Events" to keystroke "hello"'; sleep 2
+          osascript -e 'with timeout of 5 seconds' -e 'tell application "System Events" to get value of text area 1 of scroll area 1 of window 1 of process "TextEdit"' -e 'end timeout' || echo "TextEdit does not answer"
+          screencapture -x everyday-before.png
+          pkill -x TextEdit || true; sleep 2
       - name: Do the tasks
         run: target/debug/sky-real-desktop everyday
         timeout-minutes: 12
+      - name: What is TextEdit doing?
+        if: always() && runner.os == 'macOS'
+        run: sample TextEdit 1 -mayDie -file sample.txt >/dev/null; sed -n '/Call graph/,/Total number/p' sample.txt | cut -c1-200 | head -120
       - uses: actions/upload-artifact@v7
         if: always()
         with:
