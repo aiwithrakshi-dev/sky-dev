@@ -86,8 +86,14 @@ jobs:
             throw "The panel does not say '$text', only: $((Read-Window) -join ' | ')"
           }
           function Press($name) {
-            $wanted = [System.Windows.Automation.PropertyCondition]::new(
+            # A tooltip has the same name as its button, and is somewhere else.
+            $named = [System.Windows.Automation.PropertyCondition]::new(
               [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+            $tooltip = [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+              [System.Windows.Automation.ControlType]::ToolTip)
+            $wanted = [System.Windows.Automation.AndCondition]::new(
+              $named, [System.Windows.Automation.NotCondition]::new($tooltip))
             # The page describes itself only after something asks.
             foreach ($attempt in 1..20) {
               $button = $script:window.FindFirst('Descendants', $wanted)
@@ -106,6 +112,10 @@ jobs:
             }
             # A real click, as a user would make it.
             $place = $button.Current.BoundingRectangle
+            if ($name -eq 'Play') {
+              $all = $script:window.FindAll('Descendants', $named) | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) at $($_.Current.BoundingRectangle)" }
+              "Called Play: $($all -join '; '). Pointer at $([System.Windows.Forms.Cursor]::Position)"
+            }
             [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(
               $place.X + $place.Width / 2, $place.Y + $place.Height / 2)
             Start-Sleep -Milliseconds 200
@@ -243,18 +253,8 @@ jobs:
           Wait-For 'Paused. Press Play to go on.'
           Start-Sleep 5
           if ((Read-Window) -match 'Allow once') { throw 'It went on while it was paused' }
-          Photograph 'windows-tooltip.png'
+          # The pointer has not moved since Pause: the same spot is now Play.
           Press 'Play'
-          Start-Sleep 3
-          if ((Read-Window) -match 'Press Play') {
-            'EXPERIMENT: the click without a movement did nothing'
-            Photograph 'windows-tooltip2.png'
-            [Win32.Mouse]::mouse_event(1, 3, 0, 0, [UIntPtr]::Zero)
-            Start-Sleep 1
-            Press 'Play'
-            Start-Sleep 2
-            "EXPERIMENT: after a movement: $((Read-Window) -match 'Press Play')"
-          }
           Wait-For 'Allow once'
           Press 'Stop'
           Wait-For 'Stopped.'
