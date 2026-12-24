@@ -113,6 +113,7 @@ function ProviderCard({ provider, refresh }: CardProps) {
               <button
                 type="button"
                 className={quietButton}
+                aria-label={`Get a key for ${name}`}
                 disabled={busy}
                 onClick={() => void run(() => openKeyPage(id))}
               >
@@ -121,6 +122,7 @@ function ProviderCard({ provider, refresh }: CardProps) {
               <button
                 type="button"
                 className={button}
+                aria-label={`Paste key for ${name}`}
                 disabled={busy}
                 onClick={() => void run(() => paste(provider, refresh))}
               >
@@ -188,6 +190,7 @@ function ServerCard({ provider, address, refresh }: CardProps & { address: strin
           <button
             type="button"
             className={quietButton}
+            aria-label={`Paste key for ${provider.name}`}
             disabled={busy || address === null}
             onClick={() => void run(() => paste(provider, refresh))}
           >
@@ -211,6 +214,7 @@ function KeyButtons({
       <button
         type="button"
         className={quietButton}
+        aria-label={`Test connection to ${provider.name}`}
         disabled={busy}
         onClick={() => void run(() => testConnection(provider.id))}
       >

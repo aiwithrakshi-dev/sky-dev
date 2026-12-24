@@ -4,10 +4,11 @@ A desktop voice-and-screen agent for macOS and Windows, by MyDesignNexus. You
 say or type what you want. Sky-Dev looks at the screen, plans with a model you
 choose and pay for directly, and clicks and types for you.
 
-**Status: Phase 1.** Sky-Dev can capture the screen, use the mouse and keyboard,
-read the controls in a window and draw over the screen. The Doctor page in its
-settings tests all of that. It cannot do tasks yet: models arrive in Phase 2 and
-the agent in Phase 3.
+**Status: Phase 2.** Sky-Dev can capture the screen, use the mouse and keyboard,
+read the controls in a window and draw over the screen. It can also use models
+from Anthropic, OpenAI, OpenRouter and servers such as Ollama, with your own
+keys. The settings have a page to test each part. It cannot do tasks yet: the
+agent arrives in Phase 3.
 
 ## Run it
 

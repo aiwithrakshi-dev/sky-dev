@@ -3808,11 +3808,11 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "sky-core"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "sky-dev"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -3840,7 +3840,7 @@ dependencies = [
 
 [[package]]
 name = "sky-platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "image",
  "serde",
@@ -3849,7 +3849,7 @@ dependencies = [
 
 [[package]]
 name = "sky-platform-macos"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -3869,7 +3869,7 @@ dependencies = [
 
 [[package]]
 name = "sky-platform-windows"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "sky-platform",
  "tracing",
@@ -3878,7 +3878,7 @@ dependencies = [
 
 [[package]]
 name = "sky-providers"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3894,7 +3894,7 @@ dependencies = [
 
 [[package]]
 name = "sky-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "keyring",
  "rusqlite",
@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "sky-voice"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "slab"

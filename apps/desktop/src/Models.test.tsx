@@ -56,7 +56,7 @@ test("pastes a key without the page ever seeing it", async () => {
   render(<Models />);
   const card = await section("Anthropic");
   expect(card.getByText("No key")).toBeTruthy();
-  fireEvent.click(card.getByRole("button", { name: "Paste key" }));
+  fireEvent.click(card.getByRole("button", { name: "Paste key for Anthropic" }));
 
   expect(await card.findByText("Connected. 12 models are available.")).toBeTruthy();
   expect(card.getByText("✓ Key saved")).toBeTruthy();
@@ -75,7 +75,7 @@ test("shows why a key was refused and keeps the old state", async () => {
   });
   render(<Models />);
   const card = await section("Anthropic");
-  fireEvent.click(card.getByRole("button", { name: "Paste key" }));
+  fireEvent.click(card.getByRole("button", { name: "Paste key for Anthropic" }));
   expect(await card.findByText("Anthropic did not accept this key.")).toBeTruthy();
   expect(card.getByText("No key")).toBeTruthy();
 });
