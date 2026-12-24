@@ -1,4 +1,22 @@
-//! Agent loop, action schema, safety gate and session state.
+//! The agent: it looks at the screen, asks a model for the next step, checks
+//! that step with the safety gate, and shows it or carries it out.
 //!
-//! Knows nothing about an operating system or a model vendor: it works through
-//! the traits in `sky-platform` and `sky-providers`. Code lands in Phase 3.
+//! Knows nothing about an operating system or a model vendor. It works through
+//! [`Desktop`], [`Hands`] and [`Person`], and the traits in `sky-providers`.
+
+mod action;
+mod agent;
+mod gate;
+mod prompt;
+mod screen;
+mod session;
+mod takeover;
+
+pub use action::{Action, ClickKind, Direction, Place, Step, parse, tools};
+pub use agent::{
+    Agent, Confirmation, Desktop, Event, Hands, Mode, Move, Outcome, Person, Settings, StepReport,
+};
+pub use gate::{Risk, Target, Verdict, judge};
+pub use screen::{Observation, Shot};
+pub use session::Session;
+pub use takeover::{Reaction, TakeoverWatch};

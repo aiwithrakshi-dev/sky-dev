@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel",
+  "description": "The command panel, where the user gives tasks and permission",
+  "windows": [
+    "panel"
+  ],
+  "permissions": [
+    "allow-agree",
+    "allow-answer",
+    "allow-continue-task",
+    "allow-open-settings",
+    "allow-panel-status",
+    "allow-start-task",
+    "allow-stop-task",
+    "allow-tell-task",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

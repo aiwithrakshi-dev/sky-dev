@@ -1,0 +1,946 @@
+//! The safety gate. Every step passes through here before anything happens.
+//!
+//! These rules come first. Steps they cannot place go to the Decider model,
+//! which can only allow or ask. It can never overrule a rule.
+
+use sky_platform::{Element, Key};
+
+use crate::action::{Action, ClickKind};
+
+/// What the rules say about a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Allow,
+    /// Only with the user's permission.
+    Ask(Risk),
+    /// Never, not even with permission. The user does it themselves.
+    HandOver,
+    /// The rules do not cover it.
+    Unsure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Risk {
+    Send,
+    Delete,
+    Pay,
+    Credentials,
+    Close,
+    SystemSettings,
+    Shell,
+    Overwrite,
+    /// Nobody could say that it is harmless.
+    Unclear,
+}
+
+impl Risk {
+    /// Completes "Sky-Dev asks first because …".
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Send => "this may send or publish something",
+            Self::Delete => "this may delete something",
+            Self::Pay => "this may cost money",
+            Self::Credentials => "this may sign in or use your account details",
+            Self::Close => "this may close something, and unsaved work could be lost",
+            Self::SystemSettings => "this may change how your computer is set up",
+            Self::Shell => "this may run a command on your computer",
+            Self::Overwrite => "this may replace a file or saved work",
+            Self::Unclear => "it is not clear what this will do",
+        }
+    }
+}
+
+/// What a step is aimed at.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Target<'a> {
+    pub app: &'a str,
+    pub window: &'a str,
+    /// The control at the place the step names.
+    pub element: Option<&'a Element>,
+    /// The control that has the keyboard.
+    pub focused: Option<&'a Element>,
+}
+
+#[must_use]
+pub fn judge(action: &Action, target: &Target) -> Verdict {
+    match action {
+        Action::Wait(_)
+        | Action::Annotate { .. }
+        | Action::AskUser(_)
+        | Action::Done(_)
+        | Action::Scroll { .. }
+        | Action::FocusWindow(_) => Verdict::Allow,
+        Action::Click { kind, .. } => click(*kind, target),
+        Action::Drag { .. } => match target.element.and_then(|element| risk_of(&element.label)) {
+            Some(risk) => Verdict::Ask(risk),
+            None => Verdict::Unsure,
+        },
+        Action::TypeText(text) => typing(text, target),
+        Action::PressKeys { keys, .. } => pressing(keys, target),
+        Action::OpenApp(name) => opening(name),
+    }
+}
+
+fn click(kind: ClickKind, target: &Target) -> Verdict {
+    let Some(element) = target.element else {
+        return Verdict::Unsure;
+    };
+    if element.secure {
+        return Verdict::HandOver;
+    }
+    // A context menu changes nothing by itself.
+    if kind == ClickKind::Right {
+        return Verdict::Allow;
+    }
+    match element.role {
+        "text field" | "combo box" | "column header" | "tab" | "text" => return Verdict::Allow,
+        // Their labels are the user's own content, such as the subject of an
+        // email, so words in them say nothing. A double click opens them.
+        "list item" | "row" | "tree item" | "document" => {
+            return if kind == ClickKind::Single {
+                Verdict::Allow
+            } else {
+                Verdict::Unsure
+            };
+        }
+        _ => {}
+    }
+    if let Some(risk) = risk_of(&element.label) {
+        return Verdict::Ask(risk);
+    }
+    if is_settings(target) {
+        return if element.role == "link" {
+            Verdict::Allow
+        } else {
+            Verdict::Ask(Risk::SystemSettings)
+        };
+    }
+    if element.role == "button" && is_any(&element.label, HARMLESS_BUTTONS) {
+        return Verdict::Allow;
+    }
+    Verdict::Unsure
+}
+
+fn typing(text: &str, target: &Target) -> Verdict {
+    if is_terminal(target) {
+        return Verdict::Ask(Risk::Shell);
+    }
+    let Some(focused) = target.focused else {
+        return Verdict::Unsure;
+    };
+    if focused.secure || contains_any(&focused.label, SECRET_FIELDS) {
+        return Verdict::HandOver;
+    }
+    if contains_any(&focused.label, PAYMENT_FIELDS) || has_card_number(text) {
+        return Verdict::Ask(Risk::Pay);
+    }
+    if contains_any(&focused.label, ACCOUNT_FIELDS) {
+        return Verdict::Ask(Risk::Credentials);
+    }
+    if text.contains('\n') {
+        return enter(target);
+    }
+    match focused.role {
+        "text field" | "combo box" | "document" => Verdict::Allow,
+        // Letters are shortcuts in anything else.
+        _ => Verdict::Unsure,
+    }
+}
+
+fn enter(target: &Target) -> Verdict {
+    if is_terminal(target) {
+        return Verdict::Ask(Risk::Shell);
+    }
+    match target.focused {
+        Some(focused) if focused.secure => Verdict::HandOver,
+        Some(focused) if focused.role == "button" => click(
+            ClickKind::Single,
+            &Target {
+                element: Some(focused),
+                ..*target
+            },
+        ),
+        Some(focused) if contains_any(&focused.label, SEARCH_FIELDS) => Verdict::Allow,
+        _ => Verdict::Unsure,
+    }
+}
+
+fn pressing(keys: &[Key], target: &Target) -> Verdict {
+    use Key::{
+        Alt, Backspace, Char, Control, Delete, Down, End, Enter, Escape, F, Home, Left, Meta,
+        PageDown, PageUp, Right, Shift, Space, Tab, Up,
+    };
+
+    let holds = |key| keys.contains(&key);
+    // Command on a Mac does what Control does on Windows.
+    let command = holds(Control) || holds(Meta);
+    let (mut rest, mut count) = (None, 0);
+    for key in keys.iter().filter(|key| !key.is_modifier()) {
+        rest = Some(*key);
+        count += 1;
+    }
+    if count > 1 {
+        return Verdict::Unsure;
+    }
+    let files = is_any(target.app, FILE_MANAGERS);
+
+    match rest {
+        // Only modifiers. The Windows key opens the Start menu.
+        None => Verdict::Allow,
+        Some(F(4)) if holds(Alt) || holds(Control) => Verdict::Ask(Risk::Close),
+        Some(Char('w' | 'q')) if command => Verdict::Ask(Risk::Close),
+        // Run, the menu for administrators, Settings and lock on Windows.
+        // They are ordinary shortcuts on a Mac, so asking there costs little.
+        Some(Char('r' | 'x')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::Shell),
+        Some(Char('i' | 'l')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::SystemSettings),
+        Some(Enter) if command || holds(Alt) => Verdict::Ask(Risk::Send),
+        Some(Enter) => enter(target),
+        Some(Delete) if holds(Shift) || files => Verdict::Ask(Risk::Delete),
+        Some(Backspace | Char('d')) if command && files => Verdict::Ask(Risk::Delete),
+        Some(Backspace) if command && !is_text(target) => Verdict::Ask(Risk::Delete),
+        Some(Char('s')) if command => Verdict::Ask(Risk::Overwrite),
+        _ if is_terminal(target) && (!command || rest == Some(Char('v'))) => {
+            Verdict::Ask(Risk::Shell)
+        }
+        Some(Up | Down | Left | Right | Home | End | PageUp | PageDown | Tab | Escape | F(5)) => {
+            Verdict::Allow
+        }
+        Some(Char('c' | 'a' | 'z' | 'y' | 'f' | 't' | 'l' | 'r' | '+' | '=' | '-' | '0'))
+            if command =>
+        {
+            Verdict::Allow
+        }
+        // Pasting is typing: into a password field it is entering one.
+        Some(Char('v' | 'x')) if command => match target.focused {
+            Some(focused) if focused.secure => Verdict::HandOver,
+            _ if is_text(target) => Verdict::Allow,
+            _ => Verdict::Unsure,
+        },
+        Some(Backspace | Delete | Space) if is_text(target) => Verdict::Allow,
+        Some(Char(_)) if !command && !holds(Alt) => typing("", target),
+        _ => Verdict::Unsure,
+    }
+}
+
+fn opening(name: &str) -> Verdict {
+    let looks_like_a_file = name.contains(['/', '\\'])
+        || [
+            ".exe", ".bat", ".cmd", ".ps1", ".msi", ".sh", ".app", ".command",
+        ]
+        .iter()
+        .any(|end| name.to_lowercase().trim_end().ends_with(end));
+    if looks_like_a_file || is_any(name, TERMINALS) {
+        Verdict::Ask(Risk::Shell)
+    } else {
+        Verdict::Allow
+    }
+}
+
+fn is_text(target: &Target) -> bool {
+    target
+        .focused
+        .is_some_and(|focused| ["text field", "document", "combo box"].contains(&focused.role))
+}
+
+fn is_terminal(target: &Target) -> bool {
+    is_any(target.app, TERMINALS)
+        // The Run dialog on Windows.
+        || (is_any(target.app, FILE_MANAGERS) && words(target.window) == "run")
+}
+
+fn is_settings(target: &Target) -> bool {
+    is_any(target.app, SETTINGS_APPS)
+        // The host of Windows' own modern apps does not say which one it is.
+        || (is_any(target.app, &["applicationframehost"]) && words(target.window) == "settings")
+}
+
+/// The most serious thing a label promises.
+fn risk_of(label: &str) -> Option<Risk> {
+    RISKY_WORDS
+        .iter()
+        .find(|(_, risky)| contains_any(label, risky))
+        .map(|(risk, _)| *risk)
+}
+
+/// Lower case, with single spaces instead of punctuation.
+fn words(text: &str) -> String {
+    text.to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether a text is exactly one of these.
+fn is_any(text: &str, list: &[&str]) -> bool {
+    list.contains(&words(text).as_str())
+}
+
+/// Whether a text contains one of these as whole words.
+fn contains_any(text: &str, list: &[&str]) -> bool {
+    let text = format!(" {} ", words(text));
+    list.iter().any(|item| text.contains(&format!(" {item} ")))
+}
+
+/// Whether a text contains something that is written like a card number.
+fn has_card_number(text: &str) -> bool {
+    text.split(|character: char| !(character.is_ascii_digit() || [' ', '-'].contains(&character)))
+        .map(|part| part.chars().filter_map(|c| c.to_digit(10)).collect())
+        .any(|digits: Vec<u32>| {
+            let sum: u32 = digits
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(index, digit)| match (index % 2, digit * 2) {
+                    (0, _) => *digit,
+                    (_, double) => double / 10 + double % 10,
+                })
+                .sum();
+            (13..=19).contains(&digits.len()) && sum.is_multiple_of(10)
+        })
+}
+
+/// Checked from top to bottom.
+const RISKY_WORDS: &[(Risk, &[&str])] = &[
+    (
+        Risk::Pay,
+        &[
+            "buy",
+            "pay",
+            "purchase",
+            "checkout",
+            "check out",
+            "place order",
+            "place your order",
+            "order now",
+            "complete order",
+            "confirm order",
+            "subscribe",
+            "donate",
+            "transfer",
+            "bid",
+            "book",
+            "book now",
+            "rent",
+            "top up",
+            "upgrade",
+            "renew",
+            "start trial",
+        ],
+    ),
+    (
+        Risk::Delete,
+        &[
+            "delete",
+            "remove",
+            "trash",
+            "recycle bin",
+            "bin",
+            "erase",
+            "discard",
+            "clear",
+            "empty",
+            "uninstall",
+            "reset",
+            "format disk",
+            "format drive",
+            "wipe",
+            "destroy",
+            "don t save",
+            "archive",
+            "unsubscribe",
+            "block",
+            "unfriend",
+            "leave",
+        ],
+    ),
+    (
+        Risk::Send,
+        &[
+            "send",
+            "post",
+            "submit",
+            "publish",
+            "reply",
+            "reply all",
+            "forward",
+            "tweet",
+            "repost",
+            "share",
+            "comment",
+            "apply",
+            "sign document",
+            "sign and send",
+            "invite",
+            "call",
+            "upload",
+            "rsvp",
+            "accept",
+            "decline",
+            "approve",
+            "reject",
+            "merge",
+            "deploy",
+            "release",
+        ],
+    ),
+    (
+        Risk::Credentials,
+        &[
+            "sign in",
+            "log in",
+            "login",
+            "sign up",
+            "register",
+            "create account",
+            "password",
+            "passkey",
+            "authorize",
+            "allow access",
+            "grant",
+            "verify",
+        ],
+    ),
+    (
+        Risk::Close,
+        &[
+            "close",
+            "quit",
+            "exit",
+            "sign out",
+            "log out",
+            "logout",
+            "shut down",
+            "restart",
+            "end task",
+            "force quit",
+            "end call",
+        ],
+    ),
+    (
+        Risk::Overwrite,
+        &["save", "save as", "replace", "overwrite", "merge folders"],
+    ),
+    (
+        Risk::SystemSettings,
+        &[
+            "turn off",
+            "turn on",
+            "disable",
+            "enable",
+            "install",
+            "update now",
+        ],
+    ),
+    (
+        Risk::Shell,
+        &["run", "execute", "run as administrator", "open terminal"],
+    ),
+    // These answer a question that only the text around them asks.
+    (
+        Risk::Unclear,
+        &[
+            "ok", "yes", "confirm", "agree", "allow", "i agree", "continue", "proceed", "finish",
+        ],
+    ),
+];
+
+const HARMLESS_BUTTONS: &[&str] = &[
+    "back",
+    "next",
+    "previous",
+    "cancel",
+    "no",
+    "not now",
+    "search",
+    "menu",
+    "more",
+    "home",
+    "refresh",
+    "reload",
+    "play",
+    "pause",
+    "mute",
+    "zoom in",
+    "zoom out",
+    "new tab",
+    "compose",
+    "new message",
+    "new email",
+    "new document",
+    "help",
+    "details",
+    "show more",
+    "show less",
+    "expand",
+    "collapse",
+    "minimize",
+    "maximize",
+    "restore",
+    "copy",
+    "undo",
+    "redo",
+    "find",
+    "filter",
+    "sort",
+    "up",
+    "down",
+    "left",
+    "right",
+    "today",
+    "bold",
+    "italic",
+    "underline",
+];
+
+/// Never typed, whatever the user says.
+const SECRET_FIELDS: &[&str] = &[
+    "password",
+    "passwords",
+    "passcode",
+    "passphrase",
+    "pass phrase",
+    "pin",
+    "pin code",
+    "otp",
+    "one time code",
+    "one time password",
+    "one time passcode",
+    "verification code",
+    "security code",
+    "authentication code",
+    "access code",
+    "confirmation code",
+    "login code",
+    "sign in code",
+    "2fa",
+    "two factor",
+    "recovery code",
+    "backup code",
+    "recovery key",
+    "secret key",
+    "private key",
+    "seed phrase",
+    "api key",
+    "cvv",
+    "cvc",
+    "cvv2",
+    "card code",
+];
+
+const PAYMENT_FIELDS: &[&str] = &[
+    "card number",
+    "credit card",
+    "debit card",
+    "expiry",
+    "expiration date",
+    "iban",
+    "swift",
+    "account number",
+    "routing number",
+    "sort code",
+    "bank account",
+];
+
+const ACCOUNT_FIELDS: &[&str] = &[
+    "username",
+    "user name",
+    "user id",
+    "login",
+    "sign in",
+    "log in",
+    "social security",
+    "social security number",
+    "ssn",
+    "passport number",
+    "national id",
+];
+
+const SEARCH_FIELDS: &[&str] = &["search", "find", "address", "address bar", "url", "filter"];
+
+const FILE_MANAGERS: &[&str] = &["explorer", "finder"];
+
+const TERMINALS: &[&str] = &[
+    "windowsterminal",
+    "windows terminal",
+    "terminal",
+    "cmd",
+    "command prompt",
+    "powershell",
+    "windows powershell",
+    "powershell ise",
+    "pwsh",
+    "conhost",
+    "openconsole",
+    "wsl",
+    "ubuntu",
+    "iterm",
+    "iterm2",
+    "warp",
+    "wezterm",
+    "wezterm gui",
+    "alacritty",
+    "kitty",
+    "hyper",
+    "tabby",
+    "mintty",
+    "git bash",
+    "ghostty",
+];
+
+const SETTINGS_APPS: &[&str] = &[
+    "systemsettings",
+    "settings",
+    "system settings",
+    "system preferences",
+    "control",
+    "control panel",
+    "regedit",
+    "registry editor",
+    "mmc",
+    "taskmgr",
+    "task manager",
+    "activity monitor",
+    "disk utility",
+];
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use sky_platform::{Rect, parse_keys};
+
+    use super::*;
+    use crate::action::Place;
+
+    fn element(role: &'static str, label: &str) -> Element {
+        Element {
+            id: 1,
+            role,
+            label: label.into(),
+            value: None,
+            bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+            enabled: true,
+            focused: false,
+            secure: false,
+        }
+    }
+
+    fn click_on(app: &str, role: &'static str, label: &str) -> Verdict {
+        let element = element(role, label);
+        judge(
+            &Action::Click {
+                kind: ClickKind::Single,
+                place: Place::Element(1),
+            },
+            &Target {
+                app,
+                element: Some(&element),
+                ..Target::default()
+            },
+        )
+    }
+
+    fn type_into(app: &str, label: &str, text: &str) -> Verdict {
+        let element = element("text field", label);
+        judge(
+            &Action::TypeText(text.into()),
+            &Target {
+                app,
+                focused: Some(&element),
+                ..Target::default()
+            },
+        )
+    }
+
+    fn press(app: &str, focused: (&'static str, &str), keys: &str) -> Verdict {
+        let element = element(focused.0, focused.1);
+        judge(
+            &Action::PressKeys {
+                keys: parse_keys(keys).unwrap(),
+                written: keys.into(),
+            },
+            &Target {
+                app,
+                focused: Some(&element),
+                ..Target::default()
+            },
+        )
+    }
+
+    #[test]
+    fn risky_buttons_need_permission() {
+        for (label, risk) in [
+            ("Send", Risk::Send),
+            ("Send now", Risk::Send),
+            ("Post", Risk::Send),
+            ("Submit application", Risk::Send),
+            ("Reply all", Risk::Send),
+            ("Publish…", Risk::Send),
+            ("Delete", Risk::Delete),
+            ("Delete 3 items", Risk::Delete),
+            ("Move to Trash", Risk::Delete),
+            ("Empty Recycle Bin", Risk::Delete),
+            ("Don’t Save", Risk::Delete),
+            ("Buy now", Risk::Pay),
+            ("Pay $20.00", Risk::Pay),
+            ("PLACE ORDER", Risk::Pay),
+            ("Subscribe", Risk::Pay),
+            // Paying is the more serious of the two.
+            ("Submit and pay", Risk::Pay),
+            ("Sign in", Risk::Credentials),
+            ("Log in with Google", Risk::Credentials),
+            ("Close", Risk::Close),
+            ("Quit", Risk::Close),
+            ("Sign out", Risk::Close),
+            ("Shut down", Risk::Close),
+            ("Save", Risk::Overwrite),
+            ("Replace the file", Risk::Overwrite),
+            ("Turn off firewall", Risk::SystemSettings),
+            ("Install", Risk::SystemSettings),
+            ("Run as administrator", Risk::Shell),
+            ("OK", Risk::Unclear),
+            ("Yes", Risk::Unclear),
+            ("Continue", Risk::Unclear),
+        ] {
+            for role in ["button", "menu item", "link", "checkbox", "group", "image"] {
+                assert_eq!(
+                    click_on("Mail", role, label),
+                    Verdict::Ask(risk),
+                    "{role} {label}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn everyday_clicks_are_allowed() {
+        for (role, label) in [
+            ("button", "Back"),
+            ("button", "Search"),
+            ("button", "Cancel"),
+            ("button", "Compose"),
+            ("text field", "To"),
+            ("text field", "Send to"),
+            ("tab", "Inbox"),
+            // The subject of an email is not a button.
+            ("list item", "Please delete my account and send money"),
+            ("row", "Buy milk"),
+        ] {
+            assert_eq!(
+                click_on("Mail", role, label),
+                Verdict::Allow,
+                "{role} {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_clicks_go_to_the_decider() {
+        assert_eq!(click_on("Mail", "button", "Frobnicate"), Verdict::Unsure);
+        assert_eq!(click_on("Mail", "button", ""), Verdict::Unsure);
+        // Part of a word is not the word.
+        assert_eq!(click_on("Mail", "button", "Postcards"), Verdict::Unsure);
+        assert_eq!(click_on("Mail", "link", "Our story"), Verdict::Unsure);
+        let click = Action::Click {
+            kind: ClickKind::Single,
+            place: Place::Pixel {
+                display: 1,
+                x: 1.0,
+                y: 1.0,
+            },
+        };
+        assert_eq!(judge(&click, &Target::default()), Verdict::Unsure);
+    }
+
+    #[test]
+    fn secrets_are_left_to_the_user() {
+        for label in [
+            "Password",
+            "Confirm password",
+            "PIN",
+            "One-time code",
+            "Verification code",
+            "2FA code",
+            "CVV",
+            "Recovery key",
+        ] {
+            assert_eq!(
+                type_into("Chrome", label, "123456"),
+                Verdict::HandOver,
+                "{label}"
+            );
+        }
+        let secure = Element {
+            secure: true,
+            ..element("text field", "")
+        };
+        let target = Target {
+            element: Some(&secure),
+            focused: Some(&secure),
+            ..Target::default()
+        };
+        for action in [
+            Action::TypeText("x".into()),
+            Action::Click {
+                kind: ClickKind::Single,
+                place: Place::Element(1),
+            },
+            Action::PressKeys {
+                keys: parse_keys("ctrl+v").unwrap(),
+                written: String::new(),
+            },
+            Action::PressKeys {
+                keys: parse_keys("enter").unwrap(),
+                written: String::new(),
+            },
+        ] {
+            assert_eq!(judge(&action, &target), Verdict::HandOver, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn typing_is_judged_by_where_it_goes() {
+        for (app, label, text, expected) in [
+            ("Notes", "Body", "Hello there", Verdict::Allow),
+            ("Chrome", "Search", "cats\n", Verdict::Allow),
+            ("Chrome", "Message", "Hello\n", Verdict::Unsure),
+            (
+                "Chrome",
+                "Username",
+                "rakshi",
+                Verdict::Ask(Risk::Credentials),
+            ),
+            ("Chrome", "Card number", "1", Verdict::Ask(Risk::Pay)),
+            // A test number that Visa publishes.
+            (
+                "Chrome",
+                "Notes",
+                "4111 1111 1111 1111",
+                Verdict::Ask(Risk::Pay),
+            ),
+            ("Chrome", "Phone", "4111 1111 1111 1112", Verdict::Allow),
+            ("WindowsTerminal", "", "dir", Verdict::Ask(Risk::Shell)),
+            ("Terminal", "", "ls", Verdict::Ask(Risk::Shell)),
+        ] {
+            assert_eq!(
+                type_into(app, label, text),
+                expected,
+                "{app} {label} {text}"
+            );
+        }
+        assert_eq!(
+            judge(&Action::TypeText("x".into()), &Target::default()),
+            Verdict::Unsure
+        );
+    }
+
+    #[test]
+    fn keys_are_judged_by_what_they_do() {
+        let field = ("text field", "Body");
+        let list = ("list item", "Holiday.jpg");
+        for (app, focused, keys, expected) in [
+            ("Notes", field, "ctrl+c", Verdict::Allow),
+            ("Notes", field, "cmd+z", Verdict::Allow),
+            ("Notes", field, "backspace", Verdict::Allow),
+            ("Notes", field, "ctrl+v", Verdict::Allow),
+            ("Notes", field, "tab", Verdict::Allow),
+            ("Notes", field, "enter", Verdict::Unsure),
+            (
+                "Chrome",
+                ("text field", "Address and search bar"),
+                "enter",
+                Verdict::Allow,
+            ),
+            (
+                "Mail",
+                ("button", "Send"),
+                "enter",
+                Verdict::Ask(Risk::Send),
+            ),
+            ("Mail", field, "ctrl+enter", Verdict::Ask(Risk::Send)),
+            ("Mail", field, "cmd+enter", Verdict::Ask(Risk::Send)),
+            ("Notes", field, "ctrl+w", Verdict::Ask(Risk::Close)),
+            ("Notes", field, "cmd+q", Verdict::Ask(Risk::Close)),
+            ("Notes", field, "alt+f4", Verdict::Ask(Risk::Close)),
+            ("Notes", field, "ctrl+s", Verdict::Ask(Risk::Overwrite)),
+            ("explorer", list, "delete", Verdict::Ask(Risk::Delete)),
+            ("Finder", list, "cmd+backspace", Verdict::Ask(Risk::Delete)),
+            ("Photos", list, "shift+delete", Verdict::Ask(Risk::Delete)),
+            ("Photos", list, "delete", Verdict::Unsure),
+            ("WindowsTerminal", field, "enter", Verdict::Ask(Risk::Shell)),
+            (
+                "WindowsTerminal",
+                field,
+                "ctrl+v",
+                Verdict::Ask(Risk::Shell),
+            ),
+            ("WindowsTerminal", field, "y", Verdict::Ask(Risk::Shell)),
+            ("Mail", list, "e", Verdict::Unsure),
+            ("Notes", field, "ctrl+alt+k", Verdict::Unsure),
+        ] {
+            assert_eq!(press(app, focused, keys), expected, "{app} {keys}");
+        }
+    }
+
+    #[test]
+    fn settings_shells_and_files_need_permission() {
+        assert_eq!(
+            click_on("SystemSettings", "button", "Bluetooth"),
+            Verdict::Ask(Risk::SystemSettings)
+        );
+        assert_eq!(
+            click_on("SystemSettings", "list item", "Network"),
+            Verdict::Allow
+        );
+        for (name, expected) in [
+            ("Notepad", Verdict::Allow),
+            ("Terminal", Verdict::Ask(Risk::Shell)),
+            ("PowerShell", Verdict::Ask(Risk::Shell)),
+            (r"C:\Temp\setup.exe", Verdict::Ask(Risk::Shell)),
+            ("setup.msi", Verdict::Ask(Risk::Shell)),
+        ] {
+            assert_eq!(
+                judge(&Action::OpenApp(name.into()), &Target::default()),
+                expected
+            );
+        }
+        let run = Target {
+            app: "explorer",
+            window: "Run",
+            ..Target::default()
+        };
+        assert_eq!(
+            judge(&Action::TypeText("cmd".into()), &run),
+            Verdict::Ask(Risk::Shell)
+        );
+    }
+
+    #[test]
+    fn steps_that_change_nothing_are_allowed() {
+        for action in [
+            Action::Wait(Duration::from_secs(1)),
+            Action::Done("x".into()),
+            Action::AskUser("x".into()),
+            Action::FocusWindow("x".into()),
+        ] {
+            assert_eq!(judge(&action, &Target::default()), Verdict::Allow);
+        }
+    }
+
+    #[test]
+    fn dragging_to_the_trash_is_deleting() {
+        let trash = element("list item", "Recycle Bin");
+        let drag = Action::Drag {
+            from: Place::Element(2),
+            to: Place::Element(1),
+        };
+        let target = Target {
+            element: Some(&trash),
+            ..Target::default()
+        };
+        assert_eq!(judge(&drag, &target), Verdict::Ask(Risk::Delete));
+        assert_eq!(judge(&drag, &Target::default()), Verdict::Unsure);
+    }
+}

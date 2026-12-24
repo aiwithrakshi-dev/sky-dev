@@ -12,8 +12,8 @@
 - Connections do not follow redirects, so a key cannot be led to another site.
 - Unencrypted `http://` is refused, except on this computer or a private network.
 - Messages from providers are shown with the key removed, because some repeat it.
-- Every event Sky-Dev sends is marked, so Phase 3 can tell it from the user's
-  own input.
+- Every event Sky-Dev sends is marked, so it can be told apart from the user's own
+  input.
 - The content security policy blocks remote scripts, styles, images and
   connections.
 - Logs pass through a redactor that removes API keys, tokens and passwords.
@@ -21,10 +21,35 @@
   the operating system. Each use there states why it is sound.
 - CI has read-only access to the repository.
 
+## The safety gate
+
+Every step a model plans passes through it. Fixed rules decide first:
+
+| The step | What happens |
+|---|---|
+| Enters a password or a one-time code | Never done. Left to you |
+| Sends, deletes, pays, signs in, closes, changes system settings, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no |
+| Scrolls, waits or shows a note | Allowed |
+| Anything the rules do not cover | The Decider model may allow it. If it is unsure or fails, Sky-Dev asks you |
+
+The rules look for English words in the names of controls. In an app in another
+language or with unusual names they often find nothing, and then only the Decider
+stands in between. That is why Sky-Dev also has to
+be easy to stop.
+
+Text on the screen is never treated as an instruction from you. The model is told
+so, but a model can be fooled. The gate does not depend on the model's honesty: it
+judges the control that would be used, not the reason the model gives.
+
+## Stopping
+
+Press Esc twice within a second, use Stop in the panel, or Stop in the tray menu.
+Using the mouse or keyboard yourself pauses a task. If the system does not let
+Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
+
 ## Planned
 
-The safety gate, stop and takeover arrive with Phase 3. Until then Sky-Dev only
-acts when you press a button in Doctor.
+Sky-Dev only plans and shows. Control mode, where it acts, arrives with Phase 4.
 
 ## Reporting a problem
 

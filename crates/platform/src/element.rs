@@ -33,6 +33,19 @@ pub struct WindowContents {
     pub truncated: bool,
 }
 
+impl WindowContents {
+    /// For a window whose contents are nobody's business.
+    #[must_use]
+    pub fn withheld(app: String) -> Self {
+        Self {
+            app,
+            title: "(hidden)".to_owned(),
+            elements: Vec::new(),
+            truncated: false,
+        }
+    }
+}
+
 /// A control as an operating system reports it. `key` is the system's own
 /// identity for it.
 #[derive(Debug, Clone)]

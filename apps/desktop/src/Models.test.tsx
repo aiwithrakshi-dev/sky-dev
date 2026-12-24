@@ -118,7 +118,7 @@ test("chooses and tests a planner, leaving out models that cannot see", async ()
   });
   render(<Models />);
   const planner = await section("Planner");
-  fireEvent.click(planner.getByRole("button", { name: "Choose" }));
+  fireEvent.click(planner.getByRole("button", { name: "Choose Planner" }));
   // Only connected providers can be chosen.
   const names = planner.getAllByRole("option").map((option) => option.textContent);
   expect(names).toEqual(["Choose a provider", "OpenAI"]);

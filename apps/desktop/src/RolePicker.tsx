@@ -27,6 +27,7 @@ export function RolePicker({ job, title, description, choice, providers, refresh
   const heading = useId();
   const { busy, outcome, run } = useAction();
   const [choosing, setChoosing] = useState(false);
+  const toggle = choosing ? "Close" : choice ? "Change" : "Choose";
   const providerName = providers.find((provider) => provider.id === choice?.provider)?.name;
 
   return (
@@ -42,11 +43,12 @@ export function RolePicker({ job, title, description, choice, providers, refresh
           type="button"
           className={choice ? quietButton : button}
           aria-expanded={choosing}
+          aria-label={`${toggle} ${title}`}
           onClick={() => {
             setChoosing(!choosing);
           }}
         >
-          {choosing ? "Close" : choice ? "Change" : "Choose"}
+          {toggle}
         </button>
       </div>
 

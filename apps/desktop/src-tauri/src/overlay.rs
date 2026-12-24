@@ -25,9 +25,22 @@ pub fn overlay_painted(window: WebviewWindow, painted: State<'_, Painted>) {
     });
 }
 
+/// What an overlay shows. The page finds out from its label.
+#[derive(Debug, Clone, Copy)]
+pub enum Kind {
+    /// Where the agent acts.
+    Agent,
+    /// The square that Doctor looks for.
+    Test,
+}
+
 /// Covers every display. Returns once all of them have drawn, or `None` if
 /// that took too long.
-pub async fn open(app: &AppHandle) -> tauri::Result<Option<Vec<WebviewWindow>>> {
+pub async fn open(app: &AppHandle, kind: Kind) -> tauri::Result<Option<Vec<WebviewWindow>>> {
+    let label = match kind {
+        Kind::Agent => "overlay",
+        Kind::Test => "overlay-test",
+    };
     let state = app.state::<Painted>();
     let painted = &state.0;
     painted.send_modify(HashSet::clear);
@@ -36,7 +49,7 @@ pub async fn open(app: &AppHandle) -> tauri::Result<Option<Vec<WebviewWindow>>> 
     for (index, monitor) in app.available_monitors()?.into_iter().enumerate() {
         let window = WebviewWindowBuilder::new(
             app,
-            format!("overlay-{index}"),
+            format!("{label}-{index}"),
             WebviewUrl::App("index.html".into()),
         )
         .title(OVERLAY_TITLE)

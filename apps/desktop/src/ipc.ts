@@ -97,6 +97,40 @@ export interface UsageSummary {
   pricesFrom: string;
 }
 
+/** What the panel shows, mirroring agent/view.rs. */
+export interface Task {
+  phase: "idle" | "working" | "paused" | "ended";
+  request: string;
+  activity: string;
+  warning: string | null;
+  steps: { number: number; description: string; purpose: string; caution: string | null }[];
+  question: Question | null;
+  result: { worked: boolean; text: string } | null;
+}
+
+export interface Question {
+  id: number;
+  text: string;
+  /** Set if it is a request for permission. */
+  permission: { reason: string; seconds: number } | null;
+}
+
+export interface PanelStatus {
+  task: Task;
+  /** What to set up first, in words for the user. */
+  missing: string | null;
+  /** Who gets the screen, if the user has not agreed to that yet. */
+  consentFor: string[];
+}
+
+/** Where a step happens on one display. */
+export interface Mark {
+  x: number;
+  y: number;
+  outline: Rect | null;
+  text: string;
+}
+
 export const getAppInfo = () => invoke<AppInfo>("app_info");
 export const getDoctorStatus = () => invoke<DoctorStatus>("doctor_status");
 /** Resolves to a message for the user if it did not work. */
@@ -106,8 +140,23 @@ export const checkCapture = () => invoke<Report>("check_capture");
 export const checkControls = () => invoke<Report>("check_controls");
 export const checkOverlay = () => invoke<Report>("check_overlay");
 export const checkShortcut = (shortcut: string) => invoke<Report>("check_shortcut", { shortcut });
+/** Waits until the user presses Esc twice. */
+export const checkStop = () => invoke<Report>("check_stop");
 export const testPageChanged = (page: TestPage) => invoke("test_page_changed", { page });
 export const overlayPainted = () => invoke("overlay_painted");
+
+export const openPanel = () => invoke("open_panel");
+export const openSettings = () => invoke("open_settings");
+export const getPanelStatus = () => invoke<PanelStatus>("panel_status");
+export const agree = () => invoke("agree");
+export const startTask = (text: string) => invoke("start_task", { text });
+export const tellTask = (text: string) => invoke("tell_task", { text });
+/** `null` means no. */
+export const answer = async (id: number, text: string | null) => {
+  await invoke("answer", { id, text });
+};
+export const continueTask = () => invoke("continue_task");
+export const stopTask = () => invoke("stop_task");
 
 // These reject with a message for the user. None of them returns a key.
 export const getModelsStatus = () => invoke<ModelsStatus>("models_status");

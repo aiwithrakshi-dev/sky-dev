@@ -47,7 +47,7 @@ use windows::{
     core::{BOOL, IInspectable, Interface, factory},
 };
 
-use crate::{failed, worker::Worker};
+use crate::{failed, open_windows, worker::Worker};
 
 const ACTION: &str = "Screen capture";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
@@ -80,7 +80,9 @@ impl Capture for ScreenCapture {
         let id = display.id;
         // Its size may have changed since it was listed.
         let display = describe(handle(id))?;
-        self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {
+        // Looked up before and after, in case one opens or moves meanwhile.
+        let mut secrets = open_windows::secret_areas()?;
+        let mut frame = self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {
             let monitor = handle(id);
             match capture_with(gpu, monitor, &display) {
                 Ok(frame) => Ok(frame),
@@ -91,7 +93,12 @@ impl Capture for ScreenCapture {
                     duplicate(monitor, display).map_err(|_| error)
                 }
             }
-        })
+        })?;
+        secrets.extend(open_windows::secret_areas()?);
+        for area in secrets {
+            frame.black_out(area);
+        }
+        Ok(frame)
     }
 }
 

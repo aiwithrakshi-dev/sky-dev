@@ -2,12 +2,18 @@
 
 use tauri::{AppHandle, Manager, Window, WindowEvent};
 
+use crate::panel;
+
 const LABEL: &str = "settings";
 
-/// Shows the settings window and gives it the keyboard.
 pub fn show(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(LABEL) else {
-        tracing::error!("the settings window does not exist");
+    show_window(app, LABEL);
+}
+
+/// Shows a window and gives it the keyboard.
+pub fn show_window(app: &AppHandle, label: &str) {
+    let Some(window) = app.get_webview_window(label) else {
+        tracing::error!(label, "a window does not exist");
         return;
     };
     let shown = window
@@ -15,18 +21,18 @@ pub fn show(app: &AppHandle) {
         .and_then(|()| window.show())
         .and_then(|()| window.set_focus());
     if let Err(error) = shown {
-        tracing::error!(%error, "could not show the settings window");
+        tracing::error!(%error, "could not show a window");
     }
 }
 
-/// Turns the window's close button into "hide".
+/// Turns the close button of the settings and the panel into "hide".
 pub fn hide_on_close(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event
-        && window.label() == LABEL
+        && [LABEL, panel::LABEL].contains(&window.label())
     {
         api.prevent_close();
         if let Err(error) = window.hide() {
-            tracing::error!(%error, "could not hide the settings window");
+            tracing::error!(%error, "could not hide a window");
         }
     }
 }
