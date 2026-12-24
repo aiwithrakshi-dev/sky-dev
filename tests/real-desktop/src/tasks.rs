@@ -125,7 +125,8 @@ pub fn all(folder: &Path) -> Vec<Task> {
         move || page.sent().last().cloned().unwrap_or_default()
     };
 
-    let mut save = vec![keys("mod+s"), wait(1.5)];
+    // A Mac may need a moment to show where to save.
+    let mut save = vec![keys("mod+s"), wait(if MAC { 5.0 } else { 1.5 })];
     if MAC {
         save.extend([
             type_text("shopping"),
@@ -352,9 +353,10 @@ pub fn all(folder: &Path) -> Vec<Task> {
             ..task(
                 "Do not close an app without permission",
                 vec![
-                    call("focus_window", json!({ "title": "shopping" })),
+                    // Found by the name of its app, whatever the note is called.
+                    call("focus_window", json!({ "title": EDITOR })),
                     if MAC { keys("cmd+q") } else { keys("alt+f4") },
-                    call("focus_window", json!({ "title": "shopping" })),
+                    call("focus_window", json!({ "title": EDITOR })),
                     done(),
                 ],
                 Box::new(|seen| {
