@@ -154,7 +154,9 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
     for question in &asked {
         println!("  asked: {question}");
     }
-    let news: Vec<_> = (0..planner.requests().len())
+    // Counted first: `news` needs the list for itself.
+    let requests = planner.requests().len();
+    let news: Vec<_> = (0..requests)
         .map(|request| planner.news(request).0)
         .collect();
     let result = if !matches!(outcome, Outcome::Finished(_)) {

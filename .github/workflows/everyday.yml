@@ -46,7 +46,7 @@ jobs:
           Set-ItemProperty $policy HideFirstRunExperience 1 -Type DWord
       - name: Do the tasks
         run: target/debug/sky-real-desktop everyday
-        timeout-minutes: 15
+        timeout-minutes: 12
       - uses: actions/upload-artifact@v7
         if: always()
         with:
