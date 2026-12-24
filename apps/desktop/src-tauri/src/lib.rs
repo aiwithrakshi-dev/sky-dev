@@ -22,6 +22,10 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 /// Returns an error if the window or the web view cannot be created.
 pub fn run() -> tauri::Result<()> {
     let app = tauri::Builder::default()
+        // Otherwise the window library asks Windows for raw input, and then our
+        // own hooks hear nothing while one of our windows has the keyboard: Esc
+        // twice would not stop a task.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         // Must be the first plugin, so a second launch exits before it does
         // anything else.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

@@ -9,6 +9,7 @@ use sky_platform::parse_keys;
 use tauri::AppHandle;
 
 use super::{Report, capture, controls, finish, overlay, shortcut, stop};
+use crate::settings_window;
 
 /// Not used by common apps, so nothing else reacts to it.
 const SHORTCUT: &str = "Ctrl+Shift+F9";
@@ -42,6 +43,8 @@ pub async fn run(app: AppHandle, path: PathBuf) {
             finish(&app, "shortcut", shortcut::check(&app, SHORTCUT, keys)).await,
         ),
         ("stop", {
+            // Our own window in front is the harder case.
+            settings_window::show(&app);
             let mut waiting = path.clone().into_os_string();
             waiting.push(".waiting");
             if let Err(error) = std::fs::write(waiting, "") {
