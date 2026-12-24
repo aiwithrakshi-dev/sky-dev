@@ -159,7 +159,7 @@ const TOTALS: &str = "count(*), coalesce(sum(input_tokens), 0), coalesce(sum(out
                       coalesce(sum(nanodollars), 0), count(*) - count(nanodollars)";
 
 fn totals(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Totals> {
-    let number = |offset| Ok(row.get::<_, i64>(first + offset)?.unsigned_abs());
+    let number = |offset| row.get::<_, i64>(first + offset).map(i64::unsigned_abs);
     Ok(Totals {
         requests: number(0)?,
         input_tokens: number(1)?,
