@@ -300,10 +300,17 @@ jobs:
           # text. The microphone button says so, and leads to where one is
           # chosen. The settings had gone out of the way.
           function Read-Log { Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log" | ConvertFrom-Json }
+          # The bar keeps itself out of every picture of the screen, so that it
+          # is never in what Sky-Dev sends to a provider. A photograph would
+          # show the desktop behind it. What the bar says is written down
+          # instead.
+          function Write-Bar($moment) {
+            Add-Content windows-bar.txt "$moment`n  $((Read-Window) -join "`n  ")`n"
+          }
           if (Read-Log | Where-Object { $_.fields.message -eq 'listening' }) { throw 'It listened without a model for speech' }
           Press 'Listen'
           Wait-For 'Choose a Transcriber model first'
-          Photograph 'windows-no-transcriber.png'
+          Write-Bar 'The microphone button, before a model for speech is chosen'
           Press 'Open Settings'
           Start-Sleep 2
           $window = $settingsWindow
@@ -396,14 +403,14 @@ jobs:
           Start-Sleep 2
           $window = $panel
           Wait-ForName 'Listening'
-          Photograph 'windows-listening.png'
+          Write-Bar 'The bar was opened'
 
           # One word in passing is not a request. The bar shows what it heard,
           # and what to do.
           Say $word 'Marmalade'
           Wait-For 'Say a little more, or hold Ctrl+Space while you speak.'
           Wait-For 'Marmalade'
-          Photograph 'windows-heard.png'
+          Write-Bar 'One word was said'
 
           # A request starts the task the way the bar is set, which is to click
           # and type. Nobody touches the mouse or the keyboard meanwhile.
@@ -415,6 +422,7 @@ jobs:
               [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
           "Notepad says: $(Read-Note)"
           if ((Read-Note) -ne 'Lunch on Friday') { throw 'The spoken task did not write the note' }
+          Write-Bar 'A request was said, and Sky-Dev wrote the note'
           Photograph 'windows-spoken-task.png'
 
           # While it works, it listens for a few words. "Stop" stops it, and
@@ -422,6 +430,7 @@ jobs:
           Say $word 'Stop.'
           Wait-For 'Stopped.'
           Wait-ForName 'Listen'
+          Write-Bar 'Stop was said'
           if ((Read-Note) -ne 'Lunch on Friday') { throw 'It went on after it was told to stop' }
           Stop-Process $notepad
 
@@ -442,6 +451,7 @@ jobs:
           try {
             Wait-ForName 'Hearing you'
             if (-not [Win32.User]::IsWindowVisible($bar)) { throw 'The talk shortcut did not show the bar' }
+            Write-Bar 'The talk shortcut is held down'
             Say $word 'Marmalade'
           } finally {
             foreach ($key in 0x20, 0x11) { [Win32.Keys]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
@@ -449,7 +459,7 @@ jobs:
           Wait-For 'Open Notepad'
           Wait-For 'The plan is to write the note'
           if (Get-Process notepad -ErrorAction SilentlyContinue) { throw 'The spoken task did not keep to Preview' }
-          Photograph 'windows-talk-shortcut.png'
+          Write-Bar 'A word was said with the talk shortcut held down'
           Set-Content said.txt ''
 
           # What Sky-Dev made of each thing that was said, and how long after
@@ -512,7 +522,9 @@ jobs:
         if: always()
         with:
           name: screenshot-windows
-          path: windows*.png
+          path: |
+            windows*.png
+            windows-bar.txt
 
   macos:
     if: inputs.system != 'windows'

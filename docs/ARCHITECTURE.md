@@ -178,6 +178,10 @@ microphone, the detector, the request to the provider, the bar and the talk
 shortcut together, but not whether real speech is understood. Nothing of this
 comes with Sky-Dev.
 
+The test reads the bar by the names it gives to screen readers, and saves what it
+read as `windows-bar.txt`. There are no pictures of the bar: it keeps itself out
+of every picture of the screen, so that it is never in what goes to a provider.
+
 ## Doctor
 
 Each check runs in Rust and returns a report in plain words. The same checks run
