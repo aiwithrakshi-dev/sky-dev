@@ -243,7 +243,18 @@ jobs:
           Wait-For 'Paused. Press Play to go on.'
           Start-Sleep 5
           if ((Read-Window) -match 'Allow once') { throw 'It went on while it was paused' }
+          Photograph 'windows-tooltip.png'
           Press 'Play'
+          Start-Sleep 3
+          if ((Read-Window) -match 'Press Play') {
+            'EXPERIMENT: the click without a movement did nothing'
+            Photograph 'windows-tooltip2.png'
+            [Win32.Mouse]::mouse_event(1, 3, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep 1
+            Press 'Play'
+            Start-Sleep 2
+            "EXPERIMENT: after a movement: $((Read-Window) -match 'Press Play')"
+          }
           Wait-For 'Allow once'
           Press 'Stop'
           Wait-For 'Stopped.'
