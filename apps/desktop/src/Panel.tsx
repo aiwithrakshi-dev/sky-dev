@@ -164,12 +164,12 @@ function Progress({ task }: { task: Task }) {
         ))}
       </ol>
       {task.result && (
-        <p
-          role="status"
-          className={`mt-4 wrap-break-word whitespace-pre-wrap ${task.result.worked ? "" : bad}`}
-        >
-          {task.result.text}
-        </p>
+        <div role="status" className="mt-4">
+          <p className={`wrap-break-word whitespace-pre-wrap ${task.result.worked ? "" : bad}`}>
+            {task.result.text}
+          </p>
+          <p className={`mt-1 ${muted}`}>This was a preview. Nothing was changed.</p>
+        </div>
       )}
     </div>
   );

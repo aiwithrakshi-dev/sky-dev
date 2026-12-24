@@ -303,7 +303,8 @@ async fn continue_when_still(app: AppHandle, task: Task) {
             sleep(STILL - still_for).await;
         }
     }
-    view::update(&app, |view| view.set_paused(false));
+    // The user may have started again in this very moment.
+    view::update(&app, |view| view.set_paused(task.session.is_paused()));
 }
 
 fn shorten(text: &str) -> String {

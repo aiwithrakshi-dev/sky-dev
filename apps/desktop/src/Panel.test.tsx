@@ -111,6 +111,7 @@ test("shows the steps, their dangers and the result", async () => {
 
   await show({ ...IDLE, phase: "ended", result: { worked: false, text: "Stopped." } });
   expect(screen.getByText("Stopped.")).toBeTruthy();
+  expect(screen.getByText("This was a preview. Nothing was changed.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 });
 

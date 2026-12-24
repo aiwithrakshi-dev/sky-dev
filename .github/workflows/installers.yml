@@ -157,7 +157,10 @@ jobs:
             Press "Choose $role"
             Press 'Provider'
             [System.Windows.Forms.SendKeys]::SendWait('Y{ENTER}')
-            Press 'test-model'
+            # Moves the keyboard to the list, where typing selects.
+            Press 'Model'
+            [System.Windows.Forms.SendKeys]::SendWait('test')
+            Start-Sleep -Milliseconds 500
             Press 'Use this model'
             Wait-For "Change $role"
           }
