@@ -6,8 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_platform::{Capture, Display, Frame, PlatformError, Rect, Result};
-use windows::{
+use ::windows::{
     Foundation::TypedEventHandler,
     Graphics::{
         Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession},
@@ -46,8 +45,9 @@ use windows::{
     },
     core::{BOOL, IInspectable, Interface, factory},
 };
+use sky_platform::{Capture, Display, Frame, PlatformError, Rect, Result};
 
-use crate::{failed, worker::Worker};
+use crate::{failed, windows, worker::Worker};
 
 const ACTION: &str = "Screen capture";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
@@ -80,7 +80,9 @@ impl Capture for ScreenCapture {
         let id = display.id;
         // Its size may have changed since it was listed.
         let display = describe(handle(id))?;
-        self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {
+        // Looked up before and after, in case one opens or moves meanwhile.
+        let mut secrets = windows::secret_areas()?;
+        let mut frame = self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {
             let monitor = handle(id);
             match capture_with(gpu, monitor, &display) {
                 Ok(frame) => Ok(frame),
@@ -91,7 +93,12 @@ impl Capture for ScreenCapture {
                     duplicate(monitor, display).map_err(|_| error)
                 }
             }
-        })
+        })?;
+        secrets.extend(windows::secret_areas()?);
+        for area in secrets {
+            frame.black_out(area);
+        }
+        Ok(frame)
     }
 }
 
@@ -164,7 +171,7 @@ fn describe(monitor: HMONITOR) -> Result<Display> {
 fn create_device(
     adapter: Option<&IDXGIAdapter>,
     driver: D3D_DRIVER_TYPE,
-) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
+) -> ::windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut device, mut context) = (None, None);
     // SAFETY: both outputs outlive the call.
     unsafe {
@@ -182,11 +189,11 @@ fn create_device(
     }
     device
         .zip(context)
-        .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_POINTER))
+        .ok_or_else(|| ::windows::core::Error::from(::windows::Win32::Foundation::E_POINTER))
 }
 
 impl Gpu {
-    fn new() -> windows::core::Result<Self> {
+    fn new() -> ::windows::core::Result<Self> {
         let (device, context) = create_device(None, D3D_DRIVER_TYPE_HARDWARE)
             // Windows' own software renderer, for PCs without a usable GPU.
             .or_else(|_| create_device(None, D3D_DRIVER_TYPE_WARP))?;
@@ -212,7 +219,7 @@ fn capture_with(gpu: &mut Option<Gpu>, monitor: HMONITOR, display: &Display) -> 
 }
 
 fn next_frame(gpu: &Gpu, monitor: HMONITOR) -> Result<ID3D11Texture2D> {
-    let start = || -> windows::core::Result<_> {
+    let start = || -> ::windows::core::Result<_> {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         // SAFETY: Windows reports an error if the display is gone.
         let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor)? };
@@ -256,7 +263,7 @@ fn wait_for_frame(
     wait.recv_timeout(FRAME_TIMEOUT)
         .map_err(|_| PlatformError::TimedOut(ACTION))?;
 
-    let texture = || -> windows::core::Result<ID3D11Texture2D> {
+    let texture = || -> ::windows::core::Result<ID3D11Texture2D> {
         let access: IDirect3DDxgiInterfaceAccess = pool.TryGetNextFrame()?.Surface()?.cast()?;
         // SAFETY: the surface is a Direct3D 11 texture.
         unsafe { access.GetInterface() }
@@ -353,7 +360,7 @@ fn start_duplication(
                 {
                     return Err(PlatformError::system(ACTION, "the display is rotated"));
                 }
-                let start = || -> windows::core::Result<_> {
+                let start = || -> ::windows::core::Result<_> {
                     let (device, context) =
                         create_device(Some(&adapter.cast()?), D3D_DRIVER_TYPE_UNKNOWN)?;
                     let duplication = output.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;

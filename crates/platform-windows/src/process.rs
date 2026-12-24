@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use windows::{
+use ::windows::{
     Win32::{
         Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND},
         Security::{

@@ -6,6 +6,8 @@ mod capture;
 mod input;
 mod permissions;
 mod process;
+mod watch;
+mod windows;
 mod worker;
 
 use sky_platform::{Platform, PlatformError};
@@ -18,11 +20,12 @@ pub fn platform() -> Platform {
         input: Box::new(input::SystemInput::default()),
         accessibility: Box::new(accessibility::WindowReader::start()),
         permissions: Box::new(permissions::SystemPermissions),
+        watch: Box::new(watch::InputWatch),
     }
 }
 
 /// Names the step a Windows error came from.
-fn failed(action: &'static str) -> impl Fn(windows::core::Error) -> PlatformError {
+fn failed(action: &'static str) -> impl Fn(::windows::core::Error) -> PlatformError {
     move |error| {
         tracing::warn!(action, code = %error.code(), "Windows call failed");
         PlatformError::system(action, error.message())

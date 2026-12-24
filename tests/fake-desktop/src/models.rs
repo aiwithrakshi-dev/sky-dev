@@ -1,0 +1,196 @@
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, MutexGuard},
+};
+
+use serde_json::{Value, json};
+use sky_providers::{
+    CancellationToken, Decider, Decision, Input, Planner, ProviderError, ProviderId, Question,
+    Reply, Request, Result, Stop, ToolCall, Turn, Usage,
+};
+
+/// What a scripted model does when it is asked.
+pub enum Script {
+    /// Calls these tools. A `"$Name"` argument becomes the number of the
+    /// control called Name in the latest list.
+    Call(Vec<(&'static str, Value)>),
+    Say(String),
+    Fail(ProviderError),
+    /// Never answers.
+    Hang,
+}
+
+/// One tool call. Adds a purpose where one is needed.
+pub fn call(name: &'static str, mut arguments: Value) -> Script {
+    if !["done", "ask_user"].contains(&name) && arguments.get("purpose").is_none() {
+        arguments["purpose"] = json!(format!("Test of {name}"));
+    }
+    Script::Call(vec![(name, arguments)])
+}
+
+pub fn says(text: &str) -> Script {
+    Script::Say(text.to_owned())
+}
+
+pub fn fails(error: ProviderError) -> Script {
+    Script::Fail(error)
+}
+
+pub fn hangs() -> Script {
+    Script::Hang
+}
+
+/// Follows a script, whatever is on the screen.
+pub struct ScriptedPlanner {
+    script: Mutex<VecDeque<Script>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl ScriptedPlanner {
+    pub fn new(script: impl IntoIterator<Item = Script>) -> Self {
+        Self {
+            script: Mutex::new(script.into_iter().collect()),
+            requests: Mutex::default(),
+        }
+    }
+
+    /// Everything it was asked.
+    pub fn requests(&self) -> MutexGuard<'_, Vec<Request>> {
+        self.requests.lock().unwrap()
+    }
+
+    /// The text and the number of pictures that a request added.
+    pub fn news(&self, request: usize) -> (String, usize) {
+        let requests = self.requests();
+        contents(requests[request].turns.last().unwrap())
+    }
+}
+
+fn contents(turn: &Turn) -> (String, usize) {
+    let inputs: Vec<&Input> = match turn {
+        Turn::User(content) => content.iter().collect(),
+        Turn::ToolResults(results) => results.iter().flat_map(|result| &result.content).collect(),
+        Turn::Model(_) => Vec::new(),
+    };
+    let mut text = String::new();
+    let mut pictures = 0;
+    for input in inputs {
+        match input {
+            Input::Text(more) => {
+                text.push_str(more);
+                text.push('\n');
+            }
+            Input::Jpeg(_) => pictures += 1,
+        }
+    }
+    (text, pictures)
+}
+
+/// Reads the number of a control from the latest list that has it.
+fn number_of(name: &str, request: &Request) -> Option<u32> {
+    request.turns.iter().rev().find_map(|turn| {
+        let (text, _) = contents(turn);
+        text.lines()
+            .find(|line| line.contains(&format!(" {name:?} at ")))
+            .and_then(|line| line.strip_prefix('[')?.split_once(']')?.0.parse().ok())
+    })
+}
+
+#[async_trait::async_trait]
+impl Planner for ScriptedPlanner {
+    async fn plan(
+        &self,
+        request: &Request,
+        on_text: &(dyn for<'t> Fn(&'t str) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<Reply> {
+        self.requests().push(request.clone());
+        let number = self.requests().len();
+        let next = self.script.lock().unwrap().pop_front();
+        let (text, calls) = match next {
+            None => ("The script is over.".to_owned(), Vec::new()),
+            Some(Script::Say(text)) => (text, Vec::new()),
+            Some(Script::Fail(error)) => return Err(error),
+            Some(Script::Hang) => {
+                cancel.cancelled().await;
+                return Err(ProviderError::Cancelled);
+            }
+            Some(Script::Call(calls)) => (String::new(), calls),
+        };
+        on_text(&text);
+        let calls: Vec<_> = calls
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, mut arguments))| {
+                if let Some(fields) = arguments.as_object_mut() {
+                    for value in fields.values_mut() {
+                        let named = value.as_str().and_then(|text| text.strip_prefix('$'));
+                        if let Some(control) = named {
+                            // A control that is not there becomes an
+                            // impossible number, as from a confused model.
+                            *value = json!(number_of(control, request).unwrap_or(9999));
+                        }
+                    }
+                }
+                ToolCall {
+                    id: format!("call_{number}_{index}"),
+                    name: name.to_owned(),
+                    arguments,
+                }
+            })
+            .collect();
+        Ok(Reply {
+            provider: ProviderId::Compatible,
+            text,
+            stop: if calls.is_empty() {
+                Stop::Finished
+            } else {
+                Stop::CallsTools
+            },
+            calls,
+            usage: Usage {
+                input: 100,
+                output: 10,
+                ..Usage::default()
+            },
+            original: Value::Null,
+            timing: sky_providers::Timing::default(),
+        })
+    }
+}
+
+/// Always gives the same answer. `None` means it cannot be reached.
+pub struct ScriptedDecider {
+    answer: Option<&'static str>,
+    questions: Mutex<Vec<Question>>,
+}
+
+impl ScriptedDecider {
+    pub fn new(answer: Option<&'static str>) -> Self {
+        Self {
+            answer,
+            questions: Mutex::default(),
+        }
+    }
+
+    pub fn questions(&self) -> MutexGuard<'_, Vec<Question>> {
+        self.questions.lock().unwrap()
+    }
+}
+
+#[async_trait::async_trait]
+impl Decider for ScriptedDecider {
+    async fn decide(
+        &self,
+        _model: &str,
+        question: &Question,
+        _cancel: &CancellationToken,
+    ) -> Result<Decision> {
+        self.questions().push(question.clone());
+        Ok(Decision {
+            answer: self.answer.ok_or(ProviderError::Unreachable)?,
+            usage: Usage::default(),
+            timing: sky_providers::Timing::default(),
+        })
+    }
+}

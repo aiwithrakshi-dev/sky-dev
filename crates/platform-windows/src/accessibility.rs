@@ -2,27 +2,28 @@
 
 use std::time::{Duration, Instant};
 
-use sky_platform::{Accessibility, ElementIds, Found, PlatformError, Rect, Result, WindowContents};
-use windows::{
+use ::windows::{
     Win32::{
-        Foundation::{HWND, LPARAM},
-        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+        Foundation::HWND,
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, SAFEARRAY},
             Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
             Variant::VARIANT,
         },
-        UI::{
-            Accessibility::*,
-            WindowsAndMessaging::{
-                EnumWindows, GetForegroundWindow, GetWindowTextW, IsWindowVisible,
-            },
-        },
+        UI::{Accessibility::*, WindowsAndMessaging::GetForegroundWindow},
     },
-    core::{BOOL, BSTR},
+    core::BSTR,
+};
+use sky_platform::{
+    Accessibility, ElementIds, Found, PlatformError, Rect, Result, Whose, WindowContents,
+    is_password_manager,
 };
 
-use crate::{failed, process, worker::Worker};
+use crate::{
+    failed, process,
+    windows::{self as open, title},
+    worker::Worker,
+};
 
 const ACTION: &str = "Reading the window";
 const TIME_LIMIT: Duration = Duration::from_secs(2);
@@ -48,14 +49,16 @@ impl WindowReader {
 }
 
 impl Accessibility for WindowReader {
-    fn front_window(&self, token_budget: usize) -> Result<WindowContents> {
-        self.worker
-            .run(TIME_LIMIT * 3, move |reader| reader.read(token_budget))
+    fn front_window(&self, whose: Whose, token_budget: usize) -> Result<WindowContents> {
+        self.worker.run(TIME_LIMIT * 3, move |reader| {
+            reader.read(whose, token_budget)
+        })
     }
 
     fn blocked_windows(&self) -> Result<Vec<String>> {
-        Ok(open_windows()?
+        Ok(open::shown()?
             .into_iter()
+            .filter(|window| !title(*window).is_empty())
             .filter(|window| process::has_more_rights_than_us(process::id_of(*window)))
             .map(title)
             .collect())
@@ -63,11 +66,21 @@ impl Accessibility for WindowReader {
 }
 
 impl Reader {
-    fn read(&mut self, token_budget: usize) -> Result<WindowContents> {
+    fn read(&mut self, whose: Whose, token_budget: usize) -> Result<WindowContents> {
         // SAFETY: takes no arguments.
-        let window = unsafe { GetForegroundWindow() };
+        let mut window = unsafe { GetForegroundWindow() };
+        if whose == Whose::OtherApps && open::is_ours(window) {
+            window = open::shown()?
+                .into_iter()
+                .find(|window| !open::is_ours(*window) && !title(*window).is_empty())
+                .ok_or(PlatformError::NoWindow)?;
+        }
         if window.is_invalid() {
             return Err(PlatformError::NoWindow);
+        }
+        let app = process::name(process::id_of(window)).unwrap_or_default();
+        if is_password_manager(&app) {
+            return Ok(WindowContents::withheld(app));
         }
         let automation = match &self.automation {
             Some(automation) => automation,
@@ -76,7 +89,7 @@ impl Reader {
         let found = controls(automation, window).map_err(failed(ACTION))?;
         let (elements, truncated) = self.ids.snapshot(found, token_budget);
         Ok(WindowContents {
-            app: process::name(process::id_of(window)).unwrap_or_default(),
+            app,
             title: title(window),
             elements,
             truncated,
@@ -84,7 +97,7 @@ impl Reader {
     }
 }
 
-fn connect() -> windows::core::Result<IUIAutomation2> {
+fn connect() -> ::windows::core::Result<IUIAutomation2> {
     // SAFETY: COM is running on this thread.
     unsafe {
         let automation: IUIAutomation2 =
@@ -99,7 +112,7 @@ fn connect() -> windows::core::Result<IUIAutomation2> {
 fn controls(
     automation: &IUIAutomation2,
     window: HWND,
-) -> windows::core::Result<Vec<Found<Vec<i32>>>> {
+) -> ::windows::core::Result<Vec<Found<Vec<i32>>>> {
     // Fetching everything in one call matters: each call to another app takes
     // around a millisecond.
     //
@@ -140,7 +153,7 @@ fn controls(
 /// # Safety
 ///
 /// Must run on the thread that fetched the element.
-unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found<Vec<i32>>> {
+unsafe fn control(element: &IUIAutomationElement) -> ::windows::core::Result<Found<Vec<i32>>> {
     // SAFETY: the caller is on the right thread.
     unsafe {
         let kind = element.CachedControlType()?;
@@ -179,12 +192,12 @@ unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found
 /// # Safety
 ///
 /// Must run on the thread that fetched the element.
-unsafe fn runtime_id(element: &IUIAutomationElement) -> windows::core::Result<Vec<i32>> {
+unsafe fn runtime_id(element: &IUIAutomationElement) -> ::windows::core::Result<Vec<i32>> {
     // SAFETY: the array belongs to us until it is destroyed, and is only read
     // within its own bounds.
     unsafe {
         let array: *mut SAFEARRAY = element.GetRuntimeId()?;
-        let numbers = || -> windows::core::Result<Vec<i32>> {
+        let numbers = || -> ::windows::core::Result<Vec<i32>> {
             (SafeArrayGetLBound(array, 1)?..=SafeArrayGetUBound(array, 1)?)
                 .map(|index| {
                     let mut number = 0_i32;
@@ -239,47 +252,4 @@ fn role(kind: UIA_CONTROLTYPE_ID) -> (&'static str, bool) {
     .map_or(("group", false), |(_, name, interactive)| {
         (name, interactive)
     })
-}
-
-fn title(window: HWND) -> String {
-    let mut text = [0; 256];
-    // SAFETY: Windows is told the size of `text` and writes no further.
-    let length = unsafe { GetWindowTextW(window, &mut text) };
-    String::from_utf16_lossy(&text[..usize::try_from(length).unwrap_or(0)])
-}
-
-/// Windows the user can see, front to back.
-fn open_windows() -> Result<Vec<HWND>> {
-    unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
-        // SAFETY: `list` is the vector passed below, borrowed for the whole
-        // call and used by no one else.
-        unsafe { (*(list.0 as *mut Vec<HWND>)).push(window) };
-        true.into()
-    }
-
-    let mut list = Vec::new();
-    // SAFETY: `add` has the right signature and `list` outlives the call.
-    unsafe { EnumWindows(Some(add), LPARAM(&raw mut list as isize)) }
-        .map_err(failed("Listing the windows"))?;
-    list.retain(|window| is_shown(*window) && !title(*window).is_empty());
-    Ok(list)
-}
-
-fn is_shown(window: HWND) -> bool {
-    let mut cloaked = 0_u32;
-    // SAFETY: the size passed is the size of `cloaked`. It stays zero if the
-    // call fails.
-    unsafe {
-        if DwmGetWindowAttribute(
-            window,
-            DWMWA_CLOAKED,
-            (&raw mut cloaked).cast(),
-            size_of::<u32>() as u32,
-        )
-        .is_err()
-        {
-            tracing::debug!("could not tell whether a window is hidden");
-        }
-        IsWindowVisible(window).as_bool() && cloaked == 0
-    }
 }

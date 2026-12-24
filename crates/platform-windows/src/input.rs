@@ -2,8 +2,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use sky_platform::{INPUT_TAG, Input, Key, MouseButton, PlatformError, Point, Result};
-use windows::Win32::{
+use ::windows::Win32::{
     Foundation::POINT,
     UI::{
         Input::KeyboardAndMouse::{
@@ -22,6 +21,7 @@ use windows::Win32::{
         },
     },
 };
+use sky_platform::{INPUT_TAG, Input, Key, MouseButton, PlatformError, Point, Result};
 
 use crate::failed;
 

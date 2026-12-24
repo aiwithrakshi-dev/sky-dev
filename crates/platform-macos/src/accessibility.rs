@@ -16,7 +16,10 @@ use objc2_application_services::{
 use objc2_core_foundation::{
     CFArray, CFBoolean, CFRetained, CFString, CFType, CGPoint, CGSize, ConcreteType,
 };
-use sky_platform::{Accessibility, ElementIds, Found, PlatformError, Rect, Result, WindowContents};
+use sky_platform::{
+    Accessibility, ElementIds, Found, PlatformError, Rect, Result, Whose, WindowContents,
+    is_password_manager,
+};
 
 const ACTION: &str = "Reading the window";
 const TIME_LIMIT: Duration = Duration::from_secs(2);
@@ -49,14 +52,29 @@ impl Hash for Control {
 unsafe impl Send for Control {}
 
 impl Accessibility for WindowReader {
-    fn front_window(&self, token_budget: usize) -> Result<WindowContents> {
+    fn front_window(&self, whose: Whose, token_budget: usize) -> Result<WindowContents> {
         // SAFETY: takes no arguments.
         if !unsafe { AXIsProcessTrusted() } {
             return Err(PlatformError::NotAllowed("read other apps"));
         }
-        let app = NSWorkspace::sharedWorkspace()
+        let workspace = NSWorkspace::sharedWorkspace();
+        let app = workspace
             .frontmostApplication()
+            .filter(|app| {
+                whose == Whose::Anyones
+                    || u32::try_from(app.processIdentifier()) != Ok(std::process::id())
+            })
+            // Sky-Dev has no menu bar of its own, so while its panel is in use
+            // the bar still belongs to the app behind it.
+            .or_else(|| workspace.menuBarOwningApplication())
             .ok_or(PlatformError::NoWindow)?;
+        let name = app
+            .localizedName()
+            .map(|name| name.to_string())
+            .unwrap_or_default();
+        if is_password_manager(&name) {
+            return Ok(WindowContents::withheld(name));
+        }
         // SAFETY: any process number is allowed. Calls to it fail if it is
         // gone.
         let element = unsafe { AXUIElement::new_application(app.processIdentifier()) };
@@ -77,10 +95,7 @@ impl Accessibility for WindowReader {
             .unwrap_or_else(PoisonError::into_inner)
             .snapshot(controls(window)?, token_budget);
         Ok(WindowContents {
-            app: app
-                .localizedName()
-                .map(|name| name.to_string())
-                .unwrap_or_default(),
+            app: name,
             title,
             elements,
             truncated,
