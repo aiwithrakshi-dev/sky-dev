@@ -298,8 +298,17 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: |
+          /Applications/Sky-Dev.app/Contents/MacOS/sky-dev --self-test "$PWD/self-test.json" &
+          app=$!
+          # For its last check, somebody has to press Esc twice.
+          for second in $(seq 120); do
+            if [ -e self-test.json.waiting ] || ! kill -0 $app; then break; fi
+            sleep 1
+          done
+          sleep 2
+          osascript -e 'tell application "System Events"' -e 'key code 53' -e 'delay 0.2' -e 'key code 53' -e 'end tell' || true
           status=0
-          /Applications/Sky-Dev.app/Contents/MacOS/sky-dev --self-test "$PWD/self-test.json" || status=$?
+          wait $app || status=$?
           cat self-test.json
           exit $status
       - uses: actions/upload-artifact@v7
