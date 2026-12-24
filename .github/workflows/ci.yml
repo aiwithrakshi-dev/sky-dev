@@ -92,3 +92,25 @@ jobs:
       - run: mkdir -p apps/desktop/dist && touch apps/desktop/dist/index.html
       - name: clippy
         run: cargo clippy --workspace --all-targets --keep-going --locked --target aarch64-apple-darwin -- -D warnings
+
+  # Talks to a real model server, which needs no key.
+  local-server:
+    name: Real Ollama server
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Start Ollama with a small model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama --version
+          ollama pull qwen3:0.6b
+      - name: Use it
+        run: cargo test --locked -p sky-providers --test ollama -- --ignored --nocapture

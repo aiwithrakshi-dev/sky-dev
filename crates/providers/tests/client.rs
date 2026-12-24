@@ -1,6 +1,9 @@
 //! Runs the real client against a server on this computer that gives prepared
 //! answers. See `fixtures/README.md` for where the answers come from.
 
+// A crash is how a test fails.
+#![allow(clippy::unwrap_used)]
+
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
