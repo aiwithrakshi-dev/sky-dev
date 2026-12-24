@@ -10,7 +10,7 @@ The webview draws state and sends intents. It never receives a secret.
 | Path | Holds | Code from |
 |---|---|---|
 | `crates/core` | Agent loop, action schema, safety gate, session state | Phase 3 |
-| `crates/providers` | One module per provider, behind shared traits | Phase 2 |
+| `crates/providers` | Clients for every provider, behind shared traits | Phase 2 |
 | `crates/platform` | Operating-system traits, coordinates, element rules | Phase 1 |
 | `crates/platform-macos` | macOS implementation | Phase 1 |
 | `crates/platform-windows` | Windows implementation | Phase 1 |
@@ -20,7 +20,7 @@ The webview draws state and sends intents. It never receives a secret.
 | `apps/desktop/src` | React UI | Phase 0 |
 | `tests/` | Fake-desktop harness and recorded fixtures | Phase 3 |
 
-The other library crates contain only a description until their phase.
+`core` and `voice` contain only a description until their phase.
 
 ## Adding a command
 
@@ -41,6 +41,26 @@ between those and the pixels of a picture sent to a model.
 Each control gets a number that stays the same while the control exists and is
 never used again. Passwords are kept out twice: the value is never requested
 from the system, and `ElementIds::snapshot` drops it for any secure field.
+
+## Providers
+
+`Client` in `sky-providers` does the talking for every provider. Three modules
+translate: `anthropic` (Messages API), `openai` (Responses API, because the
+newest models only use tools there) and `chat` (chat completions, for OpenRouter
+and local servers). They have no network code, so they are easy to test.
+
+- A reply keeps the provider's `original` JSON. It goes back unchanged on the
+  next turn, or the model loses its reasoning. For another provider it is
+  translated to plain text and calls.
+- Tool calls are only returned from a complete reply. Their arguments are not
+  checked against the schema: Phase 3 has to do that before acting.
+- Requests are repeated twice at most, and never once a reply has started.
+- Cancelling drops the connection. A test holds it to 100 ms.
+
+`Transcriber` and `Speaker` from the plan arrive with voice in Phase 5.
+
+Prices are a table in `price.rs`, copied from the providers' price pages. Check
+it, and `PRICES_FROM`, with every release.
 
 ## Doctor
 
