@@ -76,13 +76,14 @@ fn main() {
         println!("\n{failed} tasks failed");
         exit(i32::from(failed > 0));
     };
-    // macOS only tells which app is in front while the main thread listens.
+    // macOS only tells which apps are open to something that runs as an app.
     #[cfg(target_os = "macos")]
     {
+        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
         std::thread::spawn(run);
-        loop {
-            objc2_core_foundation::CFRunLoop::run();
-        }
+        let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+        app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        app.run();
     }
     #[cfg(windows)]
     run();
