@@ -288,14 +288,15 @@ jobs:
           # Opening the app again must bring back the first one. Everything is
           # set up by now, so it shows the bar.
           $bar = [IntPtr]$panel.Current.NativeWindowHandle
-          $window = $panel
-          Press 'Hide'
-          Start-Sleep 1
-          if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar did not hide' }
+          if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar covers the settings' }
           Start-Process $exe
           Start-Sleep 5
           $app.Refresh()
           if (-not [Win32.User]::IsWindowVisible($bar)) { throw 'Opening the app again did not show the bar' }
+          $window = $panel
+          Press 'Hide'
+          Start-Sleep 1
+          if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar did not hide' }
           $running = @(Get-Process sky-dev).Count
           if ($running -ne 1) { throw "Expected one copy of the app, found $running" }
 

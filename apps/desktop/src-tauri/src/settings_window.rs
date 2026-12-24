@@ -7,6 +7,7 @@ use crate::panel;
 const LABEL: &str = "settings";
 
 pub fn show(app: &AppHandle) {
+    panel::make_room(app);
     show_window(app, LABEL);
 }
 

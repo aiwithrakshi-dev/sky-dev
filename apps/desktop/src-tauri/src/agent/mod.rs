@@ -155,6 +155,10 @@ fn ready(models: &Models) -> Result<Ready, ModelsError> {
     })
 }
 
+pub fn is_running(app: &AppHandle) -> bool {
+    app.state::<Current>().task().is_some()
+}
+
 /// Whether nothing but the user's consent is missing for a task.
 pub fn is_set_up(app: &AppHandle) -> bool {
     ready(&app.state::<Models>()).is_ok()

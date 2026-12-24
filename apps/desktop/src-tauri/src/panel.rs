@@ -3,7 +3,8 @@
 
 use sky_platform::PANEL_TITLE;
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 use crate::{agent, settings_window};
@@ -61,15 +62,28 @@ pub fn show_main(app: &AppHandle) {
 /// The page tells how much room it needs.
 #[tauri::command]
 pub async fn fit_panel(window: WebviewWindow, height: f64) {
-    // Also turns anything that is not a number into the lowest.
-    let height = height.max(LOWEST).min(HIGHEST);
+    let height = height.clamp(LOWEST, HIGHEST);
     if let Err(error) = window.set_size(LogicalSize::new(WIDTH, height)) {
         tracing::error!(%error, "could not fit the panel");
     }
 }
 
+/// The bar is above everything, so it would cover the settings. During a task
+/// it stays, because it has the Stop button.
+pub fn make_room(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL)
+        && !agent::is_running(app)
+    {
+        hide(&window);
+    }
+}
+
 #[tauri::command]
 pub async fn hide_panel(window: WebviewWindow) {
+    hide(&window);
+}
+
+fn hide(window: &WebviewWindow) {
     if let Err(error) = window.hide() {
         tracing::error!(%error, "could not hide the panel");
     }
