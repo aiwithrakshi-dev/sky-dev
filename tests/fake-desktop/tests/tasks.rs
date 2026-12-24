@@ -1,7 +1,7 @@
 //! Whole tasks on the fake desktop, with the real agent and safety gate.
 
-// A crash is how a test fails.
-#![allow(clippy::unwrap_used)]
+// A crash is how a test fails, and the log shows how long stopping took.
+#![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use std::{
     sync::Arc,

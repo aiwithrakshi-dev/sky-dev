@@ -138,7 +138,7 @@ impl Desktop for MailApp {
         let focused = state.focused;
         let found = controls.iter().map(|(name, role, row, value)| Found {
             key: *name,
-            role: *role,
+            role,
             interactive: true,
             label: (*name).to_owned(),
             value: value.clone(),

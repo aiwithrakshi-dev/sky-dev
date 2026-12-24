@@ -73,19 +73,29 @@ jobs:
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
           Add-Type -Namespace Win32 -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);'
+          function Read-Window {
+            $script:window.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) |
+              ForEach-Object { $_.Current.Name } | Where-Object { $_ }
+          }
+          function Wait-For($text) {
+            foreach ($attempt in 1..40) {
+              if ((Read-Window) -match [regex]::Escape($text)) { "Seen: $text"; return }
+              Start-Sleep -Milliseconds 500
+            }
+            throw "The panel does not say '$text', only: $((Read-Window) -join ' | ')"
+          }
           function Press($name) {
             $wanted = [System.Windows.Automation.PropertyCondition]::new(
               [System.Windows.Automation.AutomationElement]::NameProperty, $name)
             # The page describes itself only after something asks.
             foreach ($attempt in 1..20) {
-              $button = $window.FindFirst('Descendants', $wanted)
+              $button = $script:window.FindFirst('Descendants', $wanted)
               if ($button) { break }
               Start-Sleep -Milliseconds 500
             }
             if (-not $button) {
               Photograph 'windows-problem.png'
-              $names = $window.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
-              throw "There is no button called '$name', only: $($names -join ' | ')"
+              throw "There is no button called '$name', only: $((Read-Window) -join ' | ')"
             }
             # Buttons further down the page have to be scrolled to.
             $scroll = $null
@@ -141,6 +151,55 @@ jobs:
               if ($encoding.GetString($bytes).Contains('CANARY')) { throw "The key is in $($file.FullName)" }
             }
           }
+
+          # Choose the models, then give a task and watch the plan.
+          foreach ($role in 'Planner', 'Decider') {
+            Press "Choose $role"
+            Press 'Provider'
+            [System.Windows.Forms.SendKeys]::SendWait('Y{ENTER}')
+            Press 'test-model'
+            Press 'Use this model'
+            Wait-For "Change $role"
+          }
+          Photograph 'windows-models-chosen.png'
+          Press 'General'
+          Press 'Ask Sky-Dev'
+          Start-Sleep 2
+          $settingsWindow = $window
+          $titled = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Ask Sky-Dev')
+          $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $titled)
+          if (-not $window) { throw 'The panel did not open' }
+          Wait-For 'What Sky-Dev will send'
+          Wait-For 'Your server'
+          Press 'I agree'
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Write a note about lunch')
+          Press 'Start'
+          Wait-For 'Open Notepad'
+          Wait-For 'Lunch on Friday'
+          Wait-For 'Sky-Dev would ask you first, because this may close something'
+          Wait-For 'The plan is to write the note'
+          # A preview must not touch anything.
+          if (Get-Process notepad -ErrorAction SilentlyContinue) { throw 'The preview opened Notepad' }
+
+          # A task that hangs must stop when Esc is pressed twice.
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Please never answer')
+          Press 'Start'
+          Wait-For 'Planning the next step'
+          Start-Sleep 2
+          foreach ($press in 1..2) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Milliseconds 200
+          }
+          Wait-For 'Stopped.'
+          $stopped = Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log" | ConvertFrom-Json |
+            Where-Object { $_.fields.message -eq 'stopped' }
+          "Stopped after $($stopped.fields.ms) ms"
+          if (-not $stopped -or $stopped.fields.ms -gt 100) { throw 'Stopping took too long' }
+
+          $window = $settingsWindow
           Press 'Usage'
           Start-Sleep 1
           Photograph 'windows-usage.png'
