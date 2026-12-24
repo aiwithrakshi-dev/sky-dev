@@ -64,7 +64,8 @@ impl Server {
         tokio::spawn(async move {
             for answer in answers {
                 let (mut connection, _) = listener.accept().await.unwrap();
-                log.lock().unwrap().push(read(&mut connection).await);
+                let request = read(&mut connection).await;
+                log.lock().unwrap().push(request);
                 let length = if answer.hang {
                     String::new()
                 } else {
