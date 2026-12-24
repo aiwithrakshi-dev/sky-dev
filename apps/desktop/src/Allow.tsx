@@ -56,7 +56,8 @@ export function Allow({ receivers, speech, caution, pending, busy, onAllow }: Pr
           <li>Password fields are not read, and known password managers are blacked out.</li>
           <li>
             What the microphone picks up while Sky-Dev listens, as short recordings of the parts
-            that sound like speech. Sky-Dev does not keep them.
+            that sound like speech. Sky-Dev does not keep the recordings. A request you say is
+            handled like one you type.
           </li>
           <li>
             Everything else on your displays can be in the pictures. Close what you do not want to

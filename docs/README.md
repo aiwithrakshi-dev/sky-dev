@@ -4,8 +4,8 @@ A desktop voice-and-screen agent for macOS and Windows, by MyDesignNexus. You
 say or type what you want. Sky-Dev looks at the screen, plans with a model you
 choose and pay for directly, and clicks and types for you.
 
-**Status: Phase 4.** Give Sky-Dev a task, and it looks at your screen, plans each
-step with your own model, and works in one of three modes:
+**Status: Phase 5.** Give Sky-Dev a task, typed or spoken, and it looks at your
+screen, plans each step with your own model, and works in one of three modes:
 
 | Mode | What it does |
 |---|---|
@@ -14,9 +14,29 @@ step with your own model, and works in one of three modes:
 | Control | Uses the mouse and keyboard |
 
 Sky-Dev opens as one small pill. The first time, it asks once whether it may use
-the computer. After that you type a task and press Play. Pause holds it, and Stop
-or Esc twice ends it. It asks before dangerous steps, such as paying, deleting or
-sending. Voice is Phase 5.
+the computer. After that you type a task and press Play, or you say it. Pause
+holds it, and Stop or Esc twice ends it. It asks before dangerous steps, such as
+paying, deleting or sending.
+
+## Talking to it
+
+Sky-Dev understands speech once you choose a Transcriber model in the settings,
+under Models. It then listens at these times, and at no other:
+
+| When | What it listens for |
+|---|---|
+| The bar opens, or you press its microphone button | One request. After 20 seconds without speech it stops listening |
+| It works on a task | "stop", "pause" and "continue" |
+| You hold the talk shortcut, in any app | Whatever you say. During a task, that changes the task |
+
+The talk shortcut is Ctrl+Space until you change it in the settings. The first
+two rows can be turned off there.
+
+Your provider turns the speech into text, not this computer. So a spoken "stop"
+is slower than Esc twice: Sky-Dev waits 0.4 seconds for the end of the word, and
+then for the provider. Sky-Dev does not talk back yet, and it cannot tell your
+voice from another one. [PRIVACY](PRIVACY.md) and [SECURITY](SECURITY.md) say
+what follows from that.
 
 ## Run it
 
@@ -50,7 +70,8 @@ Sky-Dev cannot be compiled on that PC while it is on.
 - [ARCHITECTURE](ARCHITECTURE.md): how the code is laid out
 - [SECURITY](SECURITY.md) and [PRIVACY](PRIVACY.md)
 - [CONTRIBUTING](CONTRIBUTING.md): checks to run before a commit
-- [Ten everyday tasks](../tests/manual.md): how Control and Background are tested
+- [Ten everyday tasks](../tests/manual.md): how Control, Background and voice are
+  tested
 
 ## Licence
 

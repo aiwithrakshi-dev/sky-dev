@@ -237,6 +237,21 @@ test("the mode is chosen under Options, and follows the settings", async () => {
   expect(screen.queryByRole("radio")).toBeNull();
 });
 
+test("a task that starts by voice puts the options away, as one that is typed does", async () => {
+  core();
+  render(<Panel />);
+  await box();
+  press("Options");
+  expect(screen.getByRole("radio", { name: "Control" })).toBeTruthy();
+  await show(WORKING);
+  expect(screen.queryByRole("radio")).toBeNull();
+
+  // While it works they can be opened, and stay open.
+  press("Options");
+  await show({ ...WORKING, activity: "Clicking…" });
+  expect(screen.getByRole("radio", { name: "Control" })).toBeTruthy();
+});
+
 test("the microphone button turns listening on and off, and shows what it does", async () => {
   const { called } = core();
   render(<Panel />);

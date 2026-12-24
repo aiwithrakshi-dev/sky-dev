@@ -66,7 +66,7 @@ function Problem({ text, help }: { text: string; help: keyof typeof HELP }) {
   };
 
   return (
-    <section aria-label="Listening" className={sheet}>
+    <section aria-label="Sky-Dev is not listening" className={sheet}>
       <p role="alert" className="wrap-break-word">
         {text}
       </p>
@@ -101,8 +101,8 @@ function AllowListening({ speech }: { speech: string | null }) {
       <p className={`mt-1 ${muted}`}>
         It uses your microphone while this bar is open, while it works on a task and while you hold
         the talk shortcut. What you say is sent to{" "}
-        {speech ?? "the provider of the Transcriber model you choose"}. Sky-Dev does not keep it.
-        You only allow this once.
+        {speech ?? "the provider of the Transcriber model you choose"}. Sky-Dev does not keep the
+        sound. You only allow this once.
       </p>
       <div className="mt-3 flex gap-2">
         <button

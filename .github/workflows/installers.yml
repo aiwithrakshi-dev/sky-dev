@@ -44,6 +44,13 @@ jobs:
           path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
 
+      # GitHub's machines have no sound card. This gives the machine a
+      # loudspeaker that is wired to its microphone (VB-CABLE), so that the
+      # test below can say something to the app. It is for this machine only:
+      # nothing like it comes with Sky-Dev.
+      - name: Give the machine a microphone
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1.0.6
+
       - name: Install and open the app
         shell: pwsh
         run: |
@@ -84,6 +91,14 @@ jobs:
               Start-Sleep -Milliseconds 500
             }
             throw "The panel does not say '$text', only: $((Read-Window) -join ' | ')"
+          }
+          # The same for a whole name: "Listening" is not "Stop listening".
+          function Wait-ForName($name) {
+            foreach ($attempt in 1..40) {
+              if ((Read-Window) -ceq $name) { "Seen by name: $name"; return }
+              Start-Sleep -Milliseconds 500
+            }
+            throw "Nothing in the panel is called '$name', only: $((Read-Window) -join ' | ')"
           }
           function Press($name) {
             # A tooltip has the same name as its button, and is somewhere else.
@@ -163,8 +178,9 @@ jobs:
             }
           }
 
-          # Choose the models, then give a task and watch the plan.
-          foreach ($role in 'Planner', 'Decider') {
+          # Choose the models, then give a task and watch the plan. Nothing
+          # turns speech into text yet, so Sky-Dev does not listen.
+          function Choose($role) {
             Press "Choose $role"
             Press 'Provider'
             [System.Windows.Forms.SendKeys]::SendWait('Y{ENTER}')
@@ -175,6 +191,8 @@ jobs:
             Press 'Use this model'
             Wait-For "Change $role"
           }
+          Choose 'Planner'
+          Choose 'Decider'
           Photograph 'windows-models-chosen.png'
           Press 'General'
           Press 'Ask Sky-Dev'
@@ -278,33 +296,192 @@ jobs:
           "Stopped after $($stopped.fields.ms) ms"
           if (-not $stopped -or ($stopped.fields.ms | Measure-Object -Maximum).Maximum -gt 100) { throw 'Stopping took too long' }
 
-          # The settings went out of the way.
+          # Nothing has listened so far, because no model turns speech into
+          # text. The microphone button says so, and leads to where one is
+          # chosen. The settings had gone out of the way.
+          function Read-Log { Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log" | ConvertFrom-Json }
+          if (Read-Log | Where-Object { $_.fields.message -eq 'listening' }) { throw 'It listened without a model for speech' }
+          Press 'Listen'
+          Wait-For 'Choose a Transcriber model first'
+          Photograph 'windows-no-transcriber.png'
+          Press 'Open Settings'
+          Start-Sleep 2
+          $window = $settingsWindow
+          Press 'General'
+          # They show what was allowed in the pill. The one Allow covers the
+          # microphone.
+          function Assert-Ticked($name) {
+            $box = $script:window.FindFirst('Descendants', [System.Windows.Automation.AndCondition]::new(
+              [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty, $name),
+              [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)))
+            if (-not $box) { throw "The settings have no switch called '$name', only: $((Read-Window) -join ' | ')" }
+            foreach ($attempt in 1..10) {
+              $ticked = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+              if ($ticked -eq 'On') { "Ticked: $name"; return }
+              Start-Sleep -Milliseconds 500
+            }
+            throw "The settings do not show: $name"
+          }
+          Assert-Ticked 'Sky-Dev may see my screen and use my mouse and keyboard'
+          Assert-Ticked 'Sky-Dev may listen through my microphone'
+          Photograph 'windows-control.png'
+
+          # From here on the test talks to the app. What is played to the
+          # loudspeaker is what Sky-Dev hears: the step further up wired the two
+          # together. The model server does not understand speech. It answers
+          # with the words in said.txt, whatever the sound was.
+          $switches = 'HKLM:', 'HKCU:', 'HKCU:' | ForEach-Object { "$_\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone" }
+          $switches[2] += '\NonPackaged'
+          "Windows' switches for the microphone: $(($switches | ForEach-Object { "$((Get-ItemProperty $_ -ErrorAction SilentlyContinue).Value)" }) -join ', ')"
+          Add-Type -Namespace Win32 -Name Sound -MemberDefinition '[DllImport("winmm.dll")] public static extern bool PlaySound(byte[] sound, IntPtr module, uint flags);'
+          # A voice, as far as a microphone can tell: sound that gets louder and
+          # softer four times a second. Half a second of quiet comes before it
+          # and two seconds after it.
+          function New-Voice($seconds) {
+            $rate = 16000
+            $voice = [int16[]]::new($rate * $seconds)
+            foreach ($index in 0..($voice.Count - 1)) {
+              $time = $index / $rate
+              $voice[$index] = 20000 * [Math]::Pow([Math]::Sin(4 * [Math]::PI * $time), 2) * [Math]::Sin(440 * [Math]::PI * $time)
+            }
+            $before = [byte[]]::new($rate)
+            $after = [byte[]]::new($rate * 4)
+            $length = $before.Count + $voice.Count * 2 + $after.Count
+            $stream = [System.IO.MemoryStream]::new()
+            $file = [System.IO.BinaryWriter]::new($stream)
+            $file.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $file.Write([uint32](36 + $length))
+            $file.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $file.Write([uint32]16)
+            # Not compressed, one channel, 16 bits.
+            $file.Write([uint16]1); $file.Write([uint16]1)
+            $file.Write([uint32]$rate); $file.Write([uint32]($rate * 2))
+            $file.Write([uint16]2); $file.Write([uint16]16)
+            $file.Write([Text.Encoding]::ASCII.GetBytes('data')); $file.Write([uint32]$length)
+            $file.Write($before)
+            foreach ($sample in $voice) { $file.Write($sample) }
+            $file.Write($after)
+            $file.Flush()
+            , $stream.ToArray()
+          }
+          # Returns when the sound is over.
+          function Say([byte[]]$voice, $words) {
+            Set-Content said.txt $words
+            if (-not [Win32.Sound]::PlaySound($voice, [IntPtr]::Zero, 6)) { throw 'The sound could not be played' }
+          }
+          $word = New-Voice 0.5
+          $request = New-Voice 1.5
+          $long = New-Voice 3
+
+          Press 'Models'
+          Choose 'Transcriber'
+          # Its test sends a made-up sound. The server checks what arrives.
+          Press 'Test model for Transcriber'
+          Wait-For 'It took a short test sound'
+          Photograph 'windows-transcriber.png'
+
+          # Doctor says how loud the microphone is.
+          Press 'Doctor'
+          Start-Sleep 1
+          Press 'Test Hear the microphone'
+          Say $long ''
+          Wait-For 'Sky-Dev can hear this microphone'
+          "Doctor: $((Read-Window) -match 'Loudest|quiet|silence' -join ' | ')"
+          Wait-For 'Loudest:'
+          Photograph 'windows-microphone.png'
+
+          # Opening the bar is enough to be heard.
+          Press 'General'
+          Press 'Ask Sky-Dev'
+          Start-Sleep 2
+          $window = $panel
+          Wait-ForName 'Listening'
+          Photograph 'windows-listening.png'
+
+          # One word in passing is not a request. The bar shows what it heard,
+          # and what to do.
+          Say $word 'Marmalade'
+          Wait-For 'Say a little more, or hold Ctrl+Space while you speak.'
+          Wait-For 'Marmalade'
+          Photograph 'windows-heard.png'
+
+          # A request starts the task the way the bar is set, which is to click
+          # and type. Nobody touches the mouse or the keyboard meanwhile.
+          Say $request 'Write a note about lunch and marmalade'
+          Wait-For 'Allow once'
+          $notepad = Get-Process notepad
+          $note = [System.Windows.Automation.AutomationElement]::FromHandle($notepad.MainWindowHandle).FindFirst(
+            'Descendants', [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
+          "Notepad says: $(Read-Note)"
+          if ((Read-Note) -ne 'Lunch on Friday') { throw 'The spoken task did not write the note' }
+          Photograph 'windows-spoken-task.png'
+
+          # While it works, it listens for a few words. "Stop" stops it, and
+          # with the task the listening ends.
+          Say $word 'Stop.'
+          Wait-For 'Stopped.'
+          Wait-ForName 'Listen'
+          if ((Read-Note) -ne 'Lunch on Friday') { throw 'It went on after it was told to stop' }
+          Stop-Process $notepad
+
+          # The talk shortcut works with the bar out of sight. What is said
+          # while it is held is meant for Sky-Dev, even if it is one word. The
+          # bar is set to Preview now, so this task touches nothing.
+          Press 'Options'
+          Wait-For 'Clicks and types by itself'
+          Press 'Preview'
+          Press 'Hide'
+          Start-Sleep 1
+          Add-Type -Namespace Win32 -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);'
+          $bar = [IntPtr]$panel.Current.NativeWindowHandle
+          if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar did not hide' }
+          Add-Type -Namespace Win32 -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);'
+          # Ctrl and Space go down, and come up in the other order.
+          foreach ($key in 0x11, 0x20) { [Win32.Keys]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
+          try {
+            Wait-ForName 'Hearing you'
+            if (-not [Win32.User]::IsWindowVisible($bar)) { throw 'The talk shortcut did not show the bar' }
+            Say $word 'Marmalade'
+          } finally {
+            foreach ($key in 0x20, 0x11) { [Win32.Keys]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
+          }
+          Wait-For 'Open Notepad'
+          Wait-For 'The plan is to write the note'
+          if (Get-Process notepad -ErrorAction SilentlyContinue) { throw 'The spoken task did not keep to Preview' }
+          Photograph 'windows-talk-shortcut.png'
+          Set-Content said.txt ''
+
+          # What Sky-Dev made of each thing that was said, and how long after
+          # the last word. None of the words are in its log.
+          $log = Read-Log
+          $log | Where-Object { $_.fields.message -eq 'the microphone is open' } | Select-Object -First 1 |
+            ForEach-Object { "Microphone: $($_.fields.rate) Hz, $($_.fields.channels) channels" }
+          $commands = @($log | Where-Object { $_.fields.message -eq 'voice command' })
+          $commands | ForEach-Object { "Voice: $($_.fields.action), $($_.fields.since_speech_ms) ms after it was said" }
+          # Another sound on this machine may have been taken for speech, and
+          # came to nothing.
+          $made = @($commands | ForEach-Object { $_.fields.action })
+          if ($made[0] -ne 'nothing' -or (@($made -ne 'nothing') -join ' ') -ne 'start stop start') {
+            throw "Sky-Dev made '$($made -join ' ')' of what was said"
+          }
+          if ((Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log") -match 'marmalade') { throw 'What was said is in the log' }
+
+          # The settings open from the bar as well. Speech-to-text is counted
+          # like every other request.
           Press 'Options'
           Press 'Settings'
           Start-Sleep 2
           $window = $settingsWindow
-          Press 'General'
-          # They show what was allowed in the pill.
-          $box = $window.FindFirst('Descendants', [System.Windows.Automation.AndCondition]::new(
-            [System.Windows.Automation.PropertyCondition]::new(
-              [System.Windows.Automation.AutomationElement]::NameProperty, 'Sky-Dev may see my screen and use my mouse and keyboard'),
-            [System.Windows.Automation.PropertyCondition]::new(
-              [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)))
-          foreach ($attempt in 1..10) {
-            $ticked = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
-            if ($ticked -eq 'On') { break }
-            Start-Sleep -Milliseconds 500
-          }
-          if ($ticked -ne 'On') { throw 'The settings do not show that Sky-Dev was allowed' }
-          Photograph 'windows-control.png'
           Press 'Usage'
-          Start-Sleep 1
+          # The page before this one has a heading called Voice as well.
+          Wait-For 'By task'
+          Wait-ForName 'Voice'
           Photograph 'windows-usage.png'
           Stop-Process $server, $locked
 
           # MainWindowHandle is no use from here on: the window library keeps an
           # invisible helper window that Windows also counts as visible.
-          Add-Type -Namespace Win32 -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);'
           $settings = $app.MainWindowHandle
 
           # Closing the window must leave the app in the tray.

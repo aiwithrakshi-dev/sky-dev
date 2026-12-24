@@ -132,7 +132,7 @@ test("chooses and tests a planner, leaving out models that cannot see", async ()
   expect(planner.getByText(/\$0.10 in, \$0.50 out per million tokens/)).toBeTruthy();
   fireEvent.click(planner.getByRole("button", { name: "Use this model" }));
 
-  fireEvent.click(await planner.findByRole("button", { name: "Test model" }));
+  fireEvent.click(await planner.findByRole("button", { name: "Test model for Planner" }));
   expect(await planner.findByText("✓ Tested")).toBeTruthy();
   expect(planner.getByText(/saw the test picture/)).toBeTruthy();
   expect(calls.filter(([command]) => command === "check_role")).toHaveLength(1);
@@ -160,7 +160,9 @@ test("chooses a transcriber from the models for speech", async () => {
   fireEvent.change(list, { target: { value: "whisper-1" } });
   expect(transcriber.getByText(/bills speech by its length/)).toBeTruthy();
   fireEvent.click(transcriber.getByRole("button", { name: "Use this model" }));
-  expect(await transcriber.findByRole("button", { name: "Test model" })).toBeTruthy();
+  expect(
+    await transcriber.findByRole("button", { name: "Test model for Transcriber" }),
+  ).toBeTruthy();
   expect(status.roles.transcriber?.model.id).toBe("whisper-1");
   // Pictures and tools have nothing to do with speech.
   expect(transcriber.queryByText(/Pictures:/)).toBeNull();

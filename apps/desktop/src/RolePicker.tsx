@@ -69,6 +69,8 @@ export function RolePicker({ job, title, description, choice, providers, refresh
             type="button"
             className={quietButton}
             disabled={busy || !providerName}
+            // Every role has this button, so its name says which one it tests.
+            aria-label={busy ? undefined : `Test model for ${title}`}
             title="Sends one small request. It usually costs less than a cent."
             onClick={() =>
               void run(async () => {

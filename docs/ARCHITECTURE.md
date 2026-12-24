@@ -14,14 +14,12 @@ The webview draws state and sends intents. It never receives a secret.
 | `crates/platform` | Operating-system traits, coordinates, element rules | Phase 1 |
 | `crates/platform-macos` | macOS implementation | Phase 1 |
 | `crates/platform-windows` | Windows implementation | Phase 1 |
-| `crates/voice` | Microphone, voice detection, speech-to-text | Phase 5 |
+| `crates/voice` | Microphone, and where speech starts and ends | Phase 5 |
 | `crates/store` | SQLite and the OS credential store | Phase 2 |
 | `apps/desktop/src-tauri` | Tray, windows, overlay, Doctor, running tasks, logging | Phase 0 |
 | `apps/desktop/src` | React UI | Phase 0 |
 | `tests/fake-desktop` | A pretend mail app and scripted models | Phase 3 |
 | `tests/real-desktop` | Everyday tasks in real apps, with a scripted model | Phase 4 |
-
-`voice` contains only a description until its phase.
 
 ## Adding a command
 
@@ -128,10 +126,57 @@ and local servers). They have no network code, so they are easy to test.
 - Requests are repeated twice at most, and never once a reply has started.
 - Cancelling drops the connection. A test holds it to 100 ms.
 
-`Transcriber` and `Speaker` from the plan arrive with voice in Phase 5.
+`Transcriber` turns speech into text. OpenAI and servers that follow it take a
+form with a sound file in it, OpenRouter takes JSON, and Anthropic offers nothing
+of the kind. `speech.rs` builds both and has no network code either. `Speaker`
+from the plan is not written: Sky-Dev does not talk yet.
 
 Prices are a table in `price.rs`, copied from the providers' price pages. Check
 it, and `PRICES_FROM`, with every release.
+
+## Listening
+
+`sky-voice` knows nothing about the app. `Microphone` opens the input device that
+is chosen in the system's sound settings, on a thread of its own, and follows
+that choice when it changes. Whatever the device delivers becomes one channel at
+16 kHz in `Resampler`. `Detector` cuts that into pieces of 20 ms and decides by
+loudness alone where speech starts and ends. It compares each piece with how loud
+the room has been lately, so it works with a quiet and with a loud microphone. An
+`Utterance` is 30 seconds long at most, and begins a third of a second before
+the first loud piece, so that the start of a word is not lost. Detector and
+resampler are plain arithmetic, and are tested without a microphone.
+
+`voice/` in the app decides when the microphone is open. There are four reasons:
+the user asked (the bar opened, or its microphone button), a task runs, the talk
+key is down, or what was said with the key down is still on its way. Without a
+reason the microphone is closed. `try_open` checks the user's permission and the
+chosen model before it touches the device.
+
+- **Turns.** Every opening and closing counts a turn up. Whatever arrives from an
+  earlier turn is dropped, so a transcript that comes back late does nothing.
+- **In order.** Utterances are turned into text one after the other, so "pause"
+  and "continue" cannot swap. During a task a transcript gets 15 seconds.
+- **Pace.** During a task only a word or two is expected, and 0.4 seconds of
+  quiet end an utterance. Otherwise it takes 0.9 seconds, so that a pause in a
+  sentence does not cut it in two.
+- **Words.** `words.rs` is a table from what was said and what Sky-Dev is doing
+  to one `Action`. Stop, pause and continue act by themselves. Anything else is a
+  request. It starts a task when none runs, and changes a running one only if
+  the talk key was down.
+- **The talk key** is a global shortcut. Pressing it begins an utterance at once,
+  and letting go ends it, whatever the detector thinks. A request made that way
+  may be a single word.
+- **Nothing that was said is logged.** `VoiceView` and `Utterance` print without
+  their contents, and a test holds the first to it.
+
+The installed app is tested with sound. The workflow *Installers* gives GitHub's
+Windows machine a sound card whose loudspeaker is wired to its microphone
+(VB-CABLE, set up by `LABSN/sound-ci-helpers`), and plays made-up sound into it.
+The pretend model server cannot understand speech: it checks the sound file it is
+sent and answers with the words the test has written down. That tests the
+microphone, the detector, the request to the provider, the bar and the talk
+shortcut together, but not whether real speech is understood. Nothing of this
+comes with Sky-Dev.
 
 ## Doctor
 
@@ -162,6 +207,14 @@ Every line passes through a redactor before it is written.
   starts a stream, because the single-picture API needs macOS 14.
 - **Keyboard shortcuts on macOS follow the layout.** `layout.rs` asks macOS which
   key types a letter. Those functions only work on the main thread.
+- **The talk shortcut does not, on a Mac.** The shortcut library takes a key by
+  what the layout prints on it on Windows, and by where it is on a Mac. The
+  settings read a press the same way (`KEYS_BY_LABEL`), so the keys that are
+  shown are the keys that work. On a Mac they are named as on a US keyboard.
+- **Speech is found by loudness, not by a model.** It costs nothing, needs no
+  download and works in every language, but a door that slams is "speech" too.
+  What the provider makes of such a sound is up to its model: usually nothing,
+  sometimes words that nobody said.
 - **Raw input is switched off on Windows.** The window library asks for it, and then
   Windows hides the keyboard from our own Esc listener.
 - **`macOSPrivateApi` is on.** Transparent windows need it. It rules out the Mac

@@ -41,6 +41,7 @@ export function Panel() {
   const [voice, setVoice] = useState<Voice | null>(null);
   const [mode, setMode] = useState<Mode>("preview");
   const [options, setOptions] = useState(false);
+  const [wasRunning, setWasRunning] = useState(false);
   /** Typed before Sky-Dev was allowed to do anything. */
   const [pending, setPending] = useState<string | null>(null);
   /** The finished task that the user has put away. */
@@ -99,8 +100,15 @@ export function Panel() {
     };
   }, []);
 
+  const running = task?.phase === "working" || task?.phase === "paused";
+  // A task that starts by voice puts the options away, as one that is typed
+  // does. While it works they can be opened again.
+  if (running !== wasRunning) {
+    setWasRunning(running);
+    if (running) setOptions(false);
+  }
+
   if (!setup || !task || !voice) return <main ref={page} />;
-  const running = task.phase === "working" || task.phase === "paused";
   const send = (text: string) =>
     run(async () => {
       if (running) await tellTask(text);

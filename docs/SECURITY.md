@@ -57,6 +57,47 @@ Press Esc twice within a second, use Stop in the panel, or Stop in the tray menu
 Using the mouse or keyboard yourself pauses a task. If the system does not let
 Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
 
+Saying "stop" works too, while Sky-Dev listens. It is the slow way: Sky-Dev waits
+0.4 seconds for the end of the word, and then your provider has to turn the sound
+into text. If the provider is slow or cannot be reached, nothing happens. Esc
+twice does not depend on anyone, so that is the one to rely on.
+
+## Voice
+
+- What you say goes the same way as what you type. Every step that follows
+  passes the safety gate, and no spoken word goes around it.
+- A question about permission is answered with a click. Saying "yes" or "allow"
+  does nothing.
+- Three kinds of words act by themselves, and only while a task runs: stop,
+  pause and continue. They are only followed when they are said alone.
+- Anything else is a request. It needs two words or more, and starts a task only
+  when none is running. A running task is changed by voice only while the talk
+  shortcut is held down.
+- Sky-Dev shows the words it understood whenever it did not simply follow them,
+  so you can see a mistake.
+- Sound goes to the provider of the Transcriber model and nowhere else, over the
+  same checked connection as everything else.
+- After more than 12 stretches of sound in a minute, Sky-Dev stops listening
+  until you turn it on again.
+- The talk shortcut cannot be Esc, a key you type with, or what apps copy, paste,
+  undo, save and select with.
+
+What voice cannot do:
+
+- **It does not know who is speaking.** While it listens, another person, or a
+  video that is playing, can start a task or say "stop", "pause" or "continue".
+  "Continue" also ends a pause that began because you took the mouse. The safety
+  gate still asks before dangerous steps, and passwords are still left to you.
+  If that is not enough where you work, turn off both kinds of listening in the
+  settings and use the talk shortcut only.
+- **Speech-to-text makes mistakes.** A request can be understood wrongly, and
+  some models return words for a sound that was not speech at all. The bar shows
+  the task that was started, and Esc twice stops it.
+- **Holding the talk shortcut counts as using the keyboard**, unless the bar has
+  the keyboard at that moment. In Control that pauses the task. What you then
+  say changes the task and makes it go on. If nothing was understood, it stays
+  paused until you press Play or say "continue". A preview goes on by itself.
+
 ## Control and Background mode
 
 - Sky-Dev does nothing until you press Allow, once. That one permission covers
