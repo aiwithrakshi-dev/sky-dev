@@ -257,6 +257,9 @@ jobs:
           "Stopped after $($stopped.fields.ms) ms"
           if (-not $stopped -or ($stopped.fields.ms | Measure-Object -Maximum).Maximum -gt 100) { throw 'Stopping took too long' }
 
+          # The settings went out of the way. Opening the app brings them back.
+          Start-Process $exe
+          Start-Sleep 3
           $window = $settingsWindow
           Press 'Usage'
           Start-Sleep 1
