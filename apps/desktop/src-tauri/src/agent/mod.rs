@@ -101,6 +101,7 @@ impl Task {
     }
 
     fn pause(&self, app: &AppHandle) {
+        tracing::info!("paused with the button");
         self.used_panel();
         self.takeover().held = true;
         self.session.pause();
@@ -108,6 +109,7 @@ impl Task {
     }
 
     fn resume(&self, app: &AppHandle) {
+        tracing::info!("resumed");
         self.used_panel();
         self.takeover().held = false;
         self.session.resume();
@@ -380,6 +382,7 @@ fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
 }
 
 async fn paused(app: AppHandle, task: Task) {
+    tracing::info!("paused, because the user took over");
     // Two hands on one mouse do not go well, so otherwise the user says when
     // to go on.
     let continues_alone = task.mode == ModeName::Preview;
