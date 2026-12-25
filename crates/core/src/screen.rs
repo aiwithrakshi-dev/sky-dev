@@ -11,6 +11,8 @@ use crate::{action::Place, gate::Target};
 const GRID: (u32, u32) = (64, 36);
 /// How much one cell has to change, out of 255. A blinking cursor stays below.
 const NOTICEABLE: u8 = 16;
+/// What is called the same as a control is often only a part of it.
+const PARTS: &[&str] = &["text", "image", "group", "window"];
 
 /// The picture of one display.
 #[derive(Debug, Clone)]
@@ -72,6 +74,8 @@ pub struct Observation {
     pub window: Option<WindowContents>,
     /// The pictures show only this window, which may be covered by others.
     pub one_window: bool,
+    /// Where the pointer was, in screen units. The pictures leave it out.
+    pub pointer: Option<Point>,
 }
 
 impl Observation {
@@ -85,6 +89,18 @@ impl Observation {
                 .and_then(|earlier| earlier.shot(shot.number))
                 .is_none_or(|old| shot.differs_from(old))
         })
+    }
+
+    /// Whether something happened since an earlier look. Counts only on the
+    /// display with this position, if it is on one.
+    pub(crate) fn has_moved_on_from(&self, earlier: &Self, at: Option<Point>) -> bool {
+        let window = |screen: &Self| screen.window.as_ref().map(|window| window.window);
+        let shows = |shot: &Shot| at.is_some_and(|at| shot.map.bounds.contains(at));
+        let anywhere = !self.shots.iter().any(shows);
+        window(self) != window(earlier)
+            || self
+                .changed_since(Some(earlier))
+                .any(|shot| anywhere || shows(shot))
     }
 
     fn shot(&self, number: u32) -> Option<&Shot> {
@@ -112,27 +128,59 @@ impl Observation {
             })
     }
 
+    /// The one control with exactly these words on it. The error is written
+    /// for the model.
+    fn named(&self, name: &str) -> std::result::Result<&Element, String> {
+        let mut found: Vec<_> = self
+            .elements()
+            .iter()
+            .filter(|element| is_called(&element.label, name))
+            .collect();
+        let is_part = |element: &&Element| PARTS.contains(&element.role);
+        if !found.iter().all(is_part) {
+            found.retain(|element| !is_part(element));
+        }
+        match found.as_slice() {
+            [element] => Ok(element),
+            [] => Err(format!("no control in the list is called {name:?}")),
+            _ => Err(format!(
+                "several controls are called {name:?}. Use element_id"
+            )),
+        }
+    }
+
     /// Where a place is on the screen, and the control there. The error is
     /// written for the model.
     pub(crate) fn locate(
         &self,
-        place: Place,
+        place: &Place,
     ) -> std::result::Result<(Point, Option<&Element>), String> {
         match place {
             Place::Element(id) => {
-                let element = self.element(id).ok_or_else(|| {
+                let element = self.element(*id).ok_or_else(|| {
                     format!("there is no control {id} in the latest list. It may have disappeared")
                 })?;
-                if !element.enabled {
-                    return Err(format!("control {id} is disabled"));
-                }
+                usable(element)?;
                 Ok((element.bounds.center(), Some(element)))
+            }
+            Place::Named(name) => {
+                let element = self.named(name)?;
+                usable(element)?;
+                Ok((element.bounds.center(), Some(element)))
+            }
+            Place::Pointer => {
+                let position = self
+                    .pointer
+                    .ok_or_else(|| "it is not known where the pointer is".to_owned())?;
+                let element = self.element_at(position);
+                element.map_or(Ok(()), usable)?;
+                Ok((position, element))
             }
             Place::Pixel { display, x, y } => {
                 let shot = self
-                    .shot(display)
+                    .shot(*display)
                     .ok_or_else(|| format!("there is no display {display}"))?;
-                let position = shot.map.to_screen(Point::new(x, y)).ok_or_else(|| {
+                let position = shot.map.to_screen(Point::new(*x, *y)).ok_or_else(|| {
                     format!(
                         "({x}, {y}) is outside the picture of display {display}, which is {} by {}",
                         shot.map.width, shot.map.height
@@ -141,6 +189,36 @@ impl Observation {
                 Ok((position, self.element_at(position)))
             }
         }
+    }
+
+    /// Where the user points, so that a model knows what "this" is. `there` is
+    /// what a click would reach. `None` if no picture shows the place.
+    pub(crate) fn pointed_at(&self, there: Option<&WindowContents>) -> Option<String> {
+        let pointer = self.pointer?;
+        let (shot, pixel) = self
+            .shots
+            .iter()
+            .find_map(|shot| Some((shot, shot.map.to_frame(pointer)?)))?;
+        let mut text = format!(
+            "Their pointer is at {},{} on display {}",
+            pixel.x, pixel.y, shot.number
+        );
+        if let Some((window, element)) =
+            there.and_then(|window| Some((window, window.elements.first()?)))
+        {
+            // Writing to a string cannot fail.
+            let _ = if self.element(element.id).is_some() {
+                write!(text, ", on control {}", element.id)
+            } else {
+                write!(
+                    text,
+                    ", on the {} {:?} of the app {:?}, which is not in the list",
+                    element.role, element.label, window.app
+                )
+            };
+        }
+        text.push('.');
+        Some(text)
     }
 
     pub(crate) fn target<'a>(&'a self, element: Option<&'a Element>) -> Target<'a> {
@@ -197,6 +275,7 @@ impl Observation {
                 let _ = write!(text, ", contains {value:?}");
             }
             for (applies, note) in [
+                (element.on == Some(true), ", on"),
                 (element.focused, ", has the keyboard"),
                 (!element.enabled, ", disabled"),
                 (element.secure, ", password field for the user only"),
@@ -214,6 +293,46 @@ impl Observation {
             text.push_str("(more were left out)\n");
         }
         text
+    }
+}
+
+pub(crate) fn usable(element: &Element) -> std::result::Result<(), String> {
+    if element.enabled {
+        Ok(())
+    } else {
+        Err(format!("control {} is disabled", element.id))
+    }
+}
+
+/// Whether a control has exactly these words on it. Capitals and punctuation
+/// do not count: models write "Save As" where the menu says "Save As...".
+fn is_called(label: &str, name: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let wanted = words(name);
+    if wanted.is_empty() {
+        return label.trim() == name.trim();
+    }
+    words(label) == wanted || words(without_shortcut(label)) == wanted
+}
+
+/// Windows writes the shortcut behind the name of a menu item.
+fn without_shortcut(label: &str) -> &str {
+    let is_shortcut = |keys: &str| {
+        let combined = keys.contains('+') && keys.split('+').all(|key| !key.is_empty());
+        let function_key = keys
+            .strip_prefix('F')
+            .is_some_and(|number| number.parse::<u8>().is_ok());
+        combined || function_key || keys == "Del"
+    };
+    match label.rsplit_once(' ') {
+        Some((name, keys)) if is_shortcut(keys) => name,
+        _ => label,
     }
 }
 
@@ -251,6 +370,7 @@ mod tests {
             bounds,
             enabled: true,
             focused: false,
+            on: None,
             secure: false,
         }
     }
@@ -276,8 +396,10 @@ mod tests {
                     },
                 ],
                 truncated: true,
+                secrets: Vec::new(),
             }),
             one_window: false,
+            pointer: None,
         }
     }
 
@@ -310,28 +432,151 @@ mod tests {
     #[test]
     fn places_are_found_and_mistakes_explained() {
         let observation = observation();
-        let (position, found) = observation.locate(Place::Element(2)).unwrap();
+        let (position, found) = observation.locate(&Place::Element(2)).unwrap();
         assert_eq!(position, Point::new(220.0, 110.0));
         assert_eq!(found.unwrap().label, "Send");
 
         // The picture is half the size of the display. The smallest control
         // at that position counts, not the window around it.
         let pixel = |display, x, y| Place::Pixel { display, x, y };
-        let (_, found) = observation.locate(pixel(1, 110.0, 55.0)).unwrap();
+        let (_, found) = observation.locate(&pixel(1, 110.0, 55.0)).unwrap();
         assert_eq!(found.unwrap().label, "Send");
-        let (position, found) = observation.locate(pixel(2, 0.0, 0.0)).unwrap();
+        let (position, found) = observation.locate(&pixel(2, 0.0, 0.0)).unwrap();
         assert_eq!(position, Point::new(2560.5, 0.5));
         assert!(found.is_none());
 
         for (place, reason) in [
             (Place::Element(9), "no control 9"),
             (Place::Element(3), "disabled"),
+            (Place::Named("Gone".into()), "disabled"),
+            (Place::Named("Sending".into()), "called \"Sending\""),
             (pixel(3, 0.0, 0.0), "no display 3"),
             (pixel(1, 1280.0, 0.0), "outside"),
         ] {
-            let error = observation.locate(place).unwrap_err();
+            let error = observation.locate(&place).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
+    }
+
+    #[test]
+    fn controls_are_found_by_the_exact_words_on_them() {
+        for (label, name, called) in [
+            ("Save As...", "Save As", true),
+            ("Save As… Ctrl+Shift+S", "Save as...", true),
+            ("Speichern unter... Strg+S", "Speichern unter", true),
+            ("Rename F2", "Rename", true),
+            ("Delete Del", "Delete", true),
+            ("ಉಳಿಸಿ", "ಉಳಿಸಿ", true),
+            ("+", "+", true),
+            ("+", "-", false),
+            // Close is not good enough: it may do something else.
+            ("Remove all accounts", "Remove", false),
+            ("Remove", "Remove all", false),
+            ("Page 2", "Page", false),
+            ("Mode A+B", "Mode A+B", true),
+            ("C++", "C++", true),
+        ] {
+            assert_eq!(is_called(label, name), called, "{label} {name}");
+        }
+
+        let there = |found: &[(&'static str, &str)]| Observation {
+            window: Some(WindowContents {
+                elements: found
+                    .iter()
+                    .zip(1..)
+                    .map(|(&(role, label), id)| Element {
+                        role,
+                        ..element(id, label, Rect::new(0.0, 0.0, 10.0, 10.0))
+                    })
+                    .collect(),
+                ..observation().window.unwrap()
+            }),
+            ..Observation::default()
+        };
+        let named = Place::Named("Save".into());
+        // The words on a button are often a control of their own.
+        let screen = there(&[("text", "Save"), ("button", "Save"), ("group", "Save")]);
+        assert_eq!(screen.locate(&named).unwrap().1.unwrap().id, 2);
+        let screen = there(&[("text", "Save")]);
+        assert_eq!(screen.locate(&named).unwrap().1.unwrap().id, 1);
+        // Nobody knows which of the two is meant.
+        let screen = there(&[("button", "Save"), ("menu item", "Save")]);
+        let error = screen.locate(&named).unwrap_err();
+        assert!(error.contains("several"), "{error}");
+    }
+
+    #[test]
+    fn a_model_learns_what_the_user_points_at() {
+        let mut screen = observation();
+        assert_eq!(screen.pointed_at(None), None);
+        screen.pointer = Some(Point::new(215.0, 105.0));
+        let there = |id, app: &str| WindowContents {
+            app: app.into(),
+            elements: vec![element(id, "Send", SCREEN)],
+            ..observation().window.unwrap()
+        };
+        let at = "Their pointer is at 107,52 on display 1";
+        for (found, expected) in [
+            (None, format!("{at}.")),
+            (Some(there(2, "Mail")), format!("{at}, on control 2.")),
+            (
+                Some(there(9, "explorer")),
+                format!(
+                    "{at}, on the button \"Send\" of the app \"explorer\", which is not in the list."
+                ),
+            ),
+        ] {
+            assert_eq!(screen.pointed_at(found.as_ref()), Some(expected));
+        }
+        // On a display that nobody took a picture of.
+        screen.pointer = Some(Point::new(-5.0, 0.0));
+        assert_eq!(screen.pointed_at(None), None);
+    }
+
+    #[test]
+    fn only_what_happens_in_the_right_place_is_a_change() {
+        let before = observation();
+        let there = Some(Point::new(10.0, 10.0));
+        let other_display = Some(Point::new(2600.0, 10.0));
+        let mut after = observation();
+        assert!(!after.has_moved_on_from(&before, there));
+        after.shots[1] = shot(2, Rect::new(2560.0, 0.0, 1280.0, 720.0), |x, _| x < 100);
+        assert!(!after.has_moved_on_from(&before, there));
+        assert!(after.has_moved_on_from(&before, other_display));
+        assert!(after.has_moved_on_from(&before, None));
+        // Another window that looks the same.
+        let mut after = observation();
+        after.window.as_mut().unwrap().window = WindowId(2);
+        assert!(after.has_moved_on_from(&before, there));
+    }
+
+    #[test]
+    fn the_pointer_is_a_place_of_its_own() {
+        let at = Point::new(215.0, 105.0);
+        let look = |elements| Observation {
+            pointer: Some(at),
+            window: Some(WindowContents {
+                elements,
+                ..observation().window.unwrap()
+            }),
+            ..Observation::default()
+        };
+        let send = element(2, "Send", Rect::new(200.0, 100.0, 40.0, 20.0));
+        let (position, found) = look(vec![send.clone()])
+            .locate(&Place::Pointer)
+            .map(|(position, found)| (position, found.map(|found| found.label.clone())))
+            .unwrap();
+        assert_eq!((position, found.as_deref()), (at, Some("Send")));
+
+        // Nothing there has a name: the gate has to know that.
+        assert_eq!(look(Vec::new()).locate(&Place::Pointer), Ok((at, None)));
+        let off = Element {
+            enabled: false,
+            ..send
+        };
+        let error = look(vec![off]).locate(&Place::Pointer).unwrap_err();
+        assert!(error.contains("disabled"), "{error}");
+        assert!(observation().locate(&Place::Pointer).is_err());
     }
 
     #[test]

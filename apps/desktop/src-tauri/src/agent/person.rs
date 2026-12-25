@@ -39,6 +39,9 @@ pub struct PanelPerson {
 /// `None` means no, or no answer.
 type Answer = Option<String>;
 
+/// Said with every step that people are talked into. Also in QuestionCard.tsx.
+const TRICK: &str = "Web pages and callers who want this are often trying to trick you.";
+
 impl PanelPerson {
     pub fn new(app: AppHandle, name: String, ready: Ready, single: bool, spoken: bool) -> Self {
         Self {
@@ -125,6 +128,10 @@ impl PanelPerson {
 /// aloud: a voice in the room must not be able to allow anything.
 fn read_out(text: &str, permission: Option<&Permission>) -> String {
     match permission {
+        Some(permission) if permission.only_shows => format!(
+            "The next step is: {text}. Do you want to see how? Sky-Dev asks because {}. {TRICK} Answer in the Sky-Dev bar.",
+            permission.reason
+        ),
         Some(permission) => format!(
             "{text}. Allow this? Sky-Dev asks because {}. Answer in the Sky-Dev bar.",
             permission.reason
@@ -156,6 +163,7 @@ impl Person for PanelPerson {
         let permission = Permission {
             reason: confirmation.reason.to_owned(),
             seconds: confirmation.time.as_secs(),
+            only_shows: confirmation.only_shows,
         };
         self.ask(confirmation.step.clone(), Some(permission))
             .await
@@ -181,7 +189,21 @@ impl Person for PanelPerson {
             }
             // The steps say it better than the model's thoughts in between.
             Event::Says(_) => {}
-            Event::Step(report) => view::update(&self.app, |view| view.add_step(&report)),
+            Event::Step(report) => {
+                let mut warning = None;
+                view::update(&self.app, |view| warning = view.add_step(&report));
+                // The step has been read out already, without it.
+                if let Some(warning) = warning.filter(|_| self.is_spoken()) {
+                    voice::say(&self.app, &warning);
+                }
+            }
+            Event::YourTurn => {
+                let mut step = None;
+                view::update(&self.app, |view| step = view.your_turn());
+                if let Some(step) = step.filter(|_| self.is_spoken()) {
+                    voice::say(&self.app, &step);
+                }
+            }
             Event::PlannerUsed(usage, timing) => {
                 self.record("planner", &self.ready.planner, usage, timing);
             }
@@ -201,10 +223,20 @@ mod tests {
         let permission = Permission {
             reason: "this may delete something".to_owned(),
             seconds: 30,
+            only_shows: false,
         };
         assert_eq!(
             read_out("Click “Delete” in Mail", Some(&permission)),
             "Click “Delete” in Mail. Allow this? Sky-Dev asks because this may delete something. Answer in the Sky-Dev bar."
+        );
+        let shows = Permission {
+            reason: "this may run a command on your computer".to_owned(),
+            only_shows: true,
+            ..permission
+        };
+        assert_eq!(
+            read_out("Open Terminal", Some(&shows)),
+            "The next step is: Open Terminal. Do you want to see how? Sky-Dev asks because this may run a command on your computer. Web pages and callers who want this are often trying to trick you. Answer in the Sky-Dev bar."
         );
         assert_eq!(
             read_out("Which Anna do you mean?", None),

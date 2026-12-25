@@ -1,16 +1,31 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { overlayPainted, type Mark } from "./ipc";
+import { MarkIcon } from "./icons";
+import { overlayPainted, type Drawing, type Mark, type Note, type Point, type Rect } from "./ipc";
+import { along, around, between, covers, edgeTowards, grown, placeNotes } from "./placing";
 
-/** Shows on one display where the agent acts, or would act. */
+const NOTHING: Drawing = { pointer: null, marks: [], caption: null, avoid: [] };
+/** Between a mark and what it is around. */
+const ROOM = 5;
+/** Between a note and what it is about. */
+const GAP = 10;
+/** An arrow needs some length to be seen. */
+const ARROW = 72;
+/** The size of Sky-Dev's pointer. */
+const POINTER = { width: 26, height: 30 };
+
+/** What Sky-Dev draws on one display. Clicks go through all of it. */
 export function Overlay() {
-  const [mark, setMark] = useState<Mark | null>(null);
+  const [drawing, setDrawing] = useState(NOTHING);
+  const [places, setPlaces] = useState<ReadonlyMap<number, Rect>>(new Map());
+  const cards = useRef(new Map<number, HTMLElement>());
+  const { pointer, marks, caption, avoid } = drawing;
 
   useEffect(() => {
-    // Only this display's marks: `listen` from the event module hears all.
-    const events = getCurrentWebviewWindow().listen<Mark | null>("mark", ({ payload }) => {
-      setMark(payload);
+    // Only this display's drawing: `listen` from the event module hears all.
+    const events = getCurrentWebviewWindow().listen<Drawing>("drawing", ({ payload }) => {
+      setDrawing(payload);
     });
     void events.then(overlayPainted);
     return () => {
@@ -20,24 +35,60 @@ export function Overlay() {
     };
   }, []);
 
-  if (!mark) return null;
-  const { x, y, outline, text } = mark;
-  // The note stays on the display.
-  const flipped = x > window.innerWidth - 340;
-  const above = y > window.innerHeight - 120;
+  // How large a note is only shows once its text is there. This runs before
+  // anything can be seen.
+  useLayoutEffect(() => {
+    const arrow = pointer && { ...pointer, ...POINTER };
+    const noted = marks.flatMap(({ id, shape, area }) => {
+      const card = cards.current.get(id);
+      if (!card) return [];
+      const size = { width: card.offsetWidth, height: card.offsetHeight };
+      const target = grown(area, ROOM);
+      // The pointer belongs to what it points at.
+      const about = arrow && covers(arrow, [target]) > 0 ? around(target, arrow) : target;
+      return [{ id, about, size, gap: shape === "arrow" ? ARROW : GAP }];
+    });
+    const page = { width: window.innerWidth, height: window.innerHeight };
+    const ways = marks.flatMap(({ area, from }) =>
+      from ? along([from, edgeTowards(area, from)]) : [],
+    );
+    const found = placeNotes(noted, page, [...avoid, ...ways, ...(arrow ? [arrow] : [])]);
+    setPlaces(new Map(found.map((place, index) => [noted[index]?.id ?? 0, place])));
+  }, [marks, pointer, avoid]);
+
   return (
-    <div className="relative h-screen overflow-hidden">
-      {outline && (
-        <div
-          className="absolute rounded-sm outline-3 outline-offset-2 outline-teal-500"
-          style={{ left: outline.x, top: outline.y, width: outline.width, height: outline.height }}
-        />
-      )}
-      <div
-        className="absolute duration-200 ease-out motion-safe:transition-[left,top]"
-        style={{ left: x, top: y }}
-      >
-        <svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true">
+    <main
+      aria-label="Drawn by Sky-Dev"
+      className="relative h-screen overflow-hidden text-sm text-neutral-900 antialiased dark:text-neutral-100"
+    >
+      {marks.map((mark) => (
+        <Shape key={mark.id} mark={mark} note={places.get(mark.id)} />
+      ))}
+      {marks.map(({ id, note }) => {
+        if (!note) return null;
+        const place = places.get(id);
+        return (
+          <div
+            key={id}
+            ref={(card) => {
+              if (card) cards.current.set(id, card);
+              else cards.current.delete(id);
+            }}
+            className={`${sheet} absolute w-max max-w-80 rounded-xl px-3 py-2 ${place ? "" : "invisible"}`}
+            style={{ left: place?.x ?? 0, top: place?.y ?? 0 }}
+          >
+            <Words note={note} />
+          </div>
+        );
+      })}
+      {pointer && (
+        <svg
+          {...POINTER}
+          viewBox="0 0 26 30"
+          aria-hidden="true"
+          className="absolute drop-shadow-md duration-300 ease-out motion-safe:transition-[left,top]"
+          style={{ left: pointer.x, top: pointer.y }}
+        >
           <path
             d="M2 2 L2 23 L8 18 L12.5 27.5 L16.5 25.5 L12 16.5 L20 16 Z"
             className="fill-teal-600 stroke-white"
@@ -45,12 +96,120 @@ export function Overlay() {
             strokeLinejoin="round"
           />
         </svg>
-        <p
-          className={`absolute w-max max-w-xs rounded-md bg-neutral-900 px-3 py-1.5 text-sm wrap-break-word text-white ${flipped ? "right-0" : "left-6"} ${above ? "bottom-9" : "top-7"}`}
-        >
-          {text}
+      )}
+      {caption && (
+        <div className="absolute inset-x-4 bottom-24 flex justify-center">
+          <div className={`${sheet} flex max-w-2xl gap-3 rounded-2xl px-4 py-3 text-base`}>
+            <span className="mt-0.5 text-teal-700 dark:text-teal-400">
+              <MarkIcon />
+            </span>
+            <div className="min-w-0">
+              <Words note={caption} />
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+const sheet =
+  "border border-neutral-200 bg-white shadow-lg shadow-black/25 dark:border-neutral-700 dark:bg-neutral-900";
+
+function Words({ note: { number, title, text, caution } }: { note: Note }) {
+  return (
+    <div className="space-y-1 wrap-break-word">
+      {title !== null && (
+        <p className="font-medium">
+          {number !== null && (
+            <span className="mr-2 inline-grid min-w-5 place-items-center rounded-full bg-teal-700 px-1.5 text-xs leading-5 text-white tabular-nums">
+              {number}
+            </span>
+          )}
+          {title}
         </p>
-      </div>
+      )}
+      {text !== null && <p className="whitespace-pre-wrap">{text}</p>}
+      {caution !== null && <p className="text-amber-800 dark:text-amber-300">{caution}</p>}
     </div>
   );
+}
+
+/** `note` is where the words about it are. */
+function Shape({ mark, note }: { mark: Mark; note: Rect | undefined }) {
+  const { shape, area, from } = mark;
+  const target = grown(area, ROOM);
+  const way: [Point, Point] | null = from
+    ? [from, edgeTowards(target, from)]
+    : shape === "arrow"
+      ? note
+        ? between(note, target)
+        : shortWay(target)
+      : null;
+  return (
+    <>
+      {shape === "outline" && (
+        <div
+          className="absolute rounded-md ring-3 ring-teal-500 outline-2 outline-offset-3 outline-white/90 motion-safe:animate-notice"
+          style={{ left: target.x, top: target.y, width: target.width, height: target.height }}
+        />
+      )}
+      {(shape === "circle" || way) && (
+        <svg aria-hidden="true" className="absolute inset-0 size-full fill-none">
+          {shape === "circle" && <Line path={ellipse(target)} />}
+          {way && <Arrow way={way} />}
+        </svg>
+      )}
+    </>
+  );
+}
+
+/** For an arrow without words: from the lower right, where there is no text to cover. */
+const shortWay = ({ x, y, width, height }: Rect): [Point, Point] => [
+  { x: x + width + ARROW, y: y + height + ARROW * 0.7 },
+  { x: x + width, y: y + height },
+];
+
+/** Around the middle of a rectangle. Its corners are empty, so they may be cut. */
+function ellipse({ x, y, width, height }: Rect) {
+  const [wide, high] = [width * 0.6, height * 0.6];
+  const [left, middle] = [x + width / 2 - wide, y + height / 2];
+  const half = `a ${wide.toFixed(1)} ${high.toFixed(1)} 0 1 1`;
+  return `M ${left.toFixed(1)} ${middle.toFixed(1)} ${half} ${(2 * wide).toFixed(1)} 0 ${half} ${(-2 * wide).toFixed(1)} 0`;
+}
+
+/** Teal on white, so that it shows on every background. */
+function Line({ path }: { path: string }) {
+  return (
+    <>
+      <path
+        d={path}
+        pathLength={1}
+        className="stroke-white/80 motion-safe:animate-draw"
+        strokeWidth="7"
+        strokeLinecap="round"
+      />
+      <path
+        d={path}
+        pathLength={1}
+        className="stroke-teal-500 motion-safe:animate-draw"
+        strokeWidth="4"
+        strokeLinecap="round"
+      />
+    </>
+  );
+}
+
+function Arrow({ way: [start, end] }: { way: [Point, Point] }) {
+  const [right, down] = [end.x - start.x, end.y - start.y];
+  const length = Math.hypot(right, down);
+  if (length < 1) return null;
+  const point = (along: number, aside: number) => {
+    const [x, y] = [right / length, down / length];
+    return `${(start.x + x * along - y * aside).toFixed(1)} ${(start.y + y * along + x * aside).toFixed(1)}`;
+  };
+  // Bent a little, as people draw them.
+  const line = `M ${point(0, 0)} Q ${point(length / 2, length / 8)} ${point(length, 0)}`;
+  const head = `M ${point(length - 14, -9)} L ${point(length, 0)} L ${point(length - 14, 9)}`;
+  return <Line path={`${line} ${head}`} />;
 }

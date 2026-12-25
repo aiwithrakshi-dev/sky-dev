@@ -1,31 +1,44 @@
 //! The pill where the user gives tasks: type, play, pause and stop. It stays
 //! above other windows and is left out of what the agent sees.
 
-use sky_platform::PANEL_TITLE;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use sky_platform::{PANEL_TITLE, Rect};
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
-use crate::{agent, settings_window, voice};
+use crate::{
+    agent::{self, marks, view},
+    bar_place::{Bar, Pill},
+    platform::System,
+    settings_window, voice,
+};
 
 pub const LABEL: &str = "panel";
 /// The pill and room for its shadow.
 const WIDTH: f64 = 644.0;
-/// One line. The page asks for more when it has more to show.
-const HEIGHT: f64 = 84.0;
-const LOWEST: f64 = 84.0;
+/// One line, and the distance to the end of the display. The page asks for
+/// more when it has more to show.
+const PILL: Pill = Pill {
+    height: 84.0,
+    margin: 24.0,
+};
 const HIGHEST: f64 = 600.0;
-/// Between the bar and the top of the display.
-const MARGIN: f64 = 24.0;
+
+/// The bar is near the bottom of its display, so its cards are above the pill.
+static IS_LOW: AtomicBool = AtomicBool::new(false);
 
 /// Makes the bar, hidden until it is needed.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title(PANEL_TITLE)
-        .inner_size(WIDTH, HEIGHT)
+        .inner_size(WIDTH, PILL.height)
         // The page draws a rounded pill, and nothing around it.
         .transparent(true)
+        // Without this, some versions of Windows paint it white.
+        .no_redirection_bitmap(true)
         .decorations(false)
         .shadow(false)
         .resizable(false)
@@ -34,6 +47,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .content_protected(true)
+        // A Mac uses up the first click on a window that is not in front, so
+        // Stop would take two.
+        .accept_first_mouse(true)
         .visible(false)
         .build()?;
     if let Some(monitor) = window.primary_monitor()? {
@@ -43,7 +59,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         let size = area.size.to_logical::<f64>(scale);
         window.set_position(LogicalPosition::new(
             corner.x + (size.width - WIDTH) / 2.0,
-            corner.y + MARGIN,
+            corner.y + PILL.margin,
         ))?;
     }
     Ok(())
@@ -52,6 +68,18 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 pub fn show(app: &AppHandle) {
     settings_window::show_window(app, LABEL);
     voice::pill_opened(app);
+    has_changed(app);
+}
+
+/// Shows the bar to someone who talks to it. If it is there already, the
+/// keyboard stays where it is: taking it would close the menu that they are
+/// talking about.
+pub fn show_for_talking(app: &AppHandle) {
+    if place(app).is_some() {
+        voice::pill_opened(app);
+    } else {
+        show(app);
+    }
 }
 
 /// What opening the app shows: the bar, or the settings while something is
@@ -64,12 +92,132 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// Where a window is, in screen units.
+pub fn area(window: &WebviewWindow) -> tauri::Result<Rect> {
+    let (corner, size) = (window.outer_position()?, window.outer_size()?);
+    // Tauri counts in pixels. So does Windows, but macOS counts in points.
+    let unit = if cfg!(target_os = "macos") {
+        window.scale_factor()?
+    } else {
+        1.0
+    };
+    Ok(Rect::new(
+        f64::from(corner.x) / unit,
+        f64::from(corner.y) / unit,
+        f64::from(size.width) / unit,
+        f64::from(size.height) / unit,
+    ))
+}
+
+/// Where the bar is, in screen units. `None` while it is put away.
+pub fn place(app: &AppHandle) -> Option<Rect> {
+    let window = app.get_webview_window(LABEL)?;
+    window
+        .is_visible()
+        .unwrap_or(false)
+        .then(|| area(&window).ok())?
+}
+
+/// The bar on its display, both in the units of its page.
+struct Stand {
+    window: WebviewWindow,
+    bar: Bar,
+    display: Rect,
+    /// How many units of the page one unit of the screen is.
+    units: f64,
+}
+
+impl Stand {
+    fn of(app: &AppHandle) -> tauri::Result<Option<Self>> {
+        let Some(window) = app.get_webview_window(LABEL) else {
+            return Ok(None);
+        };
+        let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) else {
+            return Ok(None);
+        };
+        let scale = window.scale_factor()?;
+        let units = if cfg!(target_os = "macos") {
+            1.0
+        } else {
+            1.0 / scale
+        };
+        let room = monitor.work_area();
+        let corner = room.position.to_logical::<f64>(scale);
+        let size = room.size.to_logical::<f64>(scale);
+        Ok(Some(Self {
+            bar: Bar {
+                area: scaled(area(&window)?, units),
+                is_low: IS_LOW.load(Ordering::Relaxed),
+            },
+            display: Rect::new(corner.x, corner.y, size.width, size.height),
+            units,
+            window,
+        }))
+    }
+
+    fn move_to(&self, app: &AppHandle, bar: Bar) -> tauri::Result<()> {
+        IS_LOW.store(bar.is_low, Ordering::Relaxed);
+        view::set_below(app, bar.is_low);
+        let (old, new) = (self.bar.area, bar.area);
+        if new.height > old.height || new.height < old.height {
+            self.window.set_size(LogicalSize::new(WIDTH, new.height))?;
+        }
+        // A bar that only grows downwards stays put, also in the middle of
+        // being dragged.
+        if (new.y - old.y).abs() >= 1.0 {
+            self.window
+                .set_position(LogicalPosition::new(new.x, new.y))?;
+        }
+        Ok(())
+    }
+}
+
+fn scaled(rect: Rect, by: f64) -> Rect {
+    Rect::new(rect.x * by, rect.y * by, rect.width * by, rect.height * by)
+}
+
 /// The page tells how much room it needs.
 #[tauri::command]
-pub async fn fit_panel(window: WebviewWindow, height: f64) {
-    let height = height.clamp(LOWEST, HIGHEST);
-    if let Err(error) = window.set_size(LogicalSize::new(WIDTH, height)) {
+pub async fn fit_panel(app: AppHandle, height: f64) {
+    let height = height.clamp(PILL.height, HIGHEST);
+    let fitted = Stand::of(&app).and_then(|stand| match stand {
+        Some(stand) => stand.move_to(&app, stand.bar.with_height(height, PILL, stand.display)),
+        None => Ok(()),
+    });
+    if let Err(error) = fitted {
         tracing::error!(%error, "could not fit the panel");
+    }
+}
+
+/// Goes to the other end of the display if the bar covers what the user has to
+/// see, which is in screen units. Stays while the pointer is on it: then it is
+/// about to be used.
+pub async fn make_way(app: &AppHandle, seen: Rect) {
+    if place(app).is_none() {
+        return;
+    }
+    let stand = match Stand::of(app) {
+        Ok(Some(stand)) => stand,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%error, "could not tell where the bar is");
+            return;
+        }
+    };
+    // The user may have dragged it to the other end.
+    let bar = stand
+        .bar
+        .with_height(stand.bar.area.height, PILL, stand.display);
+    let Some(there) = bar.clear_of(scaled(seen, stand.units), PILL, stand.display) else {
+        return;
+    };
+    let bar = scaled(stand.bar.area, 1.0 / stand.units);
+    let pointer = System::run(app, |platform| platform.input.pointer()).await;
+    if pointer.is_ok_and(|pointer| bar.contains(pointer)) {
+        return;
+    }
+    if let Err(error) = stand.move_to(app, there) {
+        tracing::warn!(%error, "could not move the bar out of the way");
     }
 }
 
@@ -98,4 +246,11 @@ fn hide(window: &WebviewWindow) {
 /// Nobody is there to say anything to a bar that is put away.
 pub fn hidden(app: &AppHandle) {
     voice::pill_hidden(app);
+    has_changed(app);
+}
+
+/// The button that clears the screen is only needed where the bar is not.
+fn has_changed(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { marks::settle_button(&app).await });
 }

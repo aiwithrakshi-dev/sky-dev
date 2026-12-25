@@ -12,5 +12,5 @@ mod person;
 
 pub use computer::FakeComputer;
 pub use mail::{MailApp, SCREEN};
-pub use models::{Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs, says};
+pub use models::{Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs, says, together};
 pub use person::{Answers, FakePerson};

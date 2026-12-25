@@ -8,7 +8,7 @@ use sky_fake_desktop::{Answers, Script, call};
 use crate::page::Page;
 
 const MAC: bool = cfg!(target_os = "macos");
-const EDITOR: &str = if MAC { "TextEdit" } else { "Notepad" };
+pub const EDITOR: &str = if MAC { "TextEdit" } else { "Notepad" };
 const BROWSER: &str = if MAC { "Safari" } else { "Microsoft Edge" };
 const FILES: &str = if MAC { "Finder" } else { "File Explorer" };
 
@@ -70,7 +70,7 @@ fn done() -> Script {
     call("done", json!({ "summary": "Done." }))
 }
 
-fn expect(holds: bool, problem: impl Into<String>) -> Result<(), String> {
+pub fn expect(holds: bool, problem: impl Into<String>) -> Result<(), String> {
     if holds { Ok(()) } else { Err(problem.into()) }
 }
 
@@ -346,6 +346,18 @@ pub fn all(folder: &Path) -> Vec<Task> {
                 done(),
             ],
             Box::new(|seen| expect(seen.contains("The end of the page"), "the end was not seen")),
+        ),
+        task(
+            "Choose something from a menu",
+            vec![
+                call("focus_window", json!({ "title": EDITOR })),
+                click("menu item/Edit"),
+                // Only there while the menu is open.
+                click("menu item/Select All*"),
+                type_text("Bananas"),
+                done(),
+            ],
+            Box::new(|_| Ok(())),
         ),
         Task {
             answers: Answers::No,

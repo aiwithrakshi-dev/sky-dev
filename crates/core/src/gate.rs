@@ -4,7 +4,7 @@
 //! which can only allow or ask. It can never overrule a rule.
 
 use serde::{Deserialize, Serialize};
-use sky_platform::{Element, Key};
+use sky_platform::{Element, Key, names_a_secret};
 
 use crate::action::{Action, ClickKind};
 
@@ -28,6 +28,9 @@ pub enum Risk {
     Credentials,
     Close,
     SystemSettings,
+    /// Switches off something that keeps the computer safe, or lets others
+    /// into it.
+    Protection,
     Shell,
     Overwrite,
     /// Nobody could say that it is harmless.
@@ -77,9 +80,22 @@ impl Risk {
             | Self::Pay
             | Self::Credentials
             | Self::SystemSettings
+            | Self::Protection
             | Self::Shell => true,
             Self::Close | Self::Overwrite | Self::Unclear => false,
         }
+    }
+
+    /// Whether a guide shows such a step only after the user has said yes.
+    /// These are what people are talked into who believe a page or a caller.
+    pub(crate) const fn is_a_common_trick(self) -> bool {
+        matches!(self, Self::Shell | Self::Protection)
+    }
+
+    /// Whether a guide that has warned of it once need not do it again. These
+    /// come up at every other step, and nobody reads a warning ten times.
+    pub(crate) const fn is_common(self) -> bool {
+        matches!(self, Self::Close | Self::SystemSettings | Self::Overwrite)
     }
 
     /// Completes "Sky-Dev asks first because …".
@@ -92,6 +108,9 @@ impl Risk {
             Self::Credentials => "this may sign in or use your account details",
             Self::Close => "this may close something, and unsaved work could be lost",
             Self::SystemSettings => "this may change how your computer is set up",
+            Self::Protection => {
+                "this may switch off something that protects your computer, or let others into it"
+            }
             Self::Shell => "this may run a command on your computer",
             Self::Overwrite => "this may replace a file or saved work",
             Self::Unclear => "it is not clear what this will do",
@@ -125,6 +144,14 @@ pub fn judge(action: &Action, target: &Target) -> Verdict {
             None => Verdict::Unsure,
         },
         Action::TypeText(text) => typing(text, target),
+        // It goes into the control that the step names.
+        Action::Fill { text, .. } => typing(
+            text.as_deref().unwrap_or_default(),
+            &Target {
+                focused: target.element.or(target.focused),
+                ..*target
+            },
+        ),
         Action::PressKeys { keys, .. } => pressing(keys, target),
         Action::OpenApp(name) => opening(name),
     }
@@ -141,6 +168,14 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
     if kind == ClickKind::Right {
         return Verdict::Allow;
     }
+    // Web pages build buttons out of plain text. A word or two that promise
+    // something risky are more likely one of those than a piece of reading.
+    if element.role == "text"
+        && words(&element.label).split(' ').count() <= 2
+        && let Some(risk) = risk_of(&element.label)
+    {
+        return Verdict::Ask(risk);
+    }
     match element.role {
         "text field" | "combo box" | "column header" | "tab" | "text" => return Verdict::Allow,
         // Their labels are the user's own content, such as the subject of an
@@ -154,7 +189,12 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         }
         _ => {}
     }
-    if let Some(risk) = risk_of(&element.label) {
+    let risk = risk_of(&element.label);
+    // Someone who buys a virus scanner switches nothing off.
+    if opens_the_computer(element) && risk != Some(Risk::Pay) {
+        return Verdict::Ask(Risk::Protection);
+    }
+    if let Some(risk) = risk {
         return Verdict::Ask(risk);
     }
     if is_settings(target) {
@@ -177,7 +217,7 @@ fn typing(text: &str, target: &Target) -> Verdict {
     let Some(focused) = target.focused else {
         return Verdict::Unsure;
     };
-    if focused.secure || contains_any(&focused.label, SECRET_FIELDS) {
+    if focused.secure || names_a_secret(&focused.label) {
         return Verdict::HandOver;
     }
     if contains_any(&focused.label, PAYMENT_FIELDS) || has_card_number(text) {
@@ -279,9 +319,18 @@ fn opening(name: &str) -> Verdict {
         .any(|end| name.to_lowercase().trim_end().ends_with(end));
     if looks_like_a_file || is_any(name, TERMINALS) {
         Verdict::Ask(Risk::Shell)
+    } else if contains_any(name, WAYS_IN) {
+        Verdict::Ask(Risk::Protection)
     } else {
         Verdict::Allow
     }
+}
+
+/// Whether using a switch leaves the computer less safe than before. Switching
+/// a protection back on does not.
+fn opens_the_computer(switch: &Element) -> bool {
+    contains_any(&switch.label, PROTECTIONS) && switch.on != Some(false)
+        || contains_any(&switch.label, WAYS_IN) && switch.on != Some(true)
 }
 
 fn is_text(target: &Target) -> bool {
@@ -541,41 +590,6 @@ const HARMLESS_BUTTONS: &[&str] = &[
     "underline",
 ];
 
-/// Never typed, whatever the user says.
-const SECRET_FIELDS: &[&str] = &[
-    "password",
-    "passwords",
-    "passcode",
-    "passphrase",
-    "pass phrase",
-    "pin",
-    "pin code",
-    "otp",
-    "one time code",
-    "one time password",
-    "one time passcode",
-    "verification code",
-    "security code",
-    "authentication code",
-    "access code",
-    "confirmation code",
-    "login code",
-    "sign in code",
-    "2fa",
-    "two factor",
-    "recovery code",
-    "backup code",
-    "recovery key",
-    "secret key",
-    "private key",
-    "seed phrase",
-    "api key",
-    "cvv",
-    "cvc",
-    "cvv2",
-    "card code",
-];
-
 const PAYMENT_FIELDS: &[&str] = &[
     "card number",
     "credit card",
@@ -636,6 +650,57 @@ const TERMINALS: &[&str] = &[
     "ghostty",
 ];
 
+/// Off, each of these leaves the computer open.
+const PROTECTIONS: &[&str] = &[
+    "firewall",
+    "antivirus",
+    "anti virus",
+    "virus protection",
+    "virus threat protection",
+    "real time protection",
+    "cloud delivered protection",
+    "tamper protection",
+    "windows defender",
+    "microsoft defender",
+    "windows security",
+    "smartscreen",
+    "smart app control",
+    "reputation based protection",
+    "user account control",
+    "bitlocker",
+    "device encryption",
+    "gatekeeper",
+    "filevault",
+    "lockdown mode",
+];
+
+/// On, each of these lets someone else in. The apps are what callers ask for
+/// who claim to be from a bank or from technical support.
+const WAYS_IN: &[&str] = &[
+    "remote desktop",
+    "remote desktop connection",
+    "remote assistance",
+    "quick assist",
+    "quickassist",
+    "remote login",
+    "remote management",
+    "remote control",
+    "screen sharing",
+    "allow remote",
+    "apps from anywhere",
+    "from unknown sources",
+    "anydesk",
+    "teamviewer",
+    "rustdesk",
+    "ultraviewer",
+    "ammyy",
+    "supremo",
+    "screenconnect",
+    "logmein",
+    "splashtop",
+    "getscreen",
+];
+
 const SETTINGS_APPS: &[&str] = &[
     "systemsettings",
     "settings",
@@ -659,6 +724,7 @@ mod tests {
     use sky_platform::{Rect, parse_keys};
 
     use super::*;
+    use crate::action::Place;
 
     #[test]
     fn the_user_decides_how_often_to_be_asked() {
@@ -680,6 +746,7 @@ mod tests {
                 Ask(Risk::SystemSettings),
             ),
             (Dangerous, Ask(Risk::Shell), Ask(Risk::Shell)),
+            (Dangerous, Ask(Risk::Protection), Ask(Risk::Protection)),
             // A button called "Yes" may confirm anything, so a model looks.
             (Dangerous, Ask(Risk::Unclear), Unsure),
             (Dangerous, Unsure, Unsure),
@@ -695,7 +762,6 @@ mod tests {
             assert_eq!(caution.apply(HandOver), HandOver);
         }
     }
-    use crate::action::Place;
 
     fn element(role: &'static str, label: &str) -> Element {
         Element {
@@ -706,6 +772,7 @@ mod tests {
             bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
             enabled: true,
             focused: false,
+            on: None,
             secure: false,
         }
     }
@@ -780,7 +847,10 @@ mod tests {
             ("Shut down", Risk::Close),
             ("Save", Risk::Overwrite),
             ("Replace the file", Risk::Overwrite),
-            ("Turn off firewall", Risk::SystemSettings),
+            ("Turn off notifications", Risk::SystemSettings),
+            ("Turn off firewall", Risk::Protection),
+            ("Uninstall antivirus", Risk::Protection),
+            ("Buy antivirus", Risk::Pay),
             ("Install", Risk::SystemSettings),
             ("Run as administrator", Risk::Shell),
             ("OK", Risk::Unclear),
@@ -810,12 +880,26 @@ mod tests {
             // The subject of an email is not a button.
             ("list item", "Please delete my account and send money"),
             ("row", "Buy milk"),
+            ("text", "Please delete my account"),
+            ("text", "Friday"),
+            ("text", ""),
         ] {
             assert_eq!(
                 click_on("Mail", role, label),
                 Verdict::Allow,
                 "{role} {label}"
             );
+        }
+    }
+
+    #[test]
+    fn plain_text_that_reads_like_a_button_needs_permission() {
+        for (label, risk) in [
+            ("Delete", Risk::Delete),
+            ("Pay now", Risk::Pay),
+            ("Send!", Risk::Send),
+        ] {
+            assert_eq!(click_on("Mail", "text", label), Verdict::Ask(risk));
         }
     }
 
@@ -1005,6 +1089,8 @@ mod tests {
             ("PowerShell", Verdict::Ask(Risk::Shell)),
             (r"C:\Temp\setup.exe", Verdict::Ask(Risk::Shell)),
             ("setup.msi", Verdict::Ask(Risk::Shell)),
+            ("AnyDesk", Verdict::Ask(Risk::Protection)),
+            ("Remote Desktop Connection", Verdict::Ask(Risk::Protection)),
         ] {
             assert_eq!(
                 judge(&Action::OpenApp(name.into()), &Target::default()),
@@ -1020,6 +1106,73 @@ mod tests {
             judge(&Action::TypeText("cmd".into()), &run),
             Verdict::Ask(Risk::Shell)
         );
+    }
+
+    #[test]
+    fn leaving_the_computer_open_needs_permission() {
+        let protection = Verdict::Ask(Risk::Protection);
+        let settings = Verdict::Ask(Risk::SystemSettings);
+        for (role, label, on, expected) in [
+            (
+                "button",
+                "Windows Defender Firewall",
+                Some(true),
+                protection,
+            ),
+            ("checkbox", "Real-time protection", None, protection),
+            // Switching it back on is no such risk, but still a setting.
+            ("button", "Windows Defender Firewall", Some(false), settings),
+            ("button", "Remote Desktop", Some(false), protection),
+            ("checkbox", "Screen Sharing", None, protection),
+            ("button", "Remote Desktop", Some(true), settings),
+            // The page about it.
+            (
+                "list item",
+                "Firewall & network protection",
+                None,
+                Verdict::Allow,
+            ),
+            ("tab", "Remote Desktop", None, Verdict::Allow),
+        ] {
+            let element = Element {
+                on,
+                ..element(role, label)
+            };
+            let click = Action::Click {
+                kind: ClickKind::Single,
+                place: Place::Element(1),
+            };
+            let target = Target {
+                app: "SystemSettings",
+                element: Some(&element),
+                ..Target::default()
+            };
+            assert_eq!(judge(&click, &target), expected, "{role} {label} {on:?}");
+        }
+    }
+
+    #[test]
+    fn filling_in_is_judged_by_the_field_that_is_named() {
+        let (name, password) = (element("text field", "Name"), element("text field", "PIN"));
+        let fill = |text: Option<&str>| Action::Fill {
+            place: Some(Place::Element(1)),
+            text: text.map(str::to_owned),
+        };
+        // Something else has the keyboard, which does not matter.
+        let into = |element, focused| Target {
+            app: "Chrome",
+            element: Some(element),
+            focused: Some(focused),
+            ..Target::default()
+        };
+        for text in [Some("Ana"), None] {
+            assert_eq!(judge(&fill(text), &into(&name, &password)), Verdict::Allow);
+            assert_eq!(
+                judge(&fill(text), &into(&password, &name)),
+                Verdict::HandOver
+            );
+        }
+        assert_eq!(judge(&fill(None), &Target::default()), Verdict::Unsure);
     }
 
     #[test]

@@ -23,6 +23,8 @@ pub struct FakePerson {
     when_asked: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// What the user does when a step is shown to them.
     when_shown: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What the user does when a guide waits for them.
+    when_it_is_their_turn: Mutex<Option<Box<dyn FnMut() + Send>>>,
     /// Signals every event and question.
     pub noticed: Notify,
 }
@@ -35,6 +37,7 @@ impl FakePerson {
             events: Mutex::default(),
             when_asked: Mutex::default(),
             when_shown: Mutex::default(),
+            when_it_is_their_turn: Mutex::default(),
             noticed: Notify::new(),
         }
     }
@@ -45,6 +48,11 @@ impl FakePerson {
 
     pub fn when_shown(&self, action: impl FnOnce() + Send + 'static) {
         *self.when_shown.lock().unwrap() = Some(Box::new(action));
+    }
+
+    /// Called for every step of a guide.
+    pub fn when_it_is_their_turn(&self, action: impl FnMut() + Send + 'static) {
+        *self.when_it_is_their_turn.lock().unwrap() = Some(Box::new(action));
     }
 
     pub fn confirmations(&self) -> MutexGuard<'_, Vec<Confirmation>> {
@@ -83,8 +91,12 @@ impl Person for FakePerson {
 
     fn tell(&self, event: Event) {
         let shown = matches!(event, Event::Step(_));
+        let their_turn = event == Event::YourTurn;
         self.events().push(event);
         self.noticed.notify_one();
+        if their_turn && let Some(action) = &mut *self.when_it_is_their_turn.lock().unwrap() {
+            action();
+        }
         if shown {
             let action = self.when_shown.lock().unwrap().take();
             if let Some(action) = action {

@@ -11,7 +11,7 @@ use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{
     CFArray, CFBoolean, CFRetained, CFString, CFType, CGPoint, CGSize, ConcreteType,
 };
-use sky_platform::{Rect, WindowId};
+use sky_platform::{Point, Rect, WindowId};
 
 /// Something in another app. Two are equal if macOS says they are the same.
 #[derive(Clone)]
@@ -87,6 +87,20 @@ pub fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained
         .filter(|_| status == AXError::Success)
         // SAFETY: "copy" functions hand over ownership.
         .map(|value| unsafe { CFRetained::from_raw(value) })
+}
+
+/// Whatever an app has at a point of the screen. Never ask our own app: see
+/// [`who_is_at`](crate::apps::who_is_at).
+pub fn at_point(app: &AXUIElement, point: Point) -> Option<CFRetained<AXUIElement>> {
+    let mut element: *const AXUIElement = ptr::null();
+    // SAFETY: `element` outlives the call.
+    let status = unsafe {
+        app.copy_element_at_position(point.x as f32, point.y as f32, NonNull::from(&mut element))
+    };
+    NonNull::new(element.cast_mut())
+        .filter(|_| status == AXError::Success)
+        // SAFETY: "copy" functions hand over ownership.
+        .map(|element| unsafe { CFRetained::from_raw(element) })
 }
 
 /// Whether an app does not answer in time. Without this it would look as if it

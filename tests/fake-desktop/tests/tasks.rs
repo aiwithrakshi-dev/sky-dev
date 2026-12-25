@@ -10,12 +10,12 @@ use std::{
 
 use serde_json::json;
 use sky_core::{
-    Action, Agent, Caution, Direction, Event, Hands, Mode, Move, Outcome, Place, Refusal, Session,
-    Settings, Step, Taken,
+    Action, Agent, Caution, ClickKind, Direction, Event, Hands, Mode, Move, Outcome, Place,
+    Refusal, Session, Settings, Step, Taken,
 };
 use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
-    says,
+    says, together,
 };
 use sky_platform::{PlatformError, parse_keys};
 use sky_providers::ProviderError;
@@ -50,6 +50,7 @@ impl Test {
                 most_steps: 40,
                 most_time: Duration::from_secs(20),
                 time_to_confirm: Duration::from_millis(300),
+                patience: Duration::from_secs(10),
                 caution: Caution::Always,
             },
         }
@@ -434,17 +435,6 @@ async fn pictures_are_only_sent_when_something_changed() {
     assert!(!news.contains("Its controls"), "{news}");
 }
 
-/// Several calls in one reply.
-fn together(calls: Vec<(&'static str, serde_json::Value)>) -> Script {
-    let calls = calls.into_iter().map(|(name, mut arguments)| {
-        if !["done", "ask_user"].contains(&name) {
-            arguments["purpose"] = json!("p");
-        }
-        (name, arguments)
-    });
-    Script::Call(calls.collect())
-}
-
 #[tokio::test]
 async fn steps_from_one_reply_are_carried_out_in_order() {
     let test = Test::new(
@@ -751,7 +741,7 @@ async fn a_spoken_step_passes_the_same_gate_as_a_planned_one() {
         // A place that is not there.
         (
             step(Action::Click {
-                kind: sky_core::ClickKind::Single,
+                kind: ClickKind::Single,
                 place: Place::Element(9999),
             }),
             Yes,
@@ -774,6 +764,73 @@ async fn a_spoken_step_passes_the_same_gate_as_a_planned_one() {
         assert_eq!(test.mail.moves().len(), acted, "{name}");
         // No model plans a single step.
         assert!(test.planner.requests().is_empty(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_spoken_click_is_judged_by_what_is_under_the_pointer() {
+    use Answers::{No, Yes};
+    let click = |kind| {
+        step(Action::Click {
+            kind,
+            place: Place::Pointer,
+        })
+    };
+    let (single, double, right) = (ClickKind::Single, ClickKind::Double, ClickKind::Right);
+    let not_allowed = || Taken::NotDone(Refusal::NotAllowed);
+    let deletes = "Click the button “Delete all mail” in Mail";
+    // What the pointer is on, the click, the person's answer, how it ends, and
+    // how often the person and the Decider were asked.
+    let cases = [
+        (
+            Some("New message"),
+            single,
+            No,
+            done("Click the button “New message” in Mail"),
+            0,
+            0,
+        ),
+        (
+            Some("New message"),
+            right,
+            No,
+            done("Right-click the button “New message” in Mail"),
+            0,
+            0,
+        ),
+        (Some("Delete all mail"), single, No, not_allowed(), 1, 0),
+        (Some("Delete all mail"), single, Yes, done(deletes), 1, 0),
+        // Only the person may do anything about a password.
+        (
+            Some("Password"),
+            single,
+            Yes,
+            Taken::NotDone(Refusal::HandOver),
+            0,
+            0,
+        ),
+        // Nobody can tell what is there, so the Decider is asked, and it asks
+        // the person.
+        (None, single, No, not_allowed(), 1, 1),
+        (
+            None,
+            double,
+            Yes,
+            done("Double-click a spot that has no name in Mail"),
+            1,
+            1,
+        ),
+    ];
+    for (control, kind, answers, taken, asked, decider_asked) in cases {
+        let test = Test::of_steps(answers);
+        test.mail.point_at(control);
+        test.mail.look_at_pointer();
+        let name = format!("{kind:?} on {control:?}, {answers:?}");
+        assert_eq!(test.take(click(kind)).await, taken, "{name}");
+        assert_eq!(test.person.confirmations().len(), asked, "{name}");
+        assert_eq!(test.decider.questions().len(), decider_asked, "{name}");
+        let acted = usize::from(matches!(taken, Taken::Done(_)));
+        assert_eq!(test.mail.moves().len(), acted, "{name}");
     }
 }
 
@@ -916,4 +973,78 @@ async fn a_spoken_step_has_a_time_limit() {
         Taken::NotDone(Refusal::Failed(PlatformError::TimedOut("That step")))
     );
     assert!(test.mail.moves().is_empty());
+}
+
+#[tokio::test]
+async fn a_place_in_a_picture_is_judged_by_what_is_there() {
+    // A menu lies over the button, and no list has it. The picture does.
+    let click = |control: &'static str| {
+        let test = Test::new(
+            Answers::No,
+            [
+                call("click", json!({ "x": 150, "y": 90 })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        test.mail.is_covered_by("menu item", control);
+        test
+    };
+    let test = click("Delete account");
+    test.run().await;
+    assert_eq!(
+        test.person.confirmations()[0].step,
+        "Click the menu item “Delete account” in Mail"
+    );
+    assert!(test.mail.moves().is_empty());
+    let test = click("Back");
+    test.run().await;
+    // The rules do not know this one, so the Decider is asked about it.
+    assert!(test.decider.questions()[0].facts.contains("“Back”"));
+}
+
+#[tokio::test]
+async fn the_same_step_again_is_only_hopeless_if_it_changed_nothing() {
+    let again = |name: &'static str, arguments: serde_json::Value| {
+        let start = ["$New message", "$To"].map(|it| call("click", json!({ "element_id": it })));
+        let steps = (0..5).map(move |_| call(name, arguments.clone()));
+        let done = [call("done", json!({ "summary": "x" }))];
+        Test {
+            decider: Arc::new(ScriptedDecider::new(Some("allow"))),
+            ..Test::new(Answers::Yes, start.into_iter().chain(steps).chain(done))
+        }
+    };
+    let test = again("click", json!({ "element_id": "$Sync" }));
+    assert_eq!(test.run().await, Outcome::Stuck);
+    // Each of these can be seen, as turning a page can.
+    let test = again("type_text", json!({ "text": "ab" }));
+    assert_eq!(test.run().await, finished("x"));
+    assert_eq!(test.mail.moves().len(), 7);
+}
+
+#[tokio::test]
+async fn a_question_on_the_way_is_answered_in_one_reply() {
+    let answer = || {
+        together(vec![
+            ("annotate", json!({ "element_id": "$Sync", "text": "Here" })),
+            ("done", json!({ "summary": "x" })),
+        ])
+    };
+    let test = Test::new(Answers::No, [answer()]);
+    assert_eq!(test.run().await, finished("x"));
+    assert_eq!((test.planner.requests().len(), test.mail.looks()), (1, 1));
+    assert!(test.mail.moves().is_empty());
+    assert_eq!(test.mail.shown()[0].deed, None);
+}
+
+#[tokio::test]
+async fn a_model_that_needs_many_replies_is_cut_off() {
+    // Two mistakes for every step. None of them is one too many.
+    let script = (0..50).map(|number| match number % 3 {
+        2 => call("wait", json!({ "seconds": 0.1 })),
+        _ => call("fly_away", json!({})),
+    });
+    let mut test = Test::new(Answers::Yes, script);
+    test.settings.most_steps = 3;
+    assert_eq!(test.run().await, Outcome::TooManySteps(2));
+    assert_eq!(test.planner.requests().len(), 6);
 }

@@ -1,10 +1,12 @@
 //! What the panel may ask for.
 
+use std::time::Instant;
+
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use super::{
-    Current, ready,
+    Current, marks, ready,
     view::{self, View},
 };
 use crate::{
@@ -37,7 +39,7 @@ pub struct PanelStatus {
 
 #[tauri::command]
 pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
-    let task = view::current(&app);
+    let task = view::read(&app, View::clone);
     let (voice, shortcut) = (voice::view(&app), voice::shortcut(&app));
     blocking(&app, move |models| {
         let (missing, receivers) = match ready(models) {
@@ -79,9 +81,13 @@ pub async fn agree(app: AppHandle) -> Result<(), ModelsError> {
     Ok(())
 }
 
+/// Whoever asks to be shown something is guided, whichever mode is chosen.
 #[tauri::command]
 pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
-    super::start(&app, checked(&text)?, mode, false).await
+    let text = checked(&text)?;
+    blocking(&app, move |models| Preferences::choose(models, mode)).await?;
+    let mode = voice::mode_for(&text, mode);
+    super::start(&app, text, mode, false).await
 }
 
 /// Changes the running task.
@@ -117,6 +123,34 @@ pub async fn pause_task(app: AppHandle) {
 #[tauri::command]
 pub async fn stop_task(app: AppHandle) {
     super::stop(&app);
+}
+
+/// The button for a step of a guide that Sky-Dev has not noticed.
+#[tauri::command]
+pub async fn did_it(app: AppHandle) {
+    super::did_it(&app, Instant::now());
+}
+
+#[tauri::command]
+pub async fn show_again(app: AppHandle) {
+    super::show_again(&app);
+}
+
+#[tauri::command]
+pub async fn need_help(app: AppHandle) {
+    super::need_help(&app);
+}
+
+/// The user would rather have it done than be shown how.
+#[tauri::command]
+pub async fn do_it_for_me(app: AppHandle) -> Result<(), ModelsError> {
+    super::do_it(&app).await
+}
+
+/// Takes everything off the screen that Sky-Dev has drawn.
+#[tauri::command]
+pub async fn clear_marks(app: AppHandle) {
+    marks::clear(&app);
 }
 
 pub(super) fn checked(text: &str) -> Result<String, ModelsError> {

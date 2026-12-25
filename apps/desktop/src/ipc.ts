@@ -29,6 +29,11 @@ export interface Report {
   pictures: { label: string; source: string }[];
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
 export interface Rect {
   x: number;
   y: number;
@@ -212,12 +217,36 @@ export interface PanelStatus extends Preferences {
   shortcut: string;
 }
 
-/** Where a step happens on one display. */
+/** Everything Sky-Dev draws on one display, in the units of its page. */
+export interface Drawing {
+  /** Sky-Dev's own pointer. */
+  pointer: Point | null;
+  marks: Mark[];
+  /** What is said about no place in particular. */
+  caption: Note | null;
+  /** What nothing should be written over, such as the bar. */
+  avoid: Rect[];
+}
+
 export interface Mark {
-  x: number;
-  y: number;
-  outline: Rect | null;
-  text: string;
+  /** The same for as long as the mark is there. */
+  id: number;
+  shape: "outline" | "circle" | "arrow" | "note";
+  /** What it is about. */
+  area: Rect;
+  /** Where something is dragged from. */
+  from: Point | null;
+  note: Note | null;
+}
+
+export interface Note {
+  /** Of a step. */
+  number: number | null;
+  /** What to do, exactly. */
+  title: string | null;
+  /** What the model says about it. */
+  text: string | null;
+  caution: string | null;
 }
 
 export const getAppInfo = () => invoke<AppInfo>("app_info");

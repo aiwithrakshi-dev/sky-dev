@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    iter,
     ptr::{self, NonNull},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
@@ -14,12 +15,12 @@ use objc2_application_services::{
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, Type};
 use sky_platform::{
-    Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Result, Which,
-    WindowContents, is_password_manager,
+    Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Point, Result, Which,
+    WindowContents, is_password_manager, meant_by_a_click, secret_areas,
 };
 
 use crate::{
-    apps,
+    apps::{self, Owner},
     ax::{self, Control, KnownWindows, attribute, cast, flag, text},
 };
 
@@ -28,6 +29,8 @@ const TIME_LIMIT: Duration = Duration::from_secs(2);
 const MOST_ELEMENTS: usize = 2000;
 /// Apps take a moment to show text they were given.
 const SETTLE: Duration = Duration::from_millis(100);
+/// How far a control is looked for around what lies on it.
+const MOST_LAYERS: usize = 8;
 /// How far one step of the wheel scrolls, in points.
 const WHEEL_STEP: f64 = 48.0;
 
@@ -58,21 +61,28 @@ impl WindowReader {
 
 fn require_permission() -> Result<()> {
     // SAFETY: takes no arguments.
-    if unsafe { AXIsProcessTrusted() } {
-        Ok(())
-    } else {
-        Err(PlatformError::NotAllowed("read other apps"))
+    if !unsafe { AXIsProcessTrusted() } {
+        return Err(PlatformError::NotAllowed("read other apps"));
     }
+    // For everything in every app. macOS would wait six seconds for one that
+    // hangs.
+    // SAFETY: a plain setting.
+    let limited =
+        unsafe { AXUIElement::new_system_wide().set_messaging_timeout(TIME_LIMIT.as_secs_f32()) };
+    if limited != AXError::Success {
+        tracing::debug!(code = limited.0, "could not limit the waiting time");
+    }
+    Ok(())
 }
 
 impl Accessibility for WindowReader {
     fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents> {
         require_permission()?;
-        let (app, window) = if let Which::Window(id) = which {
+        let (app, window, menu_bar) = if let Which::Window(id) = which {
             let known = self.known.find(id).ok_or(PlatformError::NoWindow)?;
             let app = NSRunningApplication::runningApplicationWithProcessIdentifier(known.process)
                 .ok_or(PlatformError::NoWindow)?;
-            (app, known.element.0)
+            (app, known.element.0, None)
         } else {
             let app = apps::front()
                 .filter(|app| which == Which::InFront || !apps::is_ours(app))
@@ -80,9 +90,10 @@ impl Accessibility for WindowReader {
                 // use the bar still belongs to the app behind it.
                 .or_else(|| NSWorkspace::sharedWorkspace().menuBarOwningApplication())
                 .ok_or(PlatformError::NoWindow)?;
-            let window = apps::main_window(&apps::connect(app.processIdentifier()))
-                .ok_or(PlatformError::NoWindow)?;
-            (app, window)
+            let connection = apps::connect(app.processIdentifier());
+            let window = apps::main_window(&connection).ok_or(PlatformError::NoWindow)?;
+            let menu_bar = ax::element(attribute(&connection, "AXMenuBar"));
+            (app, window, menu_bar)
         };
         let id = self.known.id_of(window.clone(), app.processIdentifier());
         let name = apps::name(&app);
@@ -90,14 +101,86 @@ impl Accessibility for WindowReader {
             return Ok(WindowContents::withheld(id, name));
         }
         let title = text(attribute(&window, "AXTitle"));
-        let (elements, truncated) = self.ids().snapshot(controls(window)?, token_budget);
+        let mut found = menu_bar.map(menus).unwrap_or_default();
+        found.extend(controls(window)?);
+        let secrets = secret_areas(&found);
+        let (elements, truncated) = self.ids().snapshot(found, token_budget);
         Ok(WindowContents {
             window: id,
             app: name,
             title,
             elements,
             truncated,
+            secrets,
         })
+    }
+
+    fn read_at(&self, point: Point) -> Result<WindowContents> {
+        require_permission()?;
+        let process = match apps::who_is_at(point) {
+            Some(Owner::Us) => return Err(PlatformError::OwnWindow),
+            Some(Owner::App(process)) => process,
+            None => return Err(PlatformError::NoWindow),
+        };
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(process)
+            .ok_or(PlatformError::NoWindow)?;
+        let innermost =
+            ax::at_point(&apps::connect(process), point).ok_or(PlatformError::NoWindow)?;
+        // A menu, for example, is in no window.
+        let window =
+            ax::element(attribute(&innermost, "AXWindow")).unwrap_or_else(|| innermost.clone());
+        let id = self.known.id_of(window.clone(), process);
+        let name = apps::name(&app);
+        if is_password_manager(&name) {
+            return Ok(WindowContents::withheld(id, name));
+        }
+        let outwards = iter::successors(Some(innermost), |element| {
+            ax::element(attribute(element, "AXParent"))
+        });
+        let found = meant_by_a_click(
+            outwards.map_while(|element| Values::of(&element).ok()?.describe(element)),
+        );
+        Ok(WindowContents {
+            window: id,
+            app: name,
+            title: text(attribute(&window, "AXTitle")),
+            elements: self.ids().add(found),
+            truncated: false,
+            secrets: Vec::new(),
+        })
+    }
+
+    fn in_sight(&self, control: u32) -> Result<bool> {
+        let element = self.control(control)?;
+        let bounds = ax::bounds(
+            attribute(&element, "AXPosition"),
+            attribute(&element, "AXSize"),
+        )
+        .ok_or(PlatformError::ControlGone)?;
+        let middle = bounds.center();
+        let process = match apps::who_is_at(middle) {
+            Some(Owner::Us) => return Ok(true),
+            Some(Owner::App(process)) => process,
+            None => return Ok(false),
+        };
+        let Some(there) = ax::at_point(&apps::connect(process), middle) else {
+            return Ok(true);
+        };
+        let around = |start: &CFRetained<AXUIElement>, wanted: &CFRetained<AXUIElement>| {
+            iter::successors(Some(start.clone()), |element| {
+                ax::element(attribute(element, "AXParent"))
+            })
+            .take(MOST_LAYERS)
+            .any(|element| Control(element) == Control(wanted.clone()))
+        };
+        // Something that lies on it, or something around it that does not tell
+        // what it is made of.
+        Ok(around(&there, &element) || around(&element, &there))
+    }
+
+    fn keep(&self, controls: &[u32]) -> Result<()> {
+        self.ids().keep(controls);
+        Ok(())
     }
 
     /// macOS has no such windows: one permission covers every app.
@@ -251,7 +334,7 @@ fn controls(window: CFRetained<AXUIElement>) -> Result<Vec<Found<Control>>> {
             // This control disappeared while the window was being read.
             Err(_) => continue,
         };
-        for child in ax::elements(values.get(8)).into_iter().rev() {
+        for child in values.children().into_iter().rev() {
             waiting.push_front(child);
         }
         found.extend(values.describe(element));
@@ -259,12 +342,42 @@ fn controls(window: CFRetained<AXUIElement>) -> Result<Vec<Found<Control>>> {
     Ok(found)
 }
 
+/// The menu bar, and what is in the menu that is open. They belong to the app
+/// and are in none of its windows.
+fn menus(bar: CFRetained<AXUIElement>) -> Vec<Found<Control>> {
+    let deadline = Instant::now() + TIME_LIMIT;
+    let mut found = Vec::new();
+    let mut waiting = VecDeque::from(ax::elements(attribute(&bar, "AXChildren")));
+    while let Some(item) = waiting.pop_front() {
+        if found.len() >= MOST_ELEMENTS || Instant::now() > deadline {
+            break;
+        }
+        let Ok(values) = Values::of(&item) else {
+            continue;
+        };
+        // Every app has hundreds of items in menus that are closed.
+        if flag(values.get(Values::SELECTED)) == Some(true) {
+            for menu in values.children() {
+                for item in ax::elements(attribute(&menu, "AXChildren"))
+                    .into_iter()
+                    .rev()
+                {
+                    waiting.push_front(item);
+                }
+            }
+        }
+        // Lines between items have no name.
+        found.extend(values.describe(item).filter(|item| !item.label.is_empty()));
+    }
+    found
+}
+
 /// What macOS says about one control, fetched in one call.
 struct Values(CFRetained<CFArray<CFType>>);
 
 impl Values {
     /// `AXValue` is not in this list, so a password is never even requested.
-    const NAMES: [&'static str; 9] = [
+    const NAMES: [&'static str; 11] = [
         "AXRole",
         "AXSubrole",
         "AXTitle",
@@ -274,7 +387,10 @@ impl Values {
         "AXEnabled",
         "AXFocused",
         "AXChildren",
+        "AXSelected",
+        "AXExpanded",
     ];
+    const SELECTED: usize = 9;
 
     fn of(element: &AXUIElement) -> std::result::Result<Self, AXError> {
         let names = CFArray::from_retained_objects(&Self::NAMES.map(CFString::from_static_str));
@@ -299,6 +415,21 @@ impl Values {
         self.0.get(index)
     }
 
+    fn children(&self) -> Vec<CFRetained<AXUIElement>> {
+        ax::elements(self.get(8))
+    }
+
+    /// Ticked, chosen or unfolded. `None` for something that never is.
+    fn is_on(&self, role: &str, element: &AXUIElement) -> Option<bool> {
+        if ["checkbox", "radio button"].contains(&role) {
+            return attribute(element, "AXValue")
+                .and_then(cast::<CFNumber>)
+                .and_then(|value| value.as_i32())
+                .map(|value| value == 1);
+        }
+        flag(self.get(10)).or_else(|| flag(self.get(Self::SELECTED)))
+    }
+
     /// `None` for something that has no place on the screen.
     fn describe(&self, element: CFRetained<AXUIElement>) -> Option<Found<Control>> {
         let (role, interactive, has_value) = role(&text(self.get(0)));
@@ -317,6 +448,7 @@ impl Values {
             // Most controls that cannot be disabled do not say so.
             enabled: flag(self.get(6)).unwrap_or(true),
             focused: flag(self.get(7)).unwrap_or(false),
+            on: self.is_on(role, &element),
             secure,
             key: Control(element),
         })

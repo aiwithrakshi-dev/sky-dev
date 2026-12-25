@@ -5,10 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_platform::{Apps, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId};
+use sky_platform::{
+    Apps, MARKS_TITLE, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId,
+};
 use windows::{
     Win32::{
-        Foundation::{HWND, POINT},
+        Foundation::HWND,
         System::Com::CoTaskMemFree,
         UI::{
             Shell::{
@@ -18,8 +20,9 @@ use windows::{
             },
             WindowsAndMessaging::{
                 GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
-                GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-                SetForegroundWindow, ShowWindow, WindowFromPoint,
+                GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE,
+                SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+                SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindow,
             },
         },
     },
@@ -55,11 +58,7 @@ impl Apps for SystemApps {
     fn windows(&self) -> Result<Vec<OpenWindow>> {
         Ok(open_windows::of_others()?
             .into_iter()
-            .map(|window| OpenWindow {
-                id: open_windows::id(window),
-                app: process::name(process::id_of(window)).unwrap_or_default(),
-                title: open_windows::title(window),
-            })
+            .map(describe)
             .collect())
     }
 
@@ -67,20 +66,47 @@ impl Apps for SystemApps {
         Ok(process::id_of(front()) == std::process::id())
     }
 
+    fn front(&self) -> Result<Option<OpenWindow>> {
+        let window = front();
+        let theirs = !window.is_invalid() && process::id_of(window) != std::process::id();
+        Ok(theirs.then(|| describe(window)))
+    }
+
     fn ours_at(&self, point: Point) -> Result<Option<bool>> {
-        let point = POINT {
-            x: point.x.round() as i32,
-            y: point.y.round() as i32,
-        };
-        // SAFETY: neither takes a pointer, and an invalid window gives an
-        // invalid result.
-        let window = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
-        // The overlay lies over everything and lets clicks through. It says
-        // nothing about what is below it.
-        if window.is_invalid() || open_windows::title(window) == OVERLAY_TITLE {
-            return Ok(None);
+        // The overlay lies over everything and lets clicks through. Should
+        // Windows name it all the same, that says nothing about what is below.
+        Ok(open_windows::at(point)
+            .filter(|(_, window)| open_windows::title(*window) != OVERLAY_TITLE)
+            .map(|(_, window)| process::id_of(window) == std::process::id()))
+    }
+
+    fn lift_drawings(&self) -> Result<()> {
+        // From back to front, because each one ends up above all the others.
+        for window in open_windows::shown()?.into_iter().rev() {
+            let ours = process::id_of(window) == std::process::id();
+            if !ours || ![OVERLAY_TITLE, MARKS_TITLE].contains(&&*open_windows::title(window)) {
+                continue;
+            }
+            // SAFETY: takes no pointers, and an invalid window makes it fail.
+            unsafe {
+                SetWindowPos(
+                    window,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    // The bar owns these windows, and stays where it is.
+                    SWP_ASYNCWINDOWPOS
+                        | SWP_NOACTIVATE
+                        | SWP_NOMOVE
+                        | SWP_NOOWNERZORDER
+                        | SWP_NOSIZE,
+                )
+            }
+            .map_err(failed("Drawing on the screen"))?;
         }
-        Ok(Some(process::id_of(window) == std::process::id()))
+        Ok(())
     }
 
     fn bring_to_front(&self, window: WindowId) -> Result<()> {
@@ -154,6 +180,14 @@ impl Apps for SystemApps {
                 ))
             }
         })
+    }
+}
+
+fn describe(window: HWND) -> OpenWindow {
+    OpenWindow {
+        id: open_windows::id(window),
+        app: process::name(process::id_of(window)).unwrap_or_default(),
+        title: open_windows::title(window),
     }
 }
 

@@ -1,0 +1,633 @@
+//! What is drawn on the screen, in the screen's own units, and what of it each
+//! display shows.
+
+use serde::Serialize;
+use sky_core::{Deed, Shape, StepReport};
+use sky_platform::{Element, Point, Rect};
+
+use crate::preferences::ModeName;
+
+/// Around a spot that has no control, in the units of a page.
+const SPOT: f64 = 44.0;
+
+/// Everything on one display, in the units of its page. Mirrored in ipc.ts.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Drawing {
+    /// Sky-Dev's own pointer.
+    pointer: Option<Point>,
+    marks: Vec<Drawn>,
+    /// What is said about no place in particular.
+    caption: Option<Note>,
+    /// The caption would be in the way at the bottom.
+    caption_on_top: bool,
+    /// What nothing should be written over, such as the bar.
+    avoid: Vec<Rect>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Drawn {
+    /// The same for as long as the mark is there.
+    id: u32,
+    shape: Shape,
+    /// What it is about.
+    area: Rect,
+    /// Where something is dragged from.
+    from: Option<Point>,
+    note: Option<Note>,
+}
+
+/// The words at a mark.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Note {
+    /// Of a step.
+    number: Option<u32>,
+    /// What there is to do, for a picture beside the words.
+    deed: Option<Deed>,
+    /// What a model says about it, in the user's language.
+    text: Option<String>,
+    /// What to do, exactly. Sky-Dev writes this itself.
+    exact: Option<String>,
+    caution: Option<String>,
+}
+
+/// One display, as its page counts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Page {
+    /// In screen units.
+    area: Rect,
+    /// How many units of the page one unit of the screen is.
+    units: f64,
+}
+
+impl Page {
+    /// `corner` and `size` are in pixels, and `scale` is 1.5 for 150 percent.
+    /// `in_points` says that the screen counts in points, as a Mac does. A
+    /// page always counts in points.
+    pub fn new(corner: (i32, i32), size: (u32, u32), scale: f64, in_points: bool) -> Self {
+        // Pixels to a unit of the screen.
+        let unit = if in_points { scale } else { 1.0 };
+        Self {
+            area: Rect::new(
+                f64::from(corner.0) / unit,
+                f64::from(corner.1) / unit,
+                f64::from(size.0) / unit,
+                f64::from(size.1) / unit,
+            ),
+            units: unit / scale,
+        }
+    }
+
+    pub fn shows(&self, point: Point) -> bool {
+        self.area.contains(point)
+    }
+
+    fn point(&self, point: Point) -> Point {
+        Point::new(
+            (point.x - self.area.x) * self.units,
+            (point.y - self.area.y) * self.units,
+        )
+    }
+
+    fn rect(&self, rect: Rect) -> Rect {
+        let corner = self.point(Point::new(rect.x, rect.y));
+        Rect::new(
+            corner.x,
+            corner.y,
+            rect.width * self.units,
+            rect.height * self.units,
+        )
+    }
+
+    fn around(&self, point: Point) -> Rect {
+        let Point { x, y } = self.point(point);
+        Rect::new(x - SPOT / 2.0, y - SPOT / 2.0, SPOT, SPOT)
+    }
+}
+
+#[derive(Debug)]
+struct Mark {
+    id: u32,
+    /// `None` for something that is only explained.
+    step: Option<u32>,
+    shape: Shape,
+    /// `None` for a caption.
+    place: Option<Place>,
+    note: Option<Note>,
+}
+
+#[derive(Debug)]
+struct Place {
+    at: Point,
+    /// Where something is dragged from.
+    from: Option<Point>,
+    /// As it was last seen.
+    control: Option<Element>,
+    /// It was scrolled away, or something lies over it.
+    hidden: bool,
+}
+
+/// Everything that Sky-Dev has drawn.
+#[derive(Debug, Default)]
+pub struct Drawings {
+    marks: Vec<Mark>,
+    pointer: Option<Point>,
+    /// The highest number that a mark was given.
+    last: u32,
+    /// The user has wiped the screen, but the step goes on.
+    wiped: bool,
+}
+
+impl Drawings {
+    /// Explanations add up. A step takes the place of everything before it.
+    pub fn add(&mut self, report: &StepReport, mode: ModeName) {
+        self.wiped = false;
+        let explains = report.annotation.is_some();
+        let step = (!explains).then_some(report.number);
+        // Shown a second time, with a warning: it stays where it is.
+        let known = self
+            .marks
+            .iter()
+            .find(|mark| step.is_some() && mark.step == step)
+            .map(|mark| mark.id);
+        if explains {
+            self.marks.retain(|mark| mark.step.is_none());
+        } else {
+            self.marks.clear();
+        }
+        let guides = mode == ModeName::Guide;
+        // In a guide the user has a pointer of their own.
+        self.pointer = report.at.filter(|_| !explains && !guides);
+        let id = known.unwrap_or_else(|| self.next());
+        self.marks.push(Mark {
+            id,
+            step,
+            shape: shape(report),
+            place: report.at.map(|at| Place {
+                at,
+                from: report.from,
+                control: report.element.clone(),
+                hidden: false,
+            }),
+            note: note(report, guides),
+        });
+    }
+
+    /// Something said about no place in particular, as long as it stays.
+    pub fn say(&mut self, text: &str) {
+        self.marks.retain(|mark| mark.place.is_some());
+        let id = self.next();
+        self.marks.push(Mark {
+            id,
+            step: None,
+            shape: Shape::Note,
+            place: None,
+            note: Some(Note {
+                text: Some(text.to_owned()),
+                ..Note::default()
+            }),
+        });
+    }
+
+    fn next(&mut self) -> u32 {
+        self.last += 1;
+        self.last
+    }
+
+    pub fn clear(&mut self) {
+        self.marks.clear();
+        self.pointer = None;
+    }
+
+    /// The step is over, and what was explained stays.
+    pub fn end_step(&mut self) {
+        self.marks.retain(|mark| mark.step.is_none());
+        self.pointer = None;
+    }
+
+    /// Takes everything off the screen, but goes on following it.
+    pub fn wipe(&mut self) {
+        self.wiped = true;
+    }
+
+    /// Draws everything anew, so that it catches the eye again.
+    pub fn again(&mut self) {
+        self.wiped = false;
+        for index in 0..self.marks.len() {
+            let id = self.next();
+            if let Some(mark) = self.marks.get_mut(index) {
+                mark.id = id;
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.marks.is_empty()
+    }
+
+    /// Whether the user can see anything of it that they might want to be rid
+    /// of. A step that Sky-Dev takes itself is gone in a moment.
+    pub fn can_be_cleared(&self, mode: ModeName) -> bool {
+        !self.wiped
+            && (mode == ModeName::Guide || self.marks.iter().any(|mark| mark.step.is_none()))
+    }
+
+    /// The controls that are marked, as they were last seen.
+    pub fn known(&self) -> Vec<Element> {
+        self.marks
+            .iter()
+            .filter_map(|mark| mark.place.as_ref()?.control.clone())
+            .collect()
+    }
+
+    /// Their numbers.
+    pub fn controls(&self) -> Vec<u32> {
+        self.known().iter().map(|control| control.id).collect()
+    }
+
+    /// Where the user has to look: the place of the step, or of whatever was
+    /// explained last.
+    pub fn focus(&self) -> Option<Rect> {
+        let place = self.marks.last()?.place.as_ref()?;
+        Some(
+            place
+                .control
+                .as_ref()
+                .map_or(Rect::new(place.at.x, place.at.y, 1.0, 1.0), |control| {
+                    control.bounds
+                }),
+        )
+    }
+
+    /// Moves the marks to where their controls are now. Those that are missing
+    /// are gone. One without a size is there and cannot be seen.
+    pub fn follow(&mut self, controls: &[Element]) {
+        self.marks.retain_mut(|mark| {
+            let Some(place) = &mut mark.place else {
+                return true;
+            };
+            let Some(known) = &mut place.control else {
+                return true;
+            };
+            let Some(now) = controls.iter().find(|control| control.id == known.id) else {
+                // The step waits on, in case it was only built anew.
+                place.hidden = true;
+                return mark.step.is_some();
+            };
+            place.hidden = now.bounds.width < 1.0 || now.bounds.height < 1.0;
+            if !place.hidden {
+                place.at = now.bounds.center();
+                *known = now.clone();
+            }
+            true
+        });
+    }
+
+    /// What one display shows. `bar` is where the bar is, and `says_captions`
+    /// is true for the one display that shows what has no place.
+    pub fn on(&self, page: &Page, bar: Option<Rect>, says_captions: bool) -> Drawing {
+        let bar = bar.filter(|bar| page.shows(bar.center()));
+        if self.wiped {
+            return Drawing::default();
+        }
+        let marks = self
+            .marks
+            .iter()
+            .filter_map(|mark| {
+                let place = mark.place.as_ref().filter(|place| !place.hidden)?;
+                let area = place.control.as_ref().map(|control| control.bounds);
+                page.shows(place.at).then(|| Drawn {
+                    id: mark.id,
+                    shape: mark.shape,
+                    area: area.map_or_else(|| page.around(place.at), |area| page.rect(area)),
+                    from: place.from.map(|from| page.point(from)),
+                    note: mark.note.clone(),
+                })
+            })
+            .collect();
+        let caption = self
+            .marks
+            .iter()
+            .rfind(|mark| mark.place.is_none())
+            .filter(|_| says_captions)
+            .and_then(|mark| mark.note.clone());
+        // Apps are opened at the bottom: from the Dock or the Start menu.
+        let opens = caption
+            .as_ref()
+            .is_some_and(|note| note.deed == Some(Deed::Open));
+        let bar_is_low = bar.is_some_and(|bar| bar.center().y > page.area.center().y);
+        Drawing {
+            pointer: self
+                .pointer
+                .filter(|pointer| page.shows(*pointer))
+                .map(|pointer| page.point(pointer)),
+            marks,
+            caption_on_top: caption.is_some() && (opens || bar_is_low),
+            caption,
+            avoid: bar.map(|bar| page.rect(bar)).into_iter().collect(),
+        }
+    }
+}
+
+fn shape(report: &StepReport) -> Shape {
+    match &report.annotation {
+        Some(annotation) => annotation.shape,
+        None if report.from.is_some() => Shape::Arrow,
+        None if report.element.is_some() => Shape::Highlight,
+        None => Shape::Circle,
+    }
+}
+
+fn note(report: &StepReport, guides: bool) -> Option<Note> {
+    if let Some(annotation) = &report.annotation {
+        return annotation.text.clone().map(|text| Note {
+            text: Some(text),
+            ..Note::default()
+        });
+    }
+    let exact = Some(report.description.clone());
+    Some(if guides {
+        Note {
+            number: Some(report.number),
+            deed: report.deed,
+            text: Some(report.purpose.clone()).filter(|text| !text.trim().is_empty()),
+            exact,
+            caution: caution(report),
+        }
+    } else {
+        Note {
+            exact,
+            ..Note::default()
+        }
+    })
+}
+
+/// What a guide tells the user to be careful about, in Sky-Dev's own words.
+pub fn caution(report: &StepReport) -> Option<String> {
+    if report.for_the_user {
+        return Some(
+            "Passwords and codes are yours alone. Sky-Dev does not look at what you type here."
+                .to_owned(),
+        );
+    }
+    report.would_ask.map(|reason| format!("Careful: {reason}."))
+}
+
+#[cfg(test)]
+mod tests {
+    use sky_core::Annotation;
+
+    use super::*;
+
+    const BAR: Rect = Rect::new(600.0, 24.0, 644.0, 84.0);
+
+    fn button(id: u32, x: f64) -> Element {
+        Element {
+            id,
+            role: "button",
+            label: "Save".into(),
+            value: None,
+            bounds: Rect::new(x, 100.0, 80.0, 20.0),
+            enabled: true,
+            focused: false,
+            on: None,
+            secure: false,
+        }
+    }
+
+    fn step(number: u32, control: Option<Element>) -> StepReport {
+        StepReport {
+            number,
+            description: format!("Click {number}"),
+            purpose: "Saves it".into(),
+            at: control.as_ref().map(|control| control.bounds.center()),
+            element: control,
+            from: None,
+            deed: Some(Deed::Click),
+            annotation: None,
+            would_ask: None,
+            for_the_user: false,
+        }
+    }
+
+    fn explains(control: Option<Element>, text: &str) -> StepReport {
+        StepReport {
+            deed: None,
+            annotation: Some(Annotation {
+                shape: Shape::Circle,
+                text: Some(text.into()),
+            }),
+            ..step(9, control)
+        }
+    }
+
+    /// A display as large as most, at 100 percent.
+    fn page() -> Page {
+        Page::new((0, 0), (1920, 1080), 1.0, false)
+    }
+
+    fn ids(drawings: &Drawings) -> Vec<u32> {
+        let drawing = drawings.on(&page(), None, true);
+        drawing.marks.iter().map(|mark| mark.id).collect()
+    }
+
+    #[test]
+    fn a_page_counts_in_points_at_every_scaling() {
+        // 40 units right and 30 down of the corner, 80 wide and 20 high, all
+        // as the user sees them.
+        let expected = Rect::new(40.0, 30.0, 80.0, 20.0);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for corner in [(0, 0), (-2560, 0), (0, -1440), (3000, 200)] {
+                let size = (1920, 1080);
+                // Windows counts in pixels.
+                let page = Page::new(corner, size, scale, false);
+                let (x, y) = (f64::from(corner.0), f64::from(corner.1));
+                let there = Rect::new(
+                    x + 40.0 * scale,
+                    y + 30.0 * scale,
+                    80.0 * scale,
+                    20.0 * scale,
+                );
+                assert_eq!(page.rect(there), expected, "{scale} {corner:?}");
+                assert!(page.shows(there.center()));
+                // A Mac counts in points already.
+                let page = Page::new(corner, size, scale, true);
+                let there = Rect::new(x / scale + 40.0, y / scale + 30.0, 80.0, 20.0);
+                assert_eq!(page.rect(there), expected, "{scale} {corner:?}");
+            }
+        }
+        // The next display begins where this one ends.
+        assert!(!page().shows(Point::new(1920.0, 0.0)));
+    }
+
+    #[test]
+    fn explanations_add_up_and_steps_replace_everything() {
+        let mut drawings = Drawings::default();
+        drawings.add(&explains(Some(button(1, 0.0)), "one"), ModeName::Guide);
+        drawings.add(&explains(Some(button(2, 200.0)), "two"), ModeName::Guide);
+        assert_eq!(ids(&drawings), [1, 2]);
+        assert_eq!(drawings.controls(), [1, 2]);
+        drawings.add(&step(1, Some(button(3, 400.0))), ModeName::Guide);
+        assert_eq!(ids(&drawings), [3]);
+        // The same step with a warning is the same mark.
+        let warns = StepReport {
+            would_ask: Some("this may send something"),
+            ..step(1, Some(button(3, 400.0)))
+        };
+        drawings.add(&warns, ModeName::Guide);
+        assert_eq!(ids(&drawings), [3]);
+        let drawing = drawings.on(&page(), None, true);
+        assert_eq!(
+            drawing.marks[0].note,
+            Some(Note {
+                number: Some(1),
+                deed: Some(Deed::Click),
+                text: Some("Saves it".into()),
+                exact: Some("Click 1".into()),
+                caution: Some("Careful: this may send something.".into()),
+            })
+        );
+        // What is explained next is about something new.
+        drawings.add(&explains(None, "three"), ModeName::Guide);
+        let drawing = drawings.on(&page(), None, true);
+        assert!(drawing.marks.is_empty());
+        assert_eq!(drawing.caption.unwrap().text.unwrap(), "three");
+    }
+
+    #[test]
+    fn only_steps_of_sky_dev_itself_have_a_pointer() {
+        let mut drawings = Drawings::default();
+        for (mode, pointer) in [
+            (ModeName::Control, true),
+            (ModeName::Preview, true),
+            (ModeName::Guide, false),
+        ] {
+            drawings.add(&step(1, Some(button(1, 0.0))), mode);
+            let drawing = drawings.on(&page(), None, true);
+            assert_eq!(drawing.pointer.is_some(), pointer, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn marks_follow_their_controls() {
+        let mut drawings = Drawings::default();
+        drawings.add(&explains(Some(button(1, 0.0)), "one"), ModeName::Guide);
+        drawings.add(&explains(Some(button(2, 200.0)), "two"), ModeName::Guide);
+        let scrolled_away = Element {
+            bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
+            ..button(1, 0.0)
+        };
+        drawings.follow(&[scrolled_away, button(2, 300.0)]);
+        let drawing = drawings.on(&page(), None, true);
+        assert_eq!(drawing.marks.len(), 1);
+        assert_eq!(drawing.marks[0].area.x, 300.0);
+        // Back again.
+        drawings.follow(&[button(1, 50.0), button(2, 300.0)]);
+        assert_eq!(ids(&drawings), [1, 2]);
+        // Gone for good: there is nothing left to explain.
+        drawings.follow(&[button(2, 300.0)]);
+        drawings.follow(&[button(1, 50.0), button(2, 300.0)]);
+        assert_eq!(ids(&drawings), [2]);
+        // A step waits for its control to come back.
+        drawings.add(&step(1, Some(button(3, 0.0))), ModeName::Guide);
+        drawings.follow(&[]);
+        assert!(ids(&drawings).is_empty());
+        drawings.follow(&[button(3, 0.0)]);
+        assert_eq!(ids(&drawings), [3]);
+    }
+
+    #[test]
+    fn wiping_hides_without_forgetting() {
+        let mut drawings = Drawings::default();
+        drawings.add(&step(1, Some(button(1, 0.0))), ModeName::Guide);
+        assert!(drawings.can_be_cleared(ModeName::Guide));
+        drawings.wipe();
+        assert_eq!(drawings.on(&page(), Some(BAR), true), Drawing::default());
+        assert!(!drawings.can_be_cleared(ModeName::Guide));
+        assert_eq!(drawings.controls(), [1]);
+        // Drawn anew, it closes in on the control again.
+        drawings.again();
+        assert_eq!(ids(&drawings), [2]);
+        drawings.wipe();
+        drawings.add(&step(2, Some(button(1, 0.0))), ModeName::Guide);
+        assert_eq!(ids(&drawings), [3]);
+
+        // What Sky-Dev does itself is over before anyone could clear it.
+        drawings.add(&step(3, Some(button(1, 0.0))), ModeName::Control);
+        assert!(!drawings.can_be_cleared(ModeName::Control));
+        drawings.add(&explains(None, "why"), ModeName::Control);
+        assert!(drawings.can_be_cleared(ModeName::Control));
+        drawings.end_step();
+        assert!(!drawings.is_empty());
+        drawings.clear();
+        assert!(drawings.is_empty());
+    }
+
+    #[test]
+    fn each_display_shows_what_is_on_it() {
+        let mut drawings = Drawings::default();
+        drawings.add(&explains(Some(button(1, 100.0)), "here"), ModeName::Guide);
+        drawings.add(&explains(Some(button(2, 2020.0)), "there"), ModeName::Guide);
+        drawings.add(&explains(None, "both"), ModeName::Guide);
+        let (first, second) = (page(), Page::new((1920, 0), (1920, 1080), 1.0, false));
+        let one = drawings.on(&first, Some(BAR), true);
+        let two = drawings.on(&second, Some(BAR), false);
+        assert_eq!((one.marks.len(), two.marks.len()), (1, 1));
+        assert_eq!(two.marks[0].area.x, 100.0);
+        // Words without a place are said once, and the bar is on one display.
+        assert_eq!(
+            (one.caption.is_some(), two.caption.is_some()),
+            (true, false)
+        );
+        assert_eq!((one.avoid.len(), two.avoid.len()), (1, 0));
+    }
+
+    #[test]
+    fn the_caption_keeps_out_of_the_way() {
+        let mut drawings = Drawings::default();
+        let low = Rect::new(600.0, 960.0, 644.0, 84.0);
+        let opens = StepReport {
+            deed: Some(Deed::Open),
+            ..step(1, None)
+        };
+        for (report, bar, on_top) in [
+            (step(1, None), Some(BAR), false),
+            (step(1, None), Some(low), true),
+            // The Start menu opens at the bottom.
+            (opens, Some(BAR), true),
+        ] {
+            drawings.add(&report, ModeName::Guide);
+            let drawing = drawings.on(&page(), bar, true);
+            assert!(drawing.caption.is_some());
+            assert_eq!(drawing.caption_on_top, on_top);
+        }
+        // An answer takes the place of what was said before.
+        drawings.clear();
+        drawings.say("first");
+        drawings.say("second");
+        assert_eq!(drawings.marks.len(), 1);
+    }
+
+    #[test]
+    fn a_spot_without_a_control_gets_a_circle_of_the_same_size_everywhere() {
+        let mut drawings = Drawings::default();
+        let spot = StepReport {
+            at: Some(Point::new(600.0, 400.0)),
+            ..step(1, None)
+        };
+        drawings.add(&spot, ModeName::Guide);
+        for scale in [1.0, 2.0] {
+            let page = Page::new((0, 0), (3840, 2160), scale, false);
+            let mark = &drawings.on(&page, None, true).marks[0];
+            assert_eq!((mark.shape, mark.area.width), (Shape::Circle, SPOT));
+            assert_eq!(mark.area.center().x, 600.0 / scale);
+        }
+        let drag = StepReport {
+            from: Some(Point::new(10.0, 10.0)),
+            ..spot
+        };
+        drawings.add(&drag, ModeName::Guide);
+        let mark = &drawings.on(&page(), None, true).marks[0];
+        assert_eq!((mark.shape, mark.from.is_some()), (Shape::Arrow, true));
+    }
+}

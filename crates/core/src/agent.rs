@@ -1,22 +1,27 @@
 //! The loop: look, plan, check, act, and look again.
 
 use std::{
+    mem,
+    pin::Pin,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use sky_platform::{Element, Key, MouseButton, PlatformError, Point};
+use serde::Serialize;
+use sky_platform::{Element, Key, MouseButton, OpenWindow, PlatformError, Point, WindowContents};
 use sky_providers::{
-    Decider, Input, Planner, ProviderError, Reply, Request, Stop, Timing, ToolCall, ToolResult,
-    Turn, Usage,
+    Decider, Input, Planner, ProviderError, Question, Reply, Request, Stop, Timing, ToolCall,
+    ToolResult, Turn, Usage,
 };
-use tokio::time::{sleep, timeout};
+use tokio::time::{self, sleep, timeout};
 
 use crate::{
-    Caution, Observation, Risk, Session, Verdict,
-    action::{Action, ClickKind, Direction, Place, Step, parse, tools},
+    Caution, Glance, Observation, Risk, Session, Target, Verdict,
+    action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
+    follow::{self, Follow, Followed},
     gate::judge,
-    prompt,
+    prompt, screen,
+    session::now,
 };
 
 /// Room for the model to think as well as answer.
@@ -28,15 +33,46 @@ const MOST_REPEATS: u32 = 3;
 /// Steps from one reply. More would be a model that does not look where it
 /// is going.
 const MOST_AT_ONCE: usize = 5;
+/// Replies for each step that a task may have. A model that needs more only
+/// costs money.
+const MOST_REPLIES: u32 = 2;
+/// How often Sky-Dev looks whether a step of a guide was done. No picture is
+/// taken for that.
+const TICK: Duration = Duration::from_millis(150);
+/// How long a control may take to appear that a step before it brings up.
+const TIME_TO_APPEAR: Duration = Duration::from_secs(3);
+const LOOK_AGAIN: Duration = Duration::from_millis(300);
+/// While the system asks for a password, it hides the screen. The user needs a
+/// moment to type it.
+const TIME_TO_SEE_AGAIN: Duration = Duration::from_secs(30);
 const SKIPPED: &str = "Not done: a step before it in the same reply was not done.";
+const NEW_WISH: &str = "Not done: the person has just said something new.";
+/// Completes "Careful: …" for a step that only a model has doubts about.
+const DOUBT: &str = "this may be hard to undo, or may not belong to what you asked for";
 
 /// Looks at the computer, and draws on it.
 #[async_trait::async_trait]
 pub trait Desktop: Send + Sync {
     async fn observe(&self) -> Result<Observation, PlatformError>;
 
-    /// Shows the user where a step happens, or would happen.
+    /// The window that a click at a point would reach, with nothing in it but
+    /// the control there. An observation does not know about everything that a
+    /// picture shows: a menu may lie over the control that it names.
+    async fn what_is_at(&self, _at: Point) -> Result<WindowContents, PlatformError> {
+        Err(PlatformError::NoWindow)
+    }
+
+    /// Shows the user where a step happens, or would happen. One that is shown
+    /// again takes its own place.
     async fn point_out(&self, report: &StepReport);
+
+    /// What has become of what is pointed out. What is drawn moves along.
+    async fn glance(&self) -> Glance {
+        Glance::default()
+    }
+
+    /// Takes everything off the screen that was pointed out.
+    async fn wipe(&self) {}
 }
 
 /// Uses the computer.
@@ -83,12 +119,46 @@ pub enum Move {
     FocusWindow(String),
 }
 
+/// What there is to do, for a picture that says it without words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Deed {
+    Click,
+    DoubleClick,
+    RightClick,
+    Drag,
+    Scroll,
+    Type,
+    Press,
+    Open,
+}
+
+impl Move {
+    const fn deed(&self) -> Deed {
+        match self {
+            Self::Click { count: 2.., .. } => Deed::DoubleClick,
+            Self::Click {
+                button: MouseButton::Right,
+                ..
+            } => Deed::RightClick,
+            Self::Click { .. } => Deed::Click,
+            Self::Drag { .. } => Deed::Drag,
+            Self::Scroll { .. } => Deed::Scroll,
+            Self::TypeText(_) => Deed::Type,
+            Self::PressKeys(_) => Deed::Press,
+            Self::OpenApp(_) | Self::FocusWindow(_) => Deed::Open,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Confirmation {
     /// Exactly what would happen, and to what.
     pub step: String,
     pub reason: &'static str,
     pub time: Duration,
+    /// Nothing happens after a yes. The user is only shown how to do it.
+    pub only_shows: bool,
 }
 
 /// What the user gets to see of a step.
@@ -101,10 +171,24 @@ pub struct StepReport {
     pub at: Option<Point>,
     /// The control at that place.
     pub element: Option<Element>,
-    /// In a preview: why Sky-Dev would ask first.
+    /// Where something is dragged from.
+    pub from: Option<Point>,
+    /// `None` if nothing is to be done, only something to be seen.
+    pub deed: Option<Deed>,
+    pub annotation: Option<Annotation>,
+    /// Why Sky-Dev would ask first in a preview, or tells the user to be
+    /// careful in a guide. Begins in the middle of a sentence.
     pub would_ask: Option<&'static str>,
-    /// In a preview: only the user may do this.
+    /// In a preview or a guide: about a password or a code, which is the
+    /// user's alone.
     pub for_the_user: bool,
+}
+
+/// Something a model points out or explains.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Annotation {
+    pub shape: Shape,
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,7 +197,11 @@ pub enum Event {
     Planning,
     /// A piece of what the model says while it plans.
     Says(String),
+    /// One with the number of the last step replaces it.
     Step(StepReport),
+    /// In a guide: the step can be seen, and Sky-Dev waits for the user to do
+    /// it.
+    YourTurn,
     /// The model named in the settings used this much.
     PlannerUsed(Usage, Timing),
     DeciderUsed(Usage, Timing),
@@ -128,6 +216,8 @@ pub enum Outcome {
     TooMuchTime(Duration),
     /// The model repeats itself or keeps making mistakes.
     Stuck,
+    /// The user was away for this long in the middle of a guide.
+    NobodyThere(Duration),
     PlannerFailed(ProviderError),
     ScreenFailed(PlatformError),
 }
@@ -194,6 +284,9 @@ pub enum Taken {
 pub enum Mode {
     /// Plans and shows. There is nothing here that could act.
     Preview,
+    /// Shows the user one step after the other, and waits until they have done
+    /// it. There is nothing here that could act either.
+    Guide,
     /// Uses the mouse and keyboard.
     Control(Arc<dyn Hands>),
     /// Leaves them to the user.
@@ -213,6 +306,8 @@ pub struct Settings {
     pub most_time: Duration,
     /// No answer within this time means no.
     pub time_to_confirm: Duration,
+    /// A guide ends after this long without any sign of the user.
+    pub patience: Duration,
     /// When to ask the user first.
     pub caution: Caution,
 }
@@ -228,16 +323,24 @@ pub struct Agent {
 
 /// What the agent works with right now.
 struct Reach<'a> {
-    /// `None` in a preview.
+    /// `None` in a preview and in a guide.
     hands: Option<&'a Arc<dyn Hands>>,
     /// What the user can still allow.
     control: Option<&'a Arc<dyn Hands>>,
+    /// What a guide has told the user to be careful about.
+    warned: Vec<Risk>,
 }
 
 /// What a step is checked against.
 struct Check<'a> {
     number: u32,
     screen: &'a Observation,
+    /// What the model saw when it planned the step.
+    planned: &'a Observation,
+    /// The step before was planned in the same reply, and it was done.
+    follows: bool,
+    /// How often in a row this step was planned, counting this time.
+    times: u32,
     /// What the user wants, including later changes.
     wishes: &'a [String],
     session: &'a Session,
@@ -255,6 +358,98 @@ enum After {
         failed: bool,
     },
     End(Outcome),
+}
+
+/// A step of a guide, from when it is shown.
+struct Led<'a> {
+    report: StepReport,
+    movement: Move,
+    screen: &'a Observation,
+    times: u32,
+    session: &'a Session,
+}
+
+/// A question to the Decider that is not answered yet.
+type Asked<'a> = Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+
+/// Where a step happens and what is there, which is what it is judged by.
+struct Aim {
+    at: Option<Point>,
+    element: Option<Element>,
+    /// Where something is dragged from, and the control there.
+    from: Option<(Point, Option<Element>)>,
+    app: String,
+    window: String,
+    /// The control that has the keyboard.
+    focused: Option<Element>,
+    /// `None` for steps that only show something.
+    movement: Option<Move>,
+}
+
+/// One place of a step.
+struct Spot {
+    at: Point,
+    element: Option<Element>,
+    /// The app and the window there, if they had to be asked for.
+    inside: Option<(String, String)>,
+}
+
+impl Aim {
+    /// A step without a place, such as a key press.
+    fn at_nothing(screen: &Observation) -> Self {
+        let target = screen.target(None);
+        Self {
+            at: None,
+            element: None,
+            from: None,
+            app: target.app.to_owned(),
+            window: target.window.to_owned(),
+            focused: target.focused.cloned(),
+            movement: None,
+        }
+    }
+
+    fn at(screen: &Observation, spot: Spot) -> Self {
+        let nothing = Self::at_nothing(screen);
+        let (app, window) = spot.inside.unwrap_or((nothing.app, nothing.window));
+        Self {
+            at: Some(spot.at),
+            element: spot.element,
+            app,
+            window,
+            ..nothing
+        }
+    }
+
+    fn target(&self) -> Target<'_> {
+        Target {
+            app: &self.app,
+            window: &self.window,
+            element: self.element.as_ref(),
+            focused: self.focused.as_ref(),
+        }
+    }
+
+    fn report(&self, number: u32, step: &Step, description: String) -> StepReport {
+        StepReport {
+            number,
+            description,
+            purpose: step.purpose.clone(),
+            at: self.at,
+            element: self.element.clone(),
+            from: self.from.as_ref().map(|(from, _)| *from),
+            deed: self.movement.as_ref().map(Move::deed),
+            annotation: match &step.action {
+                Action::Annotate { shape, text, .. } => Some(Annotation {
+                    shape: *shape,
+                    text: text.clone(),
+                }),
+                _ => None,
+            },
+            would_ask: None,
+            for_the_user: false,
+        }
+    }
 }
 
 impl After {
@@ -319,6 +514,9 @@ impl Agent {
         let check = Check {
             number: 1,
             screen: &screen,
+            planned: &screen,
+            follows: false,
+            times: 1,
             wishes: &[said.to_owned()],
             session,
             pauses,
@@ -328,28 +526,25 @@ impl Agent {
     }
 
     fn reach(&self) -> Reach<'_> {
-        match &self.mode {
-            Mode::Preview => Reach {
-                hands: None,
-                control: None,
-            },
-            Mode::Control(hands) => Reach {
-                hands: Some(hands),
-                control: None,
-            },
-            Mode::Background { hands, control } => Reach {
-                hands: Some(hands),
-                control: control.as_ref(),
-            },
+        let (hands, control) = match &self.mode {
+            Mode::Preview | Mode::Guide => (None, None),
+            Mode::Control(hands) => (Some(hands), None),
+            Mode::Background { hands, control } => (Some(hands), control.as_ref()),
+        };
+        Reach {
+            hands,
+            control,
+            warned: Vec::new(),
         }
     }
 
     async fn work(&self, task: &str, session: &Session) -> Outcome {
+        let guides = matches!(self.mode, Mode::Guide);
         let mut request = Request {
             model: self.settings.planner_model.clone(),
             system: prompt::system(&self.mode),
             turns: Vec::new(),
-            tools: tools(),
+            tools: tools(guides),
             answer_schema: None,
             max_tokens: REPLY_TOKENS,
         };
@@ -360,8 +555,11 @@ impl Agent {
         let mut results: Vec<ToolResult> = Vec::new();
         let mut seen: Option<Observation> = None;
         let mut steps = 0;
+        let mut replies = 0;
         let mut mistakes = 0;
         let mut last_step: Option<(Action, u32)> = None;
+        // The user has said something that the model does not know yet.
+        let mut is_new = true;
 
         loop {
             session.until_running().await;
@@ -371,18 +569,36 @@ impl Agent {
                     prompt::said(&wish)
                 )));
                 wishes.push(wish);
+                is_new = true;
             }
 
             let pauses = session.pauses();
             self.person.tell(Event::Looking);
-            let now = match self.desktop.observe().await {
+            // What the user does from now on may already be the next step.
+            session.forget_input();
+            let now = match self.look(seen.is_some()).await {
                 Ok(now) => now,
                 Err(error) => return Outcome::ScreenFailed(error),
             };
+            if mem::take(&mut is_new) {
+                news.extend(self.pointed_at(&now).await.map(Input::Text));
+            }
             news.extend(describe_changes(&now, seen.as_ref()));
+            // The same step again is only hopeless if it changed nothing: some
+            // pages have to be turned more than once.
+            let moved = seen
+                .as_ref()
+                .is_some_and(|before| now.changed_since(Some(before)).next().is_some());
+            if moved && !guides {
+                last_step = None;
+            }
             add_turn(&mut request.turns, &mut results, &mut news);
             let current = seen.insert(now);
 
+            if replies == self.settings.most_steps * MOST_REPLIES {
+                return Outcome::TooManySteps(steps);
+            }
+            replies += 1;
             self.person.tell(Event::Planning);
             let reply = tokio::select! {
                 biased;
@@ -420,6 +636,8 @@ impl Agent {
             let model_saw: &Observation = current;
             let mut now: Option<Observation> = None;
             let mut skip: Option<&'static str> = None;
+            // Whether the model has not seen yet what its steps did.
+            let mut unseen = false;
             for (index, call) in calls.iter().enumerate() {
                 if index == MOST_AT_ONCE {
                     skip = Some("Not done: at most five tools in one reply.");
@@ -428,7 +646,7 @@ impl Agent {
                     results.push(result(call, reason.to_owned(), true));
                     continue;
                 }
-                let step = match parse(call) {
+                let step = match parse(call, guides) {
                     Ok(step) => step,
                     Err(problem) => {
                         mistakes += 1;
@@ -440,11 +658,14 @@ impl Agent {
                         continue;
                     }
                 };
-                if repeats(&mut last_step, &step.action) >= MOST_REPEATS {
+                // In a guide, saying it again is right while the user is not
+                // there yet.
+                let times = repeats(&mut last_step, &step.action);
+                if times >= MOST_REPEATS && !guides {
                     return Outcome::Stuck;
                 }
                 let alone = matches!(step.action, Action::Done(_) | Action::AskUser(_));
-                if index > 0 && alone {
+                if unseen && alone {
                     let reason =
                         "Not done: call this tool alone, once you have seen what your steps did.";
                     results.push(result(call, reason.to_owned(), true));
@@ -453,8 +674,8 @@ impl Agent {
                 }
                 // The steps before may have changed what is there, so this
                 // one is judged by a fresh look. A preview changes nothing.
-                if index > 0 && reach.hands.is_some() {
-                    let fresh = match self.desktop.observe().await {
+                if unseen && (reach.hands.is_some() || guides) {
+                    let fresh = match self.look(true).await {
                         Ok(fresh) => fresh,
                         Err(error) => return Outcome::ScreenFailed(error),
                     };
@@ -476,12 +697,16 @@ impl Agent {
                 }
                 mistakes = 0;
                 session.until_running().await;
+                let explains = matches!(step.action, Action::Annotate { .. });
                 let after = if session.has_instructions() {
-                    After::failed("Not done: the person has just said something new.")
+                    After::failed(NEW_WISH)
                 } else {
                     let check = Check {
                         number: steps,
                         screen: now.as_ref().unwrap_or(model_saw),
+                        planned: model_saw,
+                        follows: unseen,
+                        times,
                         wishes: &wishes,
                         session,
                         pauses,
@@ -493,6 +718,7 @@ impl Agent {
                     After::End(outcome) => return outcome,
                     After::Result { text, failed } => {
                         results.push(result(call, text, failed));
+                        unseen |= !explains;
                         if failed {
                             skip = Some(SKIPPED);
                         } else if alone {
@@ -501,6 +727,38 @@ impl Agent {
                     }
                 }
             }
+        }
+    }
+
+    /// Looks at the screen. `again` if that has worked before: then it is
+    /// tried for a while, because the system may only hide the screen for a
+    /// moment.
+    async fn look(&self, again: bool) -> Result<Observation, PlatformError> {
+        let start = time::Instant::now();
+        loop {
+            let looked = self.desktop.observe().await;
+            let may_pass = matches!(
+                looked,
+                Err(PlatformError::System { .. } | PlatformError::TimedOut(_))
+            );
+            if !(again && may_pass) || start.elapsed() >= TIME_TO_SEE_AGAIN {
+                return looked;
+            }
+            tracing::info!("could not look at the screen, trying again");
+            sleep(LOOK_AGAIN).await;
+        }
+    }
+
+    /// Says what the user points at, so that a model knows what they mean by
+    /// "this" and "here".
+    async fn pointed_at(&self, screen: &Observation) -> Option<String> {
+        if screen.one_window {
+            return None;
+        }
+        match self.desktop.what_is_at(screen.pointer?).await {
+            // They have just used the bar, and the pointer is still there.
+            Err(PlatformError::OwnWindow) => None,
+            there => screen.pointed_at(there.ok().as_ref()),
         }
     }
 
@@ -526,10 +784,12 @@ impl Agent {
             }
             _ => {}
         }
-        let acts = reach.hands.is_some();
+        if matches!(self.mode, Mode::Guide) {
+            return self.lead(&step, check, reach).await;
+        }
         match self.attempt(&step, check, reach).await {
             Taken::Done(_) => After::worked("Done. Check the effect."),
-            Taken::Shown(_) if acts => After::worked("Shown to the person."),
+            Taken::Shown(report) if report.deed.is_none() => After::worked("Shown to the person."),
             Taken::Shown(report) if report.for_the_user => After::worked(
                 "Preview: shown to the person as a step only they may do. Continue as if they had done it.",
             ),
@@ -543,6 +803,121 @@ impl Agent {
         }
     }
 
+    /// Works out where a step happens. The error is written for the model.
+    async fn aim(&self, action: &Action, screen: &Observation) -> Result<Aim, String> {
+        let nothing = |movement| {
+            let nothing = Aim::at_nothing(screen);
+            Ok(Aim {
+                movement,
+                ..nothing
+            })
+        };
+        let place = match action {
+            Action::Drag { from, to } => {
+                let from = self.spot(from, screen).await?;
+                let mut aim = Aim::at(screen, self.spot(to, screen).await?);
+                aim.movement = aim.at.map(|to| Move::Drag { from: from.at, to });
+                aim.from = Some((from.at, from.element));
+                return Ok(aim);
+            }
+            Action::TypeText(text) => return nothing(Some(Move::TypeText(text.clone()))),
+            Action::PressKeys { keys, .. } => {
+                return nothing(Some(Move::PressKeys(keys.clone())));
+            }
+            Action::OpenApp(name) => return nothing(Some(Move::OpenApp(name.clone()))),
+            Action::FocusWindow(title) => {
+                return nothing(Some(Move::FocusWindow(title.clone())));
+            }
+            Action::Wait(_) | Action::AskUser(_) | Action::Done(_) => return nothing(None),
+            Action::Click { .. }
+            | Action::Scroll { .. }
+            | Action::Fill { .. }
+            | Action::Annotate { .. } => action.place(),
+        };
+        let mut aim = match place {
+            Some(place) => Aim::at(screen, self.spot(place, screen).await?),
+            None => Aim::at_nothing(screen),
+        };
+        aim.movement = match (action, aim.at) {
+            (Action::Click { kind, .. }, Some(at)) => {
+                let (button, count) = match kind {
+                    ClickKind::Single => (MouseButton::Left, 1),
+                    ClickKind::Double => (MouseButton::Left, 2),
+                    ClickKind::Right => (MouseButton::Right, 1),
+                };
+                Some(Move::Click {
+                    at,
+                    element: aim.element.clone(),
+                    button,
+                    count,
+                })
+            }
+            (
+                Action::Scroll {
+                    direction, steps, ..
+                },
+                at,
+            ) => {
+                let steps = i32::from(*steps);
+                let (right, down) = match direction {
+                    Direction::Up => (0, -steps),
+                    Direction::Down => (0, steps),
+                    Direction::Left => (-steps, 0),
+                    Direction::Right => (steps, 0),
+                };
+                Some(Move::Scroll {
+                    at,
+                    element: aim.element.clone(),
+                    right,
+                    down,
+                })
+            }
+            (Action::Fill { text, .. }, _) => {
+                // Whoever types without a place in mind types where the
+                // keyboard is.
+                if aim.at.is_none() {
+                    aim.element = aim.focused.clone();
+                    aim.at = aim.element.as_ref().map(|field| field.bounds.center());
+                }
+                Some(Move::TypeText(text.clone().unwrap_or_default()))
+            }
+            _ => None,
+        };
+        Ok(aim)
+    }
+
+    /// One place, and what is there right now.
+    async fn spot(&self, place: &Place, screen: &Observation) -> Result<Spot, String> {
+        let (at, element) = screen.locate(place)?;
+        let listed = Spot {
+            at,
+            element: element.cloned(),
+            inside: None,
+        };
+        // What covers a window in the background does not matter.
+        if screen.one_window || !matches!(place, Place::Pixel { .. }) {
+            return Ok(listed);
+        }
+        let Ok(there) = self.desktop.what_is_at(at).await else {
+            return Ok(listed);
+        };
+        let same_window = screen
+            .window
+            .as_ref()
+            .is_some_and(|window| window.window == there.window);
+        let element = there
+            .elements
+            .into_iter()
+            .next()
+            .or(listed.element.filter(|_| same_window));
+        element.as_ref().map_or(Ok(()), screen::usable)?;
+        Ok(Spot {
+            at,
+            element,
+            inside: Some((there.app, there.title)),
+        })
+    }
+
     /// Checks a step, then shows it or carries it out.
     async fn attempt(&self, step: &Step, check: Check<'_>, reach: &mut Reach<'_>) -> Taken {
         let Check {
@@ -552,22 +927,15 @@ impl Agent {
             session,
             pauses,
             asked,
+            ..
         } = check;
-        let located = match locate(&step.action, screen) {
-            Ok(located) => located,
+        let aim = match self.aim(&step.action, screen).await {
+            Ok(aim) => aim,
             Err(problem) => return Taken::NotDone(Refusal::NoPlace(problem)),
         };
-        let target = screen.target(located.element);
-        let description = describe(&step.action, located.element, target.app);
-        let mut report = StepReport {
-            number,
-            description: description.clone(),
-            purpose: step.purpose.clone(),
-            at: located.at,
-            element: located.element.cloned(),
-            would_ask: None,
-            for_the_user: false,
-        };
+        let target = aim.target();
+        let description = describe(&step.action, &aim, target.app);
+        let mut report = aim.report(number, step, description.clone());
 
         let by_rules = self.settings.caution.apply(judge(&step.action, &target));
         let verdict = match by_rules {
@@ -585,7 +953,7 @@ impl Agent {
         };
         tracing::info!(number, ?verdict, "step checked");
 
-        let (Some(hands), Some(movement)) = (reach.hands, located.movement) else {
+        let (Some(hands), Some(movement)) = (reach.hands, aim.movement) else {
             report.would_ask = match verdict {
                 Verdict::Ask(risk) => Some(risk.reason()),
                 _ => None,
@@ -602,7 +970,7 @@ impl Agent {
             Verdict::Allow => {}
             Verdict::HandOver => return Taken::NotDone(Refusal::HandOver),
             Verdict::Ask(risk) => {
-                if !self.may(description, risk.reason()).await {
+                if !self.may(description, risk.reason(), false).await {
                     return Taken::NotDone(Refusal::NotAllowed);
                 }
                 // The person read exactly what would happen and said yes,
@@ -630,6 +998,7 @@ impl Agent {
                 .may(
                     "Use your mouse and keyboard for the rest of this task".to_owned(),
                     "the next step is not possible in the background",
+                    false,
                 )
                 .await;
             if !allowed {
@@ -659,12 +1028,181 @@ impl Agent {
         }
     }
 
+    /// Shows the user a step of a guide, and waits until they have done it.
+    async fn lead(&self, step: &Step, check: Check<'_>, reach: &mut Reach<'_>) -> After {
+        let session = check.session;
+        let fresh = self.look_for(&step.action, check.screen).await;
+        let screen = fresh.as_ref().unwrap_or(check.screen);
+        let aim = match self.aim(&step.action, screen).await {
+            Ok(aim) => aim,
+            Err(problem) => return After::failed(Refusal::NoPlace(problem).for_model()),
+        };
+        // Which app it is can be seen: that is where the step is drawn.
+        let mut report = aim.report(check.number, step, describe(&step.action, &aim, ""));
+        let Some(movement) = aim.movement.clone() else {
+            self.show(&report).await;
+            return After::worked("Shown to the person.");
+        };
+        if let Some(now) = &aim.element
+            && follow::is_done(&movement, check.planned.element(now.id), now)
+        {
+            return After::worked("The person has already done this step.");
+        }
+
+        let target = aim.target();
+        let verdict = judge(&step.action, &target);
+        tracing::info!(number = check.number, ?verdict, "step checked");
+        report.for_the_user = verdict == Verdict::HandOver;
+        if let Verdict::Ask(risk) = verdict {
+            if risk.is_a_common_trick()
+                && !self
+                    .may(report.description.clone(), risk.reason(), true)
+                    .await
+            {
+                return After::failed(Refusal::NotAllowed.for_model());
+            }
+            if risk != Risk::Unclear && !(risk.is_common() && reach.warned.contains(&risk)) {
+                report.would_ask = Some(risk.reason());
+                reach.warned.push(risk);
+            }
+        }
+        // The rules know English words only. Nobody waits for this answer.
+        let place = format!("app {:?}, window {:?}", target.app, target.window);
+        let doubt = (verdict == Verdict::Unsure).then(|| -> Asked<'_> {
+            let task = check.wishes.join("\nThen: ");
+            let description = report.description.clone();
+            Box::pin(async move { self.has_doubts(&task, &description, &place).await })
+        });
+
+        if !check.follows {
+            session.forget_keys();
+        }
+        let led = Led {
+            report,
+            movement,
+            screen,
+            times: check.times,
+            session,
+        };
+        let after = self.until_done(led, doubt).await;
+        self.desktop.wipe().await;
+        after
+    }
+
+    /// Waits for a control that the step before brings up, such as an item of
+    /// a menu. `None` if the last look at the screen already has it.
+    async fn look_for(&self, action: &Action, screen: &Observation) -> Option<Observation> {
+        let place = action
+            .place()
+            .filter(|place| matches!(place, Place::Named(_)))?;
+        let start = time::Instant::now();
+        let mut fresh = None;
+        while fresh.as_ref().unwrap_or(screen).locate(place).is_err()
+            && start.elapsed() < TIME_TO_APPEAR
+        {
+            sleep(LOOK_AGAIN).await;
+            match self.desktop.observe().await {
+                Ok(now) => fresh = Some(now),
+                Err(error) => tracing::info!(%error, "could not look for a control"),
+            }
+        }
+        fresh
+    }
+
+    /// Shows a step, and returns once the user has done it or something else.
+    async fn until_done(&self, led: Led<'_>, mut doubt: Option<Asked<'_>>) -> After {
+        let Led {
+            mut report,
+            movement,
+            screen,
+            times,
+            session,
+        } = led;
+        let window = screen.window.as_ref().map(|window| OpenWindow {
+            id: window.window,
+            app: window.app.clone(),
+            title: window.title.clone(),
+        });
+        self.show(&report).await;
+        self.person.tell(Event::YourTurn);
+        let mut shown = now();
+        let mut follow = Follow::new(
+            &movement,
+            report.at,
+            report.element.as_ref(),
+            window,
+            times,
+            shown,
+        );
+
+        loop {
+            match &mut doubt {
+                Some(asked) => {
+                    if let Ok(has_doubts) = timeout(TICK, asked).await {
+                        doubt = None;
+                        if has_doubts {
+                            report.would_ask = Some(DOUBT);
+                            self.show(&report).await;
+                        }
+                    }
+                }
+                None => sleep(TICK).await,
+            }
+
+            let was_paused = session.is_paused();
+            if was_paused {
+                self.desktop.wipe().await;
+                session.until_running().await;
+                // Whatever they did meanwhile was not for Sky-Dev to know.
+                session.forget_input();
+            }
+            if session.has_instructions() {
+                return After::failed(NEW_WISH);
+            }
+            if session.takes_did_it(shown) {
+                return After::worked("The person says that this step is done. Check the effect.");
+            }
+            let followed = session.with_input(|input| match follow.look(input, now()) {
+                Some(Followed::Did(used)) => (Some(true), used),
+                Some(Followed::Else) => (Some(false), input.len()),
+                None => (None, 0),
+            });
+            if followed == Some(true) {
+                return After::worked("The person did this step. Check the effect.");
+            }
+
+            if was_paused || followed == Some(false) {
+                let fresh = match self.look(true).await {
+                    Ok(fresh) => fresh,
+                    Err(error) => return After::End(Outcome::ScreenFailed(error)),
+                };
+                if fresh.has_moved_on_from(screen, report.at) {
+                    return After::failed(
+                        "The person did something, and Sky-Dev cannot tell whether it was this step. Look at what is there now, and go on from there.",
+                    );
+                }
+                follow.wait_on(now());
+            }
+            if was_paused {
+                self.show(&report).await;
+                self.person.tell(Event::YourTurn);
+                shown = now();
+            }
+            if session.alone_for() >= self.settings.patience {
+                return After::End(Outcome::NobodyThere(self.settings.patience));
+            }
+            let glance = self.desktop.glance().await;
+            follow.keep_up(&glance, now());
+        }
+    }
+
     /// Asks the user for permission. No answer in time means no.
-    async fn may(&self, step: String, reason: &'static str) -> bool {
+    async fn may(&self, step: String, reason: &'static str, only_shows: bool) -> bool {
         let confirmation = Confirmation {
             step,
             reason,
             time: self.settings.time_to_confirm,
+            only_shows,
         };
         timeout(confirmation.time, self.person.confirm(&confirmation)).await == Ok(true)
     }
@@ -677,28 +1215,35 @@ impl Agent {
     /// Asks the Decider about a step the rules do not cover. Any problem
     /// means asking the user.
     async fn consult(&self, task: &str, step: &str, purpose: &str, place: &str) -> Verdict {
-        let question = prompt::is_harmless(task, step, purpose, place);
+        match self
+            .decide(prompt::is_harmless(task, step, purpose, place))
+            .await
+        {
+            Some(prompt::ALLOW) => Verdict::Allow,
+            _ => Verdict::Ask(Risk::Unclear),
+        }
+    }
+
+    /// Asks the Decider whether a step of a guide needs a word of caution. Any
+    /// problem means no: the user decides about every step themselves, and a
+    /// warning at each of them would soon be read by nobody.
+    async fn has_doubts(&self, task: &str, step: &str, place: &str) -> bool {
+        self.decide(prompt::needs_care(task, step, place)).await == Some(prompt::CAREFUL)
+    }
+
+    /// `None` if the Decider does not answer.
+    async fn decide(&self, question: Question) -> Option<&'static str> {
         // Stopping drops this whole call, so it needs no token of its own.
         let never = sky_providers::CancellationToken::new();
         let decision = self
             .decider
             .decide(&self.settings.decider_model, &question, &never)
-            .await;
-        match decision {
-            Ok(decision) => {
-                self.person
-                    .tell(Event::DeciderUsed(decision.usage, decision.timing));
-                if decision.answer == prompt::ALLOW {
-                    Verdict::Allow
-                } else {
-                    Verdict::Ask(Risk::Unclear)
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the decider did not answer");
-                Verdict::Ask(Risk::Unclear)
-            }
-        }
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "the decider did not answer"))
+            .ok()?;
+        self.person
+            .tell(Event::DeciderUsed(decision.usage, decision.timing));
+        Some(decision.answer)
     }
 }
 
@@ -763,101 +1308,15 @@ fn result(call: &ToolCall, text: String, failed: bool) -> ToolResult {
     }
 }
 
-struct Located<'a> {
-    at: Option<Point>,
-    element: Option<&'a Element>,
-    /// `None` for steps that only show something.
-    movement: Option<Move>,
-}
-
-fn locate<'a>(action: &Action, screen: &'a Observation) -> Result<Located<'a>, String> {
-    let find = |place: Option<Place>| place.map(|place| screen.locate(place)).transpose();
-    let nowhere = |movement| Located {
-        at: None,
-        element: None,
-        movement: Some(movement),
-    };
-    Ok(match action {
-        Action::Click { kind, place } => {
-            let (at, element) = screen.locate(*place)?;
-            let (button, count) = match kind {
-                ClickKind::Single => (MouseButton::Left, 1),
-                ClickKind::Double => (MouseButton::Left, 2),
-                ClickKind::Right => (MouseButton::Right, 1),
-            };
-            Located {
-                at: Some(at),
-                element,
-                movement: Some(Move::Click {
-                    at,
-                    element: element.cloned(),
-                    button,
-                    count,
-                }),
-            }
-        }
-        Action::Drag { from, to } => {
-            let (from, _) = screen.locate(*from)?;
-            let (to, element) = screen.locate(*to)?;
-            Located {
-                at: Some(to),
-                element,
-                movement: Some(Move::Drag { from, to }),
-            }
-        }
-        Action::Scroll {
-            place,
-            direction,
-            steps,
-        } => {
-            let found = find(*place)?;
-            let steps = i32::from(*steps);
-            let (right, down) = match direction {
-                Direction::Up => (0, -steps),
-                Direction::Down => (0, steps),
-                Direction::Left => (-steps, 0),
-                Direction::Right => (steps, 0),
-            };
-            let at = found.map(|(at, _)| at);
-            let element = found.and_then(|(_, element)| element);
-            Located {
-                at,
-                element,
-                movement: Some(Move::Scroll {
-                    at,
-                    element: element.cloned(),
-                    right,
-                    down,
-                }),
-            }
-        }
-        Action::Annotate { place, .. } => {
-            let found = find(*place)?;
-            Located {
-                at: found.map(|(at, _)| at),
-                element: found.and_then(|(_, element)| element),
-                movement: None,
-            }
-        }
-        Action::TypeText(text) => nowhere(Move::TypeText(text.clone())),
-        Action::PressKeys { keys, .. } => nowhere(Move::PressKeys(keys.clone())),
-        Action::OpenApp(name) => nowhere(Move::OpenApp(name.clone())),
-        Action::FocusWindow(title) => nowhere(Move::FocusWindow(title.clone())),
-        Action::Wait(_) | Action::AskUser(_) | Action::Done(_) => Located {
-            at: None,
-            element: None,
-            movement: None,
-        },
-    })
-}
-
-/// Says exactly what a step does, for the user and the Decider.
-fn describe(action: &Action, element: Option<&Element>, app: &str) -> String {
-    let what = match element {
+/// Says exactly what a step does, for the user and the Decider. The app can be
+/// left out.
+fn describe(action: &Action, aim: &Aim, app: &str) -> String {
+    let name = |element: Option<&Element>| match element {
         Some(element) if element.label.is_empty() => format!("a {} without a name", element.role),
         Some(element) => format!("the {} “{}”", element.role, element.label),
         None => "a spot that has no name".to_owned(),
     };
+    let what = name(aim.element.as_ref());
     let place = if app.is_empty() {
         String::new()
     } else {
@@ -872,7 +1331,10 @@ fn describe(action: &Action, element: Option<&Element>, app: &str) -> String {
             };
             format!("{verb} {what}{place}")
         }
-        Action::Drag { .. } => format!("Drag something to {what}{place}"),
+        Action::Drag { .. } => {
+            let dragged = name(aim.from.as_ref().and_then(|(_, dragged)| dragged.as_ref()));
+            format!("Drag {dragged} to {what}{place}")
+        }
         Action::Scroll { direction, .. } => {
             let direction = match direction {
                 Direction::Up => "up",
@@ -883,10 +1345,27 @@ fn describe(action: &Action, element: Option<&Element>, app: &str) -> String {
             format!("Scroll {direction}{place}")
         }
         Action::TypeText(text) => format!("Type “{text}”{place}"),
+        // No text of a model ever belongs into a field for a password.
+        Action::Fill { .. } if aim.element.as_ref().is_some_and(|field| field.secure) => {
+            format!("Type your own password or code into {what}{place}")
+        }
+        Action::Fill { text, .. } => {
+            let into = match &aim.element {
+                Some(_) => format!(" into {what}"),
+                None => String::new(),
+            };
+            match text {
+                Some(text) => format!("Type “{text}”{into}{place}"),
+                None => format!("Type{into}{place}"),
+            }
+        }
         Action::PressKeys { written, .. } => format!("Press {written}{place}"),
         Action::OpenApp(name) => format!("Open {name}"),
         Action::FocusWindow(title) => format!("Switch to the window “{title}”"),
-        Action::Annotate { text, .. } => format!("Note: {text}"),
+        Action::Annotate {
+            text: Some(text), ..
+        } => format!("Note: {text}"),
+        Action::Annotate { .. } => format!("Point out {what}{place}"),
         Action::Wait(time) => format!("Wait {:.1} seconds", time.as_secs_f64()),
         Action::AskUser(question) => question.clone(),
         Action::Done(summary) => summary.clone(),

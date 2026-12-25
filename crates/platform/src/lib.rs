@@ -20,19 +20,21 @@ mod watch;
 use std::sync::atomic::AtomicBool;
 
 pub use apps::{Apps, Gesture, OpenWindow, Which, WindowId};
-pub use element::{Element, ElementIds, Found, WindowContents};
+pub use element::{Element, ElementIds, Found, WindowContents, meant_by_a_click, secret_areas};
 pub use error::{PlatformError, Result};
 pub use frame::{Frame, FrameMap, fit_within};
 pub use geometry::{Display, Point, Rect};
 pub use key::{Key, KeyError, MouseButton, parse_keys};
 pub use permission::{Access, Permission, PermissionStatus};
-pub use secrets::is_password_manager;
+pub use secrets::{is_password_manager, names_a_secret};
 pub use watch::{UserEvent, UserInput, Watch, Watching};
 
-/// Titles of the overlay and the command panel. Capture leaves out windows
-/// with these titles that belong to Sky-Dev.
+/// Titles of the overlay, the command panel and the button that clears the
+/// overlay. Capture leaves out windows with these titles that belong to
+/// Sky-Dev.
 pub const OVERLAY_TITLE: &str = "Sky-Dev Overlay";
 pub const PANEL_TITLE: &str = "Ask Sky-Dev";
+pub const MARKS_TITLE: &str = "Sky-Dev Marks";
 
 /// Marks every input event Sky-Dev sends, so it can be told apart from the
 /// user's own.
@@ -76,9 +78,8 @@ pub trait Accessibility: Send + Sync {
     fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents>;
 
     /// The same window with nothing in it but the control that has the
-    /// keyboard, which is what a key press is judged by. Counts as the latest
-    /// read. A system that can ask for just that control answers much sooner
-    /// than this does.
+    /// keyboard, which is what a key press is judged by. A system that can ask
+    /// for just that control answers much sooner than this does.
     fn read_focus(&self, which: Which) -> Result<WindowContents> {
         let mut contents = self.read(which, usize::MAX)?;
         contents.elements.retain(|element| element.focused);
@@ -86,8 +87,31 @@ pub trait Accessibility: Send + Sync {
         Ok(contents)
     }
 
-    /// A control from the latest [`read`](Self::read), as it is right now.
+    /// The window at a point with nothing in it but the control there, which
+    /// is what a click at that point is judged by: the nearest one that the
+    /// user can use, or whatever else lies there. The numbers from the latest
+    /// [`read`](Self::read) stay valid. Fails with
+    /// [`PlatformError::OwnWindow`] if one of Sky-Dev's own is there.
+    fn read_at(&self, point: Point) -> Result<WindowContents>;
+
+    /// A control from the latest [`read`](Self::read), or one that was looked
+    /// at by itself since, as it is right now. Its bounds are empty while it is
+    /// scrolled out of view, if the system tells.
     fn check(&self, control: u32) -> Result<Element>;
+
+    /// Whether the user can see a control, and a click on its middle would
+    /// reach it: it may be scrolled away, or something may lie over it. Also
+    /// true if the system does not tell, or if only one of Sky-Dev's own
+    /// windows is in the way.
+    fn in_sight(&self, _control: u32) -> Result<bool> {
+        Ok(true)
+    }
+
+    /// These controls keep their numbers when another window is read, until
+    /// this is called again.
+    fn keep(&self, _controls: &[u32]) -> Result<()> {
+        Ok(())
+    }
 
     /// Whether what is typed now would go into a password field.
     fn typing_is_secret(&self) -> Result<bool>;

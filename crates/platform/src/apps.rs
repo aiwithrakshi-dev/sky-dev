@@ -51,10 +51,26 @@ pub trait Apps: Send + Sync {
     /// Whether one of Sky-Dev's own windows has the keyboard.
     fn ours_in_front(&self) -> Result<bool>;
 
+    /// The window that the user works in. `None` while they use one of
+    /// Sky-Dev's own, or if there is none.
+    fn front(&self) -> Result<Option<OpenWindow>> {
+        if self.ours_in_front()? {
+            return Ok(None);
+        }
+        Ok(self.windows()?.into_iter().next())
+    }
+
     /// Whether a click at this point would reach one of Sky-Dev's own windows,
     /// and not one that covers it. `None` if the system does not tell.
     fn ours_at(&self, _point: Point) -> Result<Option<bool>> {
         Ok(None)
+    }
+
+    /// Puts Sky-Dev's drawings above everything else, also above a menu that
+    /// was opened after them. Clicks go through them, so they are in nobody's
+    /// way.
+    fn lift_drawings(&self) -> Result<()> {
+        Ok(())
     }
 
     /// Returns once the window has the keyboard.

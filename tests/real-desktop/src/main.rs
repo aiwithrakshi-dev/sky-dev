@@ -9,6 +9,7 @@
 // A crash is how a test fails, and the output is what this is for.
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
+mod guide;
 mod page;
 mod tasks;
 
@@ -24,7 +25,7 @@ use sky_core::{
     Outcome, Session, Settings, StepReport, look_at_screen, look_at_window,
 };
 use sky_fake_desktop::{FakePerson, ScriptedDecider, ScriptedPlanner};
-use sky_platform::{Platform, PlatformError};
+use sky_platform::{Platform, PlatformError, Point, WindowContents};
 
 use tasks::{How, Task};
 
@@ -51,6 +52,13 @@ impl Desktop for RealDesktop {
             self.picture.lock().unwrap().clone_from(&shot.jpeg);
         }
         Ok(seen)
+    }
+
+    async fn what_is_at(&self, at: Point) -> Result<WindowContents, PlatformError> {
+        let platform = self.platform.clone();
+        tokio::task::spawn_blocking(move || platform.accessibility.read_at(at))
+            .await
+            .unwrap()
     }
 
     async fn point_out(&self, report: &StepReport) {
@@ -103,15 +111,28 @@ async fn run_all(platform: &Arc<Platform>, folder: &Path) -> usize {
             println!("SKIPPED {name}: this machine cannot do it without Sky-Dev either");
             continue;
         }
-        match run_one(platform, folder, task).await {
-            Ok(()) => println!("PASSED {name}"),
-            Err(problem) => {
-                failed += 1;
-                println!("FAILED {name}: {problem}");
-            }
+        failed += told(name, run_one(platform, folder, task).await);
+    }
+    println!("\n=== {}", guide::NAME);
+    let platform = platform.clone();
+    let checked = tokio::task::spawn_blocking(move || guide::check(&platform))
+        .await
+        .unwrap();
+    failed + told(guide::NAME, checked)
+}
+
+/// Returns how many failed: one or none.
+fn told(name: &str, result: Result<(), String>) -> usize {
+    match result {
+        Ok(()) => {
+            println!("PASSED {name}");
+            0
+        }
+        Err(problem) => {
+            println!("FAILED {name}: {problem}");
+            1
         }
     }
-    failed
 }
 
 async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<(), String> {
@@ -150,6 +171,7 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             most_steps: 40,
             most_time: Duration::from_secs(90),
             time_to_confirm: Duration::from_secs(5),
+            patience: Duration::from_secs(90),
             // The strictest level, so that every kind of question is tested.
             caution: Caution::Always,
         },

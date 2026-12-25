@@ -28,6 +28,7 @@
         "settings",
         "test-window",
         "overlay",
+        "marks",
         "panel"
       ],
       "freezePrototype": true,

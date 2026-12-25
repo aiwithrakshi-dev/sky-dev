@@ -33,8 +33,8 @@ use objc2_screen_capture_kit::{
     SCStreamOutputType, SCWindow,
 };
 use sky_platform::{
-    Capture, Display, Frame, OVERLAY_TITLE, PANEL_TITLE, PlatformError, Rect, Result, WindowId,
-    is_password_manager,
+    Capture, Display, Frame, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, PlatformError, Rect, Result,
+    WindowId, is_password_manager,
 };
 
 use crate::ax::{self, KnownWindow, KnownWindows, attribute};
@@ -188,8 +188,8 @@ fn shareable_content() -> Result<Retained<SCShareableContent>> {
     receive(&answer)?
 }
 
-/// The whole display, without Sky-Dev's overlay and panel, and without
-/// password managers.
+/// The whole display, without Sky-Dev's overlay, panel and the button that
+/// clears the overlay, and without password managers.
 fn filter(content: &SCShareableContent, display: &Display) -> Result<Retained<SCContentFilter>> {
     let own_id = std::process::id();
     // SAFETY: plain reads of objects macOS just gave us.
@@ -208,7 +208,8 @@ fn filter(content: &SCShareableContent, display: &Display) -> Result<Retained<SC
                 };
                 let ours = u32::try_from(app.processID()) == Ok(own_id)
                     && window.title().is_some_and(|title| {
-                        [OVERLAY_TITLE, PANEL_TITLE].contains(&title.to_string().as_str())
+                        [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE]
+                            .contains(&title.to_string().as_str())
                     });
                 ours || is_password_manager(&app.applicationName().to_string())
             })

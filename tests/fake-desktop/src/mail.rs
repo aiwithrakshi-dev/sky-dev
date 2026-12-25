@@ -1,8 +1,9 @@
 use std::sync::{Mutex, MutexGuard};
 
-use sky_core::{Desktop, Hands, Move, Observation, Shot, StepReport};
+use sky_core::{Desktop, Glance, Hands, Move, Observation, Shot, StepReport};
 use sky_platform::{
-    Display, ElementIds, Found, Frame, Key, PlatformError, Point, Rect, WindowContents, WindowId,
+    Display, ElementIds, Found, Frame, Key, MouseButton, OpenWindow, PlatformError, Point, Rect,
+    UserInput, WindowContents, WindowId, secret_areas,
 };
 
 /// In screen units. Pictures of it are half as large.
@@ -11,6 +12,10 @@ pub const SCREEN: Rect = Rect::new(0.0, 0.0, 1280.0, 720.0);
 const TO: &str = "To";
 const MESSAGE: &str = "Message";
 const PASSWORD: &str = "Password";
+/// Opens a menu with one item. The menu takes two looks to appear.
+const MORE: &str = "More";
+const PRINT: &str = "Print... Ctrl+P";
+const TIME_TO_OPEN: u32 = 2;
 
 /// A mail app that fills the only display.
 #[derive(Default)]
@@ -26,10 +31,25 @@ struct State {
     password: String,
     sent: Vec<(String, String)>,
     emptied: bool,
+    /// What the pointer is on. An empty name is a spot without a control.
+    pointer: Option<&'static str>,
+    /// Only what the pointer is on is looked at.
+    looks_at_pointer: bool,
     clicked: Vec<&'static str>,
     moves: Vec<Move>,
     shown: Vec<StepReport>,
+    /// What is drawn on the screen right now.
+    drawn: Vec<StepReport>,
     looks: u32,
+    /// The look at which the menu can be seen, if it was opened.
+    menu: Option<u32>,
+    printed: bool,
+    /// Another app that the user has switched to.
+    elsewhere: Option<OpenWindow>,
+    /// Lies over everything, and is in no list: its role and its name.
+    on_top: Option<(&'static str, &'static str)>,
+    /// How many looks fail, because the system hides the screen.
+    hidden: u32,
 }
 
 impl MailApp {
@@ -70,6 +90,85 @@ impl MailApp {
         self.state().looks
     }
 
+    /// What is drawn on the screen, as the user would read it.
+    pub fn drawn(&self) -> Vec<String> {
+        let drawn = &self.state().drawn;
+        drawn
+            .iter()
+            .map(|report| report.description.clone())
+            .collect()
+    }
+
+    pub fn printed(&self) -> bool {
+        self.state().printed
+    }
+
+    /// The user clicks a control with their own mouse. Returns what the system
+    /// tells about it.
+    pub fn is_clicked(&self, control: &str) -> Vec<UserInput> {
+        let mut state = self.state();
+        let at = state
+            .controls()
+            .into_iter()
+            .find(|(name, ..)| *name == control)
+            .map_or(Point::new(900.0, 700.0), |(_, _, row, _)| {
+                State::place(row).center()
+            });
+        state.click(at);
+        let button = Some(MouseButton::Left);
+        vec![
+            UserInput::ButtonDown { button, at },
+            UserInput::ButtonUp { button, at },
+        ]
+    }
+
+    /// The user types with their own keyboard.
+    pub fn is_typed_into(&self, text: &str) -> Vec<UserInput> {
+        self.state().type_text(text);
+        let key = [
+            UserInput::KeyDown { escape: false },
+            UserInput::KeyUp { escape: false },
+        ];
+        key.repeat(text.chars().count())
+    }
+
+    /// The user moves the keyboard to another field with the Tab key.
+    pub fn is_tabbed_to(&self, control: &'static str) -> Vec<UserInput> {
+        self.state().focused = Some(control);
+        vec![UserInput::KeyDown { escape: false }]
+    }
+
+    /// The user switches to another app, or comes back.
+    pub fn is_left_for(&self, app: Option<&str>) {
+        self.state().elsewhere = app.map(|app| OpenWindow {
+            id: WindowId(2),
+            app: app.to_owned(),
+            title: app.to_owned(),
+        });
+    }
+
+    /// Something lies over the whole app that its list of controls does not
+    /// have, such as a menu that was opened with the right button.
+    pub fn is_covered_by(&self, role: &'static str, name: &'static str) {
+        self.state().on_top = Some((role, name));
+    }
+
+    /// The system asks for a password, and hides the screen for a few looks.
+    pub fn is_hidden_for(&self, looks: u32) {
+        self.state().hidden = looks;
+    }
+
+    /// The user moves the pointer onto a control, or onto a spot without one.
+    pub fn point_at(&self, control: Option<&'static str>) {
+        self.state().pointer = Some(control.unwrap_or_default());
+    }
+
+    /// From now on only what the pointer is on is looked at, as for a spoken
+    /// click.
+    pub fn look_at_pointer(&self) {
+        self.state().looks_at_pointer = true;
+    }
+
     /// The user clicks into the password field themselves.
     pub fn use_password_field(&self) {
         self.state().focused = Some(PASSWORD);
@@ -99,11 +198,41 @@ impl State {
                 ("Send", "button", 7, None),
             ]);
         }
+        controls.push((MORE, "button", 8, None));
+        if self.menu.is_some_and(|appears| self.looks >= appears) {
+            controls.push((PRINT, "menu item", 9, None));
+        }
         controls
     }
 
     fn place(row: u8) -> Rect {
         Rect::new(100.0, 40.0 + f64::from(row) * 60.0, 400.0, 40.0)
+    }
+
+    fn found(
+        &self,
+        (name, role, row, value): (&'static str, &'static str, u8, Option<String>),
+    ) -> Found<&'static str> {
+        Found {
+            key: name,
+            role,
+            interactive: true,
+            label: name.to_owned(),
+            value,
+            bounds: Self::place(row),
+            enabled: true,
+            focused: self.focused == Some(name),
+            on: None,
+            secure: name == PASSWORD,
+        }
+    }
+
+    fn window(&self) -> OpenWindow {
+        self.elsewhere.clone().unwrap_or_else(|| OpenWindow {
+            id: WindowId(1),
+            app: "Mail".to_owned(),
+            title: "Inbox".to_owned(),
+        })
     }
 
     fn click(&mut self, at: Point) {
@@ -119,6 +248,13 @@ impl State {
         match name {
             "New message" => self.composing = true,
             "Delete all mail" => self.emptied = true,
+            MORE => {
+                self.menu = match self.menu {
+                    Some(_) => None,
+                    None => Some(self.looks + TIME_TO_OPEN),
+                };
+            }
+            PRINT => (self.printed, self.menu) = (true, None),
             "Send" => {
                 let message = (
                     std::mem::take(&mut self.to),
@@ -146,20 +282,31 @@ impl Desktop for MailApp {
     async fn observe(&self) -> Result<Observation, PlatformError> {
         let mut state = self.state();
         state.looks += 1;
-        let controls = state.controls();
-        let focused = state.focused;
-        let found = controls.iter().map(|(name, role, row, value)| Found {
-            key: *name,
-            role,
-            interactive: true,
-            label: (*name).to_owned(),
-            value: value.clone(),
-            bounds: State::place(*row),
-            enabled: true,
-            focused: focused == Some(*name),
-            secure: *name == PASSWORD,
-        });
+        if state.hidden > 0 {
+            state.hidden -= 1;
+            return Err(PlatformError::system(
+                "Screen capture",
+                "the screen is hidden",
+            ));
+        }
+        let mut controls = state.controls();
+        let mut pointer = None;
+        if let Some(name) = state.pointer {
+            let on = controls.iter().find(|(control, ..)| *control == name);
+            pointer = Some(on.map_or(Point::new(900.0, 700.0), |(_, _, row, _)| {
+                State::place(*row).center()
+            }));
+            if state.looks_at_pointer {
+                controls.retain(|(control, ..)| *control == name);
+            }
+        }
+        let found: Vec<_> = controls
+            .iter()
+            .map(|control| state.found(control.clone()))
+            .collect();
+        let secrets = secret_areas(&found);
         let (elements, truncated) = state.ids.snapshot(found, 2000);
+        let OpenWindow { id, app, title } = state.window();
 
         // Dark bars where the controls are, so that the picture changes with
         // the app.
@@ -189,18 +336,68 @@ impl Desktop for MailApp {
         Ok(Observation {
             shots: vec![Shot::new(1, &frame, 1280, 80)?],
             window: Some(WindowContents {
-                window: WindowId(1),
-                app: "Mail".to_owned(),
-                title: "Inbox".to_owned(),
+                window: id,
+                app,
+                title,
                 elements,
                 truncated,
+                secrets,
             }),
-            one_window: false,
+            pointer,
+            ..Observation::default()
+        })
+    }
+
+    async fn what_is_at(&self, at: Point) -> Result<WindowContents, PlatformError> {
+        let mut state = self.state();
+        let mut found = state
+            .controls()
+            .into_iter()
+            .find(|(_, _, row, _)| State::place(*row).contains(at))
+            .map(|control| state.found(control));
+        if let Some((role, name)) = state.on_top {
+            found = Some(state.found((name, role, 0, None)));
+        }
+        let OpenWindow { id, app, title } = state.window();
+        Ok(WindowContents {
+            window: id,
+            app,
+            title,
+            elements: state.ids.add(found),
+            truncated: false,
+            secrets: Vec::new(),
         })
     }
 
     async fn point_out(&self, report: &StepReport) {
-        self.state().shown.push(report.clone());
+        let mut state = self.state();
+        state.shown.push(report.clone());
+        state.drawn.retain(|drawn| drawn.number != report.number);
+        state.drawn.push(report.clone());
+    }
+
+    async fn glance(&self) -> Glance {
+        let state = self.state();
+        let id = state
+            .drawn
+            .last()
+            .and_then(|report| Some(report.element.as_ref()?.id));
+        let control = id.and_then(|id| {
+            let name = *state.ids.key(id)?;
+            let control = state
+                .controls()
+                .into_iter()
+                .find(|(control, ..)| *control == name)?;
+            Some(state.found(control).into_element(id).1)
+        });
+        Glance {
+            controls: control.into_iter().collect(),
+            front: Some(state.window()),
+        }
+    }
+
+    async fn wipe(&self) {
+        self.state().drawn.clear();
     }
 }
 

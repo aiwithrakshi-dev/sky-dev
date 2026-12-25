@@ -61,9 +61,14 @@ impl TakeoverWatch {
             return None;
         }
         match input {
-            // A single Escape may become a double one.
-            UserInput::KeyUp { .. } | UserInput::KeyDown { escape: true } => None,
-            UserInput::KeyDown { escape: false } | UserInput::PointerUsed => Some(Reaction::Pause),
+            // A single Escape may become a double one. Letting go of something
+            // is the end of what was noticed before.
+            UserInput::KeyUp { .. }
+            | UserInput::KeyDown { escape: true }
+            | UserInput::ButtonUp { .. } => None,
+            UserInput::KeyDown { escape: false }
+            | UserInput::ButtonDown { .. }
+            | UserInput::Wheel => Some(Reaction::Pause),
             UserInput::PointerMoved(to) => self.is_deliberate(to, at).then_some(Reaction::Pause),
         }
     }
@@ -109,11 +114,21 @@ impl TakeoverWatch {
 
 #[cfg(test)]
 mod tests {
+    use sky_platform::MouseButton;
+
     use super::*;
 
     const ESCAPE_DOWN: UserInput = UserInput::KeyDown { escape: true };
     const ESCAPE_UP: UserInput = UserInput::KeyUp { escape: true };
     const LETTER: UserInput = UserInput::KeyDown { escape: false };
+    const CLICK: UserInput = UserInput::ButtonDown {
+        button: Some(MouseButton::Left),
+        at: Point::new(0.0, 0.0),
+    };
+    const RELEASE: UserInput = UserInput::ButtonUp {
+        button: Some(MouseButton::Left),
+        at: Point::new(0.0, 0.0),
+    };
 
     fn moved(x: f64) -> UserInput {
         UserInput::PointerMoved(Point::new(x, 0.0))
@@ -186,10 +201,12 @@ mod tests {
 
     #[test]
     fn using_the_computer_pauses() {
-        for input in [LETTER, UserInput::PointerUsed] {
+        for input in [LETTER, CLICK, UserInput::Wheel] {
             assert_eq!(react(&[(0, input, false)]), [(0, Reaction::Pause)]);
             assert_eq!(react(&[(0, input, true)]), []);
         }
+        // Something that was pressed before the task began.
+        assert_eq!(react(&[(0, RELEASE, false)]), []);
     }
 
     #[test]
@@ -211,7 +228,7 @@ mod tests {
     #[test]
     fn leaving_our_window_does_not_pause() {
         let events = [
-            (0, UserInput::PointerUsed, true),
+            (0, CLICK, true),
             (100, moved(0.0), false),
             (300, moved(400.0), false),
             // Two seconds later it counts again.

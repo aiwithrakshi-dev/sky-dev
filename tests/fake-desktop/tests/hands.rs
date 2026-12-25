@@ -109,6 +109,19 @@ async fn nothing_is_clicked_if_the_control_became_something_else() {
 }
 
 #[tokio::test]
+async fn nothing_is_clicked_where_a_control_was_scrolled_away() {
+    let test = Test::new();
+    let step = click(&test.element(0));
+    test.computer.state().controls[0].bounds.height = 0.0;
+    let gone = Err(PlatformError::ControlGone);
+    assert_eq!(test.control().act(&step).await, gone);
+    assert!(test.input().is_empty());
+    // Without the mouse it does not have to be in sight.
+    let background = BackgroundHands::new(test.access.clone());
+    assert_eq!(background.act(&step).await, Ok(()));
+}
+
+#[tokio::test]
 async fn typing_stops_in_the_middle() {
     let test = Test::new();
     let hands = test.control();

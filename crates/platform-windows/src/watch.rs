@@ -8,10 +8,10 @@ use std::{
 };
 
 use sky_platform::{
-    INPUT_TAG, PlatformError, Point, Result, UserEvent, UserInput, Watch, Watching,
+    INPUT_TAG, MouseButton, PlatformError, Point, Result, UserEvent, UserInput, Watch, Watching,
 };
 use windows::Win32::{
-    Foundation::{LPARAM, LRESULT, WPARAM},
+    Foundation::{LPARAM, LRESULT, POINT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         Input::KeyboardAndMouse::VK_ESCAPE,
@@ -19,9 +19,10 @@ use windows::Win32::{
             CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT,
             LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW,
             PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-            WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-            WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
-            WM_SYSKEYUP, WM_XBUTTONDOWN, WindowFromPoint,
+            WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
+            WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+            WindowFromPoint,
         },
     },
 };
@@ -162,21 +163,29 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
     unsafe { CallNextHookEx(None, code, message, data) }
 }
 
+fn pointer_input(message: u32, at: POINT) -> Option<UserInput> {
+    let at = Point::new(at.x.into(), at.y.into());
+    let down = |button| Some(UserInput::ButtonDown { button, at });
+    let up = |button| Some(UserInput::ButtonUp { button, at });
+    match message {
+        WM_MOUSEMOVE => Some(UserInput::PointerMoved(at)),
+        WM_LBUTTONDOWN => down(Some(MouseButton::Left)),
+        WM_RBUTTONDOWN => down(Some(MouseButton::Right)),
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN => down(None),
+        WM_LBUTTONUP => up(Some(MouseButton::Left)),
+        WM_RBUTTONUP => up(Some(MouseButton::Right)),
+        WM_MBUTTONUP | WM_XBUTTONUP => up(None),
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(UserInput::Wheel),
+        _ => None,
+    }
+}
+
 unsafe extern "system" fn on_mouse(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
     if code >= 0 {
         // SAFETY: Windows passes this structure for mouse events.
         let mouse = unsafe { &*(data.0 as *const MSLLHOOKSTRUCT) };
         if !is_our_input(mouse.flags & LLMHF_INJECTED != 0, mouse.dwExtraInfo) {
-            let input = match message.0 as u32 {
-                WM_MOUSEMOVE => Some(UserInput::PointerMoved(Point::new(
-                    mouse.pt.x.into(),
-                    mouse.pt.y.into(),
-                ))),
-                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
-                | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(UserInput::PointerUsed),
-                _ => None,
-            };
-            if let Some(input) = input {
+            if let Some(input) = pointer_input(message.0 as u32, mouse.pt) {
                 // SAFETY: takes no pointers.
                 report(input, is_ours(unsafe { WindowFromPoint(mouse.pt) }));
             }

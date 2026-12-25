@@ -21,14 +21,16 @@ const ICON: Image<'_> = tauri::include_image!("icons/32x32.png");
 enum TrayCommand {
     OpenPanel,
     StopTask,
+    ClearMarks,
     OpenSettings,
     Quit,
 }
 
 impl TrayCommand {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::OpenPanel,
         Self::StopTask,
+        Self::ClearMarks,
         Self::OpenSettings,
         Self::Quit,
     ];
@@ -37,6 +39,7 @@ impl TrayCommand {
         match self {
             Self::OpenPanel => "open-panel",
             Self::StopTask => "stop-task",
+            Self::ClearMarks => "clear-marks",
             Self::OpenSettings => "open-settings",
             Self::Quit => "quit",
         }
@@ -46,6 +49,7 @@ impl TrayCommand {
         match self {
             Self::OpenPanel => "Ask Sky-Dev…",
             Self::StopTask => "Stop the task",
+            Self::ClearMarks => "Clear marks",
             Self::OpenSettings => "Settings…",
             Self::Quit => "Quit Sky-Dev",
         }
@@ -59,6 +63,7 @@ impl TrayCommand {
         match self {
             Self::OpenPanel => panel::show(app),
             Self::StopTask => agent::stop(app),
+            Self::ClearMarks => agent::marks::clear(app),
             Self::OpenSettings => settings_window::show(app),
             Self::Quit => app.exit(0),
         }
@@ -77,6 +82,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let menu = MenuBuilder::new(app)
         .item(&item(TrayCommand::OpenPanel)?)
         .item(&item(TrayCommand::StopTask)?)
+        .item(&item(TrayCommand::ClearMarks)?)
         .separator()
         .item(&item(TrayCommand::OpenSettings)?)
         .item(&item(TrayCommand::Quit)?)

@@ -12,25 +12,29 @@ use std::{
 use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes};
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventMask, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
-    CGEventTapProxy, CGEventType,
+    CGEvent, CGEventField, CGEventFlags, CGEventMask, CGEventTapLocation, CGEventTapOptions,
+    CGEventTapPlacement, CGEventTapProxy, CGEventType,
 };
 use sky_platform::{
-    INPUT_TAG, PlatformError, Point, Result, UserEvent, UserInput, Watch, Watching,
+    INPUT_TAG, MouseButton, PlatformError, Point, Result, UserEvent, UserInput, Watch, Watching,
 };
 
 const ACTION: &str = "Listening for the Esc key";
 const ESCAPE: i64 = 53;
 
-const LISTENED_TO: [CGEventType; 9] = [
+const LISTENED_TO: [CGEventType; 13] = [
     CGEventType::KeyDown,
     CGEventType::KeyUp,
     CGEventType::MouseMoved,
     CGEventType::LeftMouseDragged,
     CGEventType::RightMouseDragged,
+    CGEventType::OtherMouseDragged,
     CGEventType::LeftMouseDown,
     CGEventType::RightMouseDown,
     CGEventType::OtherMouseDown,
+    CGEventType::LeftMouseUp,
+    CGEventType::RightMouseUp,
+    CGEventType::OtherMouseUp,
     CGEventType::ScrollWheel,
 ];
 
@@ -163,17 +167,29 @@ unsafe extern "C-unwind" fn on_event(
         return event.as_ptr();
     }
     let escape = field(CGEventField::KeyboardEventKeycode) == ESCAPE;
+    let position = CGEvent::location(current);
+    let at = Point::new(position.x, position.y);
+    // With Control held, the left button is the right one.
+    let left = if CGEvent::flags(current).contains(CGEventFlags::MaskControl) {
+        MouseButton::Right
+    } else {
+        MouseButton::Left
+    };
+    let down = |button| UserInput::ButtonDown { button, at };
+    let up = |button| UserInput::ButtonUp { button, at };
     let input = match kind {
         CGEventType::KeyDown => UserInput::KeyDown { escape },
         CGEventType::KeyUp => UserInput::KeyUp { escape },
-        CGEventType::MouseMoved
-        | CGEventType::LeftMouseDragged
-        | CGEventType::RightMouseDragged => {
-            let position = CGEvent::location(current);
-            UserInput::PointerMoved(Point::new(position.x, position.y))
-        }
-        _ => UserInput::PointerUsed,
+        CGEventType::LeftMouseDown => down(Some(left)),
+        CGEventType::RightMouseDown => down(Some(MouseButton::Right)),
+        CGEventType::OtherMouseDown => down(None),
+        CGEventType::LeftMouseUp => up(Some(left)),
+        CGEventType::RightMouseUp => up(Some(MouseButton::Right)),
+        CGEventType::OtherMouseUp => up(None),
+        CGEventType::ScrollWheel => UserInput::Wheel,
+        _ => UserInput::PointerMoved(at),
     };
+    // For a click that is the app that had the keyboard before it.
     let in_our_window = NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .is_some_and(|app| u32::try_from(app.processIdentifier()) == Ok(std::process::id()));

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use sky_platform::Display;
+use sky_platform::{Display, PlatformError, Point};
 use tauri::{AppHandle, WebviewWindow};
 use tokio::time::sleep;
 
@@ -16,17 +16,33 @@ const SETTLE: Duration = Duration::from_millis(400);
 const SHOW: Duration = Duration::from_secs(2);
 
 pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
+    let before = reached(app).await?;
     let windows = overlay::open(app, overlay::Kind::Test)
         .await?
         .ok_or(CheckError::Stopped(
             "The overlay took too long to draw. Close some apps, then try again.",
         ))?;
     let items = compare(app, &windows).await;
+    let after = reached(app).await;
     sleep(SHOW).await;
     overlay::close(windows);
+
+    let mut items = items?;
+    for ((display, before), (_, after)) in before.into_iter().zip(after?) {
+        let detail = if before == after {
+            "Clicks go through it"
+        } else {
+            "It would take clicks"
+        };
+        items.push(Item::new(
+            format!("In nobody's way on {}", display.name),
+            before == after,
+            detail,
+        ));
+    }
     Ok(Report::new(
-        items?,
-        "Sky-Dev can draw over every display, and leaves its own drawings out of what it sees.",
+        items,
+        "Sky-Dev can draw over every display, clicks go through what it draws, and it leaves its own drawings out of what it sees.",
         "The overlay does not work on every display. Update your graphics driver, then try again.",
     ))
 }
@@ -60,6 +76,27 @@ async fn compare(app: &AppHandle, windows: &[WebviewWindow]) -> Result<Vec<Item>
         )
     }));
     Ok(items)
+}
+
+/// Whether a click near the edge of each display would reach one of our own
+/// windows. Asks both the system and what assistive software would find there:
+/// a guide depends on both.
+async fn reached(app: &AppHandle) -> Result<Vec<(Display, bool)>, CheckError> {
+    let reached = System::run(app, |platform| {
+        platform
+            .capture
+            .displays()?
+            .into_iter()
+            .map(|display| {
+                let area = display.bounds;
+                let point = Point::new(area.x + area.width * 0.03, area.center().y);
+                let ours = platform.apps.ours_at(point)? == Some(true)
+                    || platform.accessibility.read_at(point) == Err(PlatformError::OwnWindow);
+                Ok((display, ours))
+            })
+            .collect()
+    });
+    Ok(reached.await?)
 }
 
 /// Whether the square is visible in a capture of each display.

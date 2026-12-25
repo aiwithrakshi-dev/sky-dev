@@ -3,13 +3,27 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Mutex, PoisonError,
+        Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
+use sky_platform::{UserEvent, UserInput};
 use sky_providers::CancellationToken;
 use tokio::sync::{Notify, watch};
+
+/// More than this between two looks is somebody at work on something else.
+const MOST_INPUT: usize = 256;
+/// Whoever presses "I did it" in the moment in which a step appears means the
+/// one before it.
+const TIME_TO_SEE_IT: Duration = Duration::from_millis(400);
+
+/// The same clock that events carry, as the task's timers see it: tests can
+/// make ten minutes pass at once.
+pub(crate) fn now() -> Instant {
+    tokio::time::Instant::now().into_std()
+}
 
 /// Shared between the task and whoever controls it.
 #[derive(Debug)]
@@ -20,6 +34,34 @@ pub struct Session {
     pauses: AtomicU64,
     instructions: Mutex<VecDeque<String>>,
     arrived: Notify,
+    guided: Mutex<Guided>,
+}
+
+/// What the user does while they are guided.
+#[derive(Debug)]
+struct Guided {
+    /// Since the last look at the screen.
+    input: Vec<UserEvent>,
+    /// When they last did anything at all, also moving the mouse.
+    last_sign: Instant,
+    /// When they said or pressed that a step is done.
+    did_it: Option<Instant>,
+    /// They hold the talk shortcut, so the keys are no step.
+    talking: bool,
+    /// They typed into the bar since the last look.
+    typed_to_us: bool,
+}
+
+impl Default for Guided {
+    fn default() -> Self {
+        Self {
+            input: Vec::new(),
+            last_sign: now(),
+            did_it: None,
+            talking: false,
+            typed_to_us: false,
+        }
+    }
 }
 
 impl Default for Session {
@@ -30,6 +72,7 @@ impl Default for Session {
             pauses: AtomicU64::new(0),
             instructions: Mutex::default(),
             arrived: Notify::new(),
+            guided: Mutex::default(),
         }
     }
 }
@@ -48,6 +91,7 @@ impl Session {
     }
 
     pub fn resume(&self) {
+        self.guided().last_sign = now();
         self.paused.send_replace(false);
     }
 
@@ -70,9 +114,115 @@ impl Session {
     /// Changes the task while it runs. Takes priority over the current plan,
     /// and continues a paused task.
     pub fn instruct(&self, text: String) {
+        self.guided().last_sign = now();
         self.queue().push_back(text);
         self.arrived.notify_one();
         self.resume();
+    }
+
+    /// The user did something, while they are guided. Returns at once: the
+    /// system waits for it.
+    pub fn notice(&self, event: UserEvent) {
+        let mut guided = self.guided();
+        guided.last_sign = event.at;
+        if self.is_paused() {
+            return;
+        }
+        match event.input {
+            UserInput::PointerMoved(_) => return,
+            UserInput::KeyDown { .. } | UserInput::KeyUp { .. } => {
+                if guided.talking {
+                    return;
+                }
+                guided.typed_to_us |=
+                    event.in_our_window && matches!(event.input, UserInput::KeyDown { .. });
+            }
+            _ => {}
+        }
+        if guided.input.len() < MOST_INPUT {
+            guided.input.push(event);
+        }
+    }
+
+    /// The user says that the step is done. `at` is when they pressed the
+    /// button, or began to say it.
+    pub fn did_it(&self, at: Instant) {
+        let mut guided = self.guided();
+        guided.did_it = Some(at);
+        guided.last_sign = now();
+    }
+
+    /// The talk shortcut went down or came up.
+    pub fn talks(&self, talking: bool) {
+        let mut guided = self.guided();
+        guided.talking = talking;
+        // Its own keys came just before it.
+        if talking {
+            guided.input.retain(|event| {
+                !matches!(
+                    event.input,
+                    UserInput::KeyDown { .. } | UserInput::KeyUp { .. }
+                )
+            });
+        }
+    }
+
+    /// Whether they are writing something to Sky-Dev, and need the keyboard
+    /// for it.
+    #[must_use]
+    pub fn is_typing_to_us(&self) -> bool {
+        self.guided().typed_to_us
+    }
+
+    /// Everything they did so far is in the picture that is taken next.
+    pub(crate) fn forget_input(&self) {
+        let mut guided = self.guided();
+        guided.input.clear();
+        guided.typed_to_us = false;
+    }
+
+    /// A step is about to be shown. Whoever clicked the right thing before it
+    /// was has done it all the same, but the keys and the wheel were about
+    /// something else.
+    pub(crate) fn forget_keys(&self) {
+        self.guided().input.retain(|event| {
+            matches!(
+                event.input,
+                UserInput::ButtonDown { .. } | UserInput::ButtonUp { .. }
+            )
+        });
+    }
+
+    /// Hands what they did since the last look to `judge`, which returns how
+    /// many of the events it has used.
+    pub(crate) fn with_input<T>(&self, judge: impl FnOnce(&[UserEvent]) -> (T, usize)) -> T {
+        let mut guided = self.guided();
+        let (verdict, used) = judge(&guided.input);
+        let used = used.min(guided.input.len());
+        guided.input.drain(..used);
+        verdict
+    }
+
+    pub(crate) fn has_input(&self) -> bool {
+        !self.guided().input.is_empty()
+    }
+
+    /// Whether they have said that this step is done. What they said before
+    /// it was shown was about another one.
+    pub(crate) fn takes_did_it(&self, shown: Instant) -> bool {
+        self.guided()
+            .did_it
+            .take()
+            .is_some_and(|at| at >= shown + TIME_TO_SEE_IT)
+    }
+
+    /// How long there has been no sign of the user.
+    pub(crate) fn alone_for(&self) -> Duration {
+        now().saturating_duration_since(self.guided().last_sign)
+    }
+
+    fn guided(&self) -> MutexGuard<'_, Guided> {
+        self.guided.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn cancel(&self) -> &CancellationToken {
@@ -99,9 +249,116 @@ impl Session {
         self.queue().drain(..).collect()
     }
 
-    fn queue(&self) -> std::sync::MutexGuard<'_, VecDeque<String>> {
+    fn queue(&self) -> MutexGuard<'_, VecDeque<String>> {
         self.instructions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sky_platform::{MouseButton, Point};
+
+    use super::*;
+
+    const KEY: UserInput = UserInput::KeyDown { escape: false };
+    const CLICK: UserInput = UserInput::ButtonDown {
+        button: Some(MouseButton::Left),
+        at: Point::new(1.0, 1.0),
+    };
+
+    fn does(session: &Session, input: UserInput, in_our_window: bool) {
+        session.notice(UserEvent {
+            input,
+            in_our_window,
+            at: Instant::now(),
+        });
+    }
+
+    fn noticed(session: &Session) -> usize {
+        session.with_input(|input| (input.len(), 0))
+    }
+
+    #[test]
+    fn what_the_user_does_is_kept_until_the_next_look() {
+        let session = Session::default();
+        does(&session, CLICK, false);
+        does(
+            &session,
+            UserInput::PointerMoved(Point::new(5.0, 5.0)),
+            false,
+        );
+        does(&session, KEY, false);
+        // Moving the mouse is no step.
+        assert_eq!(noticed(&session), 2);
+        assert!(!session.is_typing_to_us());
+        // What was used is gone, and the rest is there for the next step.
+        session.with_input(|_| ((), 1));
+        assert_eq!(noticed(&session), 1);
+        does(&session, KEY, true);
+        assert!(session.is_typing_to_us());
+        session.forget_input();
+        assert!(!session.has_input());
+        assert!(!session.is_typing_to_us());
+
+        for _ in 0..2 * MOST_INPUT {
+            does(&session, KEY, false);
+        }
+        assert_eq!(noticed(&session), MOST_INPUT);
+    }
+
+    #[test]
+    fn only_clicks_from_before_a_step_can_belong_to_it() {
+        let session = Session::default();
+        for input in [CLICK, KEY, UserInput::Wheel] {
+            does(&session, input, false);
+        }
+        session.forget_keys();
+        let left = session.with_input(|input| (input.to_vec(), 0));
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].input, CLICK);
+    }
+
+    #[test]
+    fn nothing_is_noticed_while_paused() {
+        let session = Session::default();
+        session.pause();
+        does(&session, CLICK, false);
+        assert!(!session.has_input());
+        session.resume();
+        does(&session, CLICK, false);
+        assert!(session.has_input());
+    }
+
+    #[test]
+    fn the_keys_of_the_talk_shortcut_are_no_step() {
+        let session = Session::default();
+        does(&session, CLICK, false);
+        does(&session, KEY, false);
+        session.talks(true);
+        // Held down, a key comes again and again.
+        does(&session, KEY, false);
+        session.talks(false);
+        assert_eq!(noticed(&session), 1);
+        does(&session, KEY, false);
+        assert_eq!(noticed(&session), 2);
+    }
+
+    #[test]
+    fn did_it_is_about_the_step_that_could_be_seen() {
+        let session = Session::default();
+        let shown = Instant::now();
+        let after = |ms| shown + Duration::from_millis(ms);
+        // Said about the step before, and heard late.
+        session.did_it(shown);
+        assert!(!session.takes_did_it(shown));
+        // The second half of a double click on the button.
+        session.did_it(after(200));
+        assert!(!session.takes_did_it(shown));
+        session.did_it(after(900));
+        assert!(session.takes_did_it(shown));
+        // Once is once.
+        assert!(!session.takes_did_it(shown));
     }
 }

@@ -24,6 +24,7 @@ pub struct Computer {
     /// Sky-Dev's own panel is in front of them.
     pub ours_in_front: bool,
     pub controls: Vec<Element>,
+    pub pointer: Option<Point>,
     /// A password field has the keyboard.
     pub typing_is_secret: bool,
     /// The app offers nothing to assistive software.
@@ -72,6 +73,7 @@ impl FakeComputer {
             bounds: Rect::new(100.0, 100.0 * f64::from(id), 80.0, 20.0),
             enabled: true,
             focused: false,
+            on: None,
             secure: false,
         }
     }
@@ -84,7 +86,7 @@ impl FakeComputer {
 
 impl Input for FakeComputer {
     fn pointer(&self) -> Result<Point> {
-        Ok(Point::new(0.0, 0.0))
+        Ok(self.state().pointer.unwrap_or(Point::new(0.0, 0.0)))
     }
 
     fn move_to(&self, to: Point) -> Result<()> {
@@ -132,7 +134,16 @@ impl Accessibility for FakeComputer {
             title: window.title.clone(),
             elements: state.controls.clone(),
             truncated: false,
+            secrets: Vec::new(),
         })
+    }
+
+    fn read_at(&self, point: Point) -> Result<WindowContents> {
+        let mut contents = self.read(Which::InFront, usize::MAX)?;
+        contents
+            .elements
+            .retain(|element| element.bounds.contains(point));
+        Ok(contents)
     }
 
     fn blocked_windows(&self) -> Result<Vec<String>> {

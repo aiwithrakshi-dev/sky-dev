@@ -1,5 +1,30 @@
 @import "tailwindcss";
 
+@theme {
+  /* A ring that closes in on what it is around. */
+  --animate-notice: notice 500ms ease-out;
+  /* A line that is drawn from its beginning. */
+  --animate-draw: draw 500ms ease-out;
+
+  @keyframes notice {
+    from {
+      box-shadow: 0 0 0 28px transparent;
+      outline-color: transparent;
+    }
+  }
+
+  @keyframes draw {
+    from {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 0;
+    }
+  }
+}
+
 body {
   font-family: system-ui, sans-serif;
 }

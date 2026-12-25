@@ -13,7 +13,8 @@ use sky_providers::{
 pub enum Script {
     /// Calls these tools. A `"$Name"` argument becomes the number of the
     /// control called Name in the latest list. `"$button/Name"` also asks for
-    /// its role, and `"$button/*"` takes the first with that role.
+    /// its role, `"$Na*"` takes the first name that begins like this, and
+    /// `"$button/*"` the first with that role.
     Call(Vec<(&'static str, Value)>),
     Say(String),
     Fail(ProviderError),
@@ -22,11 +23,20 @@ pub enum Script {
 }
 
 /// One tool call. Adds a purpose where one is needed.
-pub fn call(name: &'static str, mut arguments: Value) -> Script {
-    if !["done", "ask_user"].contains(&name) && arguments.get("purpose").is_none() {
-        arguments["purpose"] = json!(format!("Test of {name}"));
-    }
-    Script::Call(vec![(name, arguments)])
+pub fn call(name: &'static str, arguments: Value) -> Script {
+    together(vec![(name, arguments)])
+}
+
+/// Several calls in one reply.
+pub fn together(calls: Vec<(&'static str, Value)>) -> Script {
+    let calls = calls.into_iter().map(|(name, mut arguments)| {
+        let needs_purpose = !["done", "ask_user", "annotate"].contains(&name);
+        if needs_purpose && arguments.get("purpose").is_none() {
+            arguments["purpose"] = json!(format!("Test of {name}"));
+        }
+        (name, arguments)
+    });
+    Script::Call(calls.collect())
 }
 
 pub fn says(text: &str) -> Script {
@@ -90,14 +100,14 @@ fn contents(turn: &Turn) -> (String, usize) {
 /// Reads the number of a control from the latest list that has it.
 fn number_of(wanted: &str, request: &Request) -> Option<u32> {
     let (role, name) = wanted.split_once('/').unwrap_or(("", wanted));
-    let start = format!("{name:?}");
+    let quoted = format!("{name:?}");
+    let start = quoted.strip_suffix("*\"").unwrap_or(&quoted);
     // For example: [12] button "Send" at 100,200
     let number = |line: &str| -> Option<u32> {
         let (number, control) = line.strip_prefix('[')?.split_once("] ")?;
         let (its_role, rest) = control.split_at(control.find('"')?);
-        ((role.is_empty() || its_role.trim_end() == role)
-            && (name == "*" || rest.starts_with(&start)))
-        .then(|| number.parse().ok())?
+        ((role.is_empty() || its_role.trim_end() == role) && rest.starts_with(start))
+            .then(|| number.parse().ok())?
     };
     request.turns.iter().rev().find_map(|turn| {
         let (text, _) = contents(turn);

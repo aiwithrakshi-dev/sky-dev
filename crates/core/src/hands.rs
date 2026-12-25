@@ -127,8 +127,8 @@ impl Access {
     }
 
     /// Makes sure that a control is still what the safety gate judged, and
-    /// tells how far it has moved since.
-    async fn check(self: &Arc<Self>, element: &Element) -> Result<Point> {
+    /// returns it as it is now.
+    async fn check(self: &Arc<Self>, element: &Element) -> Result<Element> {
         let id = element.id;
         let now = self
             .run(move |platform| platform.accessibility.check(id))
@@ -136,10 +136,7 @@ impl Access {
         if now.label != element.label || now.secure != element.secure || !now.enabled {
             return Err(PlatformError::ControlChanged);
         }
-        Ok(Point::new(
-            now.bounds.x - element.bounds.x,
-            now.bounds.y - element.bounds.y,
-        ))
+        Ok(now)
     }
 
     async fn perform(self: &Arc<Self>, element: &Element, gesture: Gesture) -> Result<()> {
@@ -184,10 +181,20 @@ impl ControlHands {
     }
 
     async fn move_to(&self, to: Point) -> Result<()> {
-        self.access
-            .run(move |platform| platform.input.move_to(to))
+        let moved = self
+            .access
+            .run(move |platform| {
+                let moves = platform.input.pointer()? != to;
+                if moves {
+                    platform.input.move_to(to)?;
+                }
+                Ok(moves)
+            })
             .await?;
-        sleep(HOVER).await;
+        // What the pointer is on already has noticed it.
+        if moved {
+            sleep(HOVER).await;
+        }
         Ok(())
     }
 
@@ -196,8 +203,15 @@ impl ControlHands {
         let Some(element) = element else {
             return Ok(at);
         };
-        let moved = self.access.check(element).await?;
-        Ok(Point::new(at.x + moved.x, at.y + moved.y))
+        let now = self.access.check(element).await?.bounds;
+        // Scrolled out of view: something else is in its place.
+        if now.width < 1.0 || now.height < 1.0 {
+            return Err(PlatformError::ControlGone);
+        }
+        Ok(Point::new(
+            at.x + now.x - element.bounds.x,
+            at.y + now.y - element.bounds.y,
+        ))
     }
 
     async fn click(&self, at: Point, button: MouseButton, count: u8) -> Result<()> {

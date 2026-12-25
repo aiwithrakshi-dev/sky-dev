@@ -19,7 +19,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sky_core::{SystemSpeaker, aloud};
-use sky_platform::{Access, Permission};
+use sky_platform::{Access, Permission, Point};
 use sky_providers::{CancellationToken, ProviderError, Speaker, Timing, Usage};
 use sky_voice::{Heard, Microphone, Pace, Utterance, VoiceError};
 use tauri::{AppHandle, Emitter, Manager};
@@ -35,9 +35,10 @@ use crate::{
     platform::System,
     preferences::Preferences,
 };
-use words::{Action, Why};
+use words::{Action, Now, Why};
 
 pub use shortcut::{resume as resume_shortcut, start, suspend as suspend_shortcut};
+pub use words::mode_for;
 
 const SETTING: &str = "voice";
 /// Tells the panel whether Sky-Dev listens.
@@ -66,6 +67,9 @@ const LET_GO: Duration = Duration::from_millis(150);
 /// Someone who keeps the talk key down is saying the next thing.
 const TIME_TO_LET_GO: Duration = Duration::from_secs(30);
 const KEY_LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// Nobody says anything in less. Pressing the talk key only for a moment is
+/// how the bar gets the keyboard.
+const TAP: Duration = Duration::from_millis(300);
 /// How long Sky-Dev's voice is still in the room, and on its way through the
 /// loudspeaker and the microphone, after it has said the last word.
 const ECHO: Duration = Duration::from_millis(700);
@@ -245,6 +249,7 @@ struct Inner {
     /// What was said with the talk key down is still on its way.
     key_speech: bool,
     key_released: Option<Instant>,
+    key_pressed: Option<Instant>,
     /// The last try did not work. The next one waits for the user.
     refused: bool,
     /// The user is waiting to see whether it works.
@@ -301,6 +306,8 @@ struct Said {
     began: Instant,
     /// When it had been quiet for long enough to be sure of the end.
     ended: Instant,
+    /// Where the pointer was then, for someone who says "click here".
+    pointer: Option<Point>,
 }
 
 /// Who turns speech into text while one microphone is open.
@@ -616,6 +623,7 @@ pub fn hush(app: &AppHandle) {
 /// The talk key went down or came up. The system calls this, so it has to be
 /// quick.
 pub fn key(app: &AppHandle, down: bool) {
+    let mut was_tapped = false;
     let changed = with(app, |inner| {
         // Some systems repeat the press while the key stays down.
         if inner.key_down == down {
@@ -623,6 +631,7 @@ pub fn key(app: &AppHandle, down: bool) {
         }
         inner.key_down = down;
         if down {
+            inner.key_pressed = Some(Instant::now());
             // Whoever starts to talk does not want to be talked over.
             inner.hush();
             inner.refused = false;
@@ -633,6 +642,10 @@ pub fn key(app: &AppHandle, down: bool) {
             }
         } else {
             inner.key_released = Some(Instant::now());
+            was_tapped = inner
+                .key_pressed
+                .take()
+                .is_some_and(|pressed| pressed.elapsed() < TAP);
             match &inner.open {
                 Some(open) => open.microphone.release(),
                 // It came up before the microphone was open, so nothing was
@@ -643,8 +656,14 @@ pub fn key(app: &AppHandle, down: bool) {
         inner.settle(app);
         true
     });
-    if changed && down {
+    if !changed {
+        return;
+    }
+    agent::talks(app, down);
+    if down {
         // Shows that Sky-Dev listens, and what it makes of the words.
+        panel::show_for_talking(app);
+    } else if was_tapped {
         panel::show(app);
     }
 }
@@ -805,6 +824,9 @@ async fn hear(
             }),
             Ok(Some(Heard::Spoke(utterance))) => {
                 last_speech = Instant::now();
+                let pointer = System::run(&app, |platform| platform.input.pointer())
+                    .await
+                    .ok();
                 let going = during(&app, turn, |inner| {
                     inner.hearing = false;
                     inner.pending += 1;
@@ -813,6 +835,7 @@ async fn hear(
                     utterance,
                     began,
                     ended: last_speech,
+                    pointer,
                 };
                 // The other end is gone once listening has stopped.
                 going && said.send(said_now).is_ok()
@@ -865,21 +888,19 @@ async fn understand_all(
         if !with(&app, |inner| inner.turn == turn) {
             return;
         }
-        let Said {
-            utterance,
-            began,
-            ended,
-        } = said;
-        let held = utterance.was_held();
+        let held = said.utterance.was_held();
         // The quiet that showed it was over is not part of it.
-        let last_sound = ended.checked_sub(utterance.pause()).unwrap_or(ended);
+        let last_sound = said
+            .ended
+            .checked_sub(said.utterance.pause())
+            .unwrap_or(said.ended);
         // With the talk key down, the user is the one who speaks.
-        let own = !held && with(&app, |inner| inner.heard_itself(began, last_sound));
+        let own = !held && with(&app, |inner| inner.heard_itself(said.began, last_sound));
         let outcome = if own {
             tracing::info!("dropped what was heard while Sky-Dev spoke");
             Outcome::Done
         } else {
-            understand(&app, &speech, &mut sent, &utterance, ended).await
+            understand(&app, &speech, &mut sent, &said).await
         };
         let mut answer = None;
         let going = during(&app, turn, |inner| {
@@ -910,9 +931,9 @@ async fn understand(
     app: &AppHandle,
     speech: &Speech,
     sent: &mut VecDeque<Instant>,
-    utterance: &Utterance,
-    ended: Instant,
+    said: &Said,
 ) -> Outcome {
+    let (utterance, ended) = (&said.utterance, said.ended);
     let held = utterance.was_held();
     while sent
         .front()
@@ -961,10 +982,21 @@ async fn understand(
     };
 
     let arrived = Instant::now();
-    let said = words::understand(&transcript.text, cfg!(target_os = "macos"));
-    let action = words::decide(agent::situation(app), said, held);
+    let now = Now {
+        mac: cfg!(target_os = "macos"),
+        guides: agent::guides(app),
+        drawn: agent::marks::can_be_cleared(app),
+        last: agent::last_spoken(app),
+    };
+    let meant = words::understand(&transcript.text, &now);
+    let action = words::decide(agent::situation(app), meant, held);
     let name = action.name();
-    let outcome = act(app, action, transcript.text.trim(), arrived).await;
+    let heard = Words {
+        text: transcript.text.trim(),
+        began: said.began,
+        pointer: said.pointer,
+    };
+    let outcome = act(app, action, &heard, arrived).await;
     tracing::info!(
         action = name,
         act_ms = arrived.elapsed().as_secs_f64() * 1000.0,
@@ -975,19 +1007,27 @@ async fn understand(
     outcome
 }
 
-/// `heard` is what the user said, for when they have to see it again, and
-/// `understood` is when Sky-Dev knew.
-async fn act(app: &AppHandle, action: Action, heard: &str, understood: Instant) -> Outcome {
+/// What the user said.
+struct Words<'a> {
+    /// For when they have to see it again.
+    text: &'a str,
+    began: Instant,
+    /// Where the pointer was when they had said it.
+    pointer: Option<Point>,
+}
+
+/// `understood` is when Sky-Dev knew what was said.
+async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Instant) -> Outcome {
     // A hint about how to be heard. Reading it out would only add to the
     // sound in the room.
     let hint = |note: String| Outcome::Told {
-        heard: heard.to_owned(),
+        heard: heard.text.to_owned(),
         note,
         aloud: false,
     };
     // Why something that was asked for did not begin.
     let told = |note: String| Outcome::Told {
-        heard: heard.to_owned(),
+        heard: heard.text.to_owned(),
         note,
         aloud: true,
     };
@@ -1001,8 +1041,9 @@ async fn act(app: &AppHandle, action: Action, heard: &str, understood: Instant) 
             };
             let spoken = agent::Spoken {
                 step,
-                said: heard.to_owned(),
+                said: heard.text.to_owned(),
                 understood,
+                pointer: heard.pointer,
             };
             match agent::take_spoken(app, spoken).await {
                 // What came of it follows when it is done.
@@ -1022,6 +1063,23 @@ async fn act(app: &AppHandle, action: Action, heard: &str, understood: Instant) 
             agent::resume(app);
             Outcome::Done
         }
+        Action::Next => {
+            // Said about the step before, it says nothing about this one.
+            agent::did_it(app, heard.began);
+            Outcome::Done
+        }
+        Action::Repeat => {
+            agent::show_again(app);
+            Outcome::Done
+        }
+        Action::Help => {
+            agent::need_help(app);
+            Outcome::Done
+        }
+        Action::Clear => {
+            agent::marks::clear(app);
+            Outcome::Done
+        }
         Action::Start(text) => match agent::start_spoken(app, &text).await {
             // The bar shows the task now.
             Ok(()) => Outcome::Done,
@@ -1036,10 +1094,21 @@ async fn act(app: &AppHandle, action: Action, heard: &str, understood: Instant) 
             "Say a little more, or hold {} while you speak.",
             shortcut(app)
         )),
-        Action::Ignore(Why::NeedsKey) => hint(format!(
-            "Hold {} while you speak to change the task. Without it, Sky-Dev follows only stop, pause and continue.",
+        Action::Ignore(Why::ClickNeedsKey) => hint(format!(
+            "Hold {} while you say “click”. Then Sky-Dev clicks where your pointer is.",
             shortcut(app)
         )),
+        Action::Ignore(Why::NeedsKey) => {
+            let follows = if agent::guides(app) {
+                "“next”, “again”, “help”, stop and pause"
+            } else {
+                "stop, pause and continue"
+            };
+            hint(format!(
+                "Hold {} while you speak to change the task. Without it, Sky-Dev follows only {follows}.",
+                shortcut(app)
+            ))
+        }
     }
 }
 
