@@ -314,6 +314,30 @@ async fn a_download_that_breaks_off_goes_on_where_it_stopped() {
 }
 
 #[tokio::test]
+async fn what_arrived_is_kept_for_the_next_try() {
+    let content = content(8);
+    let mut answers = vec![cut_off(&content, SIZE / 4)];
+    answers.extend((0..4).map(|_| answer(0, b"")));
+    let server = Server::start(answers).await;
+    let folder = Folder::new();
+    let whisper = whisper(
+        &folder,
+        &server.source,
+        vec![model("a", &content)],
+        PATIENCE,
+    );
+    let model = whisper.find("a").unwrap();
+    assert_eq!(whisper.kept(model), 0);
+    assert!(whisper.download(model).await.is_err());
+    assert_eq!(whisper.kept(model), SIZE as u64 / 4);
+    assert!(!whisper.has(model));
+    // Someone who does not want it after all can get rid of it.
+    whisper.remove(model).unwrap();
+    assert_eq!(whisper.kept(model), 0);
+    assert_eq!(folder.files(), Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn a_server_that_cannot_go_on_starts_over() {
     let content = content(3);
     let server = Server::start(vec![cut_off(&content, SIZE / 2), answer(200, &content)]).await;

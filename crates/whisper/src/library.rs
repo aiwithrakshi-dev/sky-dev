@@ -104,6 +104,13 @@ impl Whisper {
         fs::metadata(self.path(model)).is_ok_and(|file| file.is_file() && file.len() == model.bytes)
     }
 
+    /// How many bytes are there of a download that was not completed. The next
+    /// one goes on from there.
+    #[must_use]
+    pub fn kept(&self, model: &Model) -> u64 {
+        fs::metadata(self.part(model)).map_or(0, |file| file.len())
+    }
+
     /// Deletes a model, and what is there of a download that was not
     /// completed. This may have to wait until the model is done with a
     /// sentence, so call it where that does not matter.

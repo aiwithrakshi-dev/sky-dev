@@ -11,9 +11,9 @@ pub enum WhisperError {
     )]
     WrongSystem,
     #[error(
-        "This computer's processor is too old to turn speech into text by itself. Choose a Transcriber model from a provider instead."
+        "This computer's processor cannot run speech models, because it has no AVX2. Choose a Transcriber model from a provider instead."
     )]
-    OldProcessor,
+    Processor,
     #[error("The speech model is not on this computer. Download it in Settings, under Models.")]
     NotDownloaded,
     #[error(

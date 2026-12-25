@@ -31,6 +31,7 @@ const speechModel = (id: string, bytes: number): SpeechModel => ({
   bytes,
   downloaded: false,
   received: null,
+  kept: 0,
 });
 
 /** A small stand-in for the core. Commands can change the status. */
@@ -278,6 +279,7 @@ test("cancels a download, and says why another one did not work", async () => {
   const { speech, calls } = core({
     download_speech_model: ({ model }: { model: string }) => {
       if (model === "tiny") {
+        if (speech.models[0]) speech.models[0].kept = 31_000_000;
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
         throw "Sky-Dev could not reach huggingface.co.";
       }
@@ -299,6 +301,10 @@ test("cancels a download, and says why another one did not work", async () => {
   const card = await section("Speech on this computer");
   fireEvent.click(await card.findByRole("button", { name: "Download Whisper tiny" }));
   expect(await card.findByText("Sky-Dev could not reach huggingface.co.")).toBeTruthy();
+  // What arrived of it can be used later, or deleted.
+  expect(await card.findByText("31 MB are already here. Download gets the rest.")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Delete Whisper tiny" })).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Delete Whisper base" })).toBeNull();
 
   fireEvent.click(await card.findByRole("button", { name: "Download Whisper base" }));
   fireEvent.click(await card.findByRole("button", { name: "Cancel the download of Whisper base" }));
@@ -350,10 +356,10 @@ test("goes back to a provider, and deletes a speech model", async () => {
 
 test("says so when this computer cannot turn speech into text", async () => {
   const { speech } = core({});
-  speech.problem = "This computer's processor is too old.";
+  speech.problem = "This computer's processor cannot run speech models.";
   render(<Models />);
   const card = await section("Speech on this computer");
-  expect(await card.findByText("This computer's processor is too old.")).toBeTruthy();
+  expect(await card.findByText("This computer's processor cannot run speech models.")).toBeTruthy();
   expect(card.queryByRole("button")).toBeNull();
 });
 

@@ -137,7 +137,8 @@ interface RowProps {
 }
 
 function Row({ model, used, busy, waiting, ...on }: RowProps) {
-  const { name, about, bytes, downloaded, received } = model;
+  const { name, about, bytes, downloaded, received, kept } = model;
+  const partly = !downloaded && received === null && kept > 0;
   return (
     <li className="py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -148,6 +149,9 @@ function Row({ model, used, busy, waiting, ...on }: RowProps) {
             {used && <span className={`ml-2 font-normal ${good}`}>✓ In use</span>}
           </p>
           <p className={muted}>{about}</p>
+          {partly && (
+            <p className={muted}>{megabytes(kept)} MB are already here. Download gets the rest.</p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {received !== null ? (
@@ -181,15 +185,6 @@ function Row({ model, used, busy, waiting, ...on }: RowProps) {
               >
                 {used ? "Stop using" : "Use"}
               </button>
-              <button
-                type="button"
-                className={quietButton}
-                aria-label={`Delete ${name}`}
-                disabled={busy}
-                onClick={on.onDelete}
-              >
-                Delete
-              </button>
             </>
           ) : (
             <button
@@ -202,12 +197,23 @@ function Row({ model, used, busy, waiting, ...on }: RowProps) {
               Download
             </button>
           )}
+          {(downloaded || partly) && (
+            <button
+              type="button"
+              className={quietButton}
+              aria-label={`Delete ${name}`}
+              disabled={busy || (partly && waiting)}
+              onClick={on.onDelete}
+            >
+              Delete
+            </button>
+          )}
         </div>
       </div>
       {received !== null && (
         <div className="mt-2 flex items-center gap-3 text-sm">
           <progress
-            className="h-2 min-w-0 flex-1 accent-teal-700"
+            className="h-2 min-w-0 flex-1 appearance-none overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-neutral-200 [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-bar]:bg-neutral-700 dark:[&::-webkit-progress-value]:bg-teal-500"
             aria-label={`Download of ${name}`}
             max={bytes}
             value={received}

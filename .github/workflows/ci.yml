@@ -63,7 +63,8 @@ jobs:
       - name: How the speech engine was built
         shell: pwsh
         run: |
-          $logs = Get-ChildItem target/debug/build/whisper-rs-sys-*/out/build -Recurse -Filter CL.command.1.tlog
+          $logs = Get-ChildItem target/debug/build -Recurse -Filter CL.command.1.tlog |
+            Where-Object { $_.FullName -like '*whisper-rs-sys*' }
           if (-not $logs) { throw 'The compiler left no log.' }
           foreach ($log in $logs) {
             # Each file is named in a line that starts with ^. How it was

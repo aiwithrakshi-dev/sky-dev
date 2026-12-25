@@ -51,9 +51,11 @@ column is for the usual setting, where Sky-Dev asks before dangerous steps only.
 ## Voice
 
 The workflow *Installers* tests listening in the installed app on Windows, with
-made-up sound and a pretend server that answers with words the test wrote down.
-Whether a real model understands a real voice through a real microphone can only
-be tested by hand. Use a quiet room first, then a loud one.
+made-up sound and a pretend server that answers with words the test wrote down, and
+at the end with a synthetic voice and the smallest speech model. Whether a model
+understands a real voice through a real microphone can only be tested by hand. Use a
+quiet room first, then a loud one. Do the list twice: with a Transcriber model, and
+with **Speech on this computer**.
 
 | Do this | Must happen |
 |---|---|
@@ -74,12 +76,22 @@ be tested by hand. Use a quiet room first, then a loud one.
 | Unplug the microphone while it listens | It goes on with another one, or says that there is none |
 | In **Settings**, change the talk shortcut, on a keyboard that is not a US one | The settings show the keys as they are printed, and those keys work |
 | In **Settings**, untick both kinds of listening | Only the talk shortcut and the microphone button still listen |
-| Look at **Usage** afterwards | There is a row called Voice |
+| In **Models**, download a speech model. Unplug the network in the middle, and plug it in again | It goes on by itself, or says what to do. The next try continues where it stopped |
+| Press **Test** for each speech model | It says how long a short sentence takes. Write it down |
+| Turn off the internet. With a speech model in use, open the bar and say "scroll down" | The window under the pointer scrolls |
+| Say "open Notepad", then "scroll to the bottom", "zoom in" and "go back" in a browser | Each happens at once, without a plan |
+| Say "copy" without the talk shortcut, then with it | Nothing the first time. The second time the selection is copied |
+| Say "close window" with the setting for every risky step | It asks first |
+| Ask for something aloud, such as task 3 | The answer is read out. The bar stays quiet if you type the same |
+| While it speaks, say "stop" | Nothing: it does not listen. **Stop speaking** and the talk shortcut end it at once |
+| Let it read out a question, and say "yes" | Nothing is allowed. Only the buttons in the bar count |
+| Turn the sound up, and ask for something aloud | It never answers itself |
+| Look at **Usage** afterwards | There is a row called Voice. On this computer it costs nothing |
 | Search the log for a word you said | It is not there |
 
 ## Results
 
 Add a row for each run. Leave out nothing that failed.
 
-| Date | Version | System | Planner model | Transcriber model | Passed | Problems |
+| Date | Version | System | Planner model | Transcriber or speech model | Passed | Problems |
 |---|---|---|---|---|---|---|

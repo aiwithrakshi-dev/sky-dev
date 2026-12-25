@@ -45,8 +45,9 @@ what you typed is saved on this computer as the task's name on the Usage page.
 ## When it listens
 
 The one Allow covers the microphone. You can take that part back by itself in the
-settings. Sky-Dev does not listen until you have allowed it and have chosen a
-Transcriber model. After that the microphone is open:
+settings. Sky-Dev does not listen until you have allowed it and have chosen what
+turns speech into text: this computer, or the Transcriber model of a provider. After
+that the microphone is open:
 
 - when the bar opens or you press its microphone button, until you have made a
   request or nobody has spoken for 20 seconds
@@ -61,20 +62,39 @@ it under Privacy in its settings.
 While the microphone is open, Sky-Dev measures on this computer how loud the
 sound is, and nothing else. Sound that is no louder than the room is dropped
 here and goes nowhere. So is anything shorter than a word. Each longer stretch
-that is louder, up to 30 seconds, is sent as a recording to the provider of your
-Transcriber model, which sends back the words.
+that is louder, up to 30 seconds, is turned into text:
+
+- **On this computer**, if you downloaded a speech model and use it. The sound then
+  never leaves this computer. That is so for every sound, also while a task runs.
+- **By the provider** of your Transcriber model, if you chose one instead. Sky-Dev
+  sends it the recording, and it sends back the words.
+
+If you change from one to the other, an open microphone closes first. What you were
+saying at that moment is dropped.
 
 Sky-Dev cannot tell speech from other loud sound, or your voice from another
-one. So the provider also gets what people near you say, and what a video says,
+one. So a provider also gets what people near you say, and what a video says,
 while the microphone is open.
 
-A recording is held in memory until the provider has answered. It is never saved.
+A recording is held in memory until there is text, or an error. It is never saved.
 The words are shown in the bar when Sky-Dev did not simply do what they said.
-A request you say is then handled like one you type: it goes to your Planner and
-Decider, and its start is saved as the task's name on the Usage page.
+A request you say is then handled like one you type, whoever turned it into text:
+it goes to your Planner and Decider, and its start is saved as the task's name on
+the Usage page. A command that happens at once, such as "scroll down", is not sent
+to your Planner. If the safety rules do not cover it, your Decider gets it.
 
 If more than 12 stretches of sound come within a minute, Sky-Dev stops listening
 and says so. That is a room full of sound, not requests.
+
+## When it speaks
+
+If you asked aloud, Sky-Dev says its answers and questions aloud. It uses the voice
+of your system, which works without internet and sends nothing anywhere. People
+near you can hear it: an answer may contain what is on your screen. You can turn
+this off in the settings.
+
+The microphone picks this voice up as well. Whatever is heard while Sky-Dev speaks,
+and for 0.7 seconds after that, is dropped on this computer.
 
 ## On the Models page
 
@@ -85,6 +105,13 @@ Sky-Dev contacts the providers you connect when you press a button:
 - **Test model** sends a small made-up picture or question. For a Transcriber it
   sends one second of a tone that Sky-Dev makes itself. The microphone is not
   used. Your provider charges for it, usually less than a cent.
+
+**Download** gets a speech model from `huggingface.co`, which passes the request on
+to a server of its own, under `hf.co`. They learn your internet address, the name of
+the model and the version of Sky-Dev. Nothing else is sent, and nobody is asked
+again after that. The model is a file on this computer, in the folder
+`speech-models` next to the logs. **Delete** removes it. Its own **Test** sends
+nothing.
 
 ## On this computer
 

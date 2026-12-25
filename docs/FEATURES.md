@@ -62,11 +62,11 @@ This is the main difference between the three products.
 |---|---|
 | Works inside an app while your pointer stays still | F4 Background, on both systems |
 | Dry run that plans and sends nothing | F4 Preview |
-| Instant commands that skip the model | F6. So far "stop", "pause" and "continue", which skip the Planner but not speech-to-text |
+| Instant commands that skip the model | F6. "Stop", "pause" and "continue", and single steps such as "scroll down". They skip the Planner, and pass the safety gate |
 | Separate fast model for yes/no and risk questions | F7 Decider |
 | Acts on accessibility elements by ID, re-checked before use | F2, F3 |
 | Private mode for one app; password managers blacked out | F2 |
-| Local speech-to-text, checksum verified | F6, not built yet. Speech goes to the provider you choose, which may be a server on your own computer |
+| Local speech-to-text, checksum verified | F6, on both systems. Three sizes of Whisper, checked every time they are loaded |
 | Per-stage latency log | Quality bar |
 | Local MCP server with a bearer token | Phase 9, only on request |
 | Always-on realtime voice session | Phase 9, only on request |
@@ -85,6 +85,7 @@ This is the main difference between the three products.
 
 - **Speed.** OpenAI says it rebuilt its inference stack for Skydive [S1].
   Sky-Dev calls ordinary provider APIs, so each planning step waits for a model
-  reply. Instant commands are the only part that can feel immediate.
+  reply. Instant commands are the only part that can feel immediate, and even they
+  wait for speech-to-text.
 - **Shortcut.** Ctrl+Space is already used by code editors and by some keyboard
   input methods. Skydive uses Ctrl+Shift+Space on Windows [S2].

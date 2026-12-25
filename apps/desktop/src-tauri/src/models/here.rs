@@ -52,6 +52,8 @@ struct SpeechModel {
     downloaded: bool,
     /// How many of the bytes have arrived, while it is being downloaded.
     received: Option<u64>,
+    /// How many are there of a download that was not completed.
+    kept: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -86,6 +88,7 @@ pub async fn speech_here(app: AppHandle) -> Result<SpeechHereStatus> {
                     received: progress
                         .filter(|progress| progress.model == model.id)
                         .map(|progress| progress.received),
+                    kept: whisper.kept(model),
                 })
                 .collect(),
             languages: sky_whisper::languages()

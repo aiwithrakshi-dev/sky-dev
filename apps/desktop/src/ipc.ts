@@ -101,6 +101,8 @@ export interface SpeechModel {
   downloaded: boolean;
   /** How many of the bytes have arrived, while it is being downloaded. */
   received: number | null;
+  /** How many are there of a download that was not completed. */
+  kept: number;
 }
 
 export interface SpeechHere extends SpeechChoice {

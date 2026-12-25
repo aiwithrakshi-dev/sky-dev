@@ -60,6 +60,25 @@ jobs:
         run: cargo clippy --workspace --all-targets --keep-going --locked
       - name: Rust tests
         run: cargo test --workspace --locked
+      - name: Keep the smallest speech model
+        uses: actions/cache@v6
+        with:
+          path: speech/ggml-tiny.bin
+          key: ggml-tiny-be07e048
+      - name: Record the voice of the system
+        run: |
+          mkdir -p speech
+          [ -f speech/ggml-tiny.bin ] || curl -fsSL -o speech/ggml-tiny.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin
+          say -o speech/words.wav --file-format=WAVE --data-format=LEI16@16000 \
+            'Scroll down, please. Then open the calculator.'
+          ls -l speech
+      - name: Real speech
+        env:
+          SKY_WHISPER_MODELS: ${{ github.workspace }}/speech
+          SKY_WHISPER_SPEECH: ${{ github.workspace }}/speech/words.wav
+          SKY_WHISPER_WORDS: scroll down open calculator
+        run: cargo test --locked -p sky-whisper --test speech -- --ignored --nocapture
       - name: Build app
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle

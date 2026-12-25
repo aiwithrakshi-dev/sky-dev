@@ -7,9 +7,9 @@ AWS_LC_SYS_PREBUILT_NASM = "1"
 # everything that starts with GGML_ or CMAKE_ to CMake.
 #
 # Sky-Dev runs on other computers than the one that builds it. So the engine is
-# not built for this processor, but for all that Intel and AMD have made for
-# PCs since about 2013. sky-whisper checks the processor before it uses the
-# engine. These have no effect for Apple's own processors.
+# not built for this processor, but for any that has AVX2, which is most PCs
+# since about 2013. sky-whisper checks that before it uses the engine. These have
+# no effect for Apple's own processors.
 GGML_NATIVE = "OFF"
 GGML_SSE42 = "ON"
 GGML_AVX = "ON"

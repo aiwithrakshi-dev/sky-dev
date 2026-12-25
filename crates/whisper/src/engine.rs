@@ -75,7 +75,7 @@ mod here {
         if fits {
             Ok(())
         } else {
-            Err(WhisperError::OldProcessor)
+            Err(WhisperError::Processor)
         }
     }
 
