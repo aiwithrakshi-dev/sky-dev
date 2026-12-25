@@ -5,20 +5,21 @@ use std::{
 
 use reqwest::{
     Response, Url,
-    header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER},
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER},
     redirect::Policy,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     Decider, Decision, Input, ModelInfo, Planner, ProviderError, ProviderId, Question, Reply,
-    Request, Result, Turn,
+    Request, Result, Transcriber, Transcript, Turn,
     anthropic::{self, MessageDecoder},
     chat::{self, ChatDecoder},
     openai::{self, ResponseDecoder},
+    speech,
     sse::EventSplitter,
     types::Timing,
     wire::{Decoder, text},
@@ -33,6 +34,10 @@ const RETRIES: u32 = 2;
 const FIRST_WAIT: Duration = Duration::from_millis(500);
 /// If the provider asks for more than this, the user should know.
 const LONGEST_WAIT: Duration = Duration::from_secs(20);
+/// Someone is waiting to be understood. A sentence takes a second or two.
+const SPEECH_TIME: Duration = Duration::from_secs(45);
+/// A server of the user's own may first have to load the model from disk.
+const LOCAL_SPEECH_TIME: Duration = Duration::from_secs(120);
 /// Enough to think briefly before a one-word answer.
 const DECISION_TOKENS: u32 = 2000;
 const LONGEST_REASON: usize = 200;
@@ -42,8 +47,18 @@ pub struct Client {
     provider: ProviderId,
     http: reqwest::Client,
     base: Url,
+    /// On this computer or in the same private network.
+    local: bool,
     headers: HeaderMap,
     key: Option<SecretString>,
+}
+
+/// What goes along with a request.
+#[derive(Clone, Copy)]
+enum Content<'a> {
+    Nothing,
+    Json(&'a Value),
+    Form(&'a speech::Form),
 }
 
 impl Client {
@@ -61,14 +76,14 @@ impl Client {
         };
         let base = parse_address(address.unwrap_or(default))?;
 
-        let is_local = is_local(&base);
+        let local = is_local(&base);
         let mut http = reqwest::Client::builder()
             .user_agent(concat!("Sky-Dev/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(if is_local { LOCAL_SILENCE } else { SILENCE })
+            .read_timeout(if local { LOCAL_SILENCE } else { SILENCE })
             // A redirect could send the key to another site.
             .redirect(Policy::none());
-        if is_local {
+        if local {
             http = http.no_proxy();
         }
         Ok(Self {
@@ -78,6 +93,7 @@ impl Client {
                 ProviderError::Unreachable
             })?,
             base,
+            local,
             headers: headers(provider, key.as_ref())?,
             key,
         })
@@ -89,12 +105,13 @@ impl Client {
             let path = match self.provider {
                 ProviderId::Anthropic => anthropic::MODELS_PATH,
                 ProviderId::OpenRouter => {
-                    self.send(chat::OPENROUTER_KEY_PATH, None).await?;
+                    self.send(chat::OPENROUTER_KEY_PATH, Content::Nothing)
+                        .await?;
                     "models"
                 }
                 ProviderId::OpenAi | ProviderId::Compatible => "models",
             };
-            let response = match self.send(path, None).await {
+            let response = match self.send(path, Content::Nothing).await {
                 // The server is there, but this is not where its models are.
                 Err(ProviderError::NoSuchModel) => return Err(ProviderError::Unreadable),
                 other => other?,
@@ -113,6 +130,76 @@ impl Client {
             })
         })
         .await
+    }
+
+    /// Lists the models that turn speech into text. A provider without any
+    /// gives an empty list.
+    pub async fn speech_models(&self, cancel: &CancellationToken) -> Result<Vec<ModelInfo>> {
+        match self.provider {
+            // Its API takes text and pictures, and no sound.
+            ProviderId::Anthropic => Ok(Vec::new()),
+            ProviderId::OpenAi => {
+                let mut models = self.models(cancel).await?;
+                models.retain(|model| speech::hears(&model.id));
+                Ok(models)
+            }
+            ProviderId::OpenRouter => {
+                or_cancelled(cancel, async {
+                    let body: Value = self
+                        .send(speech::OPENROUTER_MODELS_PATH, Content::Nothing)
+                        .await?
+                        .json()
+                        .await
+                        .map_err(|_| ProviderError::Unreadable)?;
+                    if !body["data"].is_array() {
+                        return Err(ProviderError::Unreadable);
+                    }
+                    Ok(speech::openrouter_models(&body))
+                })
+                .await
+            }
+            // A server of the user's own does not say what its models are for.
+            ProviderId::Compatible => self.models(cancel).await,
+        }
+    }
+
+    async fn hear(&self, model: &str, wav: &[u8]) -> Result<Transcript> {
+        let start = Instant::now();
+        let response = match self.provider {
+            ProviderId::Anthropic => return Err(ProviderError::NoSpeech),
+            ProviderId::OpenRouter => {
+                let body = speech::openrouter_body(model, wav);
+                self.send(speech::PATH, Content::Json(&body)).await
+            }
+            ProviderId::OpenAi | ProviderId::Compatible => {
+                let form = speech::form(model, wav);
+                self.send(speech::PATH, Content::Form(&form)).await
+            }
+        };
+        let response = match response {
+            // Servers that only chat have nothing at this address.
+            Err(ProviderError::NoSuchModel) if self.provider == ProviderId::Compatible => {
+                return Err(ProviderError::NoSpeech);
+            }
+            other => other?,
+        };
+        let first = start.elapsed();
+        let body: Value = response.json().await.map_err(|error| {
+            if error.is_timeout() {
+                ProviderError::TimedOut
+            } else {
+                ProviderError::Unreadable
+            }
+        })?;
+        let (text, usage) = speech::transcript(&body)?;
+        Ok(Transcript {
+            text,
+            usage,
+            timing: Timing {
+                first,
+                total: start.elapsed(),
+            },
+        })
     }
 
     async fn reply(
@@ -139,7 +226,7 @@ impl Client {
         };
 
         let start = Instant::now();
-        let mut response = self.send(path, Some(&body)).await?;
+        let mut response = self.send(path, Content::Json(&body)).await?;
         let mut first = None;
         let mut splitter = EventSplitter::default();
         let mut complete = false;
@@ -179,16 +266,21 @@ impl Client {
     }
 
     /// Sends a request, again if that can help, until it is accepted.
-    async fn send(&self, path: &str, body: Option<&Value>) -> Result<Response> {
+    async fn send(&self, path: &str, content: Content<'_>) -> Result<Response> {
         let url = self
             .base
             .join(path)
             .map_err(|_| ProviderError::BadAddress(BAD_ADDRESS))?;
         let mut attempt = 0;
         loop {
-            let request = match body {
-                Some(body) => self.http.post(url.clone()).json(body),
-                None => self.http.get(url.clone()),
+            let request = match content {
+                Content::Nothing => self.http.get(url.clone()),
+                Content::Json(body) => self.http.post(url.clone()).json(body),
+                Content::Form(form) => self
+                    .http
+                    .post(url.clone())
+                    .header(CONTENT_TYPE, &form.content_type)
+                    .body(form.body.clone()),
             };
             let (error, may_retry) = match request.headers(self.headers.clone()).send().await {
                 Ok(response) if response.status().is_success() => return Ok(response),
@@ -303,6 +395,28 @@ impl Decider for Client {
             usage: reply.usage,
             timing: reply.timing,
         })
+    }
+}
+
+#[async_trait::async_trait]
+impl Transcriber for Client {
+    async fn transcribe(
+        &self,
+        model: &str,
+        wav: &[u8],
+        cancel: &CancellationToken,
+    ) -> Result<Transcript> {
+        let patience = if self.local {
+            LOCAL_SPEECH_TIME
+        } else {
+            SPEECH_TIME
+        };
+        or_cancelled(cancel, async {
+            timeout(patience, self.hear(model, wav))
+                .await
+                .unwrap_or(Err(ProviderError::TimedOut))
+        })
+        .await
     }
 }
 

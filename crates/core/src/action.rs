@@ -83,6 +83,23 @@ impl Action {
             _ => false,
         }
     }
+
+    /// Whether the safety gate judges it by what is on the screen. Turning
+    /// the wheel where the pointer is, or opening an app, is judged by the
+    /// step alone.
+    pub(crate) fn is_judged_by_the_screen(&self) -> bool {
+        match self {
+            Self::Click { .. } | Self::Drag { .. } | Self::TypeText(_) | Self::PressKeys { .. } => {
+                true
+            }
+            Self::Scroll { place, .. } | Self::Annotate { place, .. } => place.is_some(),
+            Self::OpenApp(_)
+            | Self::FocusWindow(_)
+            | Self::Wait(_)
+            | Self::AskUser(_)
+            | Self::Done(_) => false,
+        }
+    }
 }
 
 /// One action, and what the model says it is for.

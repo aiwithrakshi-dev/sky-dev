@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       os:
-        description: The machine to use, such as macos-latest
+        description: The machine to use, such as macos-latest for Apple silicon
         required: true
   pull_request:
 
@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Macs are often all in use. Then start this by hand with another one.
-        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["windows-latest", "macos-latest"]') }}
+        # An Intel Mac, because Apple silicon ones are often all in use.
+        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["windows-latest", "macos-26-intel"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -54,24 +54,39 @@ jobs:
         run: |
           defaults write -g NSDocumentSaveNewDocumentsToCloud -bool false
           defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledFile -bool false
-      # Shows whether this machine can save from TextEdit at all, without
-      # Sky-Dev pressing anything.
+      # Can this machine save from TextEdit at all? Nothing of Sky-Dev runs here.
+      # If the window for it does not come up, the task that needs it is
+      # skipped, and says why. Only System Events is asked: anything else makes
+      # the system ask for a permission, and nobody is there to give it.
       - name: Does saving work here without us?
         if: runner.os == 'macOS'
-        continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
           mkdir -p everyday
-          open -a TextEdit; sleep 8
-          osascript -e 'tell application "System Events" to keystroke "hello"'; sleep 1
+          ask() { osascript -e 'with timeout of 5 seconds' -e "tell application \"System Events\" to tell process \"TextEdit\" to $1" -e 'end timeout' 2>&1 || true; }
+          # Just after the start of the machine, apps may not answer for a while.
+          for start in 1 2 3 4 5; do
+            open -a TextEdit; sleep 8
+            before=$(ask 'get name of windows')
+            echo "windows before: $before"
+            [ "$before" = Untitled ] && break
+            pkill -9 -x TextEdit || true; sleep 5
+          done
           osascript -e 'tell application "System Events" to keystroke "s" using command down'
+          saves=no
           for look in 1 2 3 4 5; do
             sleep 3
-            osascript -e 'with timeout of 5 seconds' -e 'tell application "System Events" to tell process "TextEdit" to get {count of sheets of window 1, name of windows}' -e 'end timeout' || echo "TextEdit does not answer"
+            after=$(ask 'get {count of sheets of window 1, name of windows}')
+            echo "windows after: $after"
+            case "$after" in "1, "*) saves=yes; break;; esac
           done
+          echo "TextEdit shows where to save: $saves"
           screencapture -x everyday/save-without-us.jpg
           pkill -9 -x TextEdit || true
           sleep 2
+          if [ "$before" = Untitled ] && [ $saves = no ]; then
+            echo 'SKY_IMPOSSIBLE=Save the shopping list' >> "$GITHUB_ENV"
+          fi
       - name: Do the tasks
         run: target/debug/sky-real-desktop everyday
         timeout-minutes: 12

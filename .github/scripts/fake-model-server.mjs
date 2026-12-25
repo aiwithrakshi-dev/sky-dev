@@ -5,6 +5,12 @@
 // gets no reply at all, so that stopping it can be tested. One that contains
 // "take your time" gets slow replies, so that the user can take over. One that
 // contains "in one go" gets its first two steps in one reply.
+//
+// It does not understand speech. It checks that it was sent sound the way the
+// app says it sends it, and answers with what the file said.txt says at that
+// moment, in the folder it was started from. Without that file it heard
+// nothing.
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 
 const PLAN = [
@@ -14,6 +20,50 @@ const PLAN = [
   ["done", { summary: "The plan is to write the note in Notepad." }],
 ];
 const MODELS = { object: "list", data: [{ id: "test-model" }, { id: "another-model" }] };
+const SAID = "said.txt";
+
+/** The parts of a form, by name. */
+function fields(type, body) {
+  const boundary = /boundary=(?:"([^"]+)"|([^;]+))/.exec(type ?? "");
+  if (!boundary) throw new Error("this is not a form");
+  const line = Buffer.from(`--${boundary[1] ?? boundary[2]}`);
+  const found = new Map();
+  let from = body.indexOf(line);
+  while (from !== -1) {
+    const start = from + line.length;
+    const next = body.indexOf(line, start);
+    if (next === -1) break;
+    // A line break, what the part is, an empty line, the part, a line break.
+    const part = body.subarray(start + 2, next - 2);
+    const split = part.indexOf("\r\n\r\n");
+    const name = /name="([^"]*)"/.exec(part.subarray(0, Math.max(split, 0)).toString("latin1"));
+    if (name) found.set(name[1], part.subarray(split + 4));
+    from = next;
+  }
+  return found;
+}
+
+/** How long a sound file is and how loud it gets, if it is one the app makes. */
+function sound(file) {
+  const tag = (at) => file.toString("latin1", at, at + 4);
+  if (file.length < 44 || tag(0) !== "RIFF" || tag(8) !== "WAVE" || tag(36) !== "data") {
+    throw new Error("the file is not a WAV file");
+  }
+  const [kind, channels, bits] = [20, 22, 34].map((at) => file.readUInt16LE(at));
+  const rate = file.readUInt32LE(24);
+  if (kind !== 1 || channels !== 1 || rate !== 16000 || bits !== 16) {
+    throw new Error(`the sound has ${channels} channels, ${rate} Hz and ${bits} bits`);
+  }
+  const samples = (file.length - 44) / 2;
+  if (file.readUInt32LE(40) !== samples * 2 || file.readUInt32LE(4) !== file.length - 8) {
+    throw new Error("the file is not as long as it says");
+  }
+  let loudest = 0;
+  for (let index = 0; index < samples; index += 1) {
+    loudest = Math.max(loudest, Math.abs(file.readInt16LE(44 + index * 2)));
+  }
+  return { seconds: samples / rate, loudest: loudest / 32768 };
+}
 
 const wantsKey = process.argv.includes("--key");
 createServer(async (request, response) => {
@@ -27,6 +77,26 @@ createServer(async (request, response) => {
   }
   if (request.method !== "POST") {
     reply(200, MODELS);
+    return;
+  }
+
+  if (request.url.endsWith("/audio/transcriptions")) {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    try {
+      const form = fields(request.headers["content-type"], Buffer.concat(chunks));
+      const model = form.get("model")?.toString() ?? "";
+      if (!MODELS.data.some(({ id }) => id === model)) throw new Error(`no model "${model}"`);
+      const { seconds, loudest } = sound(form.get("file") ?? Buffer.alloc(0));
+      const said = (await readFile(SAID, "utf8").catch(() => "")).trim();
+      console.log(
+        `Server: transcribe for ${model}, ${seconds.toFixed(2)} s of sound, loudest ${loudest.toFixed(2)}, said "${said}"`,
+      );
+      reply(200, { text: said, usage: { type: "duration", seconds: Math.ceil(seconds) } });
+    } catch (error) {
+      console.log(`Server: no transcript, ${error.message}`);
+      reply(400, { error: { message: error.message } });
+    }
     return;
   }
 

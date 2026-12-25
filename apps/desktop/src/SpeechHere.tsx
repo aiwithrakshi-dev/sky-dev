@@ -1,0 +1,230 @@
+import { useCallback, useEffect, useId, useState } from "react";
+
+import {
+  cancelSpeechDownload,
+  chooseSpeechModel,
+  deleteSpeechModel,
+  downloadSpeechModel,
+  getSpeechHere,
+  setSpeechLanguage,
+  testSpeechModel,
+  type SpeechHere as Status,
+  type SpeechModel,
+} from "./ipc";
+import { button, card, field, good, muted, quietButton } from "./ui";
+import { OutcomeText, useAction } from "./useAction";
+
+/** How often it looks how far a download is. */
+const LOOK_EVERY_MS = 500;
+
+/** Speech recognition on this computer: getting a model for it and using it. */
+export function SpeechHere({ onChange }: { onChange: () => Promise<unknown> }) {
+  const heading = useId();
+  const [status, setStatus] = useState<Status | null>(null);
+  // Its button stays busy until the model is there. The others still work.
+  const download = useAction();
+  const { busy, outcome, run } = useAction();
+
+  const look = useCallback(async () => {
+    setStatus(await getSpeechHere());
+    return null;
+  }, []);
+  useEffect(() => {
+    void run(look);
+  }, [run, look]);
+
+  const downloading = status?.models.find((model) => model.received !== null);
+  const follow = download.busy || downloading !== undefined;
+  useEffect(() => {
+    if (!follow) return;
+    const timer = setInterval(() => {
+      // The next look comes in a moment.
+      look().catch(() => undefined);
+    }, LOOK_EVERY_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [follow, look]);
+
+  /** Does something, then shows what it changed. */
+  const change = async (work: () => Promise<string | null>) => {
+    try {
+      return await work();
+    } finally {
+      await look();
+      await onChange();
+    }
+  };
+
+  return (
+    <section aria-labelledby={heading} className={card}>
+      <h3 id={heading} className="text-sm font-medium">
+        Speech on this computer
+      </h3>
+      <p className={`mt-1 text-sm ${muted}`}>
+        Turns what you say into text without sending it anywhere, and costs nothing. You download a
+        model once, from huggingface.co. After that it also works without internet.
+      </p>
+      {status?.problem != null && <p className="mt-3 text-sm">{status.problem}</p>}
+      {status?.problem === null && (
+        <ul className="mt-3 divide-y divide-neutral-200 dark:divide-neutral-700">
+          {status.models.map((model) => (
+            <Row
+              key={model.id}
+              model={model}
+              used={model.id === status.model}
+              busy={busy}
+              waiting={follow}
+              onDownload={() =>
+                void download.run(() => change(() => downloadSpeechModel(model.id)))
+              }
+              onCancel={() => void run(cancelSpeechDownload)}
+              onUse={() => void run(() => change(() => chooseSpeechModel(model.id)))}
+              onStopUsing={() => void run(() => change(() => chooseSpeechModel(null)))}
+              onTest={() => void run(testSpeechModel)}
+              onDelete={() =>
+                void run(() =>
+                  change(async () => {
+                    await deleteSpeechModel(model.id);
+                    return `${model.name} is deleted.`;
+                  }),
+                )
+              }
+            />
+          ))}
+        </ul>
+      )}
+      {status?.problem === null && status.model !== null && (
+        <label className="mt-3 block text-sm">
+          The language you speak
+          <select
+            className={`${field} mt-1 block w-full`}
+            value={status.language ?? ""}
+            disabled={busy}
+            onChange={(event) => {
+              const language = event.target.value || null;
+              void run(() => change(() => setSpeechLanguage(language)));
+            }}
+          >
+            <option value="">Find it out each time (takes twice as long)</option>
+            {status.languages.map(({ code, name }) => (
+              <option key={code} value={code}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <OutcomeText outcome={download.outcome} />
+      <OutcomeText outcome={outcome} />
+    </section>
+  );
+}
+
+interface RowProps {
+  model: SpeechModel;
+  /** It is the one that turns speech into text. */
+  used: boolean;
+  busy: boolean;
+  /** Something is being downloaded, and only one thing can be. */
+  waiting: boolean;
+  onDownload: () => void;
+  onCancel: () => void;
+  onUse: () => void;
+  onStopUsing: () => void;
+  onTest: () => void;
+  onDelete: () => void;
+}
+
+function Row({ model, used, busy, waiting, ...on }: RowProps) {
+  const { name, about, bytes, downloaded, received, kept } = model;
+  const partly = !downloaded && received === null && kept > 0;
+  return (
+    <li className="py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 text-sm">
+          <p className="font-medium">
+            {name}
+            <span className={`ml-2 font-normal ${muted}`}>{megabytes(bytes)} MB</span>
+            {used && <span className={`ml-2 font-normal ${good}`}>✓ In use</span>}
+          </p>
+          <p className={muted}>{about}</p>
+          {partly && (
+            <p className={muted}>{megabytes(kept)} MB are already here. Download gets the rest.</p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {received !== null ? (
+            <button
+              type="button"
+              className={quietButton}
+              aria-label={`Cancel the download of ${name}`}
+              onClick={on.onCancel}
+            >
+              Cancel
+            </button>
+          ) : downloaded ? (
+            <>
+              {used && (
+                <button
+                  type="button"
+                  className={quietButton}
+                  aria-label={busy ? undefined : `Test ${name}`}
+                  disabled={busy}
+                  onClick={on.onTest}
+                >
+                  {busy ? "Working…" : "Test"}
+                </button>
+              )}
+              <button
+                type="button"
+                className={used ? quietButton : button}
+                aria-label={used ? `Stop using ${name}` : `Use ${name}`}
+                disabled={busy}
+                onClick={used ? on.onStopUsing : on.onUse}
+              >
+                {used ? "Stop using" : "Use"}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className={button}
+              aria-label={`Download ${name}`}
+              disabled={waiting}
+              onClick={on.onDownload}
+            >
+              Download
+            </button>
+          )}
+          {(downloaded || partly) && (
+            <button
+              type="button"
+              className={quietButton}
+              aria-label={`Delete ${name}`}
+              disabled={busy || (partly && waiting)}
+              onClick={on.onDelete}
+            >
+              Delete
+            </button>
+          )}
+        </div>
+      </div>
+      {received !== null && (
+        <div className="mt-2 flex items-center gap-3 text-sm">
+          <progress
+            className="h-2 min-w-0 flex-1 appearance-none overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-neutral-200 [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-bar]:bg-neutral-700 dark:[&::-webkit-progress-value]:bg-teal-500"
+            aria-label={`Download of ${name}`}
+            max={bytes}
+            value={received}
+          />
+          <p className={`tabular-nums ${muted}`}>
+            {megabytes(received)} of {megabytes(bytes)} MB
+          </p>
+        </div>
+      )}
+    </li>
+  );
+}
+
+const megabytes = (bytes: number) => Math.round(bytes / 1_000_000).toLocaleString("en-US");

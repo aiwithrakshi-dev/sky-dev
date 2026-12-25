@@ -20,7 +20,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
     defaults:
@@ -59,9 +59,67 @@ jobs:
         run: cargo clippy --workspace --all-targets --keep-going --locked
       - name: Rust tests
         run: cargo test --workspace --locked -- --show-output
+      # Fast, and with Microsoft's C++ library built in. See .cargo/config.toml.
+      - name: How the speech engine was built
+        shell: pwsh
+        run: |
+          # Without the little programs CMake tries the compiler on.
+          $logs = Get-ChildItem target/debug/build -Recurse -Filter CL.command.1.tlog |
+            Where-Object { $_.FullName -like '*whisper-rs-sys*' -and $_.FullName -notlike '*CMakeFiles*' }
+          foreach ($part in 'whisper', 'ggml', 'ggml-base', 'ggml-cpu') {
+            if ("$part.tlog" -notin $logs.Directory.Name) { throw "The compiler left no log about $part." }
+          }
+          foreach ($log in $logs) {
+            # Each file is named in a line that starts with ^. How it was
+            # compiled follows.
+            $command = Get-Content $log -Encoding Unicode | Where-Object { $_ -notlike '^*' } | Select-Object -First 1
+            Write-Host "$($log.Directory.Name): $command"
+            if (" $command " -notmatch ' /O2 ' -or " $command " -notmatch ' /MT ' -or $command -match ' /MD') {
+              throw "$($log.Directory.Name) was not built as intended."
+            }
+          }
+      - name: Keep the smallest speech model
+        uses: actions/cache@v6
+        with:
+          path: speech/ggml-tiny.bin
+          key: ggml-tiny-be07e048
+      - name: Record the voice of the system
+        shell: pwsh
+        run: |
+          New-Item speech -ItemType Directory -Force | Out-Null
+          if (-not (Test-Path speech/ggml-tiny.bin)) {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin -OutFile speech/ggml-tiny.bin
+          }
+          $voice = New-Object -ComObject SAPI.SpVoice
+          $voice.GetVoices() | ForEach-Object { Write-Host $_.GetDescription() }
+          $file = New-Object -ComObject SAPI.SpFileStream
+          # One channel of 16 bits at 16 kHz
+          $file.Format.Type = 18
+          # Creates the file
+          $file.Open((Join-Path $pwd 'speech/words.wav'), 3)
+          $voice.AudioOutputStream = $file
+          $voice.Speak('Scroll down, please. Then open the calculator.') | Out-Null
+          $file.Close()
+          Get-ChildItem speech
+      - name: Real speech
+        env:
+          SKY_WHISPER_MODELS: ${{ github.workspace }}/speech
+          SKY_WHISPER_SPEECH: ${{ github.workspace }}/speech/words.wav
+          SKY_WHISPER_WORDS: scroll down open calculator
+        run: cargo test --locked -p sky-whisper --test speech -- --ignored --nocapture
       - name: Build app
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle
+      # Windows does not come with Microsoft's C++ library. A program that wants
+      # it does not even start.
+      - name: The app needs nothing else installed
+        shell: pwsh
+        run: |
+          $program = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$pwd/target/release/sky-dev.exe"))
+          $wants = [regex]::Matches($program, '(?i)\b(msvcp|vcruntime|concrt|vcomp)\w*\.dll').Value | Sort-Object -Unique
+          if ($wants) { throw "People would have to install $($wants -join ', ') first" }
+          "$([Math]::Round($program.Length / 1MB, 1)) MB, and complete"
       # Runs every Doctor check for real: captures the screen, clicks, types and
       # reads a window. For the last one, this script plays the user and presses
       # Esc twice.
@@ -93,6 +151,10 @@ jobs:
       CARGO_TERM_COLOR: always
       CC_aarch64_apple_darwin: "true"
       AR_aarch64_apple_darwin: "true"
+      # Makes the build script of the speech engine leave out the C++, and use
+      # the description of its functions that comes with it.
+      DOCS_RS: "1"
+      WHISPER_DONT_GENERATE_BINDINGS: "1"
     steps:
       - uses: actions/checkout@v7
         with:

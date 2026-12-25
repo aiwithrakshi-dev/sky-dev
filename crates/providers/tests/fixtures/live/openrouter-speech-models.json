@@ -1,0 +1,222 @@
+{
+  "data": [
+    {
+      "id": "openai/gpt-transcribe",
+      "name": "OpenAI: GPT Transcribe",
+      "description": "GPT Transcribe is a high-accuracy speech-to-text model from OpenAI. It is suited for recorded audio, streamed file transcription, and committed Realtime turns, with free-form context, keyword hints, and multiple language...",
+      "created": 1785973897,
+      "input_modalities": [
+        {
+          "type": "audio"
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "transcription",
+          "supported_parameters": {
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "json"
+              ]
+            },
+            "keyterms": {
+              "type": "array",
+              "max_items": 1000
+            }
+          }
+        }
+      ],
+      "endpoints": [
+        {
+          "provider_name": "OpenAI",
+          "provider_slug": "openai",
+          "input_modalities": [
+            {
+              "type": "audio"
+            }
+          ],
+          "output_modalities": [
+            {
+              "type": "transcription",
+              "supported_parameters": {
+                "response_format": {
+                  "type": "enum",
+                  "values": [
+                    "json"
+                  ]
+                },
+                "keyterms": {
+                  "type": "array",
+                  "max_items": 1000
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "elevenlabs/scribe-v3",
+      "name": "ElevenLabs: Scribe v3",
+      "description": "Scribe v3 is a speech-to-text model from ElevenLabs. It is suited for transcribing recorded audio such as meetings, calls, interviews, and media in 90+ languages, and is particularly strong on...",
+      "created": 1794513018,
+      "input_modalities": [
+        {
+          "type": "audio"
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "transcription",
+          "supported_parameters": {
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "json",
+                "verbose_json"
+              ]
+            },
+            "timestamp_granularities": {
+              "type": "array",
+              "items": {
+                "type": "enum",
+                "values": [
+                  "word",
+                  "segment"
+                ]
+              }
+            },
+            "diarize": {
+              "type": "boolean"
+            },
+            "keyterms": {
+              "type": "array",
+              "max_items": 1000
+            }
+          }
+        }
+      ],
+      "endpoints": [
+        {
+          "provider_name": "ElevenLabs",
+          "provider_slug": "elevenlabs",
+          "input_modalities": [
+            {
+              "type": "audio"
+            }
+          ],
+          "output_modalities": [
+            {
+              "type": "transcription",
+              "supported_parameters": {
+                "response_format": {
+                  "type": "enum",
+                  "values": [
+                    "json",
+                    "verbose_json"
+                  ]
+                },
+                "timestamp_granularities": {
+                  "type": "array",
+                  "items": {
+                    "type": "enum",
+                    "values": [
+                      "word",
+                      "segment"
+                    ]
+                  }
+                },
+                "diarize": {
+                  "type": "boolean"
+                },
+                "keyterms": {
+                  "type": "array",
+                  "max_items": 1000
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openai/whisper-1",
+      "name": "OpenAI: Whisper 1",
+      "description": "Whisper is OpenAI's open-source automatic speech recognition model, available via API as `whisper-1`. It supports transcription and translation across 50+ languages from audio files up to 25 MB. Accepts formats...",
+      "created": 1777332905,
+      "input_modalities": [
+        {
+          "type": "audio"
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "transcription",
+          "supported_parameters": {
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "json",
+                "verbose_json"
+              ]
+            },
+            "timestamp_granularities": {
+              "type": "array",
+              "items": {
+                "type": "enum",
+                "values": [
+                  "word",
+                  "segment"
+                ]
+              }
+            },
+            "keyterms": {
+              "type": "array",
+              "max_items": 1000
+            }
+          }
+        }
+      ],
+      "endpoints": [
+        {
+          "provider_name": "OpenAI",
+          "provider_slug": "openai",
+          "input_modalities": [
+            {
+              "type": "audio"
+            }
+          ],
+          "output_modalities": [
+            {
+              "type": "transcription",
+              "supported_parameters": {
+                "response_format": {
+                  "type": "enum",
+                  "values": [
+                    "json",
+                    "verbose_json"
+                  ]
+                },
+                "timestamp_granularities": {
+                  "type": "array",
+                  "items": {
+                    "type": "enum",
+                    "values": [
+                      "word",
+                      "segment"
+                    ]
+                  }
+                },
+                "keyterms": {
+                  "type": "array",
+                  "max_items": 1000
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -11,6 +11,7 @@ mod platform;
 mod preferences;
 mod settings_window;
 mod tray;
+mod voice;
 
 use models::Models;
 use tauri::{App, Manager};
@@ -40,6 +41,7 @@ pub fn run() -> tauri::Result<()> {
         .manage(doctor::TestPageState::default())
         .manage(overlay::Painted::default())
         .manage(agent::Current::default())
+        .manage(voice::Voice::default())
         .setup(|app| {
             start(app);
             Ok(())
@@ -59,8 +61,10 @@ pub fn run() -> tauri::Result<()> {
             commands::open_settings,
             doctor::check_capture,
             doctor::check_controls,
+            doctor::check_microphone,
             doctor::check_overlay,
             doctor::check_shortcut,
+            doctor::check_speech,
             doctor::check_stop,
             doctor::doctor_status,
             doctor::request_permission,
@@ -75,12 +79,28 @@ pub fn run() -> tauri::Result<()> {
             models::commands::set_server_address,
             models::commands::test_connection,
             models::commands::usage,
+            models::here::cancel_speech_download,
+            models::here::download_speech_model,
+            models::here::remove_speech_model,
+            models::here::set_speech_language,
+            models::here::speech_here,
+            models::here::test_speech_model,
+            models::here::use_speech_model,
             overlay::overlay_painted,
             panel::fit_panel,
             panel::hide_panel,
             preferences::allow_control,
+            preferences::allow_microphone,
             preferences::preferences,
             preferences::set_caution,
+            preferences::set_mode,
+            voice::commands::hold_talk_shortcut,
+            voice::commands::listen,
+            voice::commands::set_talk_shortcut,
+            voice::commands::set_voice_options,
+            voice::commands::stop_listening,
+            voice::commands::stop_speaking,
+            voice::commands::voice_status,
         ])
         .build(tauri::generate_context!())?;
 
@@ -145,7 +165,12 @@ fn start(app: &mut App) {
         Some(report) => {
             tauri::async_runtime::spawn(doctor::run_self_test(app.handle().clone(), report));
         }
-        None => panel::show_main(app.handle()),
+        None => {
+            // Before the bar shows, so that it knows how the user wants to
+            // talk.
+            voice::start(app.handle());
+            panel::show_main(app.handle());
+        }
     }
 }
 

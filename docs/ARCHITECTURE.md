@@ -14,14 +14,13 @@ The webview draws state and sends intents. It never receives a secret.
 | `crates/platform` | Operating-system traits, coordinates, element rules | Phase 1 |
 | `crates/platform-macos` | macOS implementation | Phase 1 |
 | `crates/platform-windows` | Windows implementation | Phase 1 |
-| `crates/voice` | Microphone, voice detection, speech-to-text | Phase 5 |
+| `crates/voice` | Microphone, and where speech starts and ends | Phase 5 |
+| `crates/whisper` | Speech to text on this computer: the models and the engine | Phase 5 |
 | `crates/store` | SQLite and the OS credential store | Phase 2 |
 | `apps/desktop/src-tauri` | Tray, windows, overlay, Doctor, running tasks, logging | Phase 0 |
 | `apps/desktop/src` | React UI | Phase 0 |
 | `tests/fake-desktop` | A pretend mail app and scripted models | Phase 3 |
 | `tests/real-desktop` | Everyday tasks in real apps, with a scripted model | Phase 4 |
-
-`voice` contains only a description until its phase.
 
 ## Adding a command
 
@@ -104,8 +103,11 @@ less, but never lets it type a password.
 - **Taking over.** If the user did anything between the plan and the step, the step
   is dropped and the agent looks again.
 - **Our own windows.** The panel lets clicks through while the agent clicks where
-  the panel is. Clicking any other window of Sky-Dev is refused. Otherwise it
-  could press its own buttons.
+  the panel is, and for 0.2 seconds more: a system decides who gets a click only when
+  the app asks for it. Clicking any other window of Sky-Dev is refused. Otherwise it
+  could press its own buttons. Windows says which window is in front at a place, so
+  there the settings may be open behind the window that is meant. On a Mac they must
+  not be there at all.
 
 `ControlHands` uses the mouse and keyboard. `BackgroundHands` asks the app itself,
 through UI Automation or the macOS accessibility API, and looks at one window
@@ -128,10 +130,102 @@ and local servers). They have no network code, so they are easy to test.
 - Requests are repeated twice at most, and never once a reply has started.
 - Cancelling drops the connection. A test holds it to 100 ms.
 
-`Transcriber` and `Speaker` from the plan arrive with voice in Phase 5.
+`Transcriber` turns speech into text. OpenAI and servers that follow it take a
+form with a sound file in it, OpenRouter takes JSON, and Anthropic offers nothing
+of the kind. `speech.rs` builds both and has no network code either.
+`LocalTranscriber` in `sky-whisper` is a `Transcriber` as well, without a provider.
+`Speaker` says text aloud. The only one is `SystemSpeaker` in `sky-core`, which uses
+the voice of the system through the `Speech` trait of the platform.
 
 Prices are a table in `price.rs`, copied from the providers' price pages. Check
 it, and `PRICES_FROM`, with every release.
+
+## Listening
+
+`sky-voice` knows nothing about the app. `Microphone` opens the input device that
+is chosen in the system's sound settings, on a thread of its own, and follows
+that choice when it changes. Whatever the device delivers becomes one channel at
+16 kHz in `Resampler`. `Detector` cuts that into pieces of 20 ms and decides by
+loudness alone where speech starts and ends. It compares each piece with how loud
+the room has been lately, so it works with a quiet and with a loud microphone. An
+`Utterance` is 30 seconds long at most, and begins a third of a second before
+the first loud piece, so that the start of a word is not lost. Detector and
+resampler are plain arithmetic, and are tested without a microphone.
+
+`voice/` in the app decides when the microphone is open. There are four reasons:
+the user asked (the bar opened, or its microphone button), a task runs, the talk
+key is down, or what was said with the key down is still on its way. Without a
+reason the microphone is closed. `try_open` checks the user's permission and the
+chosen model before it touches the device.
+
+- **Turns.** Every opening and closing counts a turn up. Whatever arrives from an
+  earlier turn is dropped, so a transcript that comes back late does nothing.
+- **In order.** Utterances are turned into text one after the other, so "pause"
+  and "continue" cannot swap. During a task a transcript gets 15 seconds.
+- **Pace.** During a task only a word or two is expected, and 0.4 seconds of
+  quiet end an utterance. Otherwise it takes 0.9 seconds, so that a pause in a
+  sentence does not cut it in two.
+- **Words.** `words.rs` is a table from what was said and what Sky-Dev is doing
+  to one `Action`. Stop, pause and continue act by themselves. Anything else is a
+  request. It starts a task when none runs, and changes a running one only if
+  the talk key was down.
+- **Single commands.** `words.rs` also knows sentences that are one step, such as
+  "scroll down". `agent::take_spoken` hands that step to `Agent::take`, which looks
+  only at what the gate needs, judges it like a step of a plan and does it. The log
+  line `instant command` says how long that took. If no app or window has the name
+  that was said, the words become a task.
+- **Who listens.** `models::Listener` is a provider's model or this computer. The
+  rest of `voice/` does not know which. Changing it closes the microphone, so that
+  nothing more reaches the one before.
+- **Its own voice.** The microphone hears what the loudspeaker says. `Inner` keeps
+  the times at which Sky-Dev spoke, and drops an utterance that lies in one of them.
+  With the talk key down that does not count: pressing it makes Sky-Dev quiet.
+- **The talk key** is a global shortcut. Pressing it begins an utterance at once,
+  and letting go ends it, whatever the detector thinks. A request made that way
+  may be a single word.
+- **Nothing that was said is logged.** `VoiceView` and `Utterance` print without
+  their contents, and a test holds the first to it.
+
+## Speech to text on this computer
+
+`sky-whisper` runs OpenAI's Whisper models with whisper.cpp, on the processor. The
+bindings are `whisper-rs`, at one exact version.
+
+- **Models.** `catalog.rs` names three files of one version of a folder on Hugging
+  Face, with their size and SHA-256. A download goes to a `.part` file, continues
+  where it broke off, and gets its real name only if the checksum is right.
+- **Loading.** The file is read into memory, checked, and handed to the engine as
+  those same bytes, so nothing can be swapped in between. After ten minutes without
+  speech the memory is freed. Opening the microphone loads the model again.
+- **Stopping.** The engine looks at a flag between two steps of its calculation. A
+  dropped future sets it, so a timeout ends the work as well.
+- **Building.** `.cargo/config.toml` says how whisper.cpp is compiled, and its
+  comments say why: for every processor with AVX2 instead of the one that builds it,
+  with `-O2`, and with Microsoft's C++ library inside the program. CI reads the
+  compiler's own log to see that this is so. `check()` looks at the processor before
+  anything else, because the engine would crash on an older one.
+- **Tests.** Everything around the engine is tested with a pretend one. In CI, the
+  real one listens to a sentence that the voice of the system has said.
+
+## Testing with sound
+
+The installed app is tested with sound. The workflow *Installers* gives GitHub's
+Windows machine a sound card whose loudspeaker is wired to its microphone
+(VB-CABLE, set up by `LABSN/sound-ci-helpers`), and plays made-up sound into it.
+The pretend model server cannot understand speech: it checks the sound file it is
+sent and answers with the words the test has written down. That tests the
+microphone, the detector, the request to the provider, the bar and the talk
+shortcut together.
+
+At the end the test downloads the smallest speech model with the button in the
+settings. Then the voice of Windows says "Scroll down" into the microphone, this
+computer turns that into text, and Notepad has to scroll. A synthetic voice in a
+silent machine is easier to understand than a person in a room. Nothing of this
+comes with Sky-Dev.
+
+The test reads the bar by the names it gives to screen readers, and saves what it
+read as `windows-bar.txt`. There are no pictures of the bar: it keeps itself out
+of every picture of the screen, so that it is never in what goes to a provider.
 
 ## Doctor
 
@@ -162,6 +256,20 @@ Every line passes through a redactor before it is written.
   starts a stream, because the single-picture API needs macOS 14.
 - **Keyboard shortcuts on macOS follow the layout.** `layout.rs` asks macOS which
   key types a letter. Those functions only work on the main thread.
+- **The talk shortcut does not, on a Mac.** The shortcut library takes a key by
+  what the layout prints on it on Windows, and by where it is on a Mac. The
+  settings read a press the same way (`KEYS_BY_LABEL`), so the keys that are
+  shown are the keys that work. On a Mac they are named as on a US keyboard.
+- **Speech is found by loudness, not by a model.** It costs nothing, needs no
+  download and works in every language, but a door that slams is "speech" too.
+  What comes of such a sound is up to the model that listens: usually nothing,
+  sometimes words that nobody said. `words.rs` drops the best-known of those, such
+  as "Thanks for watching".
+- **The program contains Microsoft's C library.** Rust usually leaves it to Windows.
+  The speech engine needs the C++ library, which Windows does not come with, and the
+  two have to match. So both are built in (`crt-static`).
+- **Whisper always calculates half a minute.** A short sentence takes as long as a
+  long one. That is how the models were trained.
 - **Raw input is switched off on Windows.** The window library asks for it, and then
   Windows hides the keyboard from our own Esc listener.
 - **`macOSPrivateApi` is on.** Transparent windows need it. It rules out the Mac

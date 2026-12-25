@@ -5,3 +5,8 @@
 - `documented/` comes from the providers' documentation, because recording a
   successful reply needs a paid key. The OpenAI and OpenRouter streams join
   documented events into one complete reply.
+- `live/openrouter-speech-models.json` is three of the forty models OpenRouter
+  listed at `audio/transcriptions/models` on that day, unchanged. That list is
+  public.
+- The two `*-transcription.json` files are the example replies in OpenAI's and
+  OpenRouter's API references for `audio/transcriptions`.

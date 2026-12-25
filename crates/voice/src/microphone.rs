@@ -1,0 +1,265 @@
+//! The microphone the system has chosen, on a thread of its own.
+
+use std::{
+    sync::mpsc::{self, Receiver, Sender, SyncSender},
+    thread,
+    time::Duration,
+};
+
+use cpal::{
+    Device, ErrorKind, FromSample, InputCallbackInfo, SampleFormat, SizedSample, Stream,
+    StreamConfig,
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+};
+
+use crate::{Detector, Heard, Pace, Resampler, VoiceError};
+
+/// How long the system gets to hand over the microphone.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// Changing device this often without any sound in between is not a person
+/// plugging in a headset.
+const MOST_RESTARTS: usize = 5;
+
+/// An open microphone. Sound is listened to until this is dropped.
+pub struct Microphone {
+    name: String,
+    messages: Sender<Message>,
+}
+
+enum Message {
+    /// One channel, at the rate of the device.
+    Sound(Vec<f32>),
+    Hold,
+    Release,
+    Pace(Pace),
+    Failed(cpal::Error),
+    Close,
+}
+
+impl Microphone {
+    /// Opens the microphone that is chosen in the system's sound settings, and
+    /// follows that choice when it changes.
+    ///
+    /// `tell` is called on the microphone's own thread, so it has to return
+    /// quickly.
+    ///
+    /// # Errors
+    /// When there is no microphone, or it cannot be used. The message says
+    /// what to do.
+    pub fn open(tell: impl FnMut(Heard) + Send + 'static) -> Result<Self, VoiceError> {
+        let (messages, inbox) = mpsc::channel();
+        let (ready, opened) = mpsc::sync_channel(1);
+        let for_device = messages.clone();
+        // Opening a device can take seconds, and on a Mac a stream has to stay
+        // on the thread that made it.
+        thread::Builder::new()
+            .name("microphone".to_owned())
+            .spawn(move || run(&inbox, &for_device, &ready, tell))
+            .map_err(|_| VoiceError::NoAnswer)?;
+        match opened.recv_timeout(PATIENCE) {
+            Ok(Ok(name)) => Ok(Self { name, messages }),
+            Ok(Err(error)) => Err(error),
+            Err(_) => {
+                // If the device answers after all, it is closed again at once.
+                let _ = messages.send(Message::Close);
+                Err(VoiceError::NoAnswer)
+            }
+        }
+    }
+
+    /// What the system calls the microphone. People name devices after
+    /// themselves, so this is for the screen and not for logs.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The talk key went down: what comes now is said to Sky-Dev, until
+    /// [`release`](Self::release).
+    pub fn hold(&self) {
+        self.send(Message::Hold);
+    }
+
+    pub fn release(&self) {
+        self.send(Message::Release);
+    }
+
+    pub fn set_pace(&self, pace: Pace) {
+        self.send(Message::Pace(pace));
+    }
+
+    fn send(&self, message: Message) {
+        // A microphone that failed has said so already.
+        let _ = self.messages.send(message);
+    }
+}
+
+impl Drop for Microphone {
+    fn drop(&mut self) {
+        self.send(Message::Close);
+    }
+}
+
+/// A device that is delivering sound. Dropping it lets go of the device.
+struct Input {
+    name: String,
+    resampler: Resampler,
+    _stream: Stream,
+}
+
+fn run(
+    inbox: &Receiver<Message>,
+    messages: &Sender<Message>,
+    ready: &SyncSender<Result<String, VoiceError>>,
+    mut tell: impl FnMut(Heard),
+) {
+    let mut input = match Input::open(messages) {
+        Ok(input) => input,
+        Err(error) => {
+            let _ = ready.send(Err(error));
+            return;
+        }
+    };
+    if ready.send(Ok(input.name.clone())).is_err() {
+        return;
+    }
+
+    let mut detector = Detector::default();
+    let mut sound = Vec::new();
+    let mut restarts = 0;
+    while let Ok(message) = inbox.recv() {
+        match message {
+            Message::Sound(samples) => {
+                restarts = 0;
+                sound.clear();
+                input.resampler.push(&samples, &mut sound);
+                detector.hear(&sound, &mut tell);
+            }
+            Message::Hold => detector.hold(&mut tell),
+            Message::Release => detector.release(&mut tell),
+            Message::Pace(pace) => detector.set_pace(pace),
+            Message::Failed(error) => match error.kind() {
+                // A buffer came late or was lost. The next one is fine again.
+                ErrorKind::Xrun | ErrorKind::RealtimeDenied => {}
+                // Another device became the microphone, a headset for
+                // example. It can have another rate, so everything starts
+                // over with it.
+                ErrorKind::DeviceChanged | ErrorKind::StreamInvalidated
+                    if restarts < MOST_RESTARTS =>
+                {
+                    restarts += 1;
+                    tracing::info!("the microphone changed, opening the new one");
+                    // The old device is let go of before the new one is taken.
+                    drop(input);
+                    input = match Input::open(messages) {
+                        Ok(input) => input,
+                        Err(error) => {
+                            tell(Heard::Failed(error));
+                            return;
+                        }
+                    };
+                }
+                kind => {
+                    tracing::warn!(?kind, "the microphone stopped");
+                    tell(Heard::Failed(VoiceError::Lost));
+                    return;
+                }
+            },
+            Message::Close => return,
+        }
+    }
+}
+
+impl Input {
+    fn open(messages: &Sender<Message>) -> Result<Self, VoiceError> {
+        let device = cpal::default_host()
+            .default_input_device()
+            .ok_or(VoiceError::NoMicrophone)?;
+        let name = device
+            .description()
+            .map(|description| description.name().to_owned())
+            .unwrap_or_default();
+        let supported = device
+            .default_input_config()
+            .map_err(|error| explain(&error))?;
+        let config = supported.config();
+        let stream = match supported.sample_format() {
+            SampleFormat::I8 => listen::<i8>(&device, config, messages),
+            SampleFormat::I16 => listen::<i16>(&device, config, messages),
+            SampleFormat::I24 => listen::<cpal::I24>(&device, config, messages),
+            SampleFormat::I32 => listen::<i32>(&device, config, messages),
+            SampleFormat::I64 => listen::<i64>(&device, config, messages),
+            SampleFormat::U8 => listen::<u8>(&device, config, messages),
+            SampleFormat::U16 => listen::<u16>(&device, config, messages),
+            SampleFormat::U24 => listen::<cpal::U24>(&device, config, messages),
+            SampleFormat::U32 => listen::<u32>(&device, config, messages),
+            SampleFormat::U64 => listen::<u64>(&device, config, messages),
+            SampleFormat::F32 => listen::<f32>(&device, config, messages),
+            SampleFormat::F64 => listen::<f64>(&device, config, messages),
+            other => {
+                return Err(VoiceError::Unsupported(format!(
+                    "it records as {other}, which is not sound Sky-Dev can read"
+                )));
+            }
+        }
+        .map_err(|error| explain(&error))?;
+        stream.play().map_err(|error| explain(&error))?;
+        tracing::info!(
+            rate = config.sample_rate,
+            channels = config.channels,
+            "the microphone is open"
+        );
+        Ok(Self {
+            name,
+            resampler: Resampler::new(config.sample_rate),
+            _stream: stream,
+        })
+    }
+}
+
+/// Starts to take sound from a device that records samples of type `T`.
+fn listen<T>(
+    device: &Device,
+    config: StreamConfig,
+    messages: &Sender<Message>,
+) -> Result<Stream, cpal::Error>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let channels = usize::from(config.channels.max(1));
+    let sound = messages.clone();
+    let failures = messages.clone();
+    device.build_input_stream(
+        config,
+        move |samples: &[T], _: &InputCallbackInfo| {
+            // The channels of a microphone carry the same voice, so their
+            // average is that voice.
+            let mixed = samples
+                .chunks_exact(channels)
+                .map(|together| {
+                    let sum: f32 = together
+                        .iter()
+                        .map(|sample| <f32 as FromSample<T>>::from_sample_(*sample))
+                        .sum();
+                    sum / channels as f32
+                })
+                .collect();
+            let _ = sound.send(Message::Sound(mixed));
+        },
+        move |error| {
+            let _ = failures.send(Message::Failed(error));
+        },
+        None,
+    )
+}
+
+/// Why a device could not be opened, in words that say what to do.
+fn explain(error: &cpal::Error) -> VoiceError {
+    match error.kind() {
+        ErrorKind::PermissionDenied => VoiceError::NotAllowed,
+        ErrorKind::DeviceBusy => VoiceError::Busy,
+        ErrorKind::DeviceNotAvailable | ErrorKind::HostUnavailable => VoiceError::NoMicrophone,
+        _ => VoiceError::Unsupported(error.to_string()),
+    }
+}

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/desktop/src-tauri", "tests/fake-desktop", "tests/real-desktop"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.94"
 authors = ["MyDesignNexus"]
@@ -23,6 +23,11 @@ expect_used = "deny"
 panic = "deny"
 dbg_macro = "deny"
 print_stdout = "deny"
+
+# The build script of whisper.cpp looks at this. With it, the engine would be
+# built with log lines that contain what someone said.
+[profile.dev.build-override]
+debug-assertions = false
 
 [profile.release]
 codegen-units = 1

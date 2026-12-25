@@ -3,9 +3,11 @@
 
 mod capture;
 pub mod controls;
+mod microphone;
 mod overlay;
 mod self_test;
 mod shortcut;
+mod speech;
 mod stop;
 
 use serde::Serialize;
@@ -17,7 +19,7 @@ pub use controls::TestPageState;
 pub use self_test::requested as self_test_requested;
 pub use self_test::run as run_self_test;
 
-use crate::platform::System;
+use crate::{platform::System, voice};
 
 /// Held by whatever is using the mouse, keyboard and screen: a check or a
 /// task.
@@ -86,6 +88,8 @@ enum CheckError {
     Platform(#[from] PlatformError),
     #[error("Sky-Dev could not open a window it needs: {0}. Close some apps, then try again.")]
     Window(#[from] tauri::Error),
+    #[error(transparent)]
+    Microphone(#[from] sky_voice::VoiceError),
     #[error("{0}")]
     Stopped(&'static str),
 }
@@ -153,6 +157,12 @@ pub async fn check_controls(app: AppHandle) -> Report {
     finish(&app, "controls", controls::check(&app)).await
 }
 
+/// Listens for a few seconds. Nothing is recorded or sent.
+#[tauri::command]
+pub async fn check_microphone(app: AppHandle) -> Report {
+    finish(&app, "microphone", microphone::check(&app)).await
+}
+
 #[tauri::command]
 pub async fn check_overlay(app: AppHandle) -> Report {
     finish(&app, "overlay", overlay::check(&app)).await
@@ -160,7 +170,18 @@ pub async fn check_overlay(app: AppHandle) -> Report {
 
 #[tauri::command]
 pub async fn check_shortcut(app: AppHandle, shortcut: String) -> Report {
-    finish(&app, "shortcut", shortcut::check(&app, &shortcut, None)).await
+    // The talk key is ours already. It is let go while the check listens for
+    // it, or the check would find it taken.
+    voice::suspend_shortcut(&app);
+    let report = finish(&app, "shortcut", shortcut::check(&app, &shortcut, None)).await;
+    voice::resume_shortcut(&app);
+    report
+}
+
+/// Says one sentence aloud. Nothing is sent anywhere.
+#[tauri::command]
+pub async fn check_speech(app: AppHandle) -> Report {
+    finish(&app, "speech", speech::check(&app)).await
 }
 
 #[tauri::command]

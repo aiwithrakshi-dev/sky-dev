@@ -37,7 +37,7 @@ This is the main difference between the three products.
 | Speak or type a request, and switch mid-session | S1, S2 | F1 | 3, 5 |
 | Global shortcut opens it from any app | S2, S3 | F1 | 1 |
 | New instructions while it is working | S1, S2 | F1 | 3 |
-| Starts acting before you finish speaking | S1, S2 | Not in the spec. We send on key release | 9 |
+| Starts acting before you finish speaking | S1, S2 | Not in the spec. We send when you stop speaking or let go of the key | 9 |
 | Live video of the screen, not single screenshots | S1 | F2 sends changed frames only. Provider chat APIs take images, not video | 1, 3 |
 | Click, type, scroll and move between apps | S1, S2 | F3, F4 Control | 4 |
 | Guides you through an app instead of acting | S1, S3 | F4 Guide | 6 |
@@ -51,7 +51,7 @@ This is the main difference between the three products.
 | Three action speeds | S3 | F9 Careful, Normal, Fast | 7 |
 | Model speed tier | S2 | Choose a faster model per role | 2 |
 | Usage notices, and a pause at 50% of allowance | S3 | F7 meter and daily budget | 2, 7 |
-| Mute the microphone and type | S3 | F6, push-to-talk is muted by default | 5 |
+| Mute the microphone and type | S3 | F6. The microphone button turns listening off, and typing always works | 5 |
 | Memory, with a reset | S2 | Not in the spec | - |
 | Guided permission setup | S3 | F10 | 1 |
 | macOS 26 or later, Windows 10 2004 or later | S2 | macOS 13 or later, Windows 10 22H2 or later | - |
@@ -62,11 +62,11 @@ This is the main difference between the three products.
 |---|---|
 | Works inside an app while your pointer stays still | F4 Background, on both systems |
 | Dry run that plans and sends nothing | F4 Preview |
-| Instant commands that skip the model | F6 |
+| Instant commands that skip the model | F6. "Stop", "pause" and "continue", and single steps such as "scroll down". They skip the Planner, and pass the safety gate |
 | Separate fast model for yes/no and risk questions | F7 Decider |
 | Acts on accessibility elements by ID, re-checked before use | F2, F3 |
 | Private mode for one app; password managers blacked out | F2 |
-| Local speech-to-text, checksum verified | F6 |
+| Local speech-to-text, checksum verified | F6, on both systems. Three sizes of Whisper, checked every time they are loaded |
 | Per-stage latency log | Quality bar |
 | Local MCP server with a bearer token | Phase 9, only on request |
 | Always-on realtime voice session | Phase 9, only on request |
@@ -85,6 +85,7 @@ This is the main difference between the three products.
 
 - **Speed.** OpenAI says it rebuilt its inference stack for Skydive [S1].
   Sky-Dev calls ordinary provider APIs, so each planning step waits for a model
-  reply. Instant commands are the only part that can feel immediate.
+  reply. Instant commands are the only part that can feel immediate, and even they
+  wait for speech-to-text.
 - **Shortcut.** Ctrl+Space is already used by code editors and by some keyboard
   input methods. Skydive uses Ctrl+Shift+Space on Windows [S2].

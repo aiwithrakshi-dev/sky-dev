@@ -3,7 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use serde::Serialize;
-use sky_core::{BackgroundHands, Desktop, Observation, StepReport, look_at_screen, look_at_window};
+use sky_core::{
+    BackgroundHands, Desktop, Observation, StepReport, leave_our_window, look_at_focus,
+    look_at_screen, look_at_window,
+};
 use sky_platform::{Point, Rect, Result};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 use tokio::time::sleep;
@@ -84,6 +87,40 @@ impl Desktop for ScreenDesktop {
         })
         .await;
     }
+}
+
+/// What a single step that was said is judged by: the window in front, and
+/// the control in it that has the keyboard. No pictures are taken and nothing
+/// is drawn, so it takes a few milliseconds.
+pub struct KeyboardDesktop {
+    app: AppHandle,
+    /// The step will really happen.
+    acts: bool,
+}
+
+impl KeyboardDesktop {
+    pub fn new(app: AppHandle, acts: bool) -> Self {
+        Self { app, acts }
+    }
+}
+
+#[async_trait::async_trait]
+impl Desktop for KeyboardDesktop {
+    async fn observe(&self) -> Result<Observation> {
+        let acts = self.acts;
+        System::run(&self.app, move |platform| {
+            // While the bar has the keyboard, no control behind it does, and
+            // keys would go to the bar. A preview touches nothing, so it
+            // judges by what there is.
+            if acts {
+                leave_our_window(platform)?;
+            }
+            Ok(look_at_focus(platform))
+        })
+        .await
+    }
+
+    async fn point_out(&self, _report: &StepReport) {}
 }
 
 /// `None` if the step is on another display.

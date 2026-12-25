@@ -3,7 +3,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { DoctorStatus, Mark, PanelStatus, Task } from "./ipc";
+import type { DoctorStatus, Mark, PanelStatus, Task, Voice } from "./ipc";
 import { Overlay } from "./Overlay";
 import { Panel } from "./Panel";
 
@@ -20,6 +20,14 @@ const IDLE: Task = {
 };
 const WORKING: Task = { ...IDLE, phase: "working", request: "Reply to Ana", activity: "Planning…" };
 const NOTHING_MISSING: DoctorStatus = { permissions: [], blockedWindows: [] };
+const QUIET: Voice = {
+  state: "off",
+  held: false,
+  speaking: false,
+  heard: null,
+  note: null,
+  problem: null,
+};
 
 /** Stands in for the core, and returns the commands that were called. */
 function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => unknown> = {}) {
@@ -28,7 +36,12 @@ function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => 
     task: IDLE,
     missing: null,
     receivers: ["Anthropic"],
+    speech: "OpenAI",
+    speechHere: false,
+    voice: QUIET,
+    shortcut: "Ctrl+Space",
     allowed: true,
+    hears: true,
     mode: "control",
     caution: "dangerous",
     ...status,
@@ -57,6 +70,8 @@ vi.stubGlobal(
 );
 
 const show = (task: Task) => act(() => emit("task", task));
+/** What the core says about listening. */
+const hear = (voice: Partial<Voice>) => act(() => emit("voice", { ...QUIET, ...voice }));
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -73,8 +88,11 @@ afterEach(async () => {
 test("is a single line until there is something to show", async () => {
   core();
   render(<Panel />);
-  await box();
-  expect(document.activeElement).toBe(await box());
+  const line = await box();
+  // The keyboard goes to the line a moment after it is there.
+  await vi.waitFor(() => {
+    expect(document.activeElement).toBe(line);
+  });
   // No card under the pill: no steps, no question, no options.
   expect(screen.queryByRole("region")).toBeNull();
   expect(screen.queryByRole("radio")).toBeNull();
@@ -87,6 +105,7 @@ test("points to the settings while no model is chosen", async () => {
   expect(await screen.findByText("Choose a Planner model first.")).toBeTruthy();
   type("What should Sky-Dev do?", "Reply to Ana");
   expect(screen.getByRole("button", { name: "Play" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Listen" })).toHaveProperty("disabled", true);
   press("Open Settings");
   expect(called("open_settings")).toBe(true);
 });
@@ -104,6 +123,9 @@ test("asks for permission once, and then starts what was typed", async () => {
   render(<Panel />);
   expect(await screen.findByText(/Send what it sees to Anthropic and OpenAI/)).toBeTruthy();
   expect(screen.getByText(/only asks before it pays, deletes or sends/)).toBeTruthy();
+  // The one permission is also for listening, and says who gets what is said.
+  expect(screen.getByText(/What you say goes to OpenAI, which turns it into text\./)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Listen" })).toHaveProperty("disabled", true);
 
   // Nothing starts before the user allows it.
   type("What should Sky-Dev do?", "Reply to Ana");
@@ -204,6 +226,9 @@ test("the mode is chosen under Options, and follows the settings", async () => {
   press("Options");
   expect(screen.getByRole("radio", { name: "Control" })).toHaveProperty("checked", true);
   fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
+  // A task that is spoken works the same way.
+  expect(calls).toContainEqual(["set_mode", { mode: "preview" }]);
+  expect(screen.getByText(/Hold Ctrl\+Space while you speak/)).toBeTruthy();
   type("What should Sky-Dev do?", "Sort my files");
   press("Play");
   expect(calls).toContainEqual(["start_task", { text: "Sort my files", mode: "preview" }]);
@@ -218,6 +243,177 @@ test("the mode is chosen under Options, and follows the settings", async () => {
   fireEvent.focus(window);
   expect(await screen.findByRole("button", { name: "Allow" })).toBeTruthy();
   expect(screen.queryByRole("radio")).toBeNull();
+});
+
+test("a task that starts by voice puts the options away, as one that is typed does", async () => {
+  core();
+  render(<Panel />);
+  await box();
+  press("Options");
+  expect(screen.getByRole("radio", { name: "Control" })).toBeTruthy();
+  await show(WORKING);
+  expect(screen.queryByRole("radio")).toBeNull();
+
+  // While it works they can be opened, and stay open.
+  press("Options");
+  await show({ ...WORKING, activity: "Clicking…" });
+  expect(screen.getByRole("radio", { name: "Control" })).toBeTruthy();
+});
+
+test("the microphone button turns listening on and off, and shows what it does", async () => {
+  const { called } = core();
+  render(<Panel />);
+  await box();
+  press("Listen");
+  expect(called("listen")).toBe(true);
+
+  await hear({ state: "starting" });
+  expect(screen.getByText("Starting")).toBeTruthy();
+  await hear({ state: "listening" });
+  expect(screen.getByText("Listening")).toBeTruthy();
+  expect(screen.getByPlaceholderText("Say or type what Sky-Dev should do")).toBeTruthy();
+  await hear({ state: "hearing", held: true });
+  expect(screen.getByText("Hearing you")).toBeTruthy();
+  await hear({ state: "understanding" });
+  expect(screen.getByText("Understanding")).toBeTruthy();
+
+  // The ring around the button moves with the sound.
+  const button = screen.getByRole("button", { name: "Stop listening" });
+  const ring = () => button.querySelector<HTMLElement>("[aria-hidden]")?.style.transform;
+  await act(() => emit("voice-level", 0.8));
+  expect(ring()).toBe("scale(1.1)");
+  await act(() => emit("voice-level", 0.2));
+  expect(ring()).toBe("scale(0.6)");
+
+  fireEvent.click(button);
+  expect(called("stop_listening")).toBe(true);
+  await hear({});
+  expect(screen.getByRole("button", { name: "Listen" })).toBeTruthy();
+  expect(screen.queryByText("Understanding")).toBeNull();
+});
+
+test("shows that it speaks, and stops speaking when told to", async () => {
+  const { called } = core();
+  render(<Panel />);
+  await box();
+  expect(screen.queryByRole("button", { name: "Stop speaking" })).toBeNull();
+
+  // Its own voice comes before listening: it does not listen over it.
+  await hear({ state: "listening", speaking: true });
+  expect(screen.getByText("Speaking")).toBeTruthy();
+  expect(screen.queryByText("Listening")).toBeNull();
+  press("Stop speaking");
+  expect(called("stop_speaking")).toBe(true);
+  await hear({ state: "listening" });
+  expect(screen.queryByText("Speaking")).toBeNull();
+  expect(screen.getByText("Listening")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop speaking" })).toBeNull();
+
+  // A question that is read out is still a question first.
+  await hear({ speaking: true });
+  await show({ ...WORKING, question: { id: 7, text: "Which Anna?", permission: null } });
+  expect(screen.getByText("Needs you")).toBeTruthy();
+  expect(screen.queryByText("Speaking")).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop speaking" })).toBeTruthy();
+});
+
+test("typing a request ends listening for one, but not for “stop” during a task", async () => {
+  const { calls } = core();
+  const stopped = () => calls.filter(([name]) => name === "stop_listening").length;
+  render(<Panel />);
+  await box();
+  await hear({ state: "listening" });
+  type("What should Sky-Dev do?", "R");
+  expect(stopped()).toBe(1);
+  type("What should Sky-Dev do?", "Re");
+  expect(stopped()).toBe(1);
+
+  type("What should Sky-Dev do?", "");
+  await show(WORKING);
+  // While it works, the bar says so, and the button says that it listens.
+  expect(screen.getByText("Working")).toBeTruthy();
+  expect(screen.queryByText("Listening")).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop listening" })).toBeTruthy();
+  type("Change the task", "Shorter");
+  expect(stopped()).toBe(1);
+});
+
+test("shows what it heard when it did not simply do it", async () => {
+  core();
+  render(<Panel />);
+  await box();
+  const note = "Say a little more, or hold Ctrl+Space while you speak.";
+  await hear({ state: "listening", heard: "Open", note });
+  expect(screen.getByText("“Open”")).toBeTruthy();
+  expect(screen.getByText(note)).toBeTruthy();
+  await hear({ state: "hearing" });
+  expect(screen.queryByText(note)).toBeNull();
+});
+
+test("says why it cannot listen, and offers what helps", async () => {
+  const { calls, called } = core(
+    {},
+    { request_permission: () => "Open the sound settings yourself, then try again." },
+  );
+  render(<Panel />);
+  await box();
+  await hear({ problem: { text: "Sky-Dev found no microphone.", help: "retry" } });
+  expect(screen.getByRole("alert").textContent).toBe("Sky-Dev found no microphone.");
+  press("Try again");
+  expect(called("listen")).toBe(true);
+
+  await hear({ problem: { text: "Choose a Transcriber model first.", help: "settings" } });
+  press("Open Settings");
+  expect(called("open_settings")).toBe(true);
+
+  await hear({
+    problem: { text: "The system keeps the microphone from Sky-Dev.", help: "microphone" },
+  });
+  press("Open microphone settings");
+  expect(calls).toContainEqual(["request_permission", { permission: "microphone" }]);
+  expect(await screen.findByText(/Open the sound settings yourself/)).toBeTruthy();
+
+  press("Not now");
+  expect(called("stop_listening")).toBe(true);
+});
+
+test("asks once before it listens, if it was allowed before it could hear", async () => {
+  const { calls } = core({ hears: false });
+  const names = () => calls.map(([name]) => name);
+  render(<Panel />);
+  await box();
+  // Nothing is asked until the user wants to talk.
+  expect(screen.queryByText("Let Sky-Dev listen?")).toBeNull();
+  await hear({ problem: { text: "Sky-Dev may not listen yet. Allow it first.", help: "agree" } });
+  expect(screen.getByText("Let Sky-Dev listen?")).toBeTruthy();
+  expect(screen.getByText(/What you say goes to OpenAI, which turns it into text\./)).toBeTruthy();
+
+  press("Allow listening");
+  await vi.waitFor(() => {
+    expect(names()).toContain("listen");
+  });
+  expect(calls).toContainEqual(["allow_microphone", { allowed: true }]);
+  expect(names().indexOf("allow_microphone")).toBeLessThan(names().indexOf("listen"));
+});
+
+test("says that the sound stays here when this computer turns speech into text", async () => {
+  core({ allowed: false, hears: false, speech: null, speechHere: true });
+  render(<Panel />);
+  await screen.findByText(/Allow Sky-Dev to use this computer/);
+  expect(screen.getByText(/so the sound does not leave it\./)).toBeTruthy();
+  // The text is part of what the planner gets.
+  expect(screen.getByText(/What you ask aloud, as text/)).toBeTruthy();
+  expect(screen.queryByText(/What you say goes to/)).toBeNull();
+});
+
+test("without the first permission, the card for that one asks about listening too", async () => {
+  core({ allowed: false, hears: false, mode: "preview" });
+  render(<Panel />);
+  await box();
+  await hear({ problem: { text: "Sky-Dev may not listen yet. Allow it first.", help: "agree" } });
+  expect(screen.queryByText("Let Sky-Dev listen?")).toBeNull();
+  expect(screen.getByText("Hear you")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /^Allow/ })).toHaveLength(1);
 });
 
 test("lists what the system still has to allow", async () => {
@@ -248,6 +444,33 @@ test("answers a question", async () => {
   expect(calls).toContainEqual(["answer", { id: 7, text: "Ana Ruiz" }]);
   press("Skip");
   expect(calls).toContainEqual(["answer", { id: 7, text: null }]);
+});
+
+test("asks about a single step that was said, while no task runs", async () => {
+  const { calls } = core();
+  render(<Panel />);
+  await box();
+  await hear({ state: "listening" });
+  expect(screen.getByText("Listening")).toBeTruthy();
+  const permission = { reason: "this may close something", seconds: 30 };
+  await show({ ...IDLE, question: { id: 9, text: "Press alt+f4 in Notepad", permission } });
+  expect(screen.getByText("Needs you")).toBeTruthy();
+  expect(screen.queryByText("Listening")).toBeNull();
+  expect(screen.getByRole("alertdialog").textContent).toContain("Press alt+f4 in Notepad");
+  // There is no task to pause or stop, only a question to answer.
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  press("Allow once");
+  expect(calls).toContainEqual(["answer", { id: 9, text: "yes" }]);
+
+  await show(IDLE);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await hear({
+    state: "listening",
+    heard: "close the window",
+    note: "Done: Press alt+f4 in Notepad.",
+  });
+  expect(screen.getByText("“close the window”")).toBeTruthy();
+  expect(screen.getByText("Done: Press alt+f4 in Notepad.")).toBeTruthy();
 });
 
 test("asks for permission with a time limit, and nothing is allowed by accident", async () => {

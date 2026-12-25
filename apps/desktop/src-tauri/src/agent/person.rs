@@ -2,7 +2,7 @@
 
 use std::sync::{
     Mutex, PoisonError,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use sky_core::{Confirmation, Event, Person};
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     models::{Choice, Models},
-    panel,
+    panel, voice,
 };
 
 /// Numbers questions, so that an answer never reaches the wrong one.
@@ -27,6 +27,12 @@ pub struct PanelPerson {
     /// The task's name in the list of usage.
     name: String,
     ready: Ready,
+    /// A single step that was said. It is over before anyone could read how
+    /// it goes, and the bar may still show the task before it.
+    single: bool,
+    /// The user asked aloud, the last time they asked. Then questions and
+    /// the result are read out as well as shown.
+    spoken: AtomicBool,
     open: Mutex<Option<(u64, oneshot::Sender<Answer>)>>,
 }
 
@@ -34,13 +40,24 @@ pub struct PanelPerson {
 type Answer = Option<String>;
 
 impl PanelPerson {
-    pub fn new(app: AppHandle, name: String, ready: Ready) -> Self {
+    pub fn new(app: AppHandle, name: String, ready: Ready, single: bool, spoken: bool) -> Self {
         Self {
             app,
             name,
             ready,
+            single,
+            spoken: AtomicBool::new(spoken),
             open: Mutex::new(None),
         }
+    }
+
+    pub fn is_spoken(&self) -> bool {
+        self.spoken.load(Ordering::Relaxed)
+    }
+
+    /// The user changed the task, aloud or by typing.
+    pub fn set_spoken(&self, spoken: bool) {
+        self.spoken.store(spoken, Ordering::Relaxed);
     }
 
     pub fn planner(&self) -> ProviderId {
@@ -64,8 +81,15 @@ impl PanelPerson {
         let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
         *self.open.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, reply));
+        let aloud = self
+            .is_spoken()
+            .then(|| read_out(&text, permission.as_ref()));
         // Takes the question away again, also when the time is up.
-        let _shown = Shown { app: &self.app, id };
+        let _shown = Shown {
+            app: &self.app,
+            id,
+            aloud: aloud.is_some(),
+        };
         view::update(&self.app, |view| {
             view.ask(Question {
                 id,
@@ -74,6 +98,9 @@ impl PanelPerson {
             });
         });
         panel::show(&self.app);
+        if let Some(aloud) = aloud {
+            voice::say(&self.app, &aloud);
+        }
         answer.await.ok().flatten()
     }
 
@@ -94,14 +121,32 @@ impl PanelPerson {
     }
 }
 
+/// A question as it is read out. It is answered in the bar and never
+/// aloud: a voice in the room must not be able to allow anything.
+fn read_out(text: &str, permission: Option<&Permission>) -> String {
+    match permission {
+        Some(permission) => format!(
+            "{text}. Allow this? Sky-Dev asks because {}. Answer in the Sky-Dev bar.",
+            permission.reason
+        ),
+        None => format!("{text} Type your answer in the Sky-Dev bar."),
+    }
+}
+
 struct Shown<'a> {
     app: &'a AppHandle,
     id: u64,
+    /// The question is being read out.
+    aloud: bool,
 }
 
 impl Drop for Shown<'_> {
     fn drop(&mut self) {
         view::update(self.app, |view| view.answered(self.id));
+        // Answered, or too late to answer: there is nothing left to read out.
+        if self.aloud {
+            voice::hush(self.app);
+        }
     }
 }
 
@@ -123,6 +168,7 @@ impl Person for PanelPerson {
 
     fn tell(&self, event: Event) {
         match event {
+            Event::Looking | Event::Planning | Event::Step(_) if self.single => {}
             Event::Looking => {
                 view::update(&self.app, |view| {
                     view.set_activity("Looking at the screen…")
@@ -143,5 +189,26 @@ impl Person for PanelPerson {
                 self.record("decider", &self.ready.decider, usage, timing);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_is_read_out_with_where_to_answer_it() {
+        let permission = Permission {
+            reason: "this may delete something".to_owned(),
+            seconds: 30,
+        };
+        assert_eq!(
+            read_out("Click “Delete” in Mail", Some(&permission)),
+            "Click “Delete” in Mail. Allow this? Sky-Dev asks because this may delete something. Answer in the Sky-Dev bar."
+        );
+        assert_eq!(
+            read_out("Which Anna do you mean?", None),
+            "Which Anna do you mean? Type your answer in the Sky-Dev bar."
+        );
     }
 }

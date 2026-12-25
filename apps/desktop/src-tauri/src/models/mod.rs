@@ -3,21 +3,29 @@
 mod check;
 mod clipboard;
 pub mod commands;
+pub mod here;
+mod listener;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use sky_providers::{CancellationToken, Client, ProviderError, ProviderId, Reply, Usage};
+use sky_providers::{CancellationToken, Client, ProviderError, ProviderId, Timing, Usage};
 use sky_store::{Database, Keys, StoreError, UsageRecord};
+use sky_whisper::Whisper;
 use tauri::AppHandle;
 use tauri::Manager;
+
+use here::SpeechHere;
+pub use listener::Listener;
 
 /// The name next to the keys in Keychain Access and Credential Manager.
 const KEY_SERVICE: &str = "com.aiwithrakshi.Sky-Dev";
 const SETTING: &str = "models";
+/// Where the speech models are kept.
+const SPEECH_MODELS: &str = "speech-models";
 
-/// What a model is used for. Speech arrives with voice in Phase 5.
+/// What a model is used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
@@ -25,6 +33,8 @@ pub enum Role {
     Planner,
     /// Answers quick questions about risk.
     Decider,
+    /// Turns what the user says into text. Tasks work without it, by typing.
+    Transcriber,
 }
 
 /// The model chosen for a role.
@@ -38,17 +48,27 @@ pub struct Choice {
     pub tested: bool,
 }
 
+impl Choice {
+    fn log_speed(&self, what: &str, timing: Timing) {
+        log_speed(what, self.provider.name(), &self.model.id, timing);
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSettings {
     roles: HashMap<Role, Choice>,
     /// Where the user's own server is.
     server_address: Option<String>,
+    /// If a model is chosen here, it goes before the Transcriber.
+    #[serde(default)]
+    speech_here: SpeechHere,
 }
 
 pub struct Models {
     keys: Keys,
     pub database: Database,
+    whisper: Arc<Whisper>,
 }
 
 /// Why a command did not work, in words the user can act on.
@@ -79,9 +99,13 @@ impl Models {
     pub fn open(app: &AppHandle) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         let directory = app.path().app_data_dir()?;
         std::fs::create_dir_all(&directory)?;
+        // These are large, and Windows may copy the other folder to every
+        // computer someone uses at work.
+        let speech_models = app.path().app_local_data_dir()?.join(SPEECH_MODELS);
         Ok(Self {
             keys: Keys::new(KEY_SERVICE),
             database: Database::open(&directory.join("sky-dev.db"))?,
+            whisper: Arc::new(Whisper::new(speech_models)),
         })
     }
 
@@ -166,13 +190,13 @@ fn never() -> CancellationToken {
     CancellationToken::new()
 }
 
-fn log_speed(what: &str, choice: &Choice, reply: &Reply) {
+fn log_speed(what: &str, provider: &str, model: &str, timing: Timing) {
     tracing::info!(
         what,
-        provider = choice.provider.name(),
-        model = choice.model.id,
-        first_ms = reply.timing.first.as_millis() as u64,
-        total_ms = reply.timing.total.as_millis() as u64,
+        provider,
+        model,
+        first_ms = timing.first.as_millis() as u64,
+        total_ms = timing.total.as_millis() as u64,
         "model replied"
     );
 }

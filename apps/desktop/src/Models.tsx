@@ -10,6 +10,7 @@ import {
   type ModelsStatus,
 } from "./ipc";
 import { RolePicker } from "./RolePicker";
+import { SpeechHere } from "./SpeechHere";
 import { button, card, field, good, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
@@ -79,6 +80,30 @@ export function Models() {
               />
             </div>
           )}
+
+          <h2 className="mt-8 font-medium">Talking to Sky-Dev</h2>
+          <p className={`mt-2 text-sm ${muted}`}>
+            Something has to turn what you say into text: this computer, or a model of a provider.
+            Without that, you type.
+          </p>
+          <div className="mt-3 space-y-3">
+            <SpeechHere onChange={refresh} />
+            {usable.length > 0 && (
+              <RolePicker
+                job="transcriber"
+                title="Transcriber"
+                description="Sends what you say to a provider, which turns it into text."
+                note={
+                  status.speechHere.model !== null && status.roles.transcriber
+                    ? "Not in use, because this computer does it. Choose a model here to use it instead."
+                    : undefined
+                }
+                choice={status.roles.transcriber}
+                providers={usable}
+                refresh={refresh}
+              />
+            )}
+          </div>
         </>
       )}
     </>

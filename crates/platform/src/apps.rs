@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Point, Result};
 
 /// One window of another app. Never used again for a different window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,6 +50,12 @@ pub trait Apps: Send + Sync {
 
     /// Whether one of Sky-Dev's own windows has the keyboard.
     fn ours_in_front(&self) -> Result<bool>;
+
+    /// Whether a click at this point would reach one of Sky-Dev's own windows,
+    /// and not one that covers it. `None` if the system does not tell.
+    fn ours_at(&self, _point: Point) -> Result<Option<bool>> {
+        Ok(None)
+    }
 
     /// Returns once the window has the keyboard.
     fn bring_to_front(&self, window: WindowId) -> Result<()>;

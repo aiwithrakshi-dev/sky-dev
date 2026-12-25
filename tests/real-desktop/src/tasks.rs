@@ -143,7 +143,8 @@ pub fn all(folder: &Path) -> Vec<Task> {
     save.extend([keys("enter"), wait(1.5), done()]);
 
     let numbers = ["1", "2", "Multiply", "3", "4", "Equals"];
-    let mut calculate = vec![open("Calculator"), wait(3.0)];
+    // The first time, GitHub's Macs need a while to show all the buttons.
+    let mut calculate = vec![open("Calculator"), wait(if MAC { 10.0 } else { 3.0 })];
     calculate.extend(numbers.map(click));
     calculate.push(done());
 

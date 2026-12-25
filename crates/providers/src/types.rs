@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -134,6 +134,26 @@ pub struct ModelInfo {
     pub tools: Option<bool>,
     pub audio: Option<bool>,
     pub price: Option<Price>,
+}
+
+/// What someone said, as text.
+#[derive(Clone, PartialEq)]
+pub struct Transcript {
+    pub text: String,
+    pub usage: Usage,
+    pub timing: Timing,
+}
+
+/// What someone said does not belong in a log.
+impl fmt::Debug for Transcript {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Transcript")
+            .field("characters", &self.text.chars().count())
+            .field("usage", &self.usage)
+            .field("timing", &self.timing)
+            .finish()
+    }
 }
 
 /// A question with a fixed set of answers.

@@ -18,7 +18,12 @@
   connections.
 - Logs pass through a redactor that removes API keys, tokens and passwords.
 - `unsafe` Rust is denied, except in the two platform crates, which have to call
-  the operating system. Each use there states why it is sound.
+  the operating system, and in one function of `sky-whisper`, which lets the speech
+  engine be stopped. Each use states why it is sound.
+- A speech model is only used if its SHA-256 checksum is the one that is written in
+  Sky-Dev's code. It is checked after the download and again each time the model is
+  loaded. A file that does not match is deleted. It is only downloaded over a secure
+  connection.
 - CI has read-only access to the repository.
 
 ## The safety gate
@@ -56,6 +61,65 @@ judges the control that would be used, not the reason the model gives.
 Press Esc twice within a second, use Stop in the panel, or Stop in the tray menu.
 Using the mouse or keyboard yourself pauses a task. If the system does not let
 Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
+
+Saying "stop" works too, while Sky-Dev listens. It is the slow way: Sky-Dev waits
+0.4 seconds for the end of the word, and then the sound has to be turned into text.
+If a provider does that and is slow or cannot be reached, nothing happens. And while
+Sky-Dev reads a question out, it does not hear a "stop" at all, unless you hold the
+talk shortcut. Esc twice does not depend on anyone, so that is the one to rely on.
+
+## Voice
+
+- What you say goes the same way as what you type. Every step that follows
+  passes the safety gate, and no spoken word goes around it.
+- A question about permission is answered with a click. Saying "yes" or "allow"
+  does nothing.
+- Three kinds of words act by themselves while a task runs: stop, pause and
+  continue. They are only followed when they are said alone.
+- When no task runs, commands such as "scroll down" or "close window" are taken at
+  once, without a model that plans. [README](README.md) lists them. They are a fixed
+  table in the code, and the words have to be nothing but the command. The gate
+  judges each one by the same rules as a planned step, and asks before the same
+  things. A command of one word needs the talk shortcut.
+- Sky-Dev presses none of its keys while you still hold the talk shortcut. Together
+  they would be another shortcut.
+- A question is read out, but only ever answered in the bar. A voice in the room,
+  or Sky-Dev's own, cannot allow anything.
+- What the microphone hears while Sky-Dev speaks is dropped, so it does not follow
+  its own words. Holding the talk shortcut makes it quiet and listens to you.
+- Anything else is a request. It needs two words or more, and starts a task only
+  when none is running. A running task is changed by voice only while the talk
+  shortcut is held down.
+- Sky-Dev shows the words it understood whenever it did not simply follow them,
+  so you can see a mistake.
+- Sound goes to the provider of the Transcriber model and nowhere else, over the
+  same checked connection as everything else. If this computer turns speech into
+  text, it goes nowhere.
+- After more than 12 stretches of sound in a minute, Sky-Dev stops listening
+  until you turn it on again.
+- The talk shortcut cannot be Esc, a key you type with, or what apps copy, paste,
+  undo, save and select with.
+
+What voice cannot do:
+
+- **It does not know who is speaking.** While it listens, another person, or a
+  video that is playing, can start a task or say "stop", "pause" or "continue".
+  "Continue" also ends a pause that began because you took the mouse. They can also
+  say a command of two words or more, such as "select all". The safety gate still
+  asks before dangerous steps, and passwords are still left to you. If that is not
+  enough where you work, turn off both kinds of listening in the settings and use
+  the talk shortcut only.
+- **Speech-to-text makes mistakes.** A request can be understood wrongly, and
+  some models return words for a sound that was not speech at all. The bar shows
+  the task that was started, and Esc twice stops it. The smallest speech model for
+  this computer makes the most mistakes.
+- **The speech engine is part of Sky-Dev.** whisper.cpp is C++ and runs inside the
+  app. If it fails badly, Sky-Dev closes, and with it whatever it was doing. That is
+  why it only gets models Sky-Dev knows, and sound Sky-Dev recorded itself.
+- **Holding the talk shortcut counts as using the keyboard**, unless the bar has
+  the keyboard at that moment. In Control that pauses the task. What you then
+  say changes the task and makes it go on. If nothing was understood, it stays
+  paused until you press Play or say "continue". A preview goes on by itself.
 
 ## Control and Background mode
 
