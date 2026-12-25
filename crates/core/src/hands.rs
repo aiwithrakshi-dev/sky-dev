@@ -10,7 +10,7 @@ use std::{
 
 use sky_platform::{
     Element, Gesture, Key, MouseButton, OpenWindow, Platform, PlatformError, Point, Result,
-    WindowContents, WindowId, places_to_look,
+    WindowContents, WindowId,
 };
 use tokio::time::{Instant, sleep};
 
@@ -25,7 +25,13 @@ const DRAG_PACE: Duration = Duration::from_millis(15);
 /// Characters typed in one piece.
 const PIECE: usize = 20;
 const APP_START: Duration = Duration::from_secs(10);
+/// In the background, a new window that has another name than the app may be one
+/// that the user has just opened. The right one gets so long to come up.
+const STRANGER: Duration = Duration::from_secs(2);
 const LOOK_AGAIN: Duration = Duration::from_millis(200);
+/// How long something may lie over a control that is about to go, such as the
+/// window that was in front a moment ago.
+const TIME_TO_CLEAR: Duration = Duration::from_millis(700);
 /// Window titles that a model gets to see when it asks for one that is not there.
 const MOST_TITLES: usize = 15;
 
@@ -85,6 +91,12 @@ impl Access {
         {
             return Ok(Some(open.id));
         }
+        let wanted = words(name);
+        let is_it = |window: &&OpenWindow| {
+            [&window.app, &window.title]
+                .iter()
+                .any(|name| words(name).contains(&wanted))
+        };
         let name = name.to_owned();
         self.run(move |platform| platform.apps.open(&name, quietly))
             .await?;
@@ -92,11 +104,14 @@ impl Access {
         while start.elapsed() < APP_START {
             sleep(LOOK_AGAIN).await;
             let now = self.run(|platform| platform.apps.windows()).await?;
-            let new = now
+            let new: Vec<_> = now
                 .iter()
-                .find(|window| !before.iter().any(|known| known.id == window.id));
-            if let Some(new) = new {
-                return Ok(Some(new.id));
+                .filter(|window| !before.iter().any(|known| known.id == window.id))
+                .collect();
+            let others = !quietly || start.elapsed() >= STRANGER;
+            let found = new.iter().copied().find(is_it);
+            if let Some(window) = found.or_else(|| new.first().copied().filter(|_| others)) {
+                return Ok(Some(window.id));
             }
         }
         Ok(None)
@@ -217,17 +232,23 @@ impl ControlHands {
                 .find(|place| now.contains(*place))
                 .unwrap_or_else(|| now.center()));
         }
-        // Of a long text only a part is in view, and what is where its middle
-        // would be may be something else.
-        if places_to_look(now).count() == 1 {
-            return Ok(now.center());
-        }
+        // The safety gate has judged this control. If something lies over it, a
+        // click would reach that instead.
         let id = element.id;
-        let seen = self
-            .access
-            .run(move |platform| platform.accessibility.place_in_sight(id))
-            .await;
-        Ok(seen.ok().flatten().unwrap_or_else(|| now.center()))
+        let start = Instant::now();
+        loop {
+            let seen = self
+                .access
+                .run(move |platform| platform.accessibility.place_in_sight(id))
+                .await;
+            match seen {
+                Ok(Some(place)) => return Ok(place),
+                Ok(None) if start.elapsed() < TIME_TO_CLEAR => sleep(LOOK_AGAIN).await,
+                Ok(None) => return Err(PlatformError::Covered),
+                // Not every app can tell.
+                Err(_) => return Ok(now.center()),
+            }
+        }
     }
 
     async fn click(&self, at: Point, button: MouseButton, count: u8) -> Result<()> {

@@ -588,6 +588,7 @@ unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found
             focused: element.CachedHasKeyboardFocus()?.as_bool(),
             on: is_on(element),
             secure,
+            postal: false,
         })
     }
 }

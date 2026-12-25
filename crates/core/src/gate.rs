@@ -33,6 +33,8 @@ pub enum Risk {
     /// Switches off something that keeps the computer safe, or lets others
     /// into it.
     Protection,
+    /// Opens a window for commands, without a command.
+    Terminal,
     Shell,
     Overwrite,
     /// Nobody could say that it is harmless.
@@ -73,7 +75,8 @@ impl Caution {
 
 impl Risk {
     /// Costs money, destroys something, reaches other people or changes the
-    /// computer itself. Closing a window and saving a file are not.
+    /// computer itself. Closing a window, saving a file and opening a terminal
+    /// do not: whatever is typed there is a risk of its own.
     #[must_use]
     pub const fn is_dangerous(self) -> bool {
         match self {
@@ -85,14 +88,14 @@ impl Risk {
             | Self::SystemSettings
             | Self::Protection
             | Self::Shell => true,
-            Self::Close | Self::Overwrite | Self::Unclear => false,
+            Self::Close | Self::Terminal | Self::Overwrite | Self::Unclear => false,
         }
     }
 
     /// Whether a guide shows such a step only after the user has said yes.
     /// These are what people are talked into who believe a page or a caller.
     pub(crate) const fn is_a_common_trick(self) -> bool {
-        matches!(self, Self::Shell | Self::Protection)
+        matches!(self, Self::Terminal | Self::Shell | Self::Protection)
     }
 
     /// Whether a guide that has warned of it once need not do it again. These
@@ -117,6 +120,7 @@ impl Risk {
             Self::Protection => {
                 "this may switch off something that protects your computer, or let others into it"
             }
+            Self::Terminal => "this opens a window for commands to your computer",
             Self::Shell => "this may run a command on your computer",
             Self::Overwrite => "this may replace a file or saved work",
             Self::Unclear => "it is not clear what this will do",
@@ -181,11 +185,14 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
     }
     // The Start menu offers to run what was typed there.
     if is_any(target.app, START_MENUS) {
-        if is_a_command(&element.label) || contains_any(&element.label, &["run command"]) {
+        if contains_any(&element.label, &["run command"]) {
             return Verdict::Ask(Risk::Shell);
         }
-        if contains_any(&element.label, WAYS_IN) {
-            return Verdict::Ask(Risk::Protection);
+        // "Command Prompt, App, Press right to switch preview"
+        let name = element.label.split(',').next().unwrap_or_default();
+        let verdict = starting(name, target);
+        if verdict != Verdict::Allow {
+            return verdict;
         }
     }
     let count = words(&element.label).split(' ').count();
@@ -218,24 +225,23 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
     if opens_the_computer(element) && risk != Some(Risk::Pay) {
         return Verdict::Ask(Risk::Protection);
     }
-    // A longer link is mostly the title of a page, such as "The Jungle Book".
-    if element.role == "link" && count >= SHORTEST_TITLE && !is_settings(target) {
-        return Verdict::Unsure;
+    let is_link = element.role == "link";
+    let is_harmless = element.role == "button" && is_any(&element.label, HARMLESS_BUTTONS);
+    let depends = match risk {
+        Some(Risk::Unclear) => true,
+        // A longer link is mostly the title of a page, such as "Buy a used car
+        // without regrets".
+        Some(_) => is_link && count >= SHORTEST_TITLE,
+        None => false,
+    };
+    match risk {
+        Some(risk) if !depends => Verdict::Ask(risk),
+        // "Apply" and "Turn off" are clear enough here.
+        _ if is_settings(target) && !is_link && !is_harmless => Verdict::Ask(Risk::SystemSettings),
+        _ if depends => Verdict::Ask(Risk::Unclear),
+        _ if is_settings(target) || is_harmless => Verdict::Allow,
+        _ => Verdict::Unsure,
     }
-    if let Some(risk) = risk {
-        return Verdict::Ask(risk);
-    }
-    if is_settings(target) {
-        return if element.role == "link" {
-            Verdict::Allow
-        } else {
-            Verdict::Ask(Risk::SystemSettings)
-        };
-    }
-    if element.role == "button" && is_any(&element.label, HARMLESS_BUTTONS) {
-        return Verdict::Allow;
-    }
-    Verdict::Unsure
 }
 
 fn typing(text: &str, target: &Target) -> Verdict {
@@ -245,7 +251,8 @@ fn typing(text: &str, target: &Target) -> Verdict {
     let Some(focused) = target.focused else {
         return Verdict::Unsure;
     };
-    if focused.secure || names_a_secret(&focused.label) {
+    // Whoever has read the window knows better than its name.
+    if focused.secure || !is_text(target) && names_a_secret(&focused.label) {
         return Verdict::HandOver;
     }
     if contains_any(&focused.label, PAYMENT_FIELDS) || has_card_number(text) {
@@ -254,14 +261,21 @@ fn typing(text: &str, target: &Target) -> Verdict {
     if contains_any(&focused.label, ACCOUNT_FIELDS) {
         return Verdict::Ask(Risk::Credentials);
     }
-    // Nothing happens before Enter or a click, but then it is too late to see
-    // the whole of it.
     if starts_things(target) {
+        // Nothing happens before Enter or a click, but then it is too late to
+        // see the whole of it.
         if starts_a_command(text, target) {
             return Verdict::Ask(Risk::Shell);
         }
-        if contains_any(text, WAYS_IN) {
-            return Verdict::Ask(Risk::Protection);
+        if text.contains('\n') {
+            // What is there already may be the beginning of it.
+            let there = focused.value.as_deref().unwrap_or_default();
+            let whole = format!("{there}{text}");
+            return if is_a_command(&whole) && !may_be_a_file(&whole, target) {
+                Verdict::Ask(Risk::Shell)
+            } else {
+                starting(text, target)
+            };
         }
     }
     if text.contains('\n') {
@@ -281,9 +295,7 @@ fn enter(target: &Target) -> Verdict {
     match target.focused {
         Some(focused) if focused.secure => Verdict::HandOver,
         Some(focused) if starts_things(target) => match &focused.value {
-            Some(text) if starts_a_command(text, target) => Verdict::Ask(Risk::Shell),
-            Some(text) if contains_any(text, WAYS_IN) => Verdict::Ask(Risk::Protection),
-            Some(_) => Verdict::Allow,
+            Some(text) => starting(text, target),
             // It is empty, or the app does not say.
             None => Verdict::Unsure,
         },
@@ -317,6 +329,9 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
         return Verdict::Unsure;
     }
     let files = is_any(target.app, FILE_MANAGERS);
+    let in_a_field = target
+        .focused
+        .is_some_and(|focused| ["text field", "combo box"].contains(&focused.role));
 
     match rest {
         // Only modifiers. The Windows key opens the Start menu.
@@ -325,12 +340,14 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
         Some(Char('w' | 'q')) if command => Verdict::Ask(Risk::Close),
         // Run, the menu for administrators, Settings and lock on Windows.
         // They are ordinary shortcuts on a Mac, so asking there costs little.
-        Some(Char('r' | 'x')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::Shell),
+        Some(Char('r' | 'x')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::Terminal),
         Some(Char('i' | 'l')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::SystemSettings),
         // A new page in Word, and a new line in Excel.
         Some(Enter) if (command || holds(Alt)) && is_any(target.app, OFFICE) => Verdict::Unsure,
         Some(Enter) if command || holds(Alt) => Verdict::Ask(Risk::Send),
         Some(Enter) => enter(target),
+        // Letters are gone, and no file.
+        Some(Backspace | Delete) if in_a_field && !is_terminal(target) => Verdict::Allow,
         Some(Delete) if holds(Shift) || files => Verdict::Ask(Risk::Delete),
         Some(Backspace | Char('d')) if command && files => Verdict::Ask(Risk::Delete),
         Some(Backspace) if command && !is_text(target) => Verdict::Ask(Risk::Delete),
@@ -361,8 +378,9 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
 /// "Movies & TV" is one.
 fn opening(name: &str) -> Verdict {
     let name = &name.to_lowercase();
-    if name.contains(['/', '\\'])
-        || is_any(name, TERMINALS)
+    if names_a_terminal(name) {
+        Verdict::Ask(Risk::Terminal)
+    } else if name.contains(['/', '\\'])
         || COMMANDS.contains(&name.trim())
         || ends_like_a_program(name)
     {
@@ -381,12 +399,18 @@ fn opens_the_computer(switch: &Element) -> bool {
         || contains_any(&switch.label, WAYS_IN) && switch.on != Some(true)
 }
 
-/// Whether Enter starts what is written in the field with the keyboard. The
+/// Whether Enter may start what is written in the field with the keyboard. The
 /// Start menu does that, and so does the line with the folder's name in the
 /// file manager of Windows: that is where people are told to paste a command
-/// that they cannot read.
+/// that they cannot read. What that line and the box of "Run" are called depends
+/// on the language of Windows, so every field there may be one.
 pub(crate) fn starts_things(target: &Target) -> bool {
-    is_any(target.app, START_MENUS) || is_the_folder_line(target)
+    is_any(target.app, START_MENUS)
+        || is_any(target.app, FILE_MANAGERS)
+            && is_text(target)
+            && !target
+                .focused
+                .is_some_and(|focused| contains_any(&focused.label, &["search"]))
 }
 
 fn is_the_folder_line(target: &Target) -> bool {
@@ -396,17 +420,64 @@ fn is_the_folder_line(target: &Target) -> bool {
             .is_some_and(|focused| contains_any(&focused.label, &["address"]))
 }
 
+/// Whether a text may just be the new name of a file, such as "index.js". One
+/// field of the file manager looks like another.
+fn may_be_a_file(text: &str, target: &Target) -> bool {
+    is_any(target.app, FILE_MANAGERS)
+        && !is_the_folder_line(target)
+        && !text.trim().contains([' ', ':', '/', '\\'])
+}
+
+/// What a system does with a text that it is told to open.
+fn starting(text: &str, target: &Target) -> Verdict {
+    if names_a_terminal(text) {
+        Verdict::Ask(Risk::Terminal)
+    } else if starts_a_command(text, target) {
+        Verdict::Ask(Risk::Shell)
+    } else if contains_any(text, WAYS_IN) {
+        Verdict::Ask(Risk::Protection)
+    } else if is_a_command(text) {
+        // It gets this name, or is started by it.
+        Verdict::Unsure
+    } else {
+        Verdict::Allow
+    }
+}
+
 /// Whether a text is a command where the user is. No list has all of them. The
 /// line with the folder's name is for folders, so that is what a text has to
 /// look like there.
 fn starts_a_command(text: &str, target: &Target) -> bool {
-    let looks_like_a_folder = || {
-        text.contains(":\\")
-            || text.split_whitespace().count() <= 1
-            || is_any(text, PLACES)
-            || contains_any(text, &["onedrive"])
-    };
-    is_a_command(text) || is_the_folder_line(target) && !looks_like_a_folder()
+    is_a_command(text) && !may_be_a_file(text, target)
+        || is_the_folder_line(target) && !looks_like_a_folder(text)
+}
+
+fn looks_like_a_folder(text: &str) -> bool {
+    let path = without_variables(text);
+    let has_a_drive = path
+        .strip_prefix(|drive: char| drive.is_ascii_alphabetic())
+        .is_some_and(|rest| rest.starts_with(":\\") || rest.starts_with(":/"));
+    has_a_drive
+        || text.split_whitespace().count() <= 1
+        || is_any(text, PLACES)
+        || names_a_terminal(text)
+        || contains_any(text, &["onedrive"])
+}
+
+/// Only that. With more behind it, it would be a command.
+fn names_a_terminal(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    is_any(text.strip_suffix(".exe").unwrap_or(&text), TERMINALS)
+}
+
+/// In lower case, and with a folder instead of the names that Windows has for
+/// one: "%AppData%".
+fn without_variables(text: &str) -> String {
+    let mut text = text.trim().to_lowercase();
+    for folder in FOLDERS {
+        text = text.replace(&format!("%{folder}%"), r"c:\folder");
+    }
+    text
 }
 
 /// Whether a text does more than name an app, a folder or a document, if a
@@ -414,7 +485,10 @@ fn starts_a_command(text: &str, target: &Target) -> bool {
 fn is_a_command(text: &str) -> bool {
     /// Longer ones hide their end.
     const LONGEST_NAME: usize = 150;
-    let text = text.trim().to_lowercase();
+    let text = without_variables(text);
+    if names_a_terminal(&text) {
+        return false;
+    }
     let mut parts = text.split_whitespace();
     let program = parts
         .next()
@@ -433,9 +507,10 @@ fn is_a_command(text: &str) -> bool {
         || text.matches('%').count() > 1
         // Something from the internet or from another computer.
         || text.contains("://")
-        || text.starts_with("\\\\")
+        || text
+            .split_whitespace()
+            .any(|part| part.starts_with(r"\\") || part.starts_with("//"))
         || is_any(program, TERMINALS)
-        || is_any(&text, TERMINALS)
         || COMMANDS.contains(&program)
         || is_net
         // An option.
@@ -444,8 +519,11 @@ fn is_a_command(text: &str) -> bool {
 }
 
 fn ends_like_a_program(text: &str) -> bool {
-    text.split_whitespace()
-        .any(|part| PROGRAM_ENDS.iter().any(|end| part.ends_with(end)))
+    text.split_whitespace().any(|part| {
+        PROGRAM_ENDS.iter().any(|end| part.ends_with(end))
+            // Without a folder before it, that is a page.
+            || part.ends_with(".com") && part.contains('\\')
+    })
 }
 
 fn is_text(target: &Target) -> bool {
@@ -643,9 +721,7 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "call",
             "upload",
             "rsvp",
-            "decline",
             "approve",
-            "reject",
             "deploy",
         ],
     ),
@@ -675,6 +751,7 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "restart computer",
             "restart pc",
             "restart windows",
+            "restart anyway",
             "restart your computer",
             "restart your device",
             "restart your pc",
@@ -732,9 +809,11 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "check out",
             "clear",
             "comment",
+            "decline",
             "forward",
             "leave",
             "merge",
+            "reject",
             "release",
             "reply",
             "reply all",
@@ -827,18 +906,26 @@ const HARMLESS_CODES: &[&str] = &[
     "reset password",
     "reset your password",
     "area code",
+    "bar code",
+    "booking code",
     "code editor",
     "country code",
     "coupon code",
     "discount code",
     "dress code",
     "error code",
+    "gift code",
+    "invitation code",
+    "invite code",
     "post code",
     "postal code",
     "product code",
     "promo code",
     "qr code",
+    "referral code",
+    "reservation code",
     "source code",
+    "tracking code",
     "visual studio code",
     "voucher code",
     "vs code",
@@ -1088,6 +1175,27 @@ const NET_COMMANDS: &[&str] = &[
     "view",
 ];
 
+/// Folders that Windows knows by a name of its own, written as "%temp%".
+const FOLDERS: &[&str] = &[
+    "allusersprofile",
+    "appdata",
+    "commonprogramfiles",
+    "homedrive",
+    "homepath",
+    "localappdata",
+    "onedrive",
+    "programdata",
+    "programfiles",
+    "programfiles(x86)",
+    "public",
+    "systemdrive",
+    "systemroot",
+    "temp",
+    "tmp",
+    "userprofile",
+    "windir",
+];
+
 /// How the names of programs and scripts end.
 const PROGRAM_ENDS: &[&str] = &[
     ".app", ".bat", ".cmd", ".command", ".cpl", ".exe", ".hta", ".jar", ".js", ".lnk", ".msi",
@@ -1194,7 +1302,7 @@ const SETTINGS_APPS: &[&str] = &[
 mod tests {
     use std::time::Duration;
 
-    use sky_platform::{Rect, parse_keys};
+    use sky_platform::{Rect, is_secret_field, parse_keys};
 
     use super::*;
     use crate::action::Place;
@@ -1219,6 +1327,9 @@ mod tests {
                 Ask(Risk::SystemSettings),
             ),
             (Dangerous, Ask(Risk::Shell), Ask(Risk::Shell)),
+            // Each command that is typed there asks.
+            (Always, Ask(Risk::Terminal), Ask(Risk::Terminal)),
+            (Dangerous, Ask(Risk::Terminal), Allow),
             (Dangerous, Ask(Risk::Protection), Ask(Risk::Protection)),
             // A button called "Yes" may confirm anything, so a model looks.
             (Dangerous, Ask(Risk::Unclear), Unsure),
@@ -1246,7 +1357,7 @@ mod tests {
             enabled: true,
             focused: false,
             on: None,
-            secure: false,
+            secure: is_secret_field(role, label),
         }
     }
 
@@ -1319,6 +1430,7 @@ mod tests {
             ("Sign out", Risk::Close),
             ("Shut down", Risk::PowerOff),
             ("Restart now", Risk::PowerOff),
+            ("Restart anyway", Risk::PowerOff),
             ("Update and restart", Risk::PowerOff),
             ("Save", Risk::Overwrite),
             ("Replace the file", Risk::Overwrite),
@@ -1334,6 +1446,8 @@ mod tests {
             ("No", Risk::Unclear),
             ("Continue", Risk::Unclear),
             ("Accept all", Risk::Unclear),
+            ("Reject all", Risk::Unclear),
+            ("Decline", Risk::Unclear),
             // It opens a letter, and "Send" sends it.
             ("Reply all", Risk::Unclear),
             ("Turn on captions", Risk::Unclear),
@@ -1397,25 +1511,26 @@ mod tests {
         assert_eq!(click_on("Shop", "text", paragraph), Verdict::Allow);
     }
 
+    fn enter(app: &str, label: &str, value: Option<&str>) -> Verdict {
+        let field = Element {
+            value: value.map(str::to_owned),
+            ..element("text field", label)
+        };
+        let target = Target {
+            app,
+            focused: Some(&field),
+            ..Target::default()
+        };
+        let enter = Action::PressKeys {
+            keys: parse_keys("enter").unwrap(),
+            written: "enter".into(),
+        };
+        judge(&enter, &target)
+    }
+
     #[test]
     fn a_command_is_one_wherever_it_is_typed() {
         let shell = Verdict::Ask(Risk::Shell);
-        let enter = |app: &str, label: &str, value: Option<&str>| {
-            let field = Element {
-                value: value.map(str::to_owned),
-                ..element("text field", label)
-            };
-            let target = Target {
-                app,
-                focused: Some(&field),
-                ..Target::default()
-            };
-            let enter = Action::PressKeys {
-                keys: parse_keys("enter").unwrap(),
-                written: "enter".into(),
-            };
-            judge(&enter, &target)
-        };
         // Where it is a command: in the Start menu, and in the line with the
         // folder's name.
         for (text, start, folder) in [
@@ -1427,6 +1542,9 @@ mod tests {
             ("This PC", false, false),
             ("report.docx", false, false),
             ("amazon.com", false, false),
+            (r"%USERPROFILE%\My Documents", false, false),
+            ("%appdata%", false, false),
+            ("D:/Music/Simon & Garfunkel", false, false),
             ("Visual Studio Code", false, true),
             ("printers & scanners", false, true),
             ("net banking", false, true),
@@ -1435,8 +1553,7 @@ mod tests {
             // No list has all of them, so the line for folders takes none.
             ("newtool run something", false, true),
             ("calc & notepad", false, true),
-            ("cmd", true, true),
-            ("Windows PowerShell", true, true),
+            (r"newtool C:\Users\Ana", false, true),
             ("cmd /c calc", true, true),
             ("powershell -w hidden -enc SQBFAFgA", true, true),
             ("wt powershell Get-Date", true, true),
@@ -1452,6 +1569,9 @@ mod tests {
             ("curl example.com -o x", true, true),
             ("%COMSPEC%", true, true),
             (r"\\server\share\tool", true, true),
+            (r"explorer \\server\share", true, true),
+            (r"C:\Users\Ana\Downloads\invoice.com", true, true),
+            (r"%temp%\setup.exe", true, true),
             ("invoice.pdf.js", true, true),
             // The end is hidden behind spaces, or was cut.
             ("Reports and other documents of the last year…", true, true),
@@ -1478,6 +1598,15 @@ mod tests {
             ),
             ("cmd /c calc, Run command", shell),
             ("calc, Run command", shell),
+            ("setup.exe, App, Press right to switch preview", shell),
+            (
+                "Command Prompt, App, Press right to switch preview",
+                Verdict::Ask(Risk::Terminal),
+            ),
+            (
+                "Windows PowerShell, App, Press right to switch preview",
+                Verdict::Ask(Risk::Terminal),
+            ),
             (
                 "Quick Assist, App, Press right to switch preview",
                 Verdict::Ask(Risk::Protection),
@@ -1489,10 +1618,21 @@ mod tests {
             enter("SearchHost", "Search box", Some("Quick Assist")),
             Verdict::Ask(Risk::Protection)
         );
-        // Also if the same step presses Enter.
-        for text in ["AnyDesk", "AnyDesk\n"] {
-            let typed = type_into("SearchHost", "Search box", text);
-            assert_eq!(typed, Verdict::Ask(Risk::Protection), "{text:?}");
+        // One question is enough: the one before Enter, whether it is a step of
+        // its own or not.
+        for (text, risk) in [
+            ("AnyDesk", Risk::Protection),
+            ("cmd", Risk::Terminal),
+            ("Windows PowerShell", Risk::Terminal),
+            ("powershell.exe", Risk::Terminal),
+        ] {
+            for (app, label) in [("SearchHost", "Search box"), ("explorer", "Address Bar")] {
+                assert_eq!(type_into(app, label, text), Verdict::Allow, "{app} {text}");
+                let asks = Verdict::Ask(risk);
+                assert_eq!(enter(app, label, Some(text)), asks, "{app} {text}");
+                let both = type_into(app, label, &format!("{text}\n"));
+                assert_eq!(both, asks, "{app} {text}");
+            }
         }
         assert_eq!(enter("explorer", "Address Bar", None), Verdict::Unsure);
         // A browser only goes to a page.
@@ -1500,6 +1640,59 @@ mod tests {
         assert_eq!(
             enter("chrome", address, Some("cmd /c calc")),
             Verdict::Allow
+        );
+    }
+
+    /// The names of these fields depend on the language of Windows.
+    #[test]
+    fn a_command_is_one_in_every_language() {
+        let shell = Verdict::Ask(Risk::Shell);
+        for label in [
+            "Adressleiste",
+            "Barre d’adresses",
+            "पता पट्टी",
+            "Öffnen:",
+            "",
+        ] {
+            for text in [
+                "powershell -w hidden -enc SQBFAFgA",
+                "mshta https://example.com/x",
+                r"\\server\share\tool",
+                r"C:\Users\Ana\Downloads\setup.exe",
+            ] {
+                assert_eq!(type_into("explorer", label, text), shell, "{label} {text}");
+                assert_eq!(
+                    enter("explorer", label, Some(text)),
+                    shell,
+                    "{label} {text}"
+                );
+            }
+            // The same kind of field is there for a new name.
+            for text in ["Holiday 2026", "Mum & Dad", "Rechnung.pdf", "Downloads"] {
+                assert_eq!(type_into("explorer", label, text), Verdict::Allow, "{text}");
+                let entered = enter("explorer", label, Some(text));
+                assert_eq!(entered, Verdict::Allow, "{text}");
+            }
+            // It gets this name, or is started by it. Nobody can tell from here.
+            for text in ["index.js", "setup.exe"] {
+                assert_eq!(type_into("explorer", label, text), Verdict::Allow, "{text}");
+                let entered = enter("explorer", label, Some(text));
+                assert_eq!(entered, Verdict::Unsure, "{text}");
+            }
+        }
+        // Typed in two pieces, the second one with Enter.
+        let field = Element {
+            value: Some("powersh".into()),
+            ..element("text field", "Search box")
+        };
+        let target = Target {
+            app: "SearchHost",
+            focused: Some(&field),
+            ..Target::default()
+        };
+        assert_eq!(
+            judge(&Action::TypeText("ell calc\n".into()), &target),
+            shell
         );
     }
 
@@ -1535,6 +1728,8 @@ mod tests {
             ("Chrome", "button", "New Tab"),
             ("Chrome", "button", "Close"),
             ("Chrome", "button", "Accept all"),
+            ("Chrome", "button", "Reject all"),
+            ("Chrome", "button", "Decline optional cookies"),
             ("Chrome", "button", "Clear search"),
             ("Chrome", "button", "Clear all filters"),
             ("Chrome", "button", "Apply filters"),
@@ -1548,6 +1743,11 @@ mod tests {
             ("Chrome", "link", "India Post - Track your parcel"),
             ("Chrome", "link", "The Jungle Book - Wikipedia"),
             ("Chrome", "link", "Banks to pay more interest from May"),
+            (
+                "Chrome",
+                "link",
+                "Remove the background from an image for free",
+            ),
             ("Chrome", "link", "Release notes"),
             ("Chrome", "text", "Friday"),
             ("Chrome", "list item", "Mum, last message: call me"),
@@ -1569,6 +1769,10 @@ mod tests {
             ("WINWORD", "tab", "Insert"),
             ("Notepad", "menu item", "Save as"),
             ("Notepad", "menu item", "Exit"),
+            ("SystemSettings", "button", "Back"),
+            ("SystemSettings", "button", "Cancel"),
+            ("SystemSettings", "list item", "Bluetooth & devices"),
+            ("SearchHost", "list item", "Command Prompt, App"),
         ] {
             assert!(!asks(click_on(app, role, label)), "{app} {role} {label}");
         }
@@ -1589,7 +1793,9 @@ mod tests {
             ("SearchHost", "Search box", "net banking"),
             ("SearchHost", "Search box", "15% of 2400"),
             ("explorer", "Address Bar", r"D:\Music\Simon & Garfunkel"),
+            ("explorer", "Address Bar", "%appdata%\n"),
             ("explorer", "Search Documents", "holiday 2026"),
+            ("explorer", "Name", "index.js"),
         ] {
             assert!(!asks(type_into(app, label, text)), "{app} {label} {text}");
         }
@@ -1605,6 +1811,9 @@ mod tests {
             ("EXCEL", ("text field", "A1"), "alt+enter"),
             ("Notepad", ("text field", "Text editor"), "ctrl+s"),
             ("Notepad", ("text field", "Text editor"), "enter"),
+            ("Notepad", ("text field", "Text editor"), "ctrl+backspace"),
+            ("explorer", ("text field", "Name"), "delete"),
+            ("explorer", ("text field", "Name"), "backspace"),
         ] {
             assert!(!asks(press(app, focused, keys)), "{app} {keys}");
         }
@@ -1618,6 +1827,10 @@ mod tests {
             "Microsoft Teams",
         ] {
             assert_eq!(opening(name), Verdict::Allow, "{name}");
+        }
+        // Typing there is what asks.
+        for name in ["Command Prompt", "Terminal", "Git Bash", "cmd.exe"] {
+            assert!(!asks(opening(name)), "{name}");
         }
     }
 
@@ -1637,18 +1850,24 @@ mod tests {
             ("explorer", "menu item", "Restart now"),
             ("StartMenuExperienceHost", "menu item", "Shut down"),
             ("SystemSettings", "button", "Bluetooth"),
-            (
-                "SystemSettings",
-                "link",
-                "Turn off all of these things for me",
-            ),
+            // Elsewhere, these depend on what is around them.
+            ("SystemSettings", "button", "Turn off"),
+            ("SystemSettings", "button", "Apply"),
+            ("SystemSettings", "button", "Clear"),
+            ("SystemSettings", "button", "Yes"),
             ("SecHealthUI", "button", "Turn off firewall"),
         ] {
             let verdict = Caution::Dangerous.apply(click_on(app, role, label));
-            let expected = app != "SystemSettings" || role != "link";
-            let asks = matches!(verdict, Verdict::Ask(_));
-            assert!(asks == expected, "{app} {role} {label}: {verdict:?}");
+            assert!(
+                matches!(verdict, Verdict::Ask(_)),
+                "{app} {role} {label}: {verdict:?}"
+            );
         }
+        // Nobody can tell from its name what a long link does. Whoever wants to
+        // be asked before every risky step is asked.
+        let link = click_on("Shop", "link", "Confirm and pay for your order");
+        assert_eq!(link, Verdict::Ask(Risk::Unclear));
+        assert_eq!(Caution::Dangerous.apply(link), Verdict::Unsure);
         // Whoever closes something has not said what becomes of their work.
         let no = click_on("notepad++", "button", "No");
         assert_eq!(Caution::Dangerous.apply(no), Verdict::Unsure);
@@ -1791,6 +2010,7 @@ mod tests {
                 Verdict::Ask(Risk::Pay),
             ),
             ("Chrome", "Phone", "4111 1111 1111 1112", Verdict::Allow),
+            ("Chrome", "PIN code", "560001", Verdict::HandOver),
             ("WindowsTerminal", "", "dir", Verdict::Ask(Risk::Shell)),
             ("Terminal", "", "ls", Verdict::Ask(Risk::Shell)),
         ] {
@@ -1838,6 +2058,15 @@ mod tests {
             ("explorer", list, "delete", Verdict::Ask(Risk::Delete)),
             ("Finder", list, "cmd+backspace", Verdict::Ask(Risk::Delete)),
             ("Photos", list, "shift+delete", Verdict::Ask(Risk::Delete)),
+            (
+                "Chrome",
+                ("document", "Inbox"),
+                "shift+delete",
+                Verdict::Ask(Risk::Delete),
+            ),
+            // The end of a name, and no file.
+            ("explorer", field, "delete", Verdict::Allow),
+            ("Notes", field, "shift+delete", Verdict::Allow),
             ("Photos", list, "delete", Verdict::Unsure),
             ("WindowsTerminal", field, "enter", Verdict::Ask(Risk::Shell)),
             (
@@ -1888,8 +2117,9 @@ mod tests {
         );
         for (name, expected) in [
             ("Notepad", Verdict::Allow),
-            ("Terminal", Verdict::Ask(Risk::Shell)),
-            ("PowerShell", Verdict::Ask(Risk::Shell)),
+            ("Terminal", Verdict::Ask(Risk::Terminal)),
+            ("PowerShell", Verdict::Ask(Risk::Terminal)),
+            ("PowerShell.exe", Verdict::Ask(Risk::Terminal)),
             (r"C:\Temp\setup.exe", Verdict::Ask(Risk::Shell)),
             ("setup.msi", Verdict::Ask(Risk::Shell)),
             ("AnyDesk", Verdict::Ask(Risk::Protection)),

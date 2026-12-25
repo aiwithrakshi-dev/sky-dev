@@ -94,6 +94,8 @@ struct State {
     can_choose: bool,
     chosen: Vec<&'static str>,
     deleted: Vec<&'static str>,
+    /// The page moves the keyboard to the password by itself, after the look.
+    jumps_to_password: bool,
 }
 
 impl MailApp {
@@ -246,6 +248,11 @@ impl MailApp {
         self.state().looks_at_pointer = true;
     }
 
+    /// Whoever types next finds that the password has the keyboard.
+    pub fn jumps_to_password(&self) {
+        self.state().jumps_to_password = true;
+    }
+
     /// The user clicks into the password field themselves.
     pub fn use_password_field(&self) {
         self.state().focused = Some(PASSWORD);
@@ -306,6 +313,7 @@ impl State {
             focused: self.focused == Some(name),
             on: (role == "checkbox").then(|| self.chosen.contains(&name)),
             secure: name == PASSWORD,
+            postal: false,
         }
     }
 
@@ -527,6 +535,9 @@ impl Hands for MailApp {
     async fn act(&self, step: &Move) -> Result<(), PlatformError> {
         let mut state = self.state();
         state.moves.push(step.clone());
+        if state.jumps_to_password && matches!(step, Move::TypeText(_)) {
+            return Err(PlatformError::PasswordField);
+        }
         match step {
             Move::Click { at, .. } => state.click(*at),
             Move::TypeText(text) => state.type_text(text),

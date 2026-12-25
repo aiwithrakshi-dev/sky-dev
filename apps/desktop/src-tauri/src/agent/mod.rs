@@ -365,6 +365,11 @@ pub fn is_asking(app: &AppHandle) -> bool {
     view::read(app, View::is_asking)
 }
 
+/// Whether the user is asked something that only a button in the bar answers.
+pub fn needs_a_button(app: &AppHandle) -> bool {
+    view::read(app, View::needs_a_button)
+}
+
 /// Whether a guide waits for the user to come back from another app.
 pub fn is_elsewhere(app: &AppHandle) -> bool {
     app.state::<Current>()

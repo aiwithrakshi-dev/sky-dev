@@ -1155,6 +1155,13 @@ async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Ins
             "The step is in another app, and Sky-Dev waits until you are back. To go on from here, hold {} and say it again.",
             shortcut(app)
         )),
+        Action::Ignore(Why::NeedsKey) if agent::needs_a_button(app) => {
+            hint("Sky-Dev waits for one of the buttons in the bar.".to_owned())
+        }
+        Action::Ignore(Why::NeedsKey) if agent::is_asking(app) => hint(format!(
+            "Hold {} while you answer, or type it in the bar.",
+            shortcut(app)
+        )),
         Action::Ignore(Why::NeedsKey) => {
             let follows = if agent::guides(app) {
                 "“next”, “again”, “help”, stop and pause"

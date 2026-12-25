@@ -271,7 +271,12 @@ impl Observation {
     /// The controls as text for the model, with positions in its pictures.
     pub(crate) fn list(&self) -> String {
         let Some(window) = &self.window else {
-            return "No window could be read. Use the picture.".to_owned();
+            return if self.one_window {
+                "The window you work in cannot be read. It may be busy, or closed. Wait a moment, or choose one with focus_window or open_app."
+            } else {
+                "No window could be read. Use the picture."
+            }
+            .to_owned();
         };
         let kind = if self.one_window {
             "The window you work in"

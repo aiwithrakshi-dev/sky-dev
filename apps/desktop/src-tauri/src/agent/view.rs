@@ -166,6 +166,12 @@ impl View {
         question.is_some_and(|open| open.theirs.is_none() && open.permission.is_none())
     }
 
+    /// Whether the user is asked something that only a button answers.
+    pub fn needs_a_button(&self) -> bool {
+        let question = self.question.as_ref();
+        question.is_some_and(|open| open.theirs.is_some() || open.permission.is_some())
+    }
+
     pub fn end(&mut self, worked: bool, text: String) {
         self.phase = Phase::Ended;
         self.activity.clear();
@@ -477,7 +483,7 @@ mod tests {
         };
         view.ask(question.clone());
         assert_eq!(view.takes_words_as("Yes"), Words::Answer(7));
-        assert!(view.is_asking());
+        assert!(view.is_asking() && !view.needs_a_button());
         // What is typed now may be the password.
         for theirs in [Theirs::Surely, Theirs::Perhaps] {
             view.ask(Question {
@@ -485,7 +491,7 @@ mod tests {
                 ..question.clone()
             });
             assert_eq!(view.takes_words_as("yes"), Words::Refused);
-            assert!(!view.is_asking());
+            assert!(!view.is_asking() && view.needs_a_button());
         }
         // Nobody can allow something by saying anything.
         view.ask(Question {
@@ -496,7 +502,7 @@ mod tests {
             }),
             ..question
         });
-        assert!(!view.is_asking());
+        assert!(!view.is_asking() && view.needs_a_button());
         for short in ["Yes", "Okay, allow!", "हाँ", "はい"] {
             assert_eq!(view.takes_words_as(short), Words::NoPermission, "{short}");
         }

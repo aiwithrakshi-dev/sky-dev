@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_core::{Access, BackgroundHands, ControlHands, HandedOver, Hands, Move, Session};
+use sky_core::{
+    Access, BackgroundHands, ControlHands, HandedOver, Hands, Move, Secrets, Session,
+    look_at_window,
+};
 use sky_fake_desktop::FakeComputer;
 use sky_platform::{Element, Key, MouseButton, PlatformError, Point, Rect, WindowId};
 use tokio::time::sleep;
@@ -157,6 +160,24 @@ async fn nothing_is_clicked_where_a_control_was_scrolled_away() {
     assert_eq!(background.act(&step).await, Ok(()));
 }
 
+/// The gate has judged the control, and nobody has judged what lies over it.
+#[tokio::test]
+async fn nothing_is_clicked_through_what_lies_over_a_control() {
+    let test = Test::new();
+    test.computer.state().covered = true;
+    let step = click(&test.element(0));
+    let covered = Err(PlatformError::Covered);
+    assert_eq!(test.control().act(&step).await, covered);
+    assert!(test.input().is_empty());
+    // It is only on its way out, such as the window that was in front.
+    let (computer, hands) = (test.computer.clone(), test.control());
+    let clicked = tokio::spawn(async move { hands.act(&step).await });
+    sleep(Duration::from_millis(100)).await;
+    computer.state().covered = false;
+    assert_eq!(clicked.await.unwrap(), Ok(()));
+    assert_eq!(test.input(), ["move 140,110", "click Left 1"]);
+}
+
 #[tokio::test]
 async fn typing_stops_in_the_middle() {
     let test = Test::new();
@@ -295,6 +316,54 @@ async fn the_background_leaves_mouse_and_keyboard_alone() {
         assert_eq!(hands.act(&step).await, Err(PlatformError::NeedsControl));
     }
     assert!(test.input().is_empty());
+}
+
+/// The window in front is the user's own. It may be a chat.
+#[tokio::test]
+async fn the_background_never_looks_at_another_window_instead() {
+    let test = Test::new();
+    let platform = test.computer.platform();
+    let hands = BackgroundHands::new(test.access.clone());
+    let secrets = Secrets::default();
+    let look = || look_at_window(&platform, &hands, &secrets).unwrap();
+    hands.work_in(WindowId(2));
+    let title = |seen: &sky_core::Observation| Some(seen.window.as_ref()?.title.clone());
+    assert_eq!(title(&look()).as_deref(), Some("Shopping"));
+
+    // Its app does not answer for a moment, and then it was closed.
+    let shopping = test.computer.state().windows[1].clone();
+    for is_closed in [false, true] {
+        {
+            let mut state = test.computer.state();
+            state.done.clear();
+            state.busy = Some(WindowId(2));
+            if is_closed {
+                state.windows.retain(|window| window.id != WindowId(2));
+            }
+        }
+        let seen = look();
+        assert!(seen.window.is_none() && seen.shots.is_empty());
+        assert!(seen.one_window);
+        assert!(test.done().is_empty(), "{:?}", test.done());
+        assert_eq!(hands.window(), Some(WindowId(2)));
+    }
+
+    // It goes on where it was.
+    {
+        let mut state = test.computer.state();
+        state.busy = None;
+        state.windows.push(shopping);
+    }
+    assert_eq!(title(&look()).as_deref(), Some("Shopping"));
+}
+
+#[tokio::test]
+async fn a_window_that_the_user_opens_is_not_the_app_that_starts() {
+    let test = Test::new();
+    test.computer.state().opened_by_user = Some(FakeComputer::window(7, "Chat", "Mum"));
+    let hands = BackgroundHands::new(test.access.clone());
+    hands.act(&Move::OpenApp("Paint".into())).await.unwrap();
+    assert_eq!(hands.window(), Some(WindowId(99)));
 }
 
 #[tokio::test]

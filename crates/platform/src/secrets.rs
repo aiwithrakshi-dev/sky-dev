@@ -209,8 +209,85 @@ pub(crate) fn takes_text(role: &str) -> bool {
 }
 
 /// Whether a control is a field for a password or a one-time code, by its name.
-pub(crate) fn is_secret_field(role: &str, label: &str) -> bool {
+#[must_use]
+pub fn is_secret_field(role: &str, label: &str) -> bool {
     takes_text(role) && names_a_secret(label)
+}
+
+/// What the other fields of an address ask for.
+const PLACES: &[&str] = &[
+    "city",
+    "country",
+    "district",
+    "landmark",
+    "locality",
+    "post office",
+    "state",
+    "street",
+    "taluk",
+    "town",
+    "village",
+];
+
+fn has_words(label: &str, wanted: &[&str]) -> bool {
+    let words: Vec<&str> = label
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let label = format!(" {} ", words.join(" ").to_lowercase());
+    wanted
+        .iter()
+        .any(|words| label.contains(&format!(" {words} ")))
+}
+
+pub(crate) fn names_a_place(label: &str) -> bool {
+    has_words(label, PLACES)
+}
+
+/// Whether a field may be for a postal code in India, where it is called PIN
+/// code, and is for nothing else.
+pub(crate) fn names_a_postal_code(label: &str) -> bool {
+    has_words(label, &["pin code"]) && {
+        let rest = label.to_lowercase().replace("pin", "").replace("code", "");
+        !names_a_secret(&rest)
+    }
+}
+
+/// "Code" in the languages that [`SECRET_FIELDS`] and [`SECRET_PARTS`] have.
+const CODE: &[&str] = &[
+    "code",
+    "código",
+    "codice",
+    "kod",
+    "kód",
+    "код",
+    "mã",
+    "कोड",
+    "ಕೋಡ್",
+    "码",
+    "碼",
+    "コード",
+    "코드",
+    "رمز",
+    "קוד",
+];
+/// What a field may be called besides, and still be called nothing but "Code".
+const EMPTY_WORDS: &[&str] = &["a", "enter", "here", "the", "type", "your"];
+
+/// Whether the name of a field says that it is for a code, and not for which.
+pub(crate) fn is_only_called_code(label: &str) -> bool {
+    let label = label.to_lowercase();
+    let mut words = label
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty() && !EMPTY_WORDS.contains(word));
+    words.next().is_some_and(|word| CODE.contains(&word)) && words.next().is_none()
+}
+
+/// Whether a text is about a code for one use, such as "We have sent you a
+/// verification code".
+pub(crate) fn speaks_of_a_code(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    CODE.iter().any(|code| lower.contains(code)) && names_a_secret(&lower)
 }
 
 /// Whether something with this name on it is about a password or a code.

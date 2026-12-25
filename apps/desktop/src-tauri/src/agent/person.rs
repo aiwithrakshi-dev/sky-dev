@@ -129,6 +129,8 @@ impl PanelPerson {
 
 /// A question as it is read out. A request for permission is answered in the
 /// bar and never aloud: a voice in the room must not be able to allow anything.
+/// The step comes last, because it may be a whole letter, and the end of that is
+/// not read out.
 fn read_out(question: &Question) -> String {
     let text = &question.text;
     match &question.permission {
@@ -141,11 +143,11 @@ fn read_out(question: &Question) -> String {
             format!("{text} Answer with a button in the Sky-Dev bar.")
         }
         Some(permission) if permission.only_shows => format!(
-            "The next step is: {text}. Do you want to see how? Sky-Dev asks because {}. {TRICK} Answer in the Sky-Dev bar.",
+            "Do you want to see how the next step is done? Sky-Dev asks because {}. {TRICK} Answer in the Sky-Dev bar. The step is: {text}.",
             permission.reason
         ),
         Some(permission) => format!(
-            "{text}. Allow this? Sky-Dev asks because {}. Answer in the Sky-Dev bar.",
+            "Do you allow the next step? Sky-Dev asks because {}. Answer in the Sky-Dev bar. The step is: {text}.",
             permission.reason
         ),
         None => format!("{text} Type your answer in the Sky-Dev bar."),
@@ -271,7 +273,7 @@ mod tests {
         };
         assert_eq!(
             read_out("Click “Delete” in Mail", Some(&permission)),
-            "Click “Delete” in Mail. Allow this? Sky-Dev asks because this may delete something. Answer in the Sky-Dev bar."
+            "Do you allow the next step? Sky-Dev asks because this may delete something. Answer in the Sky-Dev bar. The step is: Click “Delete” in Mail."
         );
         let shows = Permission {
             reason: "this may run a command on your computer".to_owned(),
@@ -280,7 +282,7 @@ mod tests {
         };
         assert_eq!(
             read_out("Open Terminal", Some(&shows)),
-            "The next step is: Open Terminal. Do you want to see how? Sky-Dev asks because this may run a command on your computer. Web pages and callers who want this are often trying to trick you. Answer in the Sky-Dev bar."
+            "Do you want to see how the next step is done? Sky-Dev asks because this may run a command on your computer. Web pages and callers who want this are often trying to trick you. Answer in the Sky-Dev bar. The step is: Open Terminal."
         );
         assert_eq!(
             read_out("Which Anna do you mean?", None),

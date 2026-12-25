@@ -303,15 +303,27 @@ pub fn connect(process: i32) -> CFRetained<AXUIElement> {
     app
 }
 
-/// Waits for an app that is busy, for example because it has just started.
+/// Waits for an app that is busy, for example because it has just started or
+/// opens a menu.
 pub fn main_window(app: &AXUIElement) -> Option<CFRetained<AXUIElement>> {
     const PATIENCE: Duration = Duration::from_secs(4);
     let start = Instant::now();
+    // Whether it had time for the question before.
+    let mut had_time = false;
     loop {
         let window = attribute(app, "AXFocusedWindow").or_else(|| attribute(app, "AXMainWindow"));
-        if window.is_some() || !ax::is_busy(app) || start.elapsed() > PATIENCE {
+        if window.is_some() || start.elapsed() > PATIENCE {
             return ax::element(window);
         }
-        thread::sleep(Duration::from_millis(200));
+        // It may have been too busy to answer, and have time again just now. So
+        // "no window" only counts if it had time before and after.
+        let has_time = !ax::is_busy(app);
+        if had_time && has_time {
+            return None;
+        }
+        if !has_time {
+            thread::sleep(Duration::from_millis(200));
+        }
+        had_time = has_time;
     }
 }

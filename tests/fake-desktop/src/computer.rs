@@ -26,6 +26,12 @@ pub struct Computer {
     pub controls: Vec<Element>,
     /// Where a click reaches a control whose middle is covered.
     pub in_sight: Option<Point>,
+    /// Something lies over all of it.
+    pub covered: bool,
+    /// The app of this window does not answer.
+    pub busy: Option<WindowId>,
+    /// The user opens this one while an app starts.
+    pub opened_by_user: Option<OpenWindow>,
     pub pointer: Option<Point>,
     /// A password field has the keyboard.
     pub typing_is_secret: bool,
@@ -127,9 +133,16 @@ impl Input for FakeComputer {
 }
 
 impl Accessibility for FakeComputer {
-    fn read(&self, _: Which) -> Result<WindowContents> {
+    fn read(&self, which: Which) -> Result<WindowContents> {
         let state = self.state();
-        let window = state.windows.first().ok_or(PlatformError::NoWindow)?;
+        let window = match which {
+            Which::Window(id) => state.windows.iter().find(|window| window.id == id),
+            _ => state.windows.first(),
+        };
+        let window = window.ok_or(PlatformError::NoWindow)?;
+        if state.busy == Some(window.id) {
+            return Err(PlatformError::TimedOut("Reading the window"));
+        }
         Ok(WindowContents {
             window: window.id,
             app: window.app.clone(),
@@ -162,7 +175,8 @@ impl Accessibility for FakeComputer {
 
     fn place_in_sight(&self, control: u32) -> Result<Option<Point>> {
         let bounds = self.check(control)?.bounds;
-        Ok(self.state().in_sight.or(Some(bounds.center())))
+        let state = self.state();
+        Ok((!state.covered).then(|| state.in_sight.unwrap_or(bounds.center())))
     }
 
     fn typing_is_secret(&self) -> Result<bool> {
@@ -202,6 +216,8 @@ impl Apps for FakeComputer {
         }
         self.state().done.push(format!("open {name} {quietly}"));
         let (computer, name) = (self.clone(), name.to_owned());
+        let of_the_user = self.state().opened_by_user.take();
+        self.state().windows.extend(of_the_user);
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(300));
             computer
@@ -222,7 +238,8 @@ impl Capture for FakeComputer {
         Err(PlatformError::DisplayGone)
     }
 
-    fn capture_window(&self, _: WindowId) -> Result<Frame> {
+    fn capture_window(&self, window: WindowId) -> Result<Frame> {
+        self.state().done.push(format!("picture of {}", window.0));
         Err(PlatformError::NoWindow)
     }
 }

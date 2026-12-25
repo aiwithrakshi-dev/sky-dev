@@ -220,6 +220,28 @@ async fn nobody_is_asked_to_tell_their_password() {
             assert!(!news.contains("To Sam"), "{news}");
         }
     }
+    // Pointing the field out in between makes it no other question.
+    let marks = || {
+        let mark = json!({ "element_id": "$Password", "shape": "circle", "text": "Here" });
+        call("annotate", mark)
+    };
+    let question = "Please fill in the marked field, then tell me.";
+    let test = Test::new(Answers::Yes, [password(), marks(), asks(question), done()]);
+    test.run().await;
+    assert_eq!(test.person.handed_over(), [question]);
+    // Nor if only the last check has found it.
+    let types = || call("type_text", json!({ "text": "hello" }));
+    let new_message = || call("click", json!({ "element_id": "$New message" }));
+    let into = || call("click", json!({ "element_id": "$Message" }));
+    let test = Test::new(
+        Answers::Yes,
+        [new_message(), into(), types(), asks(question), done()],
+    );
+    test.mail.jumps_to_password();
+    test.run().await;
+    assert!(test.planner.news(3).0.contains("Not done"));
+    assert_eq!(test.person.handed_over(), [question]);
+
     // Only the next question is.
     let test = Test::new(
         Answers::Yes,
@@ -233,6 +255,65 @@ async fn nobody_is_asked_to_tell_their_password() {
     test.run().await;
     assert!(test.person.handed_over().is_empty());
     assert!(test.planner.news(3).0.contains("To Sam"));
+}
+
+/// "Only once take an allow with the user."
+#[tokio::test]
+async fn a_command_is_asked_about_once() {
+    let types = |text: &str| call("type_text", json!({ "text": text }));
+    let enter = || call("press_keys", json!({ "keys": "enter" }));
+    let click = |name: &str| call("click", json!({ "element_id": name }));
+    let done = || call("done", json!({ "summary": "x" }));
+    let asked = async |app: &str, script: Vec<Script>| -> Vec<String> {
+        let mut test = Test::new(Answers::Yes, script);
+        test.settings.caution = Caution::Dangerous;
+        test.decider = Arc::new(ScriptedDecider::new(Some("allow")));
+        test.mail.is_left_for(Some(app));
+        assert_eq!(test.run().await, finished("x"));
+        let confirmations = test.person.confirmations();
+        confirmations.iter().map(|it| it.step.clone()).collect()
+    };
+
+    let steps = asked("WindowsTerminal", vec![types("ipconfig"), enter(), done()]).await;
+    assert_eq!(steps, ["Type “ipconfig” in Terminal"]);
+    // The yes was for that one.
+    let script = vec![
+        types("ipconfig"),
+        enter(),
+        enter(),
+        types("dir"),
+        click("$Sync"),
+        enter(),
+        done(),
+    ];
+    let steps = asked("WindowsTerminal", script).await;
+    let expected = [
+        "Type “ipconfig” in Terminal",
+        "Press enter in Terminal",
+        "Type “dir” in Terminal",
+        "Press enter in Terminal",
+    ];
+    assert_eq!(steps, expected);
+
+    // The line of the Start menu shows what Enter would start.
+    let in_a_line = |typed: &[&str]| -> Vec<Script> {
+        let there = [click("$New message"), click("$To")];
+        let typed = typed.iter().map(|text| types(text));
+        there
+            .into_iter()
+            .chain(typed)
+            .chain([enter(), done()])
+            .collect()
+    };
+    let steps = asked("SearchHost", in_a_line(&["cmd /c calc"])).await;
+    assert_eq!(steps, ["Type “cmd /c calc” in the Start menu"]);
+    // It is another command by now.
+    let steps = asked("SearchHost", in_a_line(&["cmd /c ", "calc"])).await;
+    let expected = [
+        "Type “cmd /c ” in the Start menu",
+        "Press enter after “cmd /c calc” in the Start menu",
+    ];
+    assert_eq!(steps, expected);
 }
 
 #[tokio::test]

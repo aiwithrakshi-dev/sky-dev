@@ -23,7 +23,7 @@ use crate::{
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
     gate::{asks_for_a_secret, judge, starts_things, trick_at},
-    prompt, screen,
+    names, prompt, screen,
     session::now,
 };
 
@@ -389,6 +389,43 @@ struct Reach<'a> {
     /// What the user has just answered, with the question. It belongs to what
     /// they want.
     said: Option<String>,
+    /// What they have just allowed. Any other step forgets it.
+    allowed: Option<Command>,
+}
+
+/// A command that the user has read and allowed, and that Enter has not started
+/// yet.
+struct Command {
+    app: String,
+    text: String,
+}
+
+impl Command {
+    /// `None` for a step that types nothing, or that presses Enter itself.
+    fn typed(action: &Action, target: &Target) -> Option<Self> {
+        let (Action::TypeText(text)
+        | Action::Fill {
+            text: Some(text), ..
+        }) = action
+        else {
+            return None;
+        };
+        (!text.contains('\n')).then(|| Self {
+            app: target.app.to_owned(),
+            text: text.trim().to_owned(),
+        })
+    }
+
+    /// Whether a step does no more than start it.
+    fn is_started_by(&self, action: &Action, target: &Target) -> bool {
+        let is_enter =
+            matches!(action, Action::PressKeys { keys, .. } if keys.as_slice() == [Key::Enter]);
+        // A line shows whether it still holds the same.
+        let there = target.focused.and_then(|line| line.value.as_deref());
+        is_enter
+            && target.app == self.app
+            && (!starts_things(target) || there.is_some_and(|there| there.trim() == self.text))
+    }
 }
 
 /// Where a guide goes on: in the window that was looked at last, and in every
@@ -662,6 +699,7 @@ impl Agent {
             typed: false,
             handed_over: false,
             said: None,
+            allowed: None,
         }
     }
 
@@ -1042,12 +1080,15 @@ impl Agent {
             }
             _ => {}
         }
-        reach.handed_over = false;
         if matches!(self.mode, Mode::Guide) {
             return self.lead(&step, check, reach).await;
         }
         match self.attempt(&step, check, reach).await {
-            Taken::Done(_) => After::worked("Done. Check the effect."),
+            Taken::Done(_) => {
+                // What they are asked from now on is about something else.
+                reach.handed_over = false;
+                After::worked("Done. Check the effect.")
+            }
             Taken::Shown(report) if report.deed.is_none() => After::worked("Shown to the person."),
             Taken::Shown(report) if report.for_the_user => After::worked(
                 "Preview: shown to the person as a step only they may do. Continue as if they had done it.",
@@ -1056,7 +1097,11 @@ impl Agent {
                 "Preview: shown to the person and not carried out. Continue as if it had worked.",
             ),
             Taken::NotDone(refusal) => {
-                reach.handed_over = refusal == Refusal::HandOver;
+                // Also if the field was only recognised at the last moment.
+                reach.handed_over |= matches!(
+                    refusal,
+                    Refusal::HandOver | Refusal::Failed(PlatformError::PasswordField)
+                );
                 After::failed(refusal.for_model())
             }
             // Stopping drops the whole task wherever it is, so no step comes
@@ -1243,10 +1288,18 @@ impl Agent {
         };
         let target = aim.target();
         let number = reach.number_of(&step.action);
-        let description = describe(&step.action, &aim, target.app);
+        let app = names::of_app(target.app, target.window);
+        let description = describe(&step.action, &aim, app);
         let mut report = aim.report(number, step, description.clone());
 
-        let by_rules = self.settings.caution.apply(judge(&step.action, &target));
+        // One question is enough for a command: typing it, and Enter.
+        let allowed = reach.allowed.take();
+        let starts_it = allowed.is_some_and(|it| it.is_started_by(&step.action, &target));
+        let command = Command::typed(&step.action, &target);
+        let by_rules = match self.settings.caution.apply(judge(&step.action, &target)) {
+            Verdict::Ask(Risk::Shell) if starts_it => Verdict::Allow,
+            verdict => verdict,
+        };
         let verdict = match by_rules {
             Verdict::Unsure => {
                 let place = format!("app {:?}, window {:?}", target.app, target.window);
@@ -1329,6 +1382,7 @@ impl Agent {
         }
         match result {
             Ok(()) => {
+                reach.allowed = command.filter(|_| verdict == Verdict::Ask(Risk::Shell));
                 tracing::info!(number, ms = start.elapsed().as_millis() as u64, "acted");
                 if let Some(asked) = asked {
                     // From the words being understood to the step being
@@ -1389,7 +1443,13 @@ impl Agent {
         }
 
         let target = aim.target();
-        let verdict = judge(&step.action, &target);
+        let allowed = reach.allowed.take();
+        let starts_it = allowed.is_some_and(|it| it.is_started_by(&step.action, &target));
+        let verdict = match judge(&step.action, &target) {
+            // They have seen the warning with the command itself.
+            Verdict::Ask(Risk::Shell) if starts_it => Verdict::Allow,
+            verdict => verdict,
+        };
         tracing::info!(number, ?verdict, "step checked");
         report.for_the_user = verdict == Verdict::HandOver;
         if let Verdict::Ask(risk) = verdict {
@@ -1398,7 +1458,11 @@ impl Agent {
                     .may(session, report.description.clone(), risk.reason(), true)
                     .await
                 {
-                    Permission::Yes => reach.in_touch = true,
+                    Permission::Yes => {
+                        reach.in_touch = true;
+                        reach.allowed =
+                            Command::typed(&step.action, &target).filter(|_| risk == Risk::Shell);
+                    }
                     Permission::No => return After::failed(Refusal::NotAllowed.for_model()),
                     Permission::NewWish => return After::failed(NEW_WISH),
                 }
@@ -1718,7 +1782,8 @@ fn describe_changes(now: &Observation, before: Option<&Observation>) -> Vec<Inpu
         )));
         news.push(Input::Jpeg(shot.jpeg.clone()));
     }
-    if news.is_empty() {
+    // Without any picture, the list says why.
+    if news.is_empty() && !now.shots.is_empty() {
         news.push(Input::Text(
             "The displays look the same as before.".to_owned(),
         ));
@@ -1807,10 +1872,10 @@ fn describe(action: &Action, aim: &Aim, app: &str) -> String {
             }
         }
         Action::PressKeys { keys, written } => {
-            // What it starts says more than the key.
+            // What it may start says more than the key.
             let starts = keys.as_slice() == [Key::Enter] && starts_things(&aim.target());
             match aim.focused.as_ref().and_then(|field| field.value.as_ref()) {
-                Some(text) if starts => format!("Press {written} to open “{text}”{place}"),
+                Some(text) if starts => format!("Press {written} after “{text}”{place}"),
                 _ => format!("Press {written}{place}"),
             }
         }

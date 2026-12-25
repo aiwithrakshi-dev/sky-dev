@@ -308,10 +308,9 @@ impl Action {
     /// key down. "Okay" and "go ahead" mean nothing at other times.
     #[must_use]
     pub fn answering(self, text: &str) -> Self {
-        let has_words = text.chars().any(char::is_alphanumeric);
         match self {
             Self::Stop | Self::Pause => self,
-            _ if has_words => Self::Tell(text.trim().to_owned()),
+            _ if !is_noise(text) => Self::Tell(text.trim().to_owned()),
             action => action,
         }
     }
@@ -364,6 +363,19 @@ fn words(text: &str) -> Vec<Word<'_>> {
             })
         })
         .collect()
+}
+
+/// Whether speech-to-text may have made this out of nothing. An answer is taken
+/// word for word, so this must not be one.
+fn is_noise(text: &str) -> bool {
+    let all = words(text);
+    let is_thanks = |word: &str| ["thank", "thanks", "you"].contains(&word);
+    let core: Vec<&str> = all
+        .iter()
+        .map(|word| word.plain.as_str())
+        .filter(|word| !FILLERS.contains(word))
+        .collect();
+    all.iter().all(|word| is_thanks(&word.plain)) || SUBTITLES.contains(&core.as_slice())
 }
 
 /// Reads the text that speech-to-text made of an utterance.
@@ -1418,6 +1430,10 @@ mod tests {
             ("Stop.", Action::Stop),
             ("Wait.", Action::Pause),
             ("…", Action::Ignore(Why::Nothing)),
+            // Speech models write this when there was only noise.
+            ("Thank you.", Action::Ignore(Why::Nothing)),
+            ("Thanks for watching!", Action::Ignore(Why::Nothing)),
+            ("Thanks, Ana.", Action::Tell("Thanks, Ana.".to_owned())),
         ] {
             let decided = decide(Situation::Working, understand(text, &on(false)), true);
             assert_eq!(decided.answering(text), action, "{text}");

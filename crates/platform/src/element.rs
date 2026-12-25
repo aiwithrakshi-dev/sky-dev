@@ -4,7 +4,10 @@ use serde::Serialize;
 
 use crate::{
     Point, Rect, WindowId,
-    secrets::{is_secret_field, takes_text},
+    secrets::{
+        is_only_called_code, is_secret_field, names_a_place, names_a_postal_code, speaks_of_a_code,
+        takes_text,
+    },
 };
 
 /// Longer labels and values are cut, so one large text box cannot use up the
@@ -73,13 +76,15 @@ pub struct Found<K> {
     pub focused: bool,
     pub on: Option<bool>,
     pub secure: bool,
+    /// For a postal code, whatever its name says. Only [`ElementIds`] knows.
+    pub postal: bool,
 }
 
 impl<K> Found<K> {
     /// Whether the system knows it as a field for a password, or its name says
     /// that it is one for a password or a code.
     fn is_secret(&self) -> bool {
-        self.secure || is_secret_field(self.role, &self.label)
+        self.secure || !self.postal && is_secret_field(self.role, &self.label)
     }
 
     /// Shortens long texts, and drops the value of a secret field.
@@ -140,6 +145,8 @@ pub struct ElementIds<K> {
     /// These stay known, whatever the next snapshot has.
     kept: Vec<u32>,
     secrets: Vec<Secret<K>>,
+    /// Fields for a postal code in the window that was read last.
+    postal: Vec<K>,
     last: u32,
 }
 
@@ -158,6 +165,7 @@ impl<K> Default for ElementIds<K> {
             known: HashMap::new(),
             kept: Vec::new(),
             secrets: Vec::new(),
+            postal: Vec::new(),
             last: 0,
         }
     }
@@ -169,6 +177,23 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
     /// some pages turn it into an ordinary one to show what was typed. Call
     /// with everything that was found, before [`snapshot`](Self::snapshot).
     pub fn secrets(&mut self, found: &mut [Found<K>]) -> Vec<Rect> {
+        // Beside a city and a state, a PIN code is what other countries call a
+        // postal code.
+        let fields = || found.iter().filter(|item| takes_text(item.role));
+        let is_an_address = fields().filter(|item| names_a_place(&item.label)).count() >= 2;
+        self.postal = fields()
+            .filter(|item| is_an_address && names_a_postal_code(&item.label))
+            .map(|item| item.key.clone())
+            .collect();
+        // Many pages say above it which code they want, and call the field only
+        // "Code". A shop calls one for a discount like that as well.
+        let is_open = |item: &Found<K>| takes_text(item.role) && is_only_called_code(&item.label);
+        let says_which = |item: &Found<K>| !takes_text(item.role) && speaks_of_a_code(&item.label);
+        if found.iter().any(is_open) && found.iter().any(says_which) {
+            for item in found.iter_mut().filter(|item| is_open(item)) {
+                item.secure = true;
+            }
+        }
         for item in &mut *found {
             self.recognise(item);
         }
@@ -190,6 +215,7 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
         if !takes_text(item.role) {
             return;
         }
+        item.postal = self.postal.contains(&item.key);
         item.secure |= self
             .secrets
             .iter()
@@ -353,6 +379,7 @@ mod tests {
             focused: false,
             on: None,
             secure: false,
+            postal: false,
         }
     }
 
@@ -454,6 +481,78 @@ mod tests {
         // A link is no field.
         let link = found(1, "link", "Forgot password");
         assert!(!link.into_element(1).1.secure);
+    }
+
+    #[test]
+    fn a_page_says_which_code_it_wants() {
+        for (label, text, is_secret) in [
+            (
+                "Code",
+                "A text message with a 6-digit verification code was just sent to you",
+                true,
+            ),
+            (
+                "Enter a code",
+                "Get a verification code from your app",
+                true,
+            ),
+            (
+                "Code *",
+                "Wir haben Ihnen einen Bestätigungscode geschickt",
+                true,
+            ),
+            ("Code", "Do you have a coupon? Enter it here", false),
+            // A shop with a place to sign in.
+            ("Code", "Forgot your password?", false),
+            (
+                "Referral code",
+                "We have sent you a verification code",
+                false,
+            ),
+        ] {
+            let mut page = [found(1, "text", text), found(2, "text field", label)];
+            let mut names = ElementIds::default();
+            let areas = names.secrets(&mut page);
+            assert_eq!(areas.len(), usize::from(is_secret), "{label}: {text}");
+            let field = names.snapshot(page).remove(1);
+            assert_eq!(field.secure, is_secret, "{label}: {text}");
+            // Also if it is looked at by itself later.
+            let field = names.add(Some(found(2, "text field", label))).remove(0);
+            assert_eq!(field.secure, is_secret, "{label}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_pin_code_beside_a_city_is_a_postal_code() {
+        let form = |labels: &[&str]| -> Vec<Found<u32>> {
+            let fields = labels.iter().zip(1..).map(|(label, key)| Found {
+                value: Some("560001".into()),
+                bounds: Rect::new(0.0, f64::from(key) * 40.0, 200.0, 30.0),
+                ..found(key, "text field", label)
+            });
+            fields.collect()
+        };
+        for (labels, is_secret) in [
+            (&["PIN code", "City", "State"][..], false),
+            (&["Pin code *", "Town/Village", "District"], false),
+            // Nothing says that it is an address.
+            (&["PIN code"], true),
+            (&["PIN code", "City"], true),
+            // These are secrets wherever they are.
+            (&["PIN", "City", "State"], true),
+            (&["UPI PIN code or password", "City", "State"], true),
+        ] {
+            let mut names = ElementIds::default();
+            let mut fields = form(labels);
+            let areas = names.secrets(&mut fields);
+            assert_eq!(areas.len(), usize::from(is_secret), "{labels:?}");
+            let first = names.snapshot(fields.clone()).remove(0);
+            assert_eq!(first.secure, is_secret, "{labels:?}");
+            // The same if it is asked about by itself.
+            let field = fields.remove(0);
+            assert_eq!(names.again(1, field.clone()).secure, is_secret);
+            assert_eq!(names.add(Some(field))[0].secure, is_secret);
+        }
     }
 
     #[test]

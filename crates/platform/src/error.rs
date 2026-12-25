@@ -25,6 +25,10 @@ pub enum PlatformError {
     ControlGone,
     #[error("That control has changed since it was last seen. Look at the window again.")]
     ControlChanged,
+    #[error(
+        "Something else lies over that control. Close or move what is in the way, then try again."
+    )]
+    Covered,
     #[error("That is a password field. Only the person may type in it.")]
     PasswordField,
     #[error("That is one of Sky-Dev's own windows, which it does not use itself.")]

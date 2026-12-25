@@ -533,6 +533,7 @@ impl Values {
             focused: flag(self.get(7)).unwrap_or(false),
             on: self.is_on(role, &element),
             secure,
+            postal: false,
             key: Control(element),
         })
     }

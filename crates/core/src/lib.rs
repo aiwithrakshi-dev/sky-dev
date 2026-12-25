@@ -12,6 +12,7 @@ mod follow;
 mod gate;
 mod hands;
 mod look;
+mod names;
 mod prompt;
 mod screen;
 mod session;

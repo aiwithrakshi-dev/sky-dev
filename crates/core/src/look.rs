@@ -154,7 +154,9 @@ pub fn look_at_pointer(platform: &Platform) -> Result<Observation> {
     })
 }
 
-/// Nothing but the window that the task works in. Blocks for a moment.
+/// Nothing but the window that the task works in. While that one cannot be
+/// read there is nothing to see: the window in front is the user's own. Blocks
+/// for a moment.
 pub fn look_at_window(
     platform: &Platform,
     background: &BackgroundHands,
@@ -162,8 +164,16 @@ pub fn look_at_window(
 ) -> Result<Observation> {
     let read = |which| platform.accessibility.read(which);
     let mut contents = match background.window() {
-        // It may have been closed by the last step.
-        Some(window) => read(Which::Window(window)).or_else(|_| read(Which::BehindOurs))?,
+        Some(window) => match read(Which::Window(window)) {
+            Ok(contents) => contents,
+            Err(error) => {
+                tracing::warn!(error = error.for_log(), "could not read the window");
+                return Ok(Observation {
+                    one_window: true,
+                    ..Observation::default()
+                });
+            }
+        },
         None => read(Which::BehindOurs)?,
     };
     background.work_in(contents.window);
