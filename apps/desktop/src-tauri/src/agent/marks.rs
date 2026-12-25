@@ -37,6 +37,8 @@ const TICKS_TO_COUNT_DISPLAYS: u32 = 8;
 const FOLLOW: Duration = Duration::from_millis(300);
 /// How long it stays if nobody does anything.
 const MOST_TIME_LEFT: Duration = Duration::from_secs(2 * 60);
+/// The keys of a shortcut go down one after the other, all of them within this.
+const TIME_FOR_ALL_KEYS: Duration = Duration::from_secs(1);
 
 /// The button that takes everything off the screen, with room for its shadow,
 /// in the units of its page.
@@ -70,6 +72,8 @@ struct Inner {
     left: Option<Left>,
     /// The button that clears the screen, and where it is, in screen units.
     button: Option<(WebviewWindow, Rect)>,
+    /// When a key in another app took away what was left of an answer.
+    taken_by_key: Option<Instant>,
 }
 
 impl Inner {
@@ -155,6 +159,8 @@ async fn open(app: AppHandle, turn: u64) {
     close(unused);
     draw(&app);
     lift(&app).await;
+    // The answer may have come sooner, and then there was no display for it.
+    settle_button(&app).await;
 }
 
 fn close(canvases: Vec<Canvas>) {
@@ -176,16 +182,21 @@ fn page(window: &WebviewWindow) -> tauri::Result<Page> {
 /// of the way for it. Call [`add`] first.
 pub async fn show(app: &AppHandle, moves_bar: bool) {
     let pointer = pointer(app).await;
-    let (controls, focus) = {
+    let (controls, focus, in_background) = {
         let mut inner = lock(app);
         inner.pointer = pointer;
         (
             inner.is_followed.then(|| inner.drawings.controls()),
             inner.drawings.focus(),
+            inner.mode == ModeName::Background,
         )
     };
     if let Some(controls) = controls {
         remember(app, controls).await;
+    }
+    // The window may be behind others, and then nothing is drawn on those.
+    if in_background {
+        keep_up(app, false, false).await;
     }
     if moves_bar && let Some(focus) = focus {
         panel::make_way(app, focus).await;
@@ -272,8 +283,9 @@ fn draw(app: &AppHandle) {
 }
 
 /// What has become of everything that is marked. The marks move along, and if
-/// `moves_bar`, the bar does not stay on what the user has to see.
-pub async fn keep_up(app: &AppHandle, moves_bar: bool) -> Glance {
+/// `moves_bar`, the bar does not stay on what the user has to see. `is_away`
+/// says that they are in another app than the step.
+pub async fn keep_up(app: &AppHandle, moves_bar: bool, is_away: bool) -> Glance {
     let (known, covered, closely, turn, displays) = {
         let mut inner = lock(app);
         inner.ticks += 1;
@@ -308,7 +320,7 @@ pub async fn keep_up(app: &AppHandle, moves_bar: bool) -> Glance {
             };
             if closely {
                 covered.retain(|id| *id != now.id);
-                if !platform.accessibility.in_sight(now.id).unwrap_or(true) {
+                if platform.accessibility.place_in_sight(now.id) == Ok(None) {
                     covered.push(now.id);
                 }
             }
@@ -339,7 +351,7 @@ pub async fn keep_up(app: &AppHandle, moves_bar: bool) -> Glance {
         let mut inner = lock(app);
         if inner.turn == turn {
             inner.covered = covered;
-            inner.drawings.follow(&controls);
+            inner.drawings.follow(&controls, is_away);
         }
         inner.drawings.focus()
     };
@@ -437,7 +449,7 @@ async fn stay(app: AppHandle, turn: u64) {
             draw(&app);
             return;
         }
-        keep_up(&app, true).await;
+        keep_up(&app, true, false).await;
     }
 }
 
@@ -451,7 +463,15 @@ pub fn touched(app: &AppHandle, event: UserEvent) {
         UserInput::ButtonDown { at, .. } => Some(at),
         _ => return,
     };
-    let turn = lock(app).turn;
+    let turn = {
+        let inner = lock(app);
+        // They were working on something else all the time. That does not say
+        // that they have read it.
+        if inner.mode == ModeName::Background {
+            return;
+        }
+        inner.turn
+    };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let ours = match at {
@@ -460,7 +480,11 @@ pub fn touched(app: &AppHandle, event: UserEvent) {
         };
         // By now the next task may have begun.
         if ours != Ok(Some(true)) && lock(&app).turn == turn {
+            let could_be_cleared = can_be_cleared(&app);
             take_down(&app);
+            if at.is_none() && could_be_cleared {
+                lock(&app).taken_by_key = Some(Instant::now());
+            }
             draw(&app);
         }
     });
@@ -633,4 +657,13 @@ pub fn is_button(window: &WebviewWindow) -> bool {
 pub fn can_be_cleared(app: &AppHandle) -> bool {
     let inner = lock(app);
     inner.drawings.can_be_cleared(inner.mode)
+}
+
+/// The same for the talk key. It is a key as well, and the first thing that it
+/// does in another app is to take away what the user is about to talk of.
+pub fn were_there(app: &AppHandle) -> bool {
+    can_be_cleared(app)
+        || lock(app)
+            .taken_by_key
+            .is_some_and(|taken| taken.elapsed() < TIME_FOR_ALL_KEYS)
 }

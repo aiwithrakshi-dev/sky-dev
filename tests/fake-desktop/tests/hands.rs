@@ -10,7 +10,7 @@ use std::{
 
 use sky_core::{Access, BackgroundHands, ControlHands, HandedOver, Hands, Move, Session};
 use sky_fake_desktop::FakeComputer;
-use sky_platform::{Element, Key, MouseButton, PlatformError, WindowId};
+use sky_platform::{Element, Key, MouseButton, PlatformError, Point, Rect, WindowId};
 use tokio::time::sleep;
 
 struct Test {
@@ -75,6 +75,42 @@ async fn clicks_follow_a_control_that_moved() {
     test.computer.state().controls[0].bounds.y += 50.0;
     test.control().act(&step).await.unwrap();
     assert_eq!(test.input(), ["move 140,160", "click Left 1"]);
+}
+
+#[tokio::test]
+async fn a_long_text_is_clicked_where_it_can_be_seen() {
+    // The model saw a letter that is higher than the display.
+    let whole = Rect::new(100.0, -500.0, 700.0, 1600.0);
+    let in_view = Rect::new(100.0, 200.0, 700.0, 160.0);
+    let test = Test::new();
+    let clicks = async |at: Point, in_sight: Option<Point>| {
+        let mut element = test.element(1);
+        element.bounds = whole;
+        {
+            let mut state = test.computer.state();
+            state.controls[1].bounds = in_view;
+            state.in_sight = in_sight;
+            state.input.clear();
+        }
+        let step = Move::Click {
+            at,
+            element: Some(element),
+            button: MouseButton::Left,
+            count: 1,
+        };
+        test.control().act(&step).await.unwrap();
+        test.input()[0].clone()
+    };
+    let middle = whole.center();
+    assert_eq!(clicks(middle, None).await, "move 450,280");
+    // Something lies over its middle.
+    let above = Some(Point::new(450.0, 224.0));
+    assert_eq!(clicks(middle, above).await, "move 450,224");
+    // The model has named the place itself.
+    let chosen = Point::new(300.0, 250.0);
+    assert_eq!(clicks(chosen, above).await, "move 300,250");
+    let out_of_view = Point::new(300.0, 900.0);
+    assert_eq!(clicks(out_of_view, None).await, "move 450,280");
 }
 
 #[tokio::test]

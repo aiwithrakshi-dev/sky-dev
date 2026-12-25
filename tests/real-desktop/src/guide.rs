@@ -42,15 +42,16 @@ pub fn check(platform: &Platform) -> Result<(), String> {
         .ok_or("nothing else is open")?;
 
     to_front(editor)?;
-    let seen = controls.read(Which::BehindOurs, 5000).map_err(text)?;
+    let seen = controls.read(Which::BehindOurs).map_err(text)?;
     let page = seen
         .elements
         .iter()
         .find(|element| ["document", "text field"].contains(&element.role))
         .ok_or("the editor has no page")?;
     println!("  marked: [{}] {} {:?}", page.id, page.role, page.bounds);
+    let in_sight = || controls.place_in_sight(page.id).map_err(text);
     expect(
-        controls.in_sight(page.id).map_err(text)?,
+        in_sight()?.is_some(),
         "the page is in front and cannot be seen",
     )?;
     let there = controls.read_at(page.bounds.center()).map_err(text)?;
@@ -63,7 +64,7 @@ pub fn check(platform: &Platform) -> Result<(), String> {
     // They answer a message, and come back.
     controls.keep(&[page.id]).map_err(text)?;
     to_front(other)?;
-    let elsewhere = controls.read(Which::BehindOurs, 5000).map_err(text)?;
+    let elsewhere = controls.read(Which::BehindOurs).map_err(text)?;
     expect(
         elsewhere.elements.iter().all(|other| other.id != page.id),
         "two controls have the same number",
@@ -71,14 +72,11 @@ pub fn check(platform: &Platform) -> Result<(), String> {
     println!(
         "  behind {:?}, it is in sight: {:?}",
         other.title,
-        controls.in_sight(page.id)
+        in_sight()
     );
     let meanwhile = controls.check(page.id).map_err(text)?;
     expect(meanwhile.role == page.role, "the page has changed")?;
     to_front(editor)?;
-    expect(
-        controls.in_sight(page.id).map_err(text)?,
-        "the page is not found again",
-    )?;
+    expect(in_sight()?.is_some(), "the page is not found again")?;
     controls.keep(&[]).map_err(text)
 }

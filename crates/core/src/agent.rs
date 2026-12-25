@@ -963,8 +963,14 @@ impl Agent {
         }
     }
 
-    /// Works out where a step happens. The error is written for the model.
-    async fn aim(&self, action: &Action, screen: &Observation) -> Result<Aim, String> {
+    /// Works out where a step happens. `planned` is what the model saw then, if
+    /// others may have been taken since. The error is written for the model.
+    async fn aim(
+        &self,
+        action: &Action,
+        screen: &Observation,
+        planned: Option<&Observation>,
+    ) -> Result<Aim, String> {
         let nothing = |movement| {
             let nothing = Aim::at_nothing(screen);
             Ok(Aim {
@@ -974,8 +980,8 @@ impl Agent {
         };
         let place = match action {
             Action::Drag { from, to } => {
-                let from = self.spot(from, screen).await?;
-                let mut aim = Aim::at(screen, self.spot(to, screen).await?);
+                let from = self.spot(from, screen, planned).await?;
+                let mut aim = Aim::at(screen, self.spot(to, screen, planned).await?);
                 for control in [&from.element, &aim.element].into_iter().flatten() {
                     screen::usable(control)?;
                 }
@@ -998,7 +1004,7 @@ impl Agent {
             | Action::Annotate { .. } => action.place(),
         };
         let mut aim = match place {
-            Some(place) => Aim::at(screen, self.spot(place, screen).await?),
+            Some(place) => Aim::at(screen, self.spot(place, screen, planned).await?),
             None => Aim::at_nothing(screen),
         };
         // One that cannot be used can still be explained.
@@ -1056,8 +1062,13 @@ impl Agent {
     }
 
     /// One place, and what is there right now.
-    async fn spot(&self, place: &Place, screen: &Observation) -> Result<Spot, String> {
-        let (at, element) = screen.locate(place)?;
+    async fn spot(
+        &self,
+        place: &Place,
+        screen: &Observation,
+        planned: Option<&Observation>,
+    ) -> Result<Spot, String> {
+        let (at, element) = screen.locate_since(place, planned)?;
         let listed = Spot {
             at,
             element: element.cloned(),
@@ -1106,7 +1117,7 @@ impl Agent {
             asked,
             ..
         } = check;
-        let aim = match self.aim(&step.action, screen).await {
+        let aim = match self.aim(&step.action, screen, None).await {
             Ok(aim) => aim,
             Err(problem) => return Taken::NotDone(Refusal::NoPlace(problem)),
         };
@@ -1220,9 +1231,9 @@ impl Agent {
     /// Shows the user a step of a guide, and waits until they have done it.
     async fn lead(&self, step: &Step, check: Check<'_>, reach: &mut Reach<'_>) -> After {
         let session = check.session;
-        let fresh = self.look_for(&step.action, check.screen, session).await;
+        let fresh = self.look_for(&step.action, &check).await;
         let screen = fresh.as_ref().unwrap_or(check.screen);
-        let aim = match self.aim(&step.action, screen).await {
+        let aim = match self.aim(&step.action, screen, Some(check.planned)).await {
             Ok(aim) => aim,
             Err(problem) => return After::failed(Refusal::NoPlace(problem).for_model()),
         };
@@ -1314,25 +1325,21 @@ impl Agent {
 
     /// Waits for a control that the step before brings up, such as an item of
     /// a menu. `None` if the last look at the screen already has it.
-    async fn look_for(
-        &self,
-        action: &Action,
-        screen: &Observation,
-        session: &Session,
-    ) -> Option<Observation> {
+    async fn look_for(&self, action: &Action, check: &Check<'_>) -> Option<Observation> {
         let place = action
             .place()
             .filter(|place| matches!(place, Place::Named(_)))?;
         let is_there = |screen: &Observation| {
             screen
-                .locate(place)
+                .locate_since(place, Some(check.planned))
                 .is_ok_and(|(_, control)| control.is_none_or(|control| control.enabled))
         };
         let start = time::Instant::now();
         let mut fresh = None;
-        while !is_there(fresh.as_ref().unwrap_or(screen)) && start.elapsed() < TIME_TO_APPEAR {
+        while !is_there(fresh.as_ref().unwrap_or(check.screen)) && start.elapsed() < TIME_TO_APPEAR
+        {
             sleep(LOOK_AGAIN).await;
-            session.until_running().await;
+            check.session.until_running().await;
             match self.desktop.observe().await {
                 Ok(now) => fresh = Some(now),
                 Err(error) => {

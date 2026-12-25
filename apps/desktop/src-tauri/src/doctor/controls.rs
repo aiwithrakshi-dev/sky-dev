@@ -21,7 +21,6 @@ const TEXT: &str = "Sky-Dev 123 é ✓ 你好";
 /// Keep these two in step with `TestWindow.tsx`.
 const BUTTON_LABEL: &str = "Press me";
 const PASSWORD: &str = "never-read-this";
-const TOKEN_BUDGET: usize = 2000;
 /// Browsers only describe their pages once something asks.
 const ATTEMPTS: u32 = 10;
 
@@ -228,7 +227,7 @@ impl Test<'_> {
         let (contents, elapsed) = loop {
             let (contents, elapsed) = System::run(self.app, |platform| {
                 let start = Instant::now();
-                let contents = platform.accessibility.read(Which::InFront, TOKEN_BUDGET)?;
+                let contents = platform.accessibility.read(Which::InFront)?;
                 Ok((contents, start.elapsed()))
             })
             .await?;
@@ -316,7 +315,7 @@ impl Test<'_> {
         // On macOS that leaves out the title bar, so the page itself is asked.
         for _ in 0..ATTEMPTS {
             let contents = System::run(self.app, |platform| {
-                platform.accessibility.read(Which::InFront, TOKEN_BUDGET)
+                platform.accessibility.read(Which::InFront)
             })
             .await?;
             let page = contents

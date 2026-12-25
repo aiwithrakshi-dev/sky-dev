@@ -10,7 +10,7 @@ use std::{
 
 use sky_platform::{
     Element, Gesture, Key, MouseButton, OpenWindow, Platform, PlatformError, Point, Result,
-    WindowContents, WindowId,
+    WindowContents, WindowId, places_to_look,
 };
 use tokio::time::{Instant, sleep};
 
@@ -205,13 +205,29 @@ impl ControlHands {
         };
         let now = self.access.check(element).await?.bounds;
         // Scrolled out of view: something else is in its place.
-        if now.width < 1.0 || now.height < 1.0 {
+        if !now.has_size() {
             return Err(PlatformError::ControlGone);
         }
-        Ok(Point::new(
-            at.x + now.x - element.bounds.x,
-            at.y + now.y - element.bounds.y,
-        ))
+        let before = element.bounds;
+        // The model has seen this very place, and chosen it.
+        if at != before.center() {
+            let moved = Point::new(at.x + now.x - before.x, at.y + now.y - before.y);
+            return Ok([moved, at]
+                .into_iter()
+                .find(|place| now.contains(*place))
+                .unwrap_or_else(|| now.center()));
+        }
+        // Of a long text only a part is in view, and what is where its middle
+        // would be may be something else.
+        if places_to_look(now).count() == 1 {
+            return Ok(now.center());
+        }
+        let id = element.id;
+        let seen = self
+            .access
+            .run(move |platform| platform.accessibility.place_in_sight(id))
+            .await;
+        Ok(seen.ok().flatten().unwrap_or_else(|| now.center()))
     }
 
     async fn click(&self, at: Point, button: MouseButton, count: u8) -> Result<()> {

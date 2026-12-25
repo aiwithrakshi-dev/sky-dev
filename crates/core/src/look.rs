@@ -13,8 +13,6 @@ use crate::{BackgroundHands, Observation, Shot};
 /// The size and quality of the pictures that models get.
 const LONGEST_EDGE: u32 = 1280;
 const QUALITY: u8 = 80;
-/// For the list of controls, on top of the pictures.
-const LIST_TOKENS: usize = 2000;
 
 /// Where fields for passwords and codes were at the last look.
 ///
@@ -45,7 +43,7 @@ pub fn look_at_screen(platform: &Platform, secrets: &Secrets) -> Result<Observat
     let start = Instant::now();
     // At the same time, because both mostly wait for the system.
     let (pictures, window) = thread::scope(|scope| {
-        let window = scope.spawn(|| platform.accessibility.read(Which::BehindOurs, LIST_TOKENS));
+        let window = scope.spawn(|| platform.accessibility.read(Which::BehindOurs));
         let pictures = pictures(platform);
         let window = window
             .join()
@@ -162,7 +160,7 @@ pub fn look_at_window(
     background: &BackgroundHands,
     secrets: &Secrets,
 ) -> Result<Observation> {
-    let read = |which| platform.accessibility.read(which, LIST_TOKENS);
+    let read = |which| platform.accessibility.read(which);
     let mut contents = match background.window() {
         // It may have been closed by the last step.
         Some(window) => read(Which::Window(window)).or_else(|_| read(Which::BehindOurs))?,

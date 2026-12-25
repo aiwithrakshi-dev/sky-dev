@@ -163,6 +163,15 @@ impl View {
         self.phase == Phase::YourTurn
     }
 
+    /// Whether a guide is under way, and nothing else is asked of the user. It
+    /// may be planning already when their "done" arrives: a word takes a moment
+    /// to be understood.
+    pub fn guides(&self) -> bool {
+        self.mode == ModeName::Guide
+            && [Phase::Working, Phase::YourTurn].contains(&self.phase)
+            && self.question.is_none()
+    }
+
     /// The step that the user is to do, after whatever was explained just before
     /// it. Warnings come first, and Sky-Dev's own English words only if the
     /// model has said nothing.
@@ -313,7 +322,7 @@ mod tests {
         view.start("How do I send it?", ModeName::Guide);
         assert!(!view.add_step(&report(1, None)));
         assert_eq!(view.your_turn().as_deref(), Some("Schicke sie ab."));
-        assert!(view.is_their_turn());
+        assert!(view.is_their_turn() && view.guides());
 
         // The Decider had doubts: the same step, now with a warning.
         let warning = "Careful: this may send or publish something.";
@@ -328,13 +337,21 @@ mod tests {
 
         // A pause ends the waiting, and going on does not begin it by itself.
         view.pause(false);
-        assert!(!view.is_their_turn());
+        assert!(!view.is_their_turn() && !view.guides());
         assert_eq!(view.your_turn(), None);
         view.resume();
         assert_eq!(view.phase, Phase::Working);
         view.your_turn();
         view.set_activity("Looking at the screen…");
-        assert!(!view.is_their_turn());
+        assert!(!view.is_their_turn() && view.guides());
+        view.ask(Question {
+            id: 3,
+            text: "Which Ana?".to_owned(),
+            permission: None,
+            theirs: false,
+        });
+        assert!(!view.guides());
+        view.answered(3);
 
         // Without words of the model, Sky-Dev's own are said.
         let silent = StepReport {
@@ -348,6 +365,7 @@ mod tests {
         );
         view.end(true, "Done".to_owned());
         assert_eq!(view.your_turn(), None);
+        assert!(!view.guides());
     }
 
     #[test]
@@ -432,6 +450,7 @@ mod tests {
     fn a_preview_says_what_sky_dev_would_do() {
         let mut view = View::default();
         view.start("Send it", ModeName::Preview);
+        assert!(!view.guides());
         view.add_step(&report(1, Some("this may send or publish something")));
         let caution = view.steps[0].caution.as_deref().unwrap();
         assert!(caution.contains("would ask you first"), "{caution}");

@@ -16,6 +16,21 @@ const FORM: &str = r#"<!doctype html><html lang="en"><title>Guest list</title>
 <button>Send</button></form>
 <div style="height:3000px"></div><p>The end of the page</p></html>"#;
 
+/// A letter that is much longer than the box it is in, and something below that
+/// a click must not reach. The page tells what was clicked.
+pub const LETTER: &str = "letter";
+const LONG_LETTER: &str = r#"<!doctype html><html lang="en"><title>Long letter</title>
+<style>body{font:20px sans-serif;margin:40px}#box{height:160px;width:640px;overflow:auto;border:1px solid}
+#below{height:1500px}</style>
+<h1>Long letter</h1>
+<div id="box"><div id="letter" role="textbox" aria-multiline="true" aria-label="Letter" contenteditable="true"></div></div>
+<div id="below"><button id="delete">Delete everything</button></div>
+<script>
+const lines = Array.from({ length: 40 }, (_, line) => `Line ${line + 1} of the letter.`);
+document.getElementById("letter").innerText = lines.join("\n");
+addEventListener("click", ({ target }) => fetch("/clicked/" + target.closest("[id]").id));
+</script></html>"#;
+
 #[derive(Clone, Default)]
 pub struct Page {
     /// Requests, as method, path and body.
@@ -55,6 +70,8 @@ impl Page {
                     }
                     let answer = if method == "POST" {
                         "<title>Thank you</title><h1>Thank you</h1>"
+                    } else if path.strip_prefix('/') == Some(LETTER) {
+                        LONG_LETTER
                     } else {
                         FORM
                     };

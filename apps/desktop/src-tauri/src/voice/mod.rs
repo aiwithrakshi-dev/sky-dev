@@ -253,6 +253,9 @@ struct Inner {
     key_speech: bool,
     key_released: Option<Instant>,
     key_pressed: Option<Instant>,
+    /// There was something on the screen to clear when the talk key went down.
+    /// The key itself may have taken it away.
+    saw_marks: bool,
     /// The last try did not work. The next one waits for the user.
     refused: bool,
     /// The user is waiting to see whether it works.
@@ -263,7 +266,8 @@ struct Inner {
     /// Goes up whenever the microphone opens or closes. What belongs to an
     /// earlier turn is dropped.
     turn: u64,
-    hearing: bool,
+    /// Since when someone has been speaking.
+    hearing: Option<Instant>,
     /// Utterances that are being turned into text.
     pending: u32,
 
@@ -375,7 +379,7 @@ impl Inner {
         }
         self.opening = false;
         self.turn += 1;
-        self.hearing = false;
+        self.hearing = None;
         self.pending = 0;
         self.asked = false;
         self.key_speech = false;
@@ -415,6 +419,12 @@ impl Inner {
         })
     }
 
+    /// Whether Sky-Dev's own voice is in what the microphone has heard of the
+    /// one who is speaking now, or would get into what is said next.
+    fn is_mixed_with_its_own(&self, now: Instant) -> bool {
+        self.heard_itself(self.hearing.unwrap_or(now), now)
+    }
+
     /// The user has read what there was to read.
     fn put_away(&mut self) {
         self.view.heard = None;
@@ -440,7 +450,7 @@ impl Inner {
             } else {
                 State::Off
             }
-        } else if self.hearing {
+        } else if self.hearing.is_some() {
             State::Hearing
         } else if self.pending > 0 {
             State::Understanding
@@ -584,13 +594,14 @@ pub fn stop(app: &AppHandle) {
 }
 
 /// Says something aloud in place of whatever was being said, if the user
-/// wants answers read out. Returns at once.
+/// wants answers read out. Returns at once. Nobody is talked over: while the
+/// talk key is down, it is only shown.
 pub fn say(app: &AppHandle, text: &str) {
     let Some(text) = aloud(text) else {
         return;
     };
     let begun = with(app, |inner| {
-        if !inner.settings.speaks {
+        if !inner.settings.speaks || inner.key_down {
             return None;
         }
         inner.hush();
@@ -653,6 +664,7 @@ pub fn hush(app: &AppHandle) {
 /// quick.
 pub fn key(app: &AppHandle, down: bool) {
     let mut was_tapped = false;
+    let saw_marks = down && agent::marks::were_there(app);
     let changed = with(app, |inner| {
         // Some systems repeat the press while the key stays down.
         if inner.key_down == down {
@@ -660,14 +672,18 @@ pub fn key(app: &AppHandle, down: bool) {
         }
         inner.key_down = down;
         if down {
-            inner.key_pressed = Some(Instant::now());
+            let now = Instant::now();
+            inner.key_pressed = Some(now);
+            inner.saw_marks = saw_marks;
+            // What Sky-Dev was saying is not what the user says.
+            let anew = inner.is_mixed_with_its_own(now);
             // Whoever starts to talk does not want to be talked over.
             inner.hush();
             inner.refused = false;
             inner.asked = true;
             inner.key_speech = true;
             if let Some(open) = &inner.open {
-                open.microphone.hold();
+                open.microphone.hold(anew);
             }
         } else {
             inner.key_released = Some(Instant::now());
@@ -748,7 +764,7 @@ async fn open(app: AppHandle, turn: u64) {
         match opened {
             Ok(open) => {
                 if inner.key_down {
-                    open.microphone.hold();
+                    open.microphone.hold(false);
                 }
                 inner.open = Some(open);
                 tracing::info!("listening");
@@ -836,7 +852,7 @@ async fn hear(
                 last_speech = Instant::now();
                 began = last_speech;
                 during(&app, turn, |inner| {
-                    inner.hearing = true;
+                    inner.hearing = Some(began);
                     // Its own voice is no reason to take away what it is
                     // reading out.
                     if inner.speaking.is_none() {
@@ -846,7 +862,7 @@ async fn hear(
                 })
             }
             Ok(Some(Heard::Dropped)) => during(&app, turn, |inner| {
-                inner.hearing = false;
+                inner.hearing = None;
                 if !inner.key_down {
                     inner.key_speech = false;
                 }
@@ -857,7 +873,7 @@ async fn hear(
                     .await
                     .ok();
                 let going = during(&app, turn, |inner| {
-                    inner.hearing = false;
+                    inner.hearing = None;
                     inner.pending += 1;
                 });
                 let said_now = Said {
@@ -886,7 +902,7 @@ async fn hear(
         looked = Instant::now();
         let quiet = last_speech.elapsed() >= QUIET;
         let going = during(&app, turn, |inner| {
-            let busy = inner.key_down || inner.hearing || inner.pending > 0;
+            let busy = inner.key_down || inner.hearing.is_some() || inner.pending > 0;
             // Nobody said anything, so nobody is asking any more.
             if quiet && !busy {
                 inner.by_user = false;
@@ -1011,10 +1027,11 @@ async fn understand(
     };
 
     let arrived = Instant::now();
+    let saw_marks = held && with(app, |inner| inner.saw_marks);
     let now = Now {
         mac: cfg!(target_os = "macos"),
         guides: agent::guides(app),
-        drawn: agent::marks::can_be_cleared(app),
+        drawn: saw_marks || agent::marks::can_be_cleared(app),
         last: agent::last_spoken(app),
     };
     let meant = words::understand(&transcript.text, &now);
@@ -1251,6 +1268,29 @@ mod tests {
             );
         }
 
+        // The talk key goes down. The microphone has been hearing someone since
+        // it spoke, or hears nobody.
+        for (hearing, pressed, mixed) in [
+            (Some(1200), 2000, true),
+            (Some(1200), 9000, true),
+            (Some(3300), 3900, true),
+            (Some(3900), 4500, false),
+            (None, 2000, true),
+            (None, 3300, true),
+            (None, 3900, false),
+        ] {
+            let inner = Inner {
+                hearing: hearing.map(at),
+                spoke: spoke.spoke.clone(),
+                ..Inner::default()
+            };
+            assert_eq!(
+                inner.is_mixed_with_its_own(at(pressed)),
+                mixed,
+                "{hearing:?} {pressed}"
+            );
+        }
+
         // While it speaks, everything since it began is its own.
         let speaking = Inner {
             spoke: VecDeque::from([
@@ -1343,14 +1383,14 @@ mod tests {
             asked: true,
             opening: true,
             pending: 2,
-            hearing: true,
+            hearing: Some(Instant::now()),
             turn: 7,
             ..Inner::default()
         };
         inner.refuse(problem(), true);
         assert!(!inner.wanted());
         assert!(!inner.by_user && !inner.for_task && !inner.key_speech);
-        assert!(!inner.opening && !inner.hearing && !inner.asked);
+        assert!(!inner.opening && inner.hearing.is_none() && !inner.asked);
         assert_eq!(inner.pending, 0);
         // Whatever still arrives from before is dropped.
         assert_eq!(inner.turn, 8);

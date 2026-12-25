@@ -29,7 +29,9 @@ pub struct Microphone {
 enum Message {
     /// One channel, at the rate of the device.
     Sound(Vec<f32>),
-    Hold,
+    Hold {
+        anew: bool,
+    },
     Release,
     Pace(Pace),
     Failed(cpal::Error),
@@ -75,9 +77,10 @@ impl Microphone {
     }
 
     /// The talk key went down: what comes now is said to Sky-Dev, until
-    /// [`release`](Self::release).
-    pub fn hold(&self) {
-        self.send(Message::Hold);
+    /// [`release`](Self::release). `anew` leaves out what was heard before
+    /// that, also if it goes on.
+    pub fn hold(&self, anew: bool) {
+        self.send(Message::Hold { anew });
     }
 
     pub fn release(&self) {
@@ -135,7 +138,7 @@ fn run(
                 input.resampler.push(&samples, &mut sound);
                 detector.hear(&sound, &mut tell);
             }
-            Message::Hold => detector.hold(&mut tell),
+            Message::Hold { anew } => detector.hold(anew, &mut tell),
             Message::Release => detector.release(&mut tell),
             Message::Pace(pace) => detector.set_pace(pace),
             Message::Failed(error) => match error.kind() {

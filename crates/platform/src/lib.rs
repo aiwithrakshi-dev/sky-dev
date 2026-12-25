@@ -20,7 +20,10 @@ mod watch;
 use std::sync::atomic::AtomicBool;
 
 pub use apps::{Apps, Gesture, OpenWindow, Which, WindowId};
-pub use element::{Element, ElementIds, Found, WindowContents, meant_by_a_click};
+pub use element::{
+    Element, ElementIds, Found, Hit, WindowContents, meant_by_a_click, place_to_click,
+    places_to_look,
+};
 pub use error::{PlatformError, Result};
 pub use frame::{Frame, FrameMap, fit_within};
 pub use geometry::{Display, Point, Rect};
@@ -72,18 +75,16 @@ pub trait Input: Send + Sync {
 }
 
 pub trait Accessibility: Send + Sync {
-    /// The controls of a window, cut off at about `token_budget` model tokens.
-    /// Never contains the value of a password field, or anything from a
-    /// password manager.
-    fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents>;
+    /// The controls of a window that can be seen. Never contains the value of a
+    /// password field, or anything from a password manager.
+    fn read(&self, which: Which) -> Result<WindowContents>;
 
     /// The same window with nothing in it but the control that has the
     /// keyboard, which is what a key press is judged by. A system that can ask
     /// for just that control answers much sooner than this does.
     fn read_focus(&self, which: Which) -> Result<WindowContents> {
-        let mut contents = self.read(which, usize::MAX)?;
+        let mut contents = self.read(which)?;
         contents.elements.retain(|element| element.focused);
-        contents.truncated = false;
         Ok(contents)
     }
 
@@ -99,12 +100,14 @@ pub trait Accessibility: Send + Sync {
     /// scrolled out of view, if the system tells.
     fn check(&self, control: u32) -> Result<Element>;
 
-    /// Whether the user can see a control, and a click on its middle would
-    /// reach it: it may be scrolled away, or something may lie over it. Also
-    /// true if the system does not tell, or if only one of Sky-Dev's own
-    /// windows is in the way.
-    fn in_sight(&self, _control: u32) -> Result<bool> {
-        Ok(true)
+    /// A place where a click would reach a control: its middle, or else one
+    /// nearer to its ends. `None` if the user cannot see it: it may be scrolled
+    /// away, or something may lie over it. What only one of Sky-Dev's own
+    /// windows lies over can be seen, and so can what the system does not tell
+    /// anything about.
+    fn place_in_sight(&self, control: u32) -> Result<Option<Point>> {
+        let bounds = self.check(control)?.bounds;
+        Ok(bounds.has_size().then(|| bounds.center()))
     }
 
     /// These controls keep their numbers when another window is read, until

@@ -236,8 +236,7 @@ impl Follow {
             return;
         };
         self.gone = None;
-        let in_sight = control.bounds.width >= 1.0 && control.bounds.height >= 1.0;
-        self.area = in_sight.then_some(control.bounds);
+        self.area = Some(control.bounds).filter(Rect::has_size);
         self.focused = control.focused.then(|| self.focused.unwrap_or(now));
         // Whether the user has done something to it shows once they are back.
         if self.is_away() {

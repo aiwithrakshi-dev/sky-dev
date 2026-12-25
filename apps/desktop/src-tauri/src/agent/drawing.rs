@@ -9,6 +9,9 @@ use crate::preferences::ModeName;
 
 /// Around a spot that has no control, in the units of a page.
 const SPOT: f64 = 44.0;
+/// After so many looks without its control, about a second, a step is told
+/// without a place. A click or a turn of the wheel is over sooner.
+const LOOKS_WITHOUT: u32 = 6;
 
 /// Everything on one display, in the units of its page. Mirrored in ipc.ts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -132,6 +135,18 @@ struct Place {
     control: Option<Element>,
     /// It was scrolled away, or something lies over it.
     hidden: bool,
+    /// At how many looks in a row.
+    hidden_for: u32,
+}
+
+impl Mark {
+    /// Whether its words are said without a place: it has none, or the user
+    /// cannot see the place of the step that they are to do.
+    fn is_said(&self) -> bool {
+        self.place.as_ref().is_none_or(|place| {
+            self.step.is_some() && place.hidden && place.hidden_for >= LOOKS_WITHOUT
+        })
+    }
 }
 
 /// Everything that Sky-Dev has drawn.
@@ -178,8 +193,9 @@ impl Drawings {
                 from: report.from,
                 control: report.element.clone(),
                 hidden: false,
+                hidden_for: 0,
             }),
-            note: note(report, guides),
+            note: note(report, mode),
         });
         known.is_some()
     }
@@ -274,8 +290,9 @@ impl Drawings {
     }
 
     /// Moves the marks to where their controls are now. Those that are missing
-    /// are gone. One without a size is there and cannot be seen.
-    pub fn follow(&mut self, controls: &[Element]) {
+    /// are gone. One without a size is there and cannot be seen. `is_away` says
+    /// that the user is in another app, where nothing is to be said about it.
+    pub fn follow(&mut self, controls: &[Element], is_away: bool) {
         self.marks.retain_mut(|mark| {
             let Some(place) = &mut mark.place else {
                 return true;
@@ -283,17 +300,19 @@ impl Drawings {
             let Some(known) = &mut place.control else {
                 return true;
             };
-            let Some(now) = controls.iter().find(|control| control.id == known.id) else {
-                // The step waits on, in case it was only built anew.
-                place.hidden = true;
-                return mark.step.is_some();
+            let now = controls.iter().find(|control| control.id == known.id);
+            place.hidden = now.is_none_or(|now| !now.bounds.has_size());
+            place.hidden_for = if place.hidden && !is_away {
+                place.hidden_for.saturating_add(1)
+            } else {
+                0
             };
-            place.hidden = now.bounds.width < 1.0 || now.bounds.height < 1.0;
-            if !place.hidden {
+            if let Some(now) = now.filter(|_| !place.hidden) {
                 place.at = now.bounds.center();
                 *known = now.clone();
             }
-            true
+            // The step waits on, in case its control was only built anew.
+            now.is_some() || mark.step.is_some()
         });
     }
 
@@ -318,7 +337,7 @@ impl Drawings {
         let mut notes = self
             .marks
             .iter()
-            .filter(|mark| mark.place.is_none())
+            .filter(|mark| mark.is_said())
             .filter_map(|mark| mark.note.clone());
         let mut caption = notes.next()?;
         for note in notes {
@@ -395,7 +414,7 @@ fn shape(report: &StepReport) -> Shape {
     }
 }
 
-fn note(report: &StepReport, guides: bool) -> Option<Note> {
+fn note(report: &StepReport, mode: ModeName) -> Option<Note> {
     if let Some(annotation) = &report.annotation {
         let (text, caution) = (annotation.text.clone(), caution(report));
         return (text.is_some() || caution.is_some()).then(|| Note {
@@ -405,20 +424,22 @@ fn note(report: &StepReport, guides: bool) -> Option<Note> {
         });
     }
     let exact = Some(report.description.clone());
-    Some(if guides {
-        Note {
+    match mode {
+        ModeName::Guide => Some(Note {
             number: Some(report.number),
             deed: report.deed,
             text: Some(report.purpose.clone()).filter(|text| !text.trim().is_empty()),
             exact,
             caution: caution(report),
-        }
-    } else {
-        Note {
+        }),
+        // A whole letter would lie over the app while Sky-Dev types it. The bar
+        // says what is being done.
+        ModeName::Control | ModeName::Background if report.at.is_none() => None,
+        ModeName::Control | ModeName::Background | ModeName::Preview => Some(Note {
             exact,
             ..Note::default()
-        }
-    })
+        }),
+    }
 }
 
 /// What a guide tells the user to be careful about, in Sky-Dev's own words.
@@ -618,23 +639,89 @@ mod tests {
             bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
             ..button(1, 0.0)
         };
-        drawings.follow(&[scrolled_away, button(2, 300.0)]);
+        drawings.follow(&[scrolled_away, button(2, 300.0)], false);
         let drawing = drawings.on(&page(), None, None, true);
         assert_eq!(drawing.marks.len(), 1);
         assert_eq!(drawing.marks[0].area.x, 300.0);
         // Back again.
-        drawings.follow(&[button(1, 50.0), button(2, 300.0)]);
+        drawings.follow(&[button(1, 50.0), button(2, 300.0)], false);
         assert_eq!(ids(&drawings), [1, 2]);
         // Gone for good: there is nothing left to explain.
-        drawings.follow(&[button(2, 300.0)]);
-        drawings.follow(&[button(1, 50.0), button(2, 300.0)]);
+        drawings.follow(&[button(2, 300.0)], false);
+        drawings.follow(&[button(1, 50.0), button(2, 300.0)], false);
         assert_eq!(ids(&drawings), [2]);
         // A step waits for its control to come back.
         drawings.add(&step(1, Some(button(3, 0.0))), ModeName::Guide);
-        drawings.follow(&[]);
+        drawings.follow(&[], false);
         assert!(ids(&drawings).is_empty());
-        drawings.follow(&[button(3, 0.0)]);
+        drawings.follow(&[button(3, 0.0)], false);
         assert_eq!(ids(&drawings), [3]);
+    }
+
+    #[test]
+    fn a_step_out_of_sight_is_still_told() {
+        let mut drawings = Drawings::default();
+        drawings.add(&explains(Some(button(1, 0.0)), "why"), ModeName::Guide);
+        drawings.add(&step(1, Some(button(2, 200.0))), ModeName::Guide);
+        let covered = |id| Element {
+            bounds: Rect::new(200.0, 100.0, 0.0, 0.0),
+            ..button(id, 200.0)
+        };
+        let both = [covered(1), covered(2)];
+        let caption = |drawings: &Drawings| {
+            let drawing = drawings.on(&page(), None, None, true);
+            assert!(drawing.marks.is_empty());
+            drawing.caption
+        };
+        // Not while they only click it, or turn the wheel.
+        for _ in 1..LOOKS_WITHOUT {
+            drawings.follow(&both, false);
+        }
+        assert_eq!(caption(&drawings), None);
+        drawings.follow(&both, false);
+        let told = caption(&drawings).unwrap();
+        assert_eq!(told.number, Some(1));
+        // What was explained about something out of sight is not.
+        assert_eq!(told.text.as_deref(), Some("Saves it"));
+        // Nor is anything written over another app.
+        drawings.follow(&both, true);
+        assert_eq!(caption(&drawings), None);
+        drawings.follow(&both, false);
+        assert_eq!(caption(&drawings), None);
+        // It has its place again.
+        for _ in 0..LOOKS_WITHOUT {
+            drawings.follow(&[], false);
+        }
+        assert!(drawings.on(&page(), None, None, true).caption.is_some());
+        drawings.follow(&[button(2, 200.0)], false);
+        let drawing = drawings.on(&page(), None, None, true);
+        assert_eq!((drawing.marks.len(), drawing.caption), (1, None));
+    }
+
+    #[test]
+    fn what_sky_dev_types_does_not_lie_over_the_app() {
+        let letter = StepReport {
+            description: "Type “Dear Ana, ...”".into(),
+            deed: Some(Deed::Type),
+            ..step(1, None)
+        };
+        let mut drawings = Drawings::default();
+        for (mode, is_told) in [
+            (ModeName::Control, false),
+            (ModeName::Background, false),
+            // Nothing else happens there, and the user has to type it here.
+            (ModeName::Preview, true),
+            (ModeName::Guide, true),
+        ] {
+            drawings.clear();
+            drawings.add(&letter, mode);
+            let drawing = drawings.on(&page(), None, None, true);
+            assert_eq!(drawing.caption.is_some(), is_told, "{mode:?}");
+            // At its place it says what is done there.
+            drawings.add(&step(2, Some(button(1, 0.0))), mode);
+            let drawing = drawings.on(&page(), None, None, true);
+            assert!(drawing.marks[0].note.is_some(), "{mode:?}");
+        }
     }
 
     #[test]

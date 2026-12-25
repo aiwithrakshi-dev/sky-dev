@@ -159,10 +159,15 @@ const below = (avoid: Rect[]) =>
  */
 function Words({ note: { number, deed, text, exact, caution } }: { note: Note }) {
   const words = text ?? exact;
+  // Nobody can scroll here, and a whole letter would cover what it is for. The
+  // bar has everything.
+  const lines = number === null ? "line-clamp-2" : "line-clamp-4";
   return (
     <div className="space-y-1 wrap-break-word">
       {words !== null && (
-        <p className={`whitespace-pre-wrap ${exact === null ? "" : "font-medium"}`}>
+        <p
+          className={`whitespace-pre-wrap ${text === null ? lines : "line-clamp-12"} ${exact === null ? "" : "font-medium"}`}
+        >
           {number !== null && (
             <span className="mr-2 inline-grid min-w-5 place-items-center rounded-full bg-teal-700 px-1.5 text-xs leading-5 text-white tabular-nums">
               {number}

@@ -7,12 +7,12 @@ use std::{
 };
 
 use sky_platform::{
-    Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Point, Rect, Result, Which,
-    WindowContents, is_password_manager, meant_by_a_click,
+    Accessibility, Element, ElementIds, Found, Gesture, Hit, PlatformError, Point, Rect, Result,
+    Which, WindowContents, is_password_manager, meant_by_a_click, place_to_click,
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
+        Foundation::{HWND, LPARAM, RECT, WPARAM},
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, SAFEARRAY},
             Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
@@ -48,6 +48,12 @@ const TIME_TO_SETTLE: Duration = Duration::from_millis(1500);
 const READ_AGAIN: Duration = Duration::from_millis(100);
 /// How far a control is looked for around what lies on it.
 const MOST_LAYERS: usize = 8;
+/// Only a part of a control larger than this may be in view, in pixels. Asking
+/// what is around it takes some milliseconds.
+const LARGE: (f64, f64) = (300.0, 100.0);
+/// How far around it something that scrolls is looked for. Web pages put one
+/// box into another many times.
+const MOST_BOXES: usize = 40;
 
 pub struct WindowReader {
     worker: Worker<Reader>,
@@ -62,8 +68,7 @@ struct Reader {
 /// How much of a window to read.
 #[derive(Clone, Copy)]
 enum Extent {
-    /// Every control, up to about this many model tokens.
-    Controls(usize),
+    Controls,
     /// Only the control that has the keyboard. One question to the app
     /// instead of one about everything in its window.
     Focus,
@@ -100,9 +105,9 @@ impl WindowReader {
 }
 
 impl Accessibility for WindowReader {
-    fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents> {
+    fn read(&self, which: Which) -> Result<WindowContents> {
         self.worker.run(TIME_LIMIT * 3, move |reader| {
-            reader.read(which, Extent::Controls(token_budget))
+            reader.read(which, Extent::Controls)
         })
     }
 
@@ -122,9 +127,9 @@ impl Accessibility for WindowReader {
             .run(TIME_LIMIT * 2, move |reader| reader.check(control))
     }
 
-    fn in_sight(&self, control: u32) -> Result<bool> {
+    fn place_in_sight(&self, control: u32) -> Result<Option<Point>> {
         self.worker
-            .run(TIME_LIMIT * 2, move |reader| reader.in_sight(control))
+            .run(TIME_LIMIT * 2, move |reader| reader.place_in_sight(control))
     }
 
     fn keep(&self, controls: &[u32]) -> Result<()> {
@@ -207,46 +212,22 @@ impl Reader {
         let mut found = found.map_err(|_| PlatformError::ControlGone)?;
         if hidden {
             found.bounds = Rect::new(found.bounds.x, found.bounds.y, 0.0, 0.0);
+        } else {
+            found.view = view(automation, &known, found.bounds);
         }
         Ok(self.ids.again(id, found))
     }
 
-    fn in_sight(&mut self, id: u32) -> Result<bool> {
-        let Control { id, element } = self.control(id)?;
-        let (id, element) = (id.clone(), element.clone());
-        // SAFETY: used on the thread that fetched it.
-        let bounds = unsafe { element.CurrentBoundingRectangle() }
-            .map_err(|_| PlatformError::ControlGone)?;
-        let middle = Point::new(
-            f64::from(bounds.left + bounds.right) / 2.0,
-            f64::from(bounds.top + bounds.bottom) / 2.0,
-        );
-        match open_windows::at(middle) {
-            Some((_, window)) if open_windows::is_ours(window) => return Ok(true),
-            Some(_) => {}
-            None => return Ok(false),
+    fn place_in_sight(&mut self, id: u32) -> Result<Option<Point>> {
+        let bounds = self.check(id)?.bounds;
+        if !bounds.has_size() {
+            return Ok(None);
         }
-        // SAFETY: every object comes from UI Automation and is used on its
-        // thread.
-        let related = unsafe {
-            let automation = self.automation()?;
-            automation
-                .ElementFromPoint(open_windows::pixel(middle))
-                .and_then(|there| {
-                    let walker = automation.ControlViewWalker()?;
-                    let around = |start: &IUIAutomationElement, wanted: &[i32]| {
-                        iter::successors(Some(start.clone()), |element| {
-                            walker.GetParentElement(element).ok()
-                        })
-                        .take(MOST_LAYERS)
-                        .any(|element| runtime_id(&element).is_ok_and(|id| id == wanted))
-                    };
-                    // Something that lies on it, or something around it that
-                    // does not tell what it is made of.
-                    Ok(around(&there, &id) || around(&element, &runtime_id(&there)?))
-                })
-        };
-        Ok(related.unwrap_or(true))
+        let control = self.control(id)?.clone();
+        let automation = self.automation()?;
+        Ok(place_to_click(bounds, |place| {
+            hit(automation, &control, place)
+        }))
     }
 
     fn read_at(&mut self, point: Point) -> Result<WindowContents> {
@@ -267,7 +248,6 @@ impl Reader {
             app,
             title: title(window),
             elements: self.ids.add(found),
-            truncated: false,
             secrets: Vec::new(),
         })
     }
@@ -313,11 +293,10 @@ impl Reader {
             app,
             title: title(window),
             elements: Vec::new(),
-            truncated: false,
             secrets: Vec::new(),
         };
         match extent {
-            Extent::Controls(token_budget) => {
+            Extent::Controls => {
                 let mut found = opened(automation, window);
                 match controls(automation, window) {
                     Ok(behind) => found.extend(behind),
@@ -325,7 +304,7 @@ impl Reader {
                     Err(error) => return Err(failed(ACTION)(error)),
                 }
                 contents.secrets = self.ids.secrets(&mut found);
-                (contents.elements, contents.truncated) = self.ids.snapshot(found, token_budget);
+                contents.elements = self.ids.snapshot(found);
             }
             // The keyboard is in the window in front, and nowhere else.
             Extent::Focus if window == front => {
@@ -419,7 +398,97 @@ fn controls(
         .take_while(|_| Instant::now() < deadline)
         // A control that disappeared while being read is left out.
         .filter_map(|index| unsafe { control(&list.GetElement(index).ok()?).ok() })
+        .map(|found| Found {
+            // The ones that people click in the middle of, although a window
+            // rarely shows all of a long text.
+            view: ["text field", "document"]
+                .contains(&found.role)
+                .then(|| view(automation, &found.key.element, found.bounds))
+                .flatten(),
+            ..found
+        })
         .collect())
+}
+
+/// Where a large control can be seen: in everything around it that scrolls.
+/// `None` if nothing does, or if it is so small that either all of it is in
+/// view or nothing.
+fn view(automation: &IUIAutomation2, element: &IUIAutomationElement, bounds: Rect) -> Option<Rect> {
+    if bounds.width <= LARGE.0 && bounds.height <= LARGE.1 {
+        return None;
+    }
+    // SAFETY: every object comes from UI Automation and is used on its thread.
+    let (request, walker) = unsafe {
+        let request = automation.CreateCacheRequest().ok()?;
+        for property in [
+            UIA_BoundingRectanglePropertyId,
+            UIA_IsScrollPatternAvailablePropertyId,
+        ] {
+            request.AddProperty(property).ok()?;
+        }
+        (request, automation.RawViewWalker().ok()?)
+    };
+    let around = |element: &IUIAutomationElement| {
+        // SAFETY: as above.
+        unsafe { walker.GetParentElementBuildCache(element, &request) }.ok()
+    };
+    let scrolls = |area: &IUIAutomationElement| {
+        // SAFETY: as above.
+        unsafe { area.GetCachedPropertyValue(UIA_IsScrollPatternAvailablePropertyId) }
+            .is_ok_and(|scrolls| bool::try_from(&scrolls).unwrap_or_default())
+    };
+    iter::successors(around(element), around)
+        .take(MOST_BOXES)
+        .filter(scrolls)
+        // SAFETY: as above.
+        .filter_map(|area| unsafe { area.CachedBoundingRectangle() }.ok())
+        .map(rect)
+        .filter(Rect::has_size)
+        .reduce(|inner, outer| inner.within(&outer))
+        // Windows says when a control is scrolled away. One that is not may be
+        // drawn outside of what is around it.
+        .filter(|view| bounds.within(view).has_size())
+}
+
+fn hit(automation: &IUIAutomation2, control: &Control, place: Point) -> Hit {
+    match open_windows::at(place) {
+        // Whoever clicks there has moved it out of the way before.
+        Some((_, window)) if open_windows::is_ours(window) => return Hit::Control,
+        Some(_) => {}
+        None => return Hit::Other,
+    }
+    // SAFETY: every object comes from UI Automation and is used on its thread.
+    let hit = unsafe {
+        automation
+            .ElementFromPoint(open_windows::pixel(place))
+            .and_then(|there| {
+                let walker = automation.ControlViewWalker()?;
+                let is_in = |start: &IUIAutomationElement, layers, wanted: &[i32]| {
+                    iter::successors(Some(start.clone()), |element| {
+                        walker.GetParentElement(element).ok()
+                    })
+                    .take(layers)
+                    .any(|element| runtime_id(&element).is_ok_and(|id| id == wanted))
+                };
+                Ok(if is_in(&there, MOST_BOXES, &control.id) {
+                    Hit::Control
+                } else if is_in(&control.element, MOST_LAYERS, &runtime_id(&there)?) {
+                    Hit::Around
+                } else {
+                    Hit::Other
+                })
+            })
+    };
+    hit.unwrap_or(Hit::Around)
+}
+
+fn rect(bounds: RECT) -> Rect {
+    Rect::new(
+        bounds.left.into(),
+        bounds.top.into(),
+        (bounds.right - bounds.left).into(),
+        (bounds.bottom - bounds.top).into(),
+    )
 }
 
 /// The control that has the keyboard. `None` if the app does not say, which
@@ -468,7 +537,13 @@ fn at_point(
         unsafe { walker.GetParentElementBuildCache(element, &request) }.ok()
     });
     // SAFETY: as above.
-    meant_by_a_click(outwards.map_while(|element| unsafe { control(&element) }.ok()))
+    let found = meant_by_a_click(outwards.map_while(|element| unsafe { control(&element) }.ok()))?;
+    let view = view(automation, &found.key.element, found.bounds);
+    Some(Found {
+        // It can be seen at this point, whatever is around it.
+        view: view.filter(|view| view.contains(point)),
+        ..found
+    })
 }
 
 /// # Safety
@@ -500,12 +575,8 @@ unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found
             interactive,
             label: element.CachedName()?.to_string(),
             value,
-            bounds: Rect::new(
-                bounds.left.into(),
-                bounds.top.into(),
-                (bounds.right - bounds.left).into(),
-                (bounds.bottom - bounds.top).into(),
-            ),
+            bounds: rect(bounds),
+            view: None,
             enabled: element.CachedIsEnabled()?.as_bool(),
             focused: element.CachedHasKeyboardFocus()?.as_bool(),
             on: is_on(element),

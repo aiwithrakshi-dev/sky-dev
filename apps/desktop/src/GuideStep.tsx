@@ -39,12 +39,12 @@ export function GuideStep({ task }: { task: Task }) {
               <Caution step={step} />
             </div>
           ))}
-          <p className="font-medium whitespace-pre-wrap">{wordsOf(step)}</p>
+          <p className={`font-medium ${inFull}`}>{wordsOf(step)}</p>
           {step.purpose.trim() !== "" && (
-            <p className={`flex gap-1.5 ${muted}`}>
+            <div className={`flex gap-1.5 ${muted}`}>
               {step.deed && <DeedIcon deed={step.deed} />}
-              <span className="line-clamp-4 min-w-0">{step.description}</span>
-            </p>
+              <p className={`min-w-0 ${inFull}`}>{step.description}</p>
+            </div>
           )}
           <Caution step={step} />
         </div>
@@ -59,6 +59,9 @@ export function GuideStep({ task }: { task: Task }) {
     </>
   );
 }
+
+/** What the user is to type may be a whole letter. */
+const inFull = "max-h-40 overflow-y-auto whitespace-pre-wrap";
 
 const Caution = ({ step: { caution } }: { step: Step }) =>
   caution && <p className="text-amber-800 dark:text-amber-300">{caution}</p>;

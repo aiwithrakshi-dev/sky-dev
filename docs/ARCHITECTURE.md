@@ -51,6 +51,11 @@ black before a picture is made smaller and sent.
 - **One place.** `read_at` says what a click at a point would reach. Steps that a
   model gives as x and y are named and judged by that and not by the list, which does
   not have everything: a menu may lie over the control in it.
+- **What can be seen.** A field with a long letter in it says how high the whole letter
+  is, and its middle may be far below the window. `Found::view` is the part that is in
+  view. Clicks, marks and the list for the model all go by that. Not every app says
+  what scrolls, so for a large control the system is also asked what a click at a few
+  places on it would reach (`place_in_sight`).
 - **Our own windows.** A Mac answers questions about them on the thread that asks,
   and crashes if that is not the main one. So `who_is_at` finds the owner of a place
   first, and only the app that owns it is asked.
@@ -63,9 +68,10 @@ one: `Desktop` (sees and draws), `Hands` (acts), `Person` (asks and tells) and t
 providers' `Planner` and `Decider`.
 
 - **Look.** One picture of each display, 1280 pixels long at most, and the
-  controls of the front window. A picture that looks the same as last time is
-  not sent again. The conversation only grows at its end, so that providers can
-  reuse what they have already read.
+  controls of the front window, up to about 2,000 tokens. Sky-Dev itself knows all of
+  them, so it also finds the item of a menu that a web page has put at its end. A
+  picture that looks the same as last time is not sent again. The conversation only
+  grows at its end, so that providers can reuse what they have already read.
 - **Plan.** The model calls up to five tools in one reply, which saves most of the
   waiting. `action::parse` turns each call into an `Action`, or a message that
   tells the model what was wrong.
@@ -178,12 +184,15 @@ knows how large a text is.
 - The overlay lets every click through, for ever. The button that clears it is a
   small window of its own, which never takes the keyboard.
 - Marks follow their controls, and hide while one is scrolled away or something lies
-  over it (`Accessibility::in_sight`).
+  over it (`Accessibility::place_in_sight`).
 - After each new drawing the overlay is lifted above open menus.
 - What is explained stays beside the step that comes with it, until the next step.
+- When a step has been out of sight for a second, its words are shown without a place,
+  so that the user still knows what to do.
 - After the task, explanations stay until the next click or key in another app, or for
   two minutes. Only for that the input watch goes on, and while an answer is read out,
-  so that Esc twice ends it.
+  so that Esc twice ends it. After a task in Background no click counts: the user was
+  clicking in another app all the time.
 - The bar goes to the other end of the display when it covers what is marked
   (`bar_place.rs`). That is looked at again while the mark is there, because the bar
   grows and the page scrolls.

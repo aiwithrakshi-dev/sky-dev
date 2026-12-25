@@ -13,6 +13,9 @@ const GRID: (u32, u32) = (64, 36);
 const NOTICEABLE: u8 = 16;
 /// What is called the same as a control is often only a part of it.
 const PARTS: &[&str] = &["text", "image", "group", "window"];
+/// About how much a model reads about the controls, on top of the pictures.
+/// Sky-Dev itself knows all of them.
+const LIST_TOKENS: usize = 2000;
 
 /// The picture of one display.
 #[derive(Debug, Clone)]
@@ -154,9 +157,9 @@ impl Observation {
             })
     }
 
-    /// The one control with exactly these words on it. The error is written
-    /// for the model.
-    fn named(&self, name: &str) -> std::result::Result<&Element, String> {
+    /// The one control with exactly these words on it. Of several, it is the
+    /// one that was not there `before`. The error is written for the model.
+    fn named(&self, name: &str, before: Option<&Self>) -> std::result::Result<&Element, String> {
         let mut found: Vec<_> = self
             .elements()
             .iter()
@@ -166,9 +169,15 @@ impl Observation {
         if !found.iter().all(is_part) {
             found.retain(|element| !is_part(element));
         }
+        let new: Vec<_> = found
+            .iter()
+            .copied()
+            .filter(|element| before.is_some_and(|before| before.element(element.id).is_none()))
+            .collect();
+        let found = if new.len() == 1 { new } else { found };
         match found.as_slice() {
             [element] => Ok(element),
-            [] => Err(format!("no control in the list is called {name:?}")),
+            [] => Err(format!("no control in the window is called {name:?}")),
             _ => Err(format!(
                 "several controls are called {name:?}. Use element_id"
             )),
@@ -181,6 +190,17 @@ impl Observation {
         &self,
         place: &Place,
     ) -> std::result::Result<(Point, Option<&Element>), String> {
+        self.locate_since(place, None)
+    }
+
+    /// The same for a step of which the model saw `before` when it planned it.
+    /// What it calls by its name was brought up by the steps in between, such as
+    /// an item of a menu.
+    pub(crate) fn locate_since(
+        &self,
+        place: &Place,
+        before: Option<&Self>,
+    ) -> std::result::Result<(Point, Option<&Element>), String> {
         match place {
             Place::Element(id) => {
                 let element = self.element(*id).ok_or_else(|| {
@@ -189,7 +209,7 @@ impl Observation {
                 Ok((element.bounds.center(), Some(element)))
             }
             Place::Named(name) => {
-                let element = self.named(name)?;
+                let element = self.named(name, before)?;
                 Ok((element.bounds.center(), Some(element)))
             }
             Place::Pointer => {
@@ -270,6 +290,7 @@ impl Observation {
             "{kind}: {:?} of the app {:?}. Its controls:\n",
             window.title, window.app
         );
+        let mut tokens = 0;
         for element in &window.elements {
             let middle = element.bounds.center();
             let place = self
@@ -280,6 +301,14 @@ impl Observation {
             // that does not matter.
             if place.is_none() && !self.one_window {
                 continue;
+            }
+            // Roughly four characters to a token, plus the role, the number and
+            // the position.
+            let words = element.label.len() + element.value.as_ref().map_or(0, String::len);
+            tokens += 16 + words / 4;
+            if tokens > LIST_TOKENS {
+                text.push_str("(more were left out)\n");
+                break;
             }
             // Writing to a string cannot fail.
             let _ = write!(
@@ -310,9 +339,6 @@ impl Observation {
         }
         if window.elements.is_empty() {
             text.push_str("(none)\n");
-        }
-        if window.truncated {
-            text.push_str("(more were left out)\n");
         }
         text
     }
@@ -419,7 +445,6 @@ mod tests {
                         ..element(3, "Gone", Rect::new(2600.0, 10.0, 20.0, 20.0))
                     },
                 ],
-                truncated: true,
                 secrets: Vec::new(),
             }),
             one_window: false,
@@ -525,6 +550,37 @@ mod tests {
         let screen = there(&[("button", "Save"), ("menu item", "Save")]);
         let error = screen.locate(&named).unwrap_err();
         assert!(error.contains("several"), "{error}");
+        // Unless a step has just brought up one of them.
+        let before = there(&[("button", "Save")]);
+        let found = screen.locate_since(&named, Some(&before)).unwrap();
+        assert_eq!(found.1.unwrap().id, 2);
+        let found = screen.locate_since(&named, Some(&screen));
+        assert!(found.unwrap_err().contains("several"));
+        assert_eq!(
+            before.locate_since(&named, Some(&before)),
+            before.locate(&named)
+        );
+    }
+
+    #[test]
+    fn a_model_reads_the_beginning_and_sky_dev_knows_the_rest() {
+        let links = (1..=500).map(|id| element(id, "Link", Rect::new(9.0, 9.0, 9.0, 9.0)));
+        let screen = Observation {
+            window: Some(WindowContents {
+                elements: links
+                    .chain([element(501, "Print...", Rect::new(50.0, 50.0, 9.0, 9.0))])
+                    .collect(),
+                ..observation().window.unwrap()
+            }),
+            ..observation()
+        };
+        let list = screen.list();
+        assert!(list.ends_with("(more were left out)\n"), "{list}");
+        // About four characters to a token.
+        assert!(list.len() / 4 < LIST_TOKENS, "{}", list.len());
+        assert!(list.contains("[100] ") && !list.contains("Print"), "{list}");
+        let print = screen.locate(&Place::Named("Print".into())).unwrap();
+        assert_eq!(print.1.unwrap().id, 501);
     }
 
     #[test]
@@ -631,7 +687,7 @@ mod tests {
             list.contains("[3] button \"Gone\" at 50,20 on display 2, disabled"),
             "{list}"
         );
-        assert!(list.contains("left out"), "{list}");
+        assert!(!list.contains("left out"), "{list}");
 
         // In the background, a control does not have to be visible.
         let hidden = Observation {

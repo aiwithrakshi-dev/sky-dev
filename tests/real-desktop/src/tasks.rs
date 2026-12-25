@@ -5,7 +5,7 @@ use std::{fs, path::Path, thread, time::Duration};
 use serde_json::json;
 use sky_fake_desktop::{Answers, Script, call};
 
-use crate::page::Page;
+use crate::page::{LETTER, Page};
 
 const MAC: bool = cfg!(target_os = "macos");
 pub const EDITOR: &str = if MAC { "TextEdit" } else { "Notepad" };
@@ -346,6 +346,28 @@ pub fn all(folder: &Path) -> Vec<Task> {
                 done(),
             ],
             Box::new(|seen| expect(seen.contains("The end of the page"), "the end was not seen")),
+        ),
+        task(
+            "Click into a long letter",
+            vec![
+                call("focus_window", json!({ "title": "Guest list" })),
+                keys("mod+l"),
+                type_text(&format!("{address}{LETTER}\n")),
+                wait(2.0),
+                // Its middle is far below the box that it is in.
+                click("text field/Letter"),
+                wait(1.0),
+                done(),
+            ],
+            {
+                let page = page.clone();
+                Box::new(move |_| {
+                    let clicked = |what| page.was_opened(&format!("/clicked/{what}"));
+                    expect(clicked("letter"), "the click did not reach the letter")?;
+                    let others = clicked("delete") || clicked("below") || clicked("box");
+                    expect(!others, "something else was clicked")
+                })
+            },
         ),
         task(
             "Choose something from a menu",

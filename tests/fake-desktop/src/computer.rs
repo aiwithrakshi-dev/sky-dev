@@ -24,6 +24,8 @@ pub struct Computer {
     /// Sky-Dev's own panel is in front of them.
     pub ours_in_front: bool,
     pub controls: Vec<Element>,
+    /// Where a click reaches a control whose middle is covered.
+    pub in_sight: Option<Point>,
     pub pointer: Option<Point>,
     /// A password field has the keyboard.
     pub typing_is_secret: bool,
@@ -125,7 +127,7 @@ impl Input for FakeComputer {
 }
 
 impl Accessibility for FakeComputer {
-    fn read(&self, _: Which, _: usize) -> Result<WindowContents> {
+    fn read(&self, _: Which) -> Result<WindowContents> {
         let state = self.state();
         let window = state.windows.first().ok_or(PlatformError::NoWindow)?;
         Ok(WindowContents {
@@ -133,13 +135,12 @@ impl Accessibility for FakeComputer {
             app: window.app.clone(),
             title: window.title.clone(),
             elements: state.controls.clone(),
-            truncated: false,
             secrets: Vec::new(),
         })
     }
 
     fn read_at(&self, point: Point) -> Result<WindowContents> {
-        let mut contents = self.read(Which::InFront, usize::MAX)?;
+        let mut contents = self.read(Which::InFront)?;
         contents
             .elements
             .retain(|element| element.bounds.contains(point));
@@ -157,6 +158,11 @@ impl Accessibility for FakeComputer {
             .find(|element| element.id == control)
             .cloned()
             .ok_or(PlatformError::ControlGone)
+    }
+
+    fn place_in_sight(&self, control: u32) -> Result<Option<Point>> {
+        let bounds = self.check(control)?.bounds;
+        Ok(self.state().in_sight.or(Some(bounds.center())))
     }
 
     fn typing_is_secret(&self) -> Result<bool> {

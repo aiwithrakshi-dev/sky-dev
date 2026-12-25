@@ -248,6 +248,7 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
     let task = app
         .state::<Current>()
         .task()
+        .filter(|task| !task.over.load(Ordering::Relaxed))
         .ok_or_else(|| ModelsError::Told("That task has already ended.".to_owned()))?;
     // A single step has no plan that could change.
     if task.single {
@@ -258,6 +259,8 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
         return Err(ModelsError::Told(NOT_HERE.to_owned()));
     }
     task.person.set_spoken(told.spoken);
+    // Whatever was being read out is about how it was before.
+    voice::hush(app);
     if let Words::Answer(question) = words {
         task.resume(app);
         task.person.receive(question, Some(text));
@@ -307,6 +310,7 @@ pub fn need_help(app: &AppHandle) {
     if let Some(task) = app.state::<Current>().task()
         && task.mode == ModeName::Guide
     {
+        voice::hush(app);
         task.session.instruct(HELP.to_owned());
         task.resume(app);
     }
@@ -342,9 +346,10 @@ pub fn talks(app: &AppHandle, talking: bool) {
     }
 }
 
-/// Whether a guide shows a step, and waits for the user to do it.
+/// Whether a guide is under way, so that "next", "again" and "help" are for it.
+/// What comes at the wrong moment does nothing.
 pub fn guides(app: &AppHandle) -> bool {
-    view::read(app, View::is_their_turn)
+    view::read(app, View::guides)
 }
 
 /// Whether a guide waits for the user to come back from another app.
@@ -508,13 +513,15 @@ async fn start(app: &AppHandle, told: Told, mode: ModeName) -> Result<(), Models
             &text,
         )
         .await;
-        // Whoever stopped it knows that it stopped.
-        let answer = (task.person.is_spoken() && !ending.stopped).then(|| ending.text.clone());
-        view::update(&app, |view| view.end(ending.worked, ending.text));
+        view::update(&app, |view| view.end(ending.worked, ending.text.clone()));
         app.state::<Current>().end();
         voice::task_ended(&app);
-        if let Some(answer) = answer {
-            say_to_the_end(&app, &answer, ending.watching).await;
+        // From here on, Stop finds no task and clears the screen by itself.
+        // Until here, the work may have been over already when it came.
+        if task.session.is_stopped() {
+            marks::clear(&app);
+        } else if task.person.is_spoken() {
+            say_to_the_end(&app, &ending.text, ending.watching).await;
         }
     });
     Ok(())
@@ -534,8 +541,6 @@ struct Ending {
     worked: bool,
     /// What to tell the user.
     text: String,
-    /// The user ended it.
-    stopped: bool,
     /// Hears Esc for as long as somebody keeps it.
     watching: Option<Arc<dyn Watching>>,
 }
@@ -546,7 +551,6 @@ impl Ending {
         Self {
             worked: false,
             text: reason.to_owned(),
-            stopped: false,
             watching: None,
         }
     }
@@ -598,12 +602,12 @@ async fn run(
     let_go(task).await;
     task.over.store(true, Ordering::Relaxed);
     let (worked, text) = describe(&outcome, provider);
-    let stopped = outcome == Outcome::Stopped;
-    marks::end(app, watching.clone(), (!stopped).then_some(text.as_str())).await;
+    // Whoever stopped it knows that it stopped.
+    let answer = (!task.session.is_stopped()).then_some(text.as_str());
+    marks::end(app, watching.clone(), answer).await;
     Ending {
         worked,
         text,
-        stopped,
         watching,
     }
 }
@@ -719,7 +723,7 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
             taken.map_or_else(|why| (why.to_owned(), true), |taken| explain(taken, chosen))
         };
         voice::told(&app, &said, note.clone());
-        if aloud {
+        if aloud && !task.session.is_stopped() {
             say_to_the_end(&app, &note, watching).await;
         }
     });
@@ -896,8 +900,9 @@ async fn watch(app: &AppHandle, task: &Task) -> Option<Arc<dyn Watching>> {
 /// Runs on the system's input thread, so it must be quick.
 fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
     if task.over.load(Ordering::Relaxed) {
-        // The answer is still being read out.
+        // The answer is still being read out, or is about to be.
         if task.takeover().watch.react(event) == Some(Reaction::Stop) {
+            task.session.stop();
             hush_soon(app);
         }
         marks::touched(app, event);

@@ -1,9 +1,9 @@
-use std::{collections::HashMap, hash::Hash, mem};
+use std::{collections::HashMap, hash::Hash, iter, mem};
 
 use serde::Serialize;
 
 use crate::{
-    Rect, WindowId,
+    Point, Rect, WindowId,
     secrets::{is_secret_field, takes_text},
 };
 
@@ -19,6 +19,7 @@ pub struct Element {
     pub role: &'static str,
     pub label: String,
     pub value: Option<String>,
+    /// The part of it that can be seen, as far as the system tells.
     pub bounds: Rect,
     pub enabled: bool,
     pub focused: bool,
@@ -35,10 +36,8 @@ pub struct WindowContents {
     pub title: String,
     /// In reading order.
     pub elements: Vec<Element>,
-    /// Some elements were left out to stay within the budget.
-    pub truncated: bool,
-    /// Where fields for passwords and codes are, also those that were left
-    /// out. No model gets to see them.
+    /// Where fields for passwords and codes are, also those that nobody can
+    /// use. No model gets to see them.
     pub secrets: Vec<Rect>,
 }
 
@@ -51,7 +50,6 @@ impl WindowContents {
             app,
             title: "(hidden)".to_owned(),
             elements: Vec::new(),
-            truncated: false,
             secrets: Vec::new(),
         }
     }
@@ -67,7 +65,10 @@ pub struct Found<K> {
     pub interactive: bool,
     pub label: String,
     pub value: Option<String>,
+    /// All of it. A field for a long letter can be higher than the display.
     pub bounds: Rect,
+    /// Where it can be seen, if something around it scrolls.
+    pub view: Option<Rect>,
     pub enabled: bool,
     pub focused: bool,
     pub on: Option<bool>,
@@ -84,6 +85,9 @@ impl<K> Found<K> {
     /// Shortens long texts, and drops the value of a secret field.
     fn into_element(self, id: u32) -> (K, Element) {
         let secure = self.is_secret();
+        let bounds = self
+            .view
+            .map_or(self.bounds, |view| self.bounds.within(&view));
         let label = shorten(&self.label);
         let value = self
             .value
@@ -95,7 +99,7 @@ impl<K> Found<K> {
             role: self.role,
             label,
             value,
-            bounds: self.bounds,
+            bounds,
             enabled: self.enabled,
             focused: self.focused,
             on: self.on,
@@ -194,7 +198,7 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
             return;
         }
         // Many hidden fields have no size and are all in the same place.
-        let place = (item.bounds.width >= 1.0 && item.bounds.height >= 1.0).then_some(item.bounds);
+        let place = item.bounds.has_size().then_some(item.bounds);
         self.secrets.retain(|secret| secret.key != item.key);
         if self.secrets.len() == MOST_SECRETS {
             self.secrets.remove(0);
@@ -220,17 +224,10 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
             .find_map(|(key, known)| (*known == id).then_some(key))
     }
 
-    /// Keeps what is useful to a model, up to about `token_budget` tokens.
-    /// Returns whether anything useful was left out.
-    pub fn snapshot(
-        &mut self,
-        found: impl IntoIterator<Item = Found<K>>,
-        token_budget: usize,
-    ) -> (Vec<Element>, bool) {
+    /// Keeps what can be seen, and used or read.
+    pub fn snapshot(&mut self, found: impl IntoIterator<Item = Found<K>>) -> Vec<Element> {
         let mut seen = HashMap::new();
         let mut elements = Vec::new();
-        let mut tokens = 0;
-        let mut truncated = false;
 
         for item in found {
             let Some((key, mut element)) = useful(item) else {
@@ -239,16 +236,6 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
             if seen.contains_key(&key) {
                 continue;
             }
-
-            // Roughly four characters to a token, plus the role, number and
-            // position.
-            tokens +=
-                16 + (element.label.len() + element.value.as_ref().map_or(0, String::len)) / 4;
-            if tokens > token_budget {
-                truncated = true;
-                break;
-            }
-
             element.id = self.number(&key);
             seen.insert(key, element.id);
             elements.push(element);
@@ -260,7 +247,7 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
             }
         }
         self.known = seen;
-        (elements, truncated)
+        elements
     }
 
     /// Controls that are pointed out on the screen can still be asked about
@@ -295,11 +282,50 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
 /// The control, still without its number. `None` if it cannot be seen, or can
 /// neither be used nor read.
 fn useful<K>(item: Found<K>) -> Option<(K, Element)> {
-    let visible = item.bounds.width >= 1.0 && item.bounds.height >= 1.0;
     let interactive = item.interactive;
     let (key, element) = item.into_element(0);
     let has_text = !element.label.is_empty() || element.value.is_some();
-    (visible && (interactive || has_text)).then_some((key, element))
+    (element.bounds.has_size() && (interactive || has_text)).then_some((key, element))
+}
+
+/// A control higher than this is asked about in more than one place, in screen
+/// units.
+const HIGH: f64 = 60.0;
+
+/// What a click at some place would reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    /// The control that is asked about, or something on it.
+    Control,
+    /// Something that it is in, or nobody knows. Not every app tells what it is
+    /// made of.
+    Around,
+    Other,
+}
+
+/// A place where a click reaches a control. One that is certain comes first.
+pub fn place_to_click(bounds: Rect, hit: impl Fn(Point) -> Hit) -> Option<Point> {
+    let mut around = None;
+    for place in places_to_look(bounds) {
+        match hit(place) {
+            Hit::Control => return Some(place),
+            Hit::Around => around = around.or(Some(place)),
+            Hit::Other => {}
+        }
+    }
+    around
+}
+
+/// Where to look whether something lies over a control: in the middle of what
+/// can be seen of it, and nearer to its ends if it is high.
+pub fn places_to_look(bounds: Rect) -> impl Iterator<Item = Point> {
+    let middle = bounds.center();
+    let others = (bounds.height > HIGH).then_some([0.15, 0.85, 0.3, 0.7]);
+    let others = others
+        .into_iter()
+        .flatten()
+        .map(move |part| Point::new(middle.x, bounds.y + bounds.height * part));
+    iter::once(middle).chain(others)
 }
 
 fn shorten(text: &str) -> String {
@@ -322,6 +348,7 @@ mod tests {
             label: label.into(),
             value: None,
             bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+            view: None,
             enabled: true,
             focused: false,
             on: None,
@@ -336,9 +363,9 @@ mod tests {
     #[test]
     fn ids_are_stable_and_never_reused() {
         let mut names = ElementIds::default();
-        let (first, _) = names.snapshot([found(7, "button", "A"), found(8, "button", "B")], 999);
-        let (second, _) = names.snapshot([found(8, "button", "B"), found(9, "button", "C")], 999);
-        let (third, _) = names.snapshot([found(7, "button", "A")], 999);
+        let first = names.snapshot([found(7, "button", "A"), found(8, "button", "B")]);
+        let second = names.snapshot([found(8, "button", "B"), found(9, "button", "C")]);
+        let third = names.snapshot([found(7, "button", "A")]);
         assert_eq!(ids(&first), [1, 2]);
         assert_eq!(ids(&second), [2, 3]);
         assert_eq!(ids(&third), [4]);
@@ -351,7 +378,7 @@ mod tests {
     fn a_control_looked_at_by_itself_leaves_the_others_their_numbers() {
         let mut names = ElementIds::default();
         let all = [found(7, "button", "A"), found(8, "button", "B")];
-        names.snapshot(all.clone(), 999);
+        names.snapshot(all.clone());
         // One that is known, and one from a menu that was not in the window.
         assert_eq!(ids(&names.add(Some(found(8, "button", "B")))), [2]);
         assert_eq!(ids(&names.add(Some(found(9, "button", "C")))), [3]);
@@ -361,7 +388,7 @@ mod tests {
             assert_eq!(names.key(id), Some(&key));
         }
         // The next look at the window decides again what there is.
-        names.snapshot(all, 999);
+        names.snapshot(all);
         assert_eq!(names.key(3), None);
     }
 
@@ -402,7 +429,7 @@ mod tests {
             secure: true,
             ..found(1, "text field", "Password")
         };
-        let (elements, _) = ElementIds::default().snapshot([password], 999);
+        let elements = ElementIds::default().snapshot([password]);
         assert!(elements[0].secure);
         assert_eq!(elements[0].value, None);
     }
@@ -440,7 +467,7 @@ mod tests {
         };
         let look = |names: &mut ElementIds<u32>, mut found: Vec<Found<u32>>| {
             let areas = names.secrets(&mut found);
-            let (elements, _) = names.snapshot(found, 999);
+            let elements = names.snapshot(found);
             (areas, elements)
         };
         let mut names = ElementIds::default();
@@ -494,15 +521,15 @@ mod tests {
     #[test]
     fn what_is_pointed_out_can_be_asked_about_later() {
         let mut names = ElementIds::default();
-        names.snapshot([found(7, "button", "A"), found(8, "button", "B")], 999);
+        names.snapshot([found(7, "button", "A"), found(8, "button", "B")]);
         names.keep(&[1]);
         // A look at another window, and then at the first one again.
-        names.snapshot([found(9, "button", "C")], 999);
+        names.snapshot([found(9, "button", "C")]);
         assert_eq!((names.key(1), names.key(2)), (Some(&7), None));
-        let (again, _) = names.snapshot([found(7, "button", "A")], 999);
+        let again = names.snapshot([found(7, "button", "A")]);
         assert_eq!(ids(&again), [1]);
         names.keep(&[]);
-        names.snapshot([found(9, "button", "C")], 999);
+        names.snapshot([found(9, "button", "C")]);
         assert_eq!(names.key(1), None);
     }
 
@@ -512,33 +539,83 @@ mod tests {
             bounds: Rect::new(0.0, 0.0, 0.0, 10.0),
             ..found(1, "button", "Hidden")
         };
-        let (elements, truncated) = ElementIds::default().snapshot(
-            [
-                invisible,
-                found(2, "group", ""),
-                found(3, "button", ""),
-                found(4, "text", "Hello\n  there"),
-                found(4, "text", "The same control again"),
-            ],
-            999,
-        );
+        let elements = ElementIds::default().snapshot([
+            invisible,
+            found(2, "group", ""),
+            found(3, "button", ""),
+            found(4, "text", "Hello\n  there"),
+            found(4, "text", "The same control again"),
+        ]);
         let labels: Vec<_> = elements.iter().map(|element| &*element.label).collect();
         assert_eq!(labels, ["", "Hello there"]);
-        assert!(!truncated);
     }
 
     #[test]
-    fn the_budget_is_respected() {
-        let buttons = (0..100).map(|key| found(key, "button", "Four"));
-        let (elements, truncated) = ElementIds::default().snapshot(buttons, 170);
-        assert_eq!(elements.len(), 10);
-        assert!(truncated);
+    fn a_control_is_where_it_can_be_seen() {
+        // A long letter in a box that scrolls.
+        let letter = Found {
+            bounds: Rect::new(100.0, -500.0, 700.0, 1536.0),
+            ..found(1, "text field", "Message")
+        };
+        let below = Found {
+            bounds: Rect::new(100.0, 900.0, 700.0, 30.0),
+            ..found(2, "button", "Older")
+        };
+        let around = Rect::new(90.0, 300.0, 720.0, 160.0);
+        let in_view = |found: Found<u32>| Found {
+            view: Some(around),
+            ..found
+        };
+        let mut names = ElementIds::default();
+        let all = [letter.clone(), below.clone()].map(in_view);
+        let elements = names.snapshot(all);
+        let seen = Rect::new(100.0, 300.0, 700.0, 160.0);
+        assert_eq!(elements.len(), 1);
+        assert_eq!(elements[0].bounds, seen);
+        // One that was in view a moment ago has no size now.
+        let now = names.again(2, in_view(below));
+        assert!(!now.bounds.has_size());
+
+        // A password is black in the pictures wherever it may be.
+        let password = Found {
+            secure: true,
+            ..in_view(letter.clone())
+        };
+        let areas = names.secrets(&mut [password]);
+        assert_eq!(areas, [letter.bounds]);
+    }
+
+    #[test]
+    fn a_high_control_is_looked_at_in_more_than_one_place() {
+        let places = |height| {
+            places_to_look(Rect::new(10.0, 100.0, 80.0, height))
+                .map(|place| (place.x, place.y))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(places(20.0), [(50.0, 110.0)]);
+        let high = [200.0, 130.0, 270.0, 160.0, 240.0].map(|y| (50.0, y));
+        assert_eq!(places(200.0), high);
+
+        // A page is around a letter of which only the beginning is in view.
+        let letter = Rect::new(10.0, 100.0, 80.0, 200.0);
+        let view = Rect::new(0.0, 100.0, 100.0, 50.0);
+        let hit = |place| {
+            if view.contains(place) {
+                Hit::Control
+            } else {
+                Hit::Around
+            }
+        };
+        let at = |y| Some(Point::new(50.0, y));
+        assert_eq!(place_to_click(letter, hit), at(130.0));
+        // Not every app says more than that.
+        assert_eq!(place_to_click(letter, |_| Hit::Around), at(200.0));
+        assert_eq!(place_to_click(letter, |_| Hit::Other), None);
     }
 
     #[test]
     fn long_text_is_cut_between_characters() {
-        let (elements, _) =
-            ElementIds::default().snapshot([found(1, "text", &"é".repeat(500))], 999);
+        let elements = ElementIds::default().snapshot([found(1, "text", &"é".repeat(500))]);
         assert_eq!(elements[0].label.chars().count(), LONGEST_TEXT + 1);
     }
 }

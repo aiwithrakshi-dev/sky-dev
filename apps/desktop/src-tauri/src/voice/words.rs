@@ -52,8 +52,9 @@ const ASKS_TO_BE_SHOWN: &[&[&str]] = &[
     &["how", "to"],
     &["how", "does"],
 ];
-/// The same for these, if what they are about is on the screen: see
-/// [`ON_THE_SCREEN`]. "What is the weather" is a question for the web.
+/// The same for these, if what they are about is on the screen. "What is the
+/// weather" is a question for the web. When in doubt it is no guide: Control can
+/// point at something as well, but a guide cannot open anything.
 const ASKS_ABOUT: &[&[&str]] = &[
     &["what", "is"],
     &["whats"],
@@ -66,12 +67,78 @@ const ASKS_ABOUT: &[&[&str]] = &[
     &["where", "do", "i"],
     &["where", "can", "i"],
 ];
-/// Words for something on the screen.
+/// Words for something that is only ever on a screen.
 const ON_THE_SCREEN: &[&str] = &[
-    "bar", "box", "button", "buttons", "checkbox", "column", "dialog", "field", "here", "icon",
-    "icons", "key", "link", "menu", "message", "option", "options", "page", "panel", "popup",
-    "screen", "setting", "settings", "symbol", "tab", "tabs", "that", "these", "this", "those",
-    "toolbar", "window",
+    "button", "buttons", "checkbox", "click", "dialog", "icon", "icons", "menu", "popup",
+    "setting", "settings", "tab", "tabs", "toolbar",
+];
+const THIS: &[&str] = &["this", "that", "these", "those"];
+/// Words that may follow "this" if it means something on the screen. "This
+/// week" and "that restaurant" are not on it.
+const AFTER_THIS: &[&str] = &[
+    "about",
+    "app",
+    "arrow",
+    "bar",
+    "box",
+    "called",
+    "chart",
+    "color",
+    "colour",
+    "column",
+    "do",
+    "does",
+    "error",
+    "field",
+    "file",
+    "folder",
+    "for",
+    "from",
+    "here",
+    "image",
+    "key",
+    "line",
+    "link",
+    "list",
+    "mean",
+    "means",
+    "message",
+    "notification",
+    "number",
+    "numbers",
+    "one",
+    "option",
+    "options",
+    "page",
+    "panel",
+    "part",
+    "picture",
+    "program",
+    "row",
+    "say",
+    "says",
+    "screen",
+    "section",
+    "sign",
+    "site",
+    "symbol",
+    "table",
+    "text",
+    "thing",
+    "things",
+    "value",
+    "warning",
+    "website",
+    "window",
+    "word",
+    "words",
+];
+/// "Here" is where they work, for someone who begins like this. Others may mean
+/// their town.
+const ASKS_ABOUT_HERE: &[&[&str]] = &[
+    &["what", "do", "i"],
+    &["what", "does", "it"],
+    &["where", "do", "i"],
 ];
 /// Goes with a step where a model would give its reason.
 const PURPOSE: &str = "The person said this as a command.";
@@ -304,6 +371,16 @@ pub fn understand(text: &str, now: &Now) -> Said {
     if SUBTITLES.contains(&plain.as_slice()) {
         return Said::Nothing;
     }
+    // That is what the button is called. It means the same if they are gone.
+    if let ["clear" | "remove" | "hide" | "erase", "mark" | "marks"]
+    | [
+        "clear" | "remove" | "hide" | "erase",
+        "all" | "my" | "these" | "those" | "your",
+        "marks",
+    ] = plain.as_slice()
+    {
+        return Said::Clear;
+    }
     if all.len() <= LONGEST_COMMAND {
         // "Stop, stop!" is still one command.
         let command = if plain.iter().all(|word| word == first) {
@@ -338,7 +415,7 @@ pub fn understand(text: &str, now: &Now) -> Said {
             ["clear"]
             | [
                 "clear" | "remove" | "hide" | "erase",
-                "marks" | "notes" | "drawing" | "drawings" | "screen" | "everything",
+                "notes" | "drawing" | "drawings" | "screen" | "everything",
             ] if now.drawn => return Said::Clear,
             ["again" | "repeat"] | ["do", "again"] | ["once", "more"] => {
                 if let Some(last) = &now.last {
@@ -416,7 +493,18 @@ fn asks_to_be_shown(text: &str) -> bool {
     // "Explain to Ana why" is about a letter.
     let is_for_someone_else = request.get(1) == Some(&"to") && request.first() == Some(&"explain");
     (begins(ASKS_TO_BE_SHOWN) && !is_for_someone_else)
-        || (begins(ASKS_ABOUT) && request.iter().any(|word| ON_THE_SCREEN.contains(word)))
+        || (begins(ASKS_ABOUT) && is_about_the_screen(request))
+        || (begins(ASKS_ABOUT_HERE) && request.ends_with(&["here"]))
+}
+
+fn is_about_the_screen(question: &[&str]) -> bool {
+    question.iter().enumerate().any(|(place, word)| {
+        let rest = question.get(place + 1..).unwrap_or_default();
+        // "What is this, please?"
+        let is_last = rest.iter().all(|word| FILLERS.contains(word));
+        let goes_on = rest.first().is_some_and(|next| AFTER_THIS.contains(next));
+        ON_THE_SCREEN.contains(word) || (THIS.contains(word) && (is_last || goes_on))
+    })
 }
 
 /// The one step that the words ask for, if they are a command from start to
@@ -989,14 +1077,26 @@ mod tests {
             // Whoever says this has only heard the step, and not done it yet.
             (&guides, "Okay.", Said::Nothing),
             (&drawn, "Clear.", Said::Clear),
-            (&drawn, "Clear the marks.", Said::Clear),
             (&drawn, "Remove the drawings, please.", Said::Clear),
             (&drawn, "Clear the screen", Said::Clear),
         ] {
             assert_eq!(understand(text, now), said, "{text}");
         }
+        // The talk key may have taken them away already, or they were never
+        // there. In Control, this must not begin to clear something else.
+        for now in [&guides, &drawn, &on(false)] {
+            for text in [
+                "Clear marks.",
+                "Clear the marks.",
+                "Can you clear the marks, please?",
+                "Remove all marks",
+                "Hide the mark.",
+            ] {
+                assert_eq!(understand(text, now), Said::Clear, "{text}");
+            }
+        }
         // At other times they are ordinary words.
-        for text in ["Next.", "Done!", "Clear the marks."] {
+        for text in ["Next.", "Done!", "Clear the drawing.", "Clear."] {
             assert!(
                 matches!(
                     understand(text, &on(false)),
@@ -1230,7 +1330,21 @@ mod tests {
             ("What is that icon?", true),
             ("Where is the export button?", true),
             ("Where can I find the settings?", true),
+            ("Where do I click to save it?", true),
+            ("What is this for, please?", true),
+            ("What does this error mean?", true),
+            ("What are these numbers?", true),
+            ("What do I do here?", true),
+            ("What does it say here?", true),
             // These are to be done, or are questions about the world.
+            ("What's on my calendar this week?", false),
+            ("What is the weather this weekend?", false),
+            ("What are my meetings this afternoon?", false),
+            ("What are the opening hours of that restaurant?", false),
+            ("What is the film that won the prize?", false),
+            ("What are my options for a flight to Goa?", false),
+            ("Where is the nearest bar?", false),
+            ("What is the time here?", false),
             ("Write to Ana how to get to the station.", false),
             ("Show me the photos from Goa.", false),
             ("Open the page that explains filters.", false),

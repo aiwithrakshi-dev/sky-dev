@@ -27,7 +27,8 @@ the bar is set to Control or Background.
 
 **If you ask about something**, Sky-Dev frames or circles it on the screen, writes a
 few words beside it, and gives the answer in the bar. The drawings go away with your
-next click or key in an app, or after two minutes.
+next click or key in an app, or after two minutes. After a task in Background they
+stay until you press **Clear marks**, because you were busy with something else.
 
 **If you ask how something is done**, it shows you one step after the other:
 

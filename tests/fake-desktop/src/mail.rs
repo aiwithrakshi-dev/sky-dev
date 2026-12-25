@@ -242,6 +242,7 @@ impl State {
             label: name.to_owned(),
             value,
             bounds: Self::place(row),
+            view: None,
             enabled: self.disabled != Some(name),
             focused: self.focused == Some(name),
             on: None,
@@ -327,7 +328,7 @@ impl Desktop for MailApp {
             .map(|control| state.found(control.clone()))
             .collect();
         let secrets = state.ids.secrets(&mut found);
-        let (elements, truncated) = state.ids.snapshot(found, 2000);
+        let elements = state.ids.snapshot(found);
         let OpenWindow { id, app, title } = state.window();
 
         // Dark bars where the controls are, so that the picture changes with
@@ -362,7 +363,6 @@ impl Desktop for MailApp {
                 app,
                 title,
                 elements,
-                truncated,
                 secrets,
             }),
             pointer,
@@ -386,7 +386,6 @@ impl Desktop for MailApp {
             app,
             title,
             elements: state.ids.add(found),
-            truncated: false,
             secrets: Vec::new(),
         })
     }

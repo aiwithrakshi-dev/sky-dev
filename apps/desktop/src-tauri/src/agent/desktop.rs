@@ -74,12 +74,14 @@ impl Desktop for ScreenDesktop {
     }
 
     async fn point_out(&self, report: &StepReport) {
-        // The user is looking at something else, and may have covered it.
-        if self.in_background() {
-            return;
-        }
         let guides = self.mode == ModeName::Guide;
         let explains = report.deed.is_none();
+        // The user is looking at something else, and may have covered it. What
+        // was explained before the step is about how it was then.
+        if self.in_background() && !explains {
+            marks::wipe(&self.app);
+            return;
+        }
         let is_typing = self.session.is_typing_to_us();
         let was_there = marks::add(&self.app, report);
         // First, because without the keyboard the bar gets smaller. Whoever has
@@ -103,7 +105,8 @@ impl Desktop for ScreenDesktop {
     }
 
     async fn glance(&self) -> Glance {
-        marks::keep_up(&self.app, !self.session.is_typing_to_us()).await
+        let moves_bar = !self.session.is_typing_to_us();
+        marks::keep_up(&self.app, moves_bar, self.session.is_elsewhere()).await
     }
 
     async fn open_windows(&self) -> Vec<WindowId> {
