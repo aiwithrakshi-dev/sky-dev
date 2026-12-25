@@ -1,13 +1,26 @@
 //! Keeps the agent's mouse away from Sky-Dev's own windows. Without this it
 //! could press its own buttons, such as the one that gives permission.
 
-use std::sync::Arc;
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 use sky_core::{Hands, Move};
 use sky_platform::{PlatformError, Point, Rect, Result};
 use tauri::{AppHandle, Manager, WebviewWindow};
+use tokio::time::sleep;
 
 use crate::{panel, platform::System};
+
+/// How long the panel goes on letting clicks through after a step. The system
+/// only decides who gets a click or a turn of the wheel when the app behind the
+/// panel asks for it, and by then the step has been over for a moment.
+const ON_ITS_WAY: Duration = Duration::from_millis(200);
+
+/// How many steps need the panel to let clicks through. One may begin while
+/// the click of the one before it is still on its way.
+static NEEDED: Mutex<usize> = Mutex::new(0);
 
 pub struct KeepsAside {
     pub app: AppHandle,
@@ -64,32 +77,49 @@ impl Hands for KeepsAside {
             return Err(PlatformError::OwnWindow);
         }
         let result = self.hands.act(step).await;
-        drop(see_through);
+        if let Some(see_through) = see_through {
+            tauri::async_runtime::spawn(async move {
+                sleep(ON_ITS_WAY).await;
+                drop(see_through);
+            });
+        }
         result
     }
 }
 
-/// Clicks go through the panel to what is behind it, until this is dropped.
-/// Stopping the task drops it as well.
+/// Clicks go through the panel to what is behind it, until the last of these
+/// is dropped. Stopping the task in the middle of a step drops it as well.
 struct SeeThrough(WebviewWindow);
 
 impl SeeThrough {
     fn new(window: WebviewWindow) -> Result<Self> {
-        window
-            .set_ignore_cursor_events(true)
-            // The window answers this once it has made the change.
-            .and_then(|()| window.is_visible())
-            .map_err(|error| PlatformError::system("Moving the panel aside", error))?;
-        Ok(Self(window))
+        let failed = |error| PlatformError::system("Moving the panel aside", error);
+        let through = {
+            let mut needed = needed();
+            window.set_ignore_cursor_events(true).map_err(failed)?;
+            *needed += 1;
+            Self(window)
+        };
+        // The window answers this once it has made the change.
+        through.0.is_visible().map_err(failed)?;
+        Ok(through)
     }
 }
 
 impl Drop for SeeThrough {
     fn drop(&mut self) {
-        if let Err(error) = self.0.set_ignore_cursor_events(false) {
+        let mut needed = needed();
+        *needed = needed.saturating_sub(1);
+        if *needed == 0
+            && let Err(error) = self.0.set_ignore_cursor_events(false)
+        {
             tracing::error!(%error, "the panel no longer reacts to the mouse");
         }
     }
+}
+
+fn needed() -> MutexGuard<'static, usize> {
+    NEEDED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Where a window is, in screen units.

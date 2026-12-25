@@ -103,7 +103,8 @@ less, but never lets it type a password.
 - **Taking over.** If the user did anything between the plan and the step, the step
   is dropped and the agent looks again.
 - **Our own windows.** The panel lets clicks through while the agent clicks where
-  the panel is. Clicking any other window of Sky-Dev is refused. Otherwise it
+  the panel is, and for 0.2 seconds more: a system decides who gets a click only when
+  the app asks for it. Clicking any other window of Sky-Dev is refused. Otherwise it
   could press its own buttons. Windows says which window is in front at a place, so
   there the settings may be open behind the window that is meant. On a Mac they must
   not be there at all.

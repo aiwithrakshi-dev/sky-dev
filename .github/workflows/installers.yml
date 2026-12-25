@@ -551,18 +551,36 @@ jobs:
           [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($place.X + 40, $place.Y + 40)
           $window = $panel
           $speaker = New-Object -ComObject SAPI.SpVoice
-          Hold-TalkShortcut {
-            $null = $speaker.Speak('Scroll down.')
-            # The last of it is still on its way through the cable.
-            Start-Sleep -Milliseconds 700
+          function Say-Aloud($words) {
+            Hold-TalkShortcut {
+              $null = $speaker.Speak($words)
+              # The last of it is still on its way through the cable.
+              Start-Sleep -Milliseconds 700
+            }
           }
+          # The settings are open behind Notepad, and the bar lies over it. The
+          # wheel has to reach what is in between.
+          Say-Aloud 'Scroll down.'
           foreach ($attempt in 1..60) {
             if ((Read-FirstLine) -gt 0) { break }
             Start-Sleep -Milliseconds 500
           }
+          "Pointer at $([System.Windows.Forms.Cursor]::Position), bar at $($panel.Current.BoundingRectangle), settings at $($settingsWindow.Current.BoundingRectangle)"
           Write-Bar 'A synthetic voice said "scroll down", and this computer understood it'
           Photograph 'windows-scrolled.png'
           if ((Read-FirstLine) -eq 0) { throw "Notepad did not scroll. The bar says: $((Read-Window) -join ' | ')" }
+          "Notepad begins with line $((Read-FirstLine) + 1) now"
+
+          # The other kind of command goes through the keyboard, to the app in
+          # front: Notepad, although the bar has just been shown.
+          Say-Aloud 'Scroll to the bottom.'
+          foreach ($attempt in 1..60) {
+            if ((Read-FirstLine) -gt 400) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          Write-Bar 'The same with "scroll to the bottom"'
+          Photograph 'windows-bottom.png'
+          if ((Read-FirstLine) -le 400) { throw "Notepad is not at its end, but at line $((Read-FirstLine) + 1). The bar says: $((Read-Window) -join ' | ')" }
           "Notepad begins with line $((Read-FirstLine) + 1) now"
           Stop-Process $notepad
 
@@ -575,7 +593,7 @@ jobs:
           $command = @($log | Where-Object { $_.fields.message -eq 'voice command' })[-1]
           "Voice: $($command.fields.action), $($command.fields.since_speech_ms) ms after it was said"
           $log | Where-Object { $_.fields.message -eq 'instant command' } | ForEach-Object { "Instant command: $($_.fields | ConvertTo-Json -Compress)" }
-          if ((Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log") -match 'scroll down') { throw 'What was said is in the log' }
+          if ((Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log") -match 'scroll (down|to)') { throw 'What was said is in the log' }
 
           # Deleting the model leaves nothing behind.
           Open-Settings
