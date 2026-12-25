@@ -1,0 +1,30 @@
+[package]
+name = "sky-whisper"
+description = "Speech recognition on this computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
+sha2 = "0.11.3"
+sky-providers = { path = "../providers" }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "rt", "time"] }
+tracing = "0.1.45"
+
+# whisper.cpp is C++ and is built from source, for the systems and processors
+# Sky-Dev is made for. The version is exact because its build script and its
+# unsafe functions are relied on. See .cargo/config.toml for how it is built.
+[target.'cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))'.dependencies]
+whisper-rs = "=0.16.0"
+
+[dev-dependencies]
+sky-voice = { path = "../voice" }
+tokio = { version = "1.55.0", features = ["net", "rt-multi-thread"] }

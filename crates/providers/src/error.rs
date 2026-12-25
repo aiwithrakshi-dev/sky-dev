@@ -38,6 +38,9 @@ pub enum ProviderError {
     /// Says what to do next.
     #[error("could not speak")]
     NoVoice(String),
+    /// There is no provider: this computer did it itself. Says what to do next.
+    #[error("speech-to-text on this computer did not work")]
+    OnDevice(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -110,7 +113,7 @@ impl ProviderError {
                 "{name} does not offer speech-to-text. Choose a Transcriber model from another provider in Settings."
             ),
             Self::BadAddress(problem) => (*problem).to_owned(),
-            Self::NoVoice(problem) => problem.clone(),
+            Self::NoVoice(problem) | Self::OnDevice(problem) => problem.clone(),
             Self::Cancelled => "Stopped.".to_owned(),
         }
     }

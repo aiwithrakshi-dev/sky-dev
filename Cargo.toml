@@ -24,6 +24,11 @@ panic = "deny"
 dbg_macro = "deny"
 print_stdout = "deny"
 
+# The build script of whisper.cpp looks at this. With it, the engine would be
+# built with log lines that contain what someone said.
+[profile.dev.build-override]
+debug-assertions = false
+
 [profile.release]
 codegen-units = 1
 lto = "thin"
