@@ -1262,6 +1262,11 @@ mod tests {
     fn a_step_may_lead_to_another_app() {
         use Followed::{Did, Else};
         let other = |at| (at, Front(window(7, "Chrome", "News")));
+        let held = if cfg!(target_os = "macos") {
+            Key::Meta
+        } else {
+            Key::Alt
+        };
         for (name, step, events, verdict) in [
             (
                 "a click on the taskbar",
@@ -1274,8 +1279,8 @@ mod tests {
                 Some((850, Did(2))),
             ),
             (
-                "Windows and E",
-                keys(&[Key::Meta, Key::Char('e')]),
+                "the keys that are for that",
+                keys(&[held, Key::Tab]),
                 vec![
                     (100, Input(SWITCH)),
                     (150, Input(SWITCH)),
