@@ -58,7 +58,10 @@ export function Overlay() {
   // anything can be seen.
   useLayoutEffect(() => {
     const arrow = pointer && { ...pointer, ...POINTER };
-    const noted = marks.flatMap(({ id, shape, area }) => {
+    // The step has the first choice, and what was explained goes around it.
+    const isStep = ({ note }: Mark) => note !== null && note.number !== null;
+    const inOrder = [...marks].sort((a, b) => Number(isStep(b)) - Number(isStep(a)));
+    const noted = inOrder.flatMap(({ id, shape, area }) => {
       const card = cards.current.get(id);
       if (!card) return [];
       const size = { width: card.offsetWidth, height: card.offsetHeight };
