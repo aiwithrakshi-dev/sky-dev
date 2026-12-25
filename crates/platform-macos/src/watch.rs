@@ -21,6 +21,7 @@ use sky_platform::{
 
 const ACTION: &str = "Listening for the Esc key";
 const ESCAPE: i64 = 53;
+const TAB: i64 = 48;
 
 const LISTENED_TO: [CGEventType; 13] = [
     CGEventType::KeyDown,
@@ -166,11 +167,14 @@ unsafe extern "C-unwind" fn on_event(
     if field(CGEventField::EventSourceUserData) == INPUT_TAG {
         return event.as_ptr();
     }
-    let escape = field(CGEventField::KeyboardEventKeycode) == ESCAPE;
+    let key = field(CGEventField::KeyboardEventKeycode);
+    let flags = CGEvent::flags(current);
+    let escape = key == ESCAPE;
+    let switches = key == TAB && flags.contains(CGEventFlags::MaskCommand);
     let position = CGEvent::location(current);
     let at = Point::new(position.x, position.y);
     // With Control held, the left button is the right one.
-    let left = if CGEvent::flags(current).contains(CGEventFlags::MaskControl) {
+    let left = if flags.contains(CGEventFlags::MaskControl) {
         MouseButton::Right
     } else {
         MouseButton::Left
@@ -178,7 +182,7 @@ unsafe extern "C-unwind" fn on_event(
     let down = |button| UserInput::ButtonDown { button, at };
     let up = |button| UserInput::ButtonUp { button, at };
     let input = match kind {
-        CGEventType::KeyDown => UserInput::KeyDown { escape },
+        CGEventType::KeyDown => UserInput::KeyDown { escape, switches },
         CGEventType::KeyUp => UserInput::KeyUp { escape },
         CGEventType::LeftMouseDown => down(Some(left)),
         CGEventType::RightMouseDown => down(Some(MouseButton::Right)),

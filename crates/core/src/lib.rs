@@ -26,7 +26,7 @@ pub use agent::{
 pub use follow::Glance;
 pub use gate::{Caution, Risk, Target, Verdict, judge};
 pub use hands::{Access, BackgroundHands, ControlHands, HandedOver, leave_our_window};
-pub use look::{look_at_focus, look_at_pointer, look_at_screen, look_at_window};
+pub use look::{Secrets, look_at_focus, look_at_pointer, look_at_screen, look_at_window};
 pub use screen::{Observation, Shot};
 pub use session::Session;
 pub use speaker::{SystemSpeaker, aloud};

@@ -318,7 +318,7 @@ pub fn tools(guide: bool) -> Vec<Tool> {
         tool(
             "ask_user",
             says(
-                "Asks the user something you cannot find out yourself, or hands over a step only they may do, such as entering a password. Waits for the answer.",
+                "Asks the user something you cannot find out yourself, or hands over a step only they may do, such as entering a password in the app. Never ask them to tell you a password or a code. Waits for the answer.",
                 "Asks the person something you need to know to go on. Waits for the answer.",
             ),
             vec![text("question", "One short question, or what the user should do.")],
@@ -452,7 +452,11 @@ pub fn parse(call: &ToolCall, guide: bool) -> Result<Step, String> {
             )
         }
         "type_text" => {
-            let fields: Typing = read(call)?;
+            let mut fields: Typing = read(call)?;
+            // Weak models leave something out by leaving it empty.
+            if guide {
+                fields.text = fields.text.filter(|text| !text.trim().is_empty());
+            }
             if fields
                 .text
                 .as_ref()
@@ -943,7 +947,6 @@ mod tests {
                 "scroll",
                 json!({ "direction": "in", "steps": 1, "purpose": "p" }),
             ),
-            ("type_text", json!({ "text": "", "purpose": "p" })),
             ("type_text", json!({ "text": "a\tb", "purpose": "p" })),
             (
                 "type_text",
@@ -965,5 +968,13 @@ mod tests {
                 assert!(result.is_err(), "{name} {arguments}");
             }
         }
+        // To a guide it says that the person knows what belongs there.
+        let empty = call("type_text", json!({ "text": "", "purpose": "p" }));
+        assert!(parse(&empty, false).is_err());
+        let fills = Action::Fill {
+            place: None,
+            text: None,
+        };
+        assert_eq!(parse(&empty, true).unwrap().action, fills);
     }
 }

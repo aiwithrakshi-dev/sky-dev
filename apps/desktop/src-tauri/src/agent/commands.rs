@@ -3,10 +3,10 @@
 use std::time::Instant;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::{
-    Current, marks, ready,
+    Current, Told, give_keyboard_back, marks, ready,
     view::{self, View},
 };
 use crate::{
@@ -87,21 +87,22 @@ pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<
     let text = checked(&text)?;
     blocking(&app, move |models| Preferences::choose(models, mode)).await?;
     let mode = voice::mode_for(&text, mode);
-    super::start(&app, text, mode, false).await
+    super::start(&app, Told::typed(text), mode).await
 }
 
-/// Changes the running task.
+/// Changes the running task, or answers its question.
 #[tauri::command]
 pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> {
-    super::tell(&app, &text, false)
+    super::tell(&app, &Told::typed(text))
 }
 
 /// Answers a question or a request for permission. `None` means no.
 #[tauri::command]
 pub async fn answer(app: AppHandle, id: u64, text: Option<String>) {
     if let Some(task) = app.state::<Current>().task() {
-        task.person.receive(id, text);
+        // First, because the next step may be shown at once.
         task.resume(&app);
+        task.person.receive(id, text);
     }
 }
 
@@ -112,11 +113,13 @@ pub async fn continue_task(app: AppHandle) {
     }
 }
 
-/// Until the user presses Play.
+/// Until the user presses Play. What is said until then is not for Sky-Dev:
+/// somebody may have called. Whoever pauses by voice can also go on by voice.
 #[tauri::command]
 pub async fn pause_task(app: AppHandle) {
     if let Some(task) = app.state::<Current>().task() {
         task.pause(&app);
+        voice::task_paused(&app);
     }
 }
 
@@ -149,8 +152,13 @@ pub async fn do_it_for_me(app: AppHandle) -> Result<(), ModelsError> {
 
 /// Takes everything off the screen that Sky-Dev has drawn.
 #[tauri::command]
-pub async fn clear_marks(app: AppHandle) {
+pub async fn clear_marks(app: AppHandle, window: WebviewWindow) {
     marks::clear(&app);
+    // The next key is for the app that the user works in. A Mac brings Sky-Dev
+    // to the front even for a click on a window that cannot have the keyboard.
+    if marks::is_button(&window) || view::read(&app, View::is_their_turn) {
+        give_keyboard_back(&app).await;
+    }
 }
 
 pub(super) fn checked(text: &str) -> Result<String, ModelsError> {

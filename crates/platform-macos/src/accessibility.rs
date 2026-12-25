@@ -16,7 +16,7 @@ use objc2_application_services::{
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, Type};
 use sky_platform::{
     Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Point, Result, Which,
-    WindowContents, is_password_manager, meant_by_a_click, secret_areas,
+    WindowContents, is_password_manager, meant_by_a_click,
 };
 
 use crate::{
@@ -103,8 +103,9 @@ impl Accessibility for WindowReader {
         let title = text(attribute(&window, "AXTitle"));
         let mut found = menu_bar.map(menus).unwrap_or_default();
         found.extend(controls(window)?);
-        let secrets = secret_areas(&found);
-        let (elements, truncated) = self.ids().snapshot(found, token_budget);
+        let mut ids = self.ids();
+        let secrets = ids.secrets(&mut found);
+        let (elements, truncated) = ids.snapshot(found, token_budget);
         Ok(WindowContents {
             window: id,
             app: name,
@@ -190,10 +191,17 @@ impl Accessibility for WindowReader {
 
     fn check(&self, control: u32) -> Result<Element> {
         let element = self.control(control)?;
-        let values = Values::of(&element).map_err(|_| PlatformError::ControlGone)?;
+        let values = Values::of(&element).map_err(|status| {
+            if status == AXError::CannotComplete {
+                // The app is busy, and the control is most likely still there.
+                PlatformError::TimedOut(ACTION)
+            } else {
+                PlatformError::ControlGone
+            }
+        })?;
         values
             .describe(element)
-            .map(|found| found.into_element(control).1)
+            .map(|found| self.ids().again(control, found))
             .ok_or(PlatformError::ControlGone)
     }
 
@@ -439,6 +447,12 @@ impl Values {
             .unwrap_or_else(|| text(self.get(3)));
         let bounds = ax::bounds(self.get(4), self.get(5))?;
         let value = (has_value && !secure).then(|| text(attribute(&element, "AXValue")));
+        // On a Mac the words of a text are its value. Everywhere else they are
+        // its name, and the safety gate goes by names.
+        let label = match &value {
+            Some(words) if role == "text" && label.is_empty() => words.clone(),
+            _ => label,
+        };
         Some(Found {
             role,
             interactive,

@@ -13,6 +13,7 @@ const IDLE: Task = {
   phase: "idle",
   continuesAlone: false,
   request: "",
+  wish: "",
   activity: "",
   warning: null,
   steps: [],
@@ -320,7 +321,10 @@ test("shows that it speaks, and stops speaking when told to", async () => {
 
   // A question that is read out is still a question first.
   await hear({ speaking: true });
-  await show({ ...WORKING, question: { id: 7, text: "Which Anna?", permission: null } });
+  await show({
+    ...WORKING,
+    question: { id: 7, text: "Which Anna?", permission: null, theirs: false },
+  });
   expect(screen.getByText("Needs you")).toBeTruthy();
   expect(screen.queryByText("Speaking")).toBeNull();
   expect(screen.getByRole("button", { name: "Stop speaking" })).toBeTruthy();
@@ -442,17 +446,39 @@ test("lists what the system still has to allow", async () => {
   expect(screen.queryByRole("button", { name: "Allow Microphone" })).toBeNull();
 });
 
-test("answers a question", async () => {
+test("answers a question where the cursor is", async () => {
   const { calls } = core();
   render(<Panel />);
   await box();
-  await show({ ...WORKING, question: { id: 7, text: "Which Ana?", permission: null } });
+  const question = { id: 7, text: "Which Ana?", permission: null, theirs: false };
+  await show({ ...WORKING, question });
   expect(screen.getByText("Needs you")).toBeTruthy();
   type("Your answer", "Ana Ruiz");
-  press("Answer");
-  expect(calls).toContainEqual(["answer", { id: 7, text: "Ana Ruiz" }]);
+  press("Send");
+  // The core knows which question is open.
+  expect(calls).toContainEqual(["tell_task", { text: "Ana Ruiz" }]);
   press("Skip");
   expect(calls).toContainEqual(["answer", { id: 7, text: null }]);
+});
+
+test("there is nowhere to type a password", async () => {
+  const { calls, called } = core();
+  render(<Panel />);
+  const line = await box();
+  await show(WORKING);
+  type("Change the task", "hunter");
+  const text = "Please enter your password.";
+  await show({ ...WORKING, question: { id: 5, text, permission: null, theirs: true } });
+  expect(screen.getByText(text)).toBeTruthy();
+  expect(line).toHaveProperty("disabled", true);
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  // Also not by way of what was typed before.
+  fireEvent.submit(line);
+  expect(called("tell_task")).toBe(false);
+  press("I have done it");
+  expect(calls).toContainEqual(["answer", { id: 5, text: "yes" }]);
+  press("Skip");
+  expect(calls).toContainEqual(["answer", { id: 5, text: null }]);
 });
 
 test("asks about a single step that was said, while no task runs", async () => {
@@ -462,7 +488,10 @@ test("asks about a single step that was said, while no task runs", async () => {
   await hear({ state: "listening" });
   expect(screen.getByText("Listening")).toBeTruthy();
   const permission = { reason: "this may close something", seconds: 30, onlyShows: false };
-  await show({ ...IDLE, question: { id: 9, text: "Press alt+f4 in Notepad", permission } });
+  await show({
+    ...IDLE,
+    question: { id: 9, text: "Press alt+f4 in Notepad", permission, theirs: false },
+  });
   expect(screen.getByText("Needs you")).toBeTruthy();
   expect(screen.queryByText("Listening")).toBeNull();
   expect(screen.getByRole("alertdialog").textContent).toContain("Press alt+f4 in Notepad");
@@ -488,7 +517,10 @@ test("asks for permission with a time limit, and nothing is allowed by accident"
   const line = await box();
   vi.useFakeTimers();
   const permission = { reason: "this may cost money", seconds: 30, onlyShows: false };
-  await show({ ...WORKING, question: { id: 8, text: "Click “Buy now”", permission } });
+  await show({
+    ...WORKING,
+    question: { id: 8, text: "Click “Buy now”", permission, theirs: false },
+  });
   expect(screen.getByRole("alertdialog").textContent).toContain("because this may cost money");
   // The card must not take the keyboard: Enter would then answer it.
   expect(document.activeElement).toBe(line);
@@ -567,6 +599,36 @@ test("a guide says whose turn it is, and goes on when the user has done the step
   expect(called("continue_task")).toBe(true);
 });
 
+test("what was explained just before a step stands with it", async () => {
+  core({ mode: "guide" });
+  render(<Panel />);
+  await box();
+  const explains = (purpose: string, caution: string | null = null): Step => ({
+    ...SEND,
+    description: `Note: ${purpose}`,
+    purpose,
+    caution,
+    deed: null,
+  });
+  const steps = [
+    explains("From before."),
+    { ...SEND, description: "Open Mail" },
+    explains("Up here.", "Careful: this may do harm."),
+    SEND,
+  ];
+  await show({ ...GUIDING, steps });
+  expect(screen.getByText("Up here.")).toBeTruthy();
+  expect(screen.getByText("Careful: this may do harm.")).toBeTruthy();
+  expect(screen.queryByText("From before.")).toBeNull();
+  const said =
+    "Careful: this may do harm. Up here. Schicke die Nachricht ab. Click the button “Send”";
+  expect(screen.getByText(said).getAttribute("role")).toBe("status");
+  // In the list, an explanation has its words once.
+  press("Show steps (4)");
+  expect(screen.queryByText("Note: Up here.")).toBeNull();
+  expect(screen.getAllByText("Up here.")).toHaveLength(2);
+});
+
 test("the bar is one line while the user works in their app", async () => {
   core({ mode: "guide" });
   render(<Panel />);
@@ -586,7 +648,7 @@ test("the bar is one line while the user works in their app", async () => {
     seconds: 30,
     onlyShows: true,
   };
-  await show({ ...GUIDING, question: { id: 3, text: "Open Terminal", permission } });
+  await show({ ...GUIDING, question: { id: 3, text: "Open Terminal", permission, theirs: false } });
   expect(screen.getByRole("alertdialog").textContent).toContain("trying to trick you");
   expect(screen.getByRole("button", { name: "Show me" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Leave it out" })).toBeTruthy();
@@ -615,16 +677,14 @@ test("what a finished task has left can be put away for good, or tried again", a
   await show({ ...answered, marks: false });
   expect(screen.queryByText("It fetches new mail.")).toBeNull();
 
-  // The next task is shown again.
+  // The next task is shown again. Trying again means everything that was said.
   await show(GUIDING);
-  await show({ ...answered, result: { worked: false, text: "Stopped." } });
+  const wish = "How do I reply to Ana?\nThen: Not Ana, Bob";
+  await show({ ...answered, wish, result: { worked: false, text: "Stopped." } });
   expect(screen.getByText("Stopped.")).toBeTruthy();
   press("Try again");
   await vi.waitFor(() => {
-    expect(calls).toContainEqual([
-      "start_task",
-      { text: "How do I reply to Ana?", mode: "control" },
-    ]);
+    expect(calls).toContainEqual(["start_task", { text: wish, mode: "control" }]);
   });
 });
 
@@ -687,6 +747,12 @@ test("the overlay shows what to do, and clears it again", async () => {
   }
   await draw({});
   expect(screen.queryByText("Öffne den Brief.")).toBeNull();
+
+  // A warning may stand alone, at something that was only pointed out.
+  const caution = "Careful: this may switch it off.";
+  const bare = { number: null, deed: null, text: null, exact: null, caution };
+  await draw({ marks: [{ ...HIGHLIGHT, note: bare }] });
+  expect(screen.getByText(caution).parentElement?.children).toHaveLength(1);
 
   // Without words of a model, Sky-Dev's own are all there is.
   const exact = "Click the button “Send”";

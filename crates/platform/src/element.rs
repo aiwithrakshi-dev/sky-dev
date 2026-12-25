@@ -2,7 +2,10 @@ use std::{collections::HashMap, hash::Hash, mem};
 
 use serde::Serialize;
 
-use crate::{Rect, WindowId, secrets::is_secret_field};
+use crate::{
+    Rect, WindowId,
+    secrets::{is_secret_field, takes_text},
+};
 
 /// Longer labels and values are cut, so one large text box cannot use up the
 /// whole budget.
@@ -71,15 +74,6 @@ pub struct Found<K> {
     pub secure: bool,
 }
 
-/// The places of all the fields for passwords and codes.
-pub fn secret_areas<K>(found: &[Found<K>]) -> Vec<Rect> {
-    found
-        .iter()
-        .filter(|found| found.is_secret())
-        .map(|found| found.bounds)
-        .collect()
-}
-
 impl<K> Found<K> {
     /// Whether the system knows it as a field for a password, or its name says
     /// that it is one for a password or a code.
@@ -88,7 +82,7 @@ impl<K> Found<K> {
     }
 
     /// Shortens long texts, and drops the value of a secret field.
-    pub fn into_element(self, id: u32) -> (K, Element) {
+    fn into_element(self, id: u32) -> (K, Element) {
         let secure = self.is_secret();
         let label = shorten(&self.label);
         let value = self
@@ -131,13 +125,27 @@ pub fn meant_by_a_click<K>(at_point: impl IntoIterator<Item = Found<K>>) -> Opti
         .or(Some(innermost))
 }
 
+/// Fields for passwords and codes that are remembered. The oldest are
+/// forgotten.
+const MOST_SECRETS: usize = 50;
+
 /// Gives controls short, stable numbers.
 #[derive(Debug)]
 pub struct ElementIds<K> {
     known: HashMap<K, u32>,
     /// These stay known, whatever the next snapshot has.
     kept: Vec<u32>,
+    secrets: Vec<Secret<K>>,
     last: u32,
+}
+
+/// A field that was for a password or a code when it was last looked at.
+#[derive(Debug)]
+struct Secret<K> {
+    key: K,
+    /// Where it was the last time that its window was read. `None` if it was
+    /// not there.
+    place: Option<Rect>,
 }
 
 impl<K> Default for ElementIds<K> {
@@ -145,12 +153,64 @@ impl<K> Default for ElementIds<K> {
         Self {
             known: HashMap::new(),
             kept: Vec::new(),
+            secrets: Vec::new(),
             last: 0,
         }
     }
 }
 
-impl<K: Eq + Hash> ElementIds<K> {
+impl<K: Eq + Hash + Clone> ElementIds<K> {
+    /// The places of all the fields for passwords and codes in a window. One
+    /// that was a field for a password still is, whatever the system says now:
+    /// some pages turn it into an ordinary one to show what was typed. Call
+    /// with everything that was found, before [`snapshot`](Self::snapshot).
+    pub fn secrets(&mut self, found: &mut [Found<K>]) -> Vec<Rect> {
+        for item in &mut *found {
+            self.recognise(item);
+        }
+        let areas: Vec<Rect> = found
+            .iter()
+            .filter(|item| item.is_secret())
+            .map(|item| item.bounds)
+            .collect();
+        // Whatever comes to this place next has nothing to do with it.
+        for secret in &mut self.secrets {
+            secret.place = secret.place.filter(|place| areas.contains(place));
+        }
+        areas
+    }
+
+    /// Knows a field for a password or a code again, by itself or because it
+    /// is exactly where one was, and remembers it.
+    fn recognise(&mut self, item: &mut Found<K>) {
+        if !takes_text(item.role) {
+            return;
+        }
+        item.secure |= self
+            .secrets
+            .iter()
+            .any(|secret| secret.key == item.key || secret.place == Some(item.bounds));
+        if !item.is_secret() {
+            return;
+        }
+        // Many hidden fields have no size and are all in the same place.
+        let place = (item.bounds.width >= 1.0 && item.bounds.height >= 1.0).then_some(item.bounds);
+        self.secrets.retain(|secret| secret.key != item.key);
+        if self.secrets.len() == MOST_SECRETS {
+            self.secrets.remove(0);
+        }
+        self.secrets.push(Secret {
+            key: item.key.clone(),
+            place,
+        });
+    }
+
+    /// A control that was looked at again, as it is now.
+    pub fn again(&mut self, id: u32, mut found: Found<K>) -> Element {
+        self.recognise(&mut found);
+        found.into_element(id).1
+    }
+
     /// The control with this number, if the latest snapshot had it, it was
     /// added since, or it is kept.
     #[must_use]
@@ -212,6 +272,10 @@ impl<K: Eq + Hash> ElementIds<K> {
     /// Takes in a control that was looked at by itself. Those of the latest
     /// snapshot can still be used. Empty if there is nothing to say about it.
     pub fn add(&mut self, found: Option<Found<K>>) -> Vec<Element> {
+        let found = found.map(|mut found| {
+            self.recognise(&mut found);
+            found
+        });
         let Some((key, mut element)) = found.and_then(useful) else {
             return Vec::new();
         };
@@ -354,7 +418,8 @@ mod tests {
             ("One-time password", true),
             ("Message", false),
         ] {
-            assert_eq!(secret_areas(&[field(label)]).len(), usize::from(secret));
+            let areas = ElementIds::default().secrets(&mut [field(label)]);
+            assert_eq!(areas.len(), usize::from(secret));
             let (_, element) = field(label).into_element(1);
             assert_eq!(element.secure, secret, "{label}");
             assert_eq!(element.value.is_none(), secret, "{label}");
@@ -362,6 +427,68 @@ mod tests {
         // A link is no field.
         let link = found(1, "link", "Forgot password");
         assert!(!link.into_element(1).1.secure);
+    }
+
+    #[test]
+    fn a_password_that_the_page_shows_is_still_one() {
+        let at = |x| Rect::new(x, 50.0, 200.0, 30.0);
+        let field = |key, x, secure| Found {
+            value: Some("hunter2".into()),
+            bounds: at(x),
+            secure,
+            ..found(key, "text field", "Losung")
+        };
+        let look = |names: &mut ElementIds<u32>, mut found: Vec<Found<u32>>| {
+            let areas = names.secrets(&mut found);
+            let (elements, _) = names.snapshot(found, 999);
+            (areas, elements)
+        };
+        let mut names = ElementIds::default();
+        look(
+            &mut names,
+            vec![field(1, 10.0, true), field(2, 300.0, false)],
+        );
+
+        // The user presses the eye. The same field, which has moved a little.
+        let (areas, elements) = look(
+            &mut names,
+            vec![field(1, 12.0, false), field(2, 300.0, false)],
+        );
+        assert_eq!(areas, [at(12.0)]);
+        assert_eq!(elements[0].value, None);
+        assert!(elements[0].secure);
+        assert_eq!(elements[1].value.as_deref(), Some("hunter2"));
+        // Asked about by itself.
+        assert!(names.again(1, field(1, 12.0, false)).secure);
+        assert!(names.add(Some(field(1, 12.0, false)))[0].secure);
+
+        // Another field, built in its place.
+        let (areas, elements) = look(&mut names, vec![field(3, 12.0, false)]);
+        assert_eq!(areas, [at(12.0)]);
+        assert!(elements[0].secure);
+        // It is known by itself from now on, wherever it is.
+        let (areas, _) = look(&mut names, vec![field(3, 40.0, false)]);
+        assert_eq!(areas, [at(40.0)]);
+
+        // The next page has nothing there, and the one after it a search.
+        assert_eq!(look(&mut names, Vec::new()).0, []);
+        let (areas, elements) = look(&mut names, vec![field(4, 40.0, false)]);
+        assert_eq!(areas, []);
+        assert!(!elements[0].secure);
+    }
+
+    #[test]
+    fn hidden_fields_are_not_all_the_same_one() {
+        let hidden = |key, secure| Found {
+            bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
+            secure,
+            ..found(key, "text field", "")
+        };
+        let mut names = ElementIds::default();
+        let mut found = [hidden(1, true), hidden(2, false)];
+        names.secrets(&mut found);
+        assert!(!found[1].secure);
+        assert!(!names.again(2, hidden(2, false)).secure);
     }
 
     #[test]

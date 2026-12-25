@@ -8,7 +8,7 @@ use std::{
 
 use sky_platform::{
     Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Point, Rect, Result, Which,
-    WindowContents, is_password_manager, meant_by_a_click, secret_areas,
+    WindowContents, is_password_manager, meant_by_a_click,
 };
 use windows::{
     Win32::{
@@ -70,6 +70,7 @@ enum Extent {
 }
 
 /// A control in another app.
+#[derive(Clone)]
 struct Control {
     /// Windows' own identity for it.
     id: Vec<i32>,
@@ -207,7 +208,7 @@ impl Reader {
         if hidden {
             found.bounds = Rect::new(found.bounds.x, found.bounds.y, 0.0, 0.0);
         }
-        Ok(found.into_element(id).1)
+        Ok(self.ids.again(id, found))
     }
 
     fn in_sight(&mut self, id: u32) -> Result<bool> {
@@ -295,9 +296,7 @@ impl Reader {
         let window = match which {
             Which::Window(id) => open_windows::handle(id),
             Which::BehindOurs if process::id_of(front) == std::process::id() => {
-                *open_windows::of_others()?
-                    .first()
-                    .ok_or(PlatformError::NoWindow)?
+                open_windows::behind_ours()?
             }
             Which::InFront | Which::BehindOurs => front,
         };
@@ -325,7 +324,7 @@ impl Reader {
                     Err(error) if error.code() == CHANGED => return Ok(Err(error)),
                     Err(error) => return Err(failed(ACTION)(error)),
                 }
-                contents.secrets = secret_areas(&found);
+                contents.secrets = self.ids.secrets(&mut found);
                 (contents.elements, contents.truncated) = self.ids.snapshot(found, token_budget);
             }
             // The keyboard is in the window in front, and nowhere else.

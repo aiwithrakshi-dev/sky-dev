@@ -20,14 +20,14 @@ mod watch;
 use std::sync::atomic::AtomicBool;
 
 pub use apps::{Apps, Gesture, OpenWindow, Which, WindowId};
-pub use element::{Element, ElementIds, Found, WindowContents, meant_by_a_click, secret_areas};
+pub use element::{Element, ElementIds, Found, WindowContents, meant_by_a_click};
 pub use error::{PlatformError, Result};
 pub use frame::{Frame, FrameMap, fit_within};
 pub use geometry::{Display, Point, Rect};
 pub use key::{Key, KeyError, MouseButton, parse_keys};
 pub use permission::{Access, Permission, PermissionStatus};
 pub use secrets::{is_password_manager, names_a_secret};
-pub use watch::{UserEvent, UserInput, Watch, Watching};
+pub use watch::{KNOWS_WHERE_CLICKS_GO, UserEvent, UserInput, Watch, Watching};
 
 /// Titles of the overlay, the command panel and the button that clears the
 /// overlay. Capture leaves out windows with these titles that belong to

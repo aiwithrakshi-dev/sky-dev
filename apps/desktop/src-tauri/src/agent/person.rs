@@ -80,27 +80,25 @@ impl PanelPerson {
         }
     }
 
-    async fn ask(&self, text: String, permission: Option<Permission>) -> Answer {
+    async fn ask(&self, text: String, permission: Option<Permission>, theirs: bool) -> Answer {
         let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
         *self.open.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, reply));
-        let aloud = self
-            .is_spoken()
-            .then(|| read_out(&text, permission.as_ref()));
+        let question = Question {
+            id,
+            text,
+            permission,
+            theirs,
+        };
+        let aloud = self.is_spoken().then(|| read_out(&question));
         // Takes the question away again, also when the time is up.
         let _shown = Shown {
             app: &self.app,
             id,
             aloud: aloud.is_some(),
         };
-        view::update(&self.app, |view| {
-            view.ask(Question {
-                id,
-                text,
-                permission,
-            });
-        });
-        panel::show(&self.app);
+        view::update(&self.app, |view| view.ask(question));
+        panel::show_beside(&self.app).await;
         if let Some(aloud) = aloud {
             voice::say(&self.app, &aloud);
         }
@@ -124,10 +122,16 @@ impl PanelPerson {
     }
 }
 
-/// A question as it is read out. It is answered in the bar and never
-/// aloud: a voice in the room must not be able to allow anything.
-fn read_out(text: &str, permission: Option<&Permission>) -> String {
-    match permission {
+/// A question as it is read out. A request for permission is answered in the
+/// bar and never aloud: a voice in the room must not be able to allow anything.
+fn read_out(question: &Question) -> String {
+    let text = &question.text;
+    match &question.permission {
+        _ if question.theirs => {
+            format!(
+                "{text} Do it in the app itself, not in the Sky-Dev bar. Then press the button."
+            )
+        }
         Some(permission) if permission.only_shows => format!(
             "The next step is: {text}. Do you want to see how? Sky-Dev asks because {}. {TRICK} Answer in the Sky-Dev bar.",
             permission.reason
@@ -165,13 +169,17 @@ impl Person for PanelPerson {
             seconds: confirmation.time.as_secs(),
             only_shows: confirmation.only_shows,
         };
-        self.ask(confirmation.step.clone(), Some(permission))
+        self.ask(confirmation.step.clone(), Some(permission), false)
             .await
             .is_some()
     }
 
     async fn answer(&self, question: &str) -> Option<String> {
-        self.ask(question.to_owned(), None).await
+        self.ask(question.to_owned(), None, false).await
+    }
+
+    async fn hand_over(&self, request: &str) -> bool {
+        self.ask(request.to_owned(), None, true).await.is_some()
     }
 
     fn tell(&self, event: Event) {
@@ -189,12 +197,22 @@ impl Person for PanelPerson {
             }
             // The steps say it better than the model's thoughts in between.
             Event::Says(_) => {}
+            Event::Away => {
+                view::update(&self.app, |view| {
+                    view.set_activity("Waiting until you are back in the app from before.");
+                });
+            }
             Event::Step(report) => {
-                let mut warning = None;
-                view::update(&self.app, |view| warning = view.add_step(&report));
-                // The step has been read out already, without it.
-                if let Some(warning) = warning.filter(|_| self.is_spoken()) {
-                    voice::say(&self.app, &warning);
+                let mut again = None;
+                view::update(&self.app, |view| {
+                    if view.add_step(&report) {
+                        again = view.step_aloud();
+                    }
+                });
+                // It was being read out without the warning. Both are said now,
+                // the warning first.
+                if let Some(step) = again.filter(|_| self.is_spoken()) {
+                    voice::say(&self.app, &step);
                 }
             }
             Event::YourTurn => {
@@ -220,6 +238,14 @@ mod tests {
 
     #[test]
     fn a_question_is_read_out_with_where_to_answer_it() {
+        let read_out = |text: &str, permission: Option<&Permission>| {
+            super::read_out(&Question {
+                id: 1,
+                text: text.to_owned(),
+                permission: permission.cloned(),
+                theirs: false,
+            })
+        };
         let permission = Permission {
             reason: "this may delete something".to_owned(),
             seconds: 30,
@@ -241,6 +267,16 @@ mod tests {
         assert_eq!(
             read_out("Which Anna do you mean?", None),
             "Which Anna do you mean? Type your answer in the Sky-Dev bar."
+        );
+        let password = super::read_out(&Question {
+            id: 1,
+            text: "Please enter your password.".to_owned(),
+            permission: None,
+            theirs: true,
+        });
+        assert_eq!(
+            password,
+            "Please enter your password. Do it in the app itself, not in the Sky-Dev bar. Then press the button."
         );
     }
 }

@@ -189,6 +189,8 @@ export interface Task {
   /** This pause ends when the user stops using the computer. */
   continuesAlone: boolean;
   request: string;
+  /** The same, with everything that the user has said about it since. */
+  wish: string;
   activity: string;
   warning: string | null;
   steps: Step[];
@@ -225,6 +227,11 @@ export interface Question {
     /** Nothing happens after a yes. The user is only shown how to do it. */
     onlyShows: boolean;
   } | null;
+  /**
+   * It is about a password or a code. The user enters it in the app that wants
+   * it, and only says that they have.
+   */
+  theirs: boolean;
 }
 
 export interface PanelStatus extends Preferences {

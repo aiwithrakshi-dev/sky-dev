@@ -9,6 +9,9 @@ pub enum UserInput {
     /// Also sent again and again while a key is held.
     KeyDown {
         escape: bool,
+        /// It is one of those that bring another app to the front, such as Alt
+        /// and Tab.
+        switches: bool,
     },
     KeyUp {
         escape: bool,
@@ -27,6 +30,10 @@ pub enum UserInput {
     /// does not tell about them in every app.
     Wheel,
 }
+
+/// Whether [`UserEvent::in_our_window`] can be relied on for a click as well. A
+/// Mac names the app that had the keyboard before it.
+pub const KNOWS_WHERE_CLICKS_GO: bool = cfg!(windows);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UserEvent {

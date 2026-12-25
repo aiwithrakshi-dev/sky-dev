@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 
-import { Composer } from "./Composer";
 import { answer, type Question } from "./ipc";
 import { muted, quietButton } from "./ui";
 
@@ -38,17 +37,27 @@ export function QuestionCard({ question }: { question: Question }) {
       </section>
     );
   }
+  // An answer is typed in the bar, where the cursor is anyway.
   return (
     <section aria-labelledby="question">
       <h2 id="question" className="font-medium wrap-break-word">
         {question.text}
       </h2>
-      <div className="mt-3">
-        <Composer label="Your answer" action="Answer" busy={false} onSend={reply} />
+      <p className="mt-1">
+        {question.theirs
+          ? "Do it in the app itself. Sky-Dev does not take passwords or codes."
+          : "Type your answer in the bar."}
+      </p>
+      <div className="mt-3 flex gap-2">
+        <button type="button" className={quietButton} onClick={() => void reply(null)}>
+          Skip
+        </button>
+        {question.theirs && (
+          <button type="button" className={quietButton} onClick={() => void reply("yes")}>
+            I have done it
+          </button>
+        )}
       </div>
-      <button type="button" className={`${quietButton} mt-2`} onClick={() => void reply(null)}>
-        Skip
-      </button>
     </section>
   );
 }

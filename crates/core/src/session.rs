@@ -9,11 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_platform::{UserEvent, UserInput};
+use sky_platform::{Point, UserEvent, UserInput};
 use sky_providers::CancellationToken;
 use tokio::sync::{Notify, watch};
 
-/// More than this between two looks is somebody at work on something else.
+/// Of what the user does. Only the end of it says whether a step is over, so
+/// the oldest is forgotten first.
 const MOST_INPUT: usize = 256;
 /// Whoever presses "I did it" in the moment in which a step appears means the
 /// one before it.
@@ -34,6 +35,9 @@ pub struct Session {
     pauses: AtomicU64,
     instructions: Mutex<VecDeque<String>>,
     arrived: Notify,
+    /// Where the pointer was when they last said something, for "this" and
+    /// "here".
+    pointer: Mutex<Option<Point>>,
     guided: Mutex<Guided>,
 }
 
@@ -50,6 +54,8 @@ struct Guided {
     talking: bool,
     /// They typed into the bar since the last look.
     typed_to_us: bool,
+    /// They are in another app than the one that the step is in.
+    elsewhere: bool,
 }
 
 impl Default for Guided {
@@ -60,6 +66,7 @@ impl Default for Guided {
             did_it: None,
             talking: false,
             typed_to_us: false,
+            elsewhere: false,
         }
     }
 }
@@ -72,6 +79,7 @@ impl Default for Session {
             pauses: AtomicU64::new(0),
             instructions: Mutex::default(),
             arrived: Notify::new(),
+            pointer: Mutex::default(),
             guided: Mutex::default(),
         }
     }
@@ -91,7 +99,12 @@ impl Session {
     }
 
     pub fn resume(&self) {
-        self.guided().last_sign = now();
+        {
+            let mut guided = self.guided();
+            guided.last_sign = now();
+            // Pressing a button is not typing.
+            guided.typed_to_us = false;
+        }
         self.paused.send_replace(false);
     }
 
@@ -120,6 +133,19 @@ impl Session {
         self.resume();
     }
 
+    /// The pointer was here when the user said what comes next. By the time
+    /// that it is understood, they may have moved it.
+    pub fn pointed_at(&self, at: Option<Point>) {
+        *self.pointer.lock().unwrap_or_else(PoisonError::into_inner) = at;
+    }
+
+    pub(crate) fn take_pointer(&self) -> Option<Point> {
+        self.pointer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
     /// The user did something, while they are guided. Returns at once: the
     /// system waits for it.
     pub fn notice(&self, event: UserEvent) {
@@ -137,11 +163,22 @@ impl Session {
                 guided.typed_to_us |=
                     event.in_our_window && matches!(event.input, UserInput::KeyDown { .. });
             }
+            // Two fingers on a touchpad turn it a hundred times.
+            UserInput::Wheel => {
+                if let Some(last) = guided.input.last_mut()
+                    && last.input == UserInput::Wheel
+                    && last.in_our_window == event.in_our_window
+                {
+                    last.at = event.at;
+                    return;
+                }
+            }
             _ => {}
         }
-        if guided.input.len() < MOST_INPUT {
-            guided.input.push(event);
+        if guided.input.len() == MOST_INPUT {
+            guided.input.remove(0);
         }
+        guided.input.push(event);
     }
 
     /// The user says that the step is done. `at` is when they pressed the
@@ -150,6 +187,8 @@ impl Session {
         let mut guided = self.guided();
         guided.did_it = Some(at);
         guided.last_sign = now();
+        // They may have pressed the button with the keyboard.
+        guided.typed_to_us = false;
     }
 
     /// The talk shortcut went down or came up.
@@ -174,7 +213,33 @@ impl Session {
         self.guided().typed_to_us
     }
 
-    /// Everything they did so far is in the picture that is taken next.
+    /// Whether a guide waits for them to come back from another app. What is
+    /// said in the room meanwhile is most likely not about the step.
+    #[must_use]
+    pub fn is_elsewhere(&self) -> bool {
+        self.guided().elsewhere
+    }
+
+    pub(crate) fn set_elsewhere(&self, elsewhere: bool) {
+        let mut guided = self.guided();
+        if guided.elsewhere != elsewhere {
+            guided.elsewhere = elsewhere;
+            tracing::info!(elsewhere, "the user went to another app, or came back");
+        }
+    }
+
+    /// A control shows that they did something that no event told of.
+    pub(crate) fn saw_them(&self) {
+        self.guided().last_sign = now();
+    }
+
+    /// Whether they did anything since the last look.
+    pub(crate) fn has_input(&self) -> bool {
+        !self.guided().input.is_empty()
+    }
+
+    /// Everything they did so far is in the picture that is taken next, or
+    /// belongs to a step that is over.
     pub(crate) fn forget_input(&self) {
         let mut guided = self.guided();
         guided.input.clear();
@@ -258,7 +323,10 @@ mod tests {
 
     use super::*;
 
-    const KEY: UserInput = UserInput::KeyDown { escape: false };
+    const KEY: UserInput = UserInput::KeyDown {
+        escape: false,
+        switches: false,
+    };
     const CLICK: UserInput = UserInput::ButtonDown {
         button: Some(MouseButton::Left),
         at: Point::new(1.0, 1.0),
@@ -297,11 +365,43 @@ mod tests {
         session.forget_input();
         assert_eq!(noticed(&session), 0);
         assert!(!session.is_typing_to_us());
+    }
 
+    #[test]
+    fn what_came_last_is_kept() {
+        let session = Session::default();
+        // A long text, and then the click on Send.
         for _ in 0..2 * MOST_INPUT {
             does(&session, KEY, false);
         }
+        does(&session, CLICK, false);
         assert_eq!(noticed(&session), MOST_INPUT);
+        let last = session.with_input(|input| (input.last().copied(), 0));
+        assert_eq!(last.unwrap().input, CLICK);
+
+        // A long way down a page is one event, as recent as its last.
+        let session = Session::default();
+        for _ in 0..2 * MOST_INPUT {
+            does(&session, UserInput::Wheel, false);
+        }
+        let before = Instant::now();
+        does(&session, UserInput::Wheel, false);
+        let (count, at) = session.with_input(|input| ((input.len(), input[0].at), 0));
+        assert_eq!(count, 1);
+        assert!(at >= before);
+    }
+
+    #[test]
+    fn a_button_that_is_pressed_with_the_keyboard_is_not_typing() {
+        for press in [Session::resume as fn(&Session), |session| {
+            session.did_it(Instant::now())
+        }] {
+            let session = Session::default();
+            does(&session, KEY, true);
+            assert!(session.is_typing_to_us());
+            press(&session);
+            assert!(!session.is_typing_to_us());
+        }
     }
 
     #[test]

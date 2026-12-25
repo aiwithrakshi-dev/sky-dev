@@ -29,6 +29,8 @@ const GAP = 10;
 const ARROW = 72;
 /** A note further away than this needs an arrow to what it is about. */
 const NEAR = 32;
+/** Under a field, apps show what else could be typed there. */
+const SUGGESTIONS = 240;
 /** The size of Sky-Dev's pointer. */
 const POINTER = { width: 26, height: 30 };
 
@@ -69,7 +71,11 @@ export function Overlay() {
     const ways = marks.flatMap(({ area, from }) =>
       from ? along([from, edgeTowards(area, from)]) : [],
     );
-    const found = placeNotes(noted, page, [...avoid, ...ways, ...(arrow ? [arrow] : [])]);
+    const suggestions = marks.flatMap(({ area: { x, y, width, height }, note }) =>
+      note?.deed === "type" ? [{ x, y: y + height, width, height: SUGGESTIONS }] : [],
+    );
+    const seen = [...avoid, ...ways, ...suggestions, ...(arrow ? [arrow] : [])];
+    const found = placeNotes(noted, page, seen);
     setPlaces(new Map(found.map((place, index) => [noted[index]?.id ?? 0, place])));
   }, [marks, pointer, avoid]);
 
@@ -149,16 +155,19 @@ const below = (avoid: Rect[]) =>
  * model was made to say.
  */
 function Words({ note: { number, deed, text, exact, caution } }: { note: Note }) {
+  const words = text ?? exact;
   return (
     <div className="space-y-1 wrap-break-word">
-      <p className={`whitespace-pre-wrap ${exact === null ? "" : "font-medium"}`}>
-        {number !== null && (
-          <span className="mr-2 inline-grid min-w-5 place-items-center rounded-full bg-teal-700 px-1.5 text-xs leading-5 text-white tabular-nums">
-            {number}
-          </span>
-        )}
-        {text ?? exact}
-      </p>
+      {words !== null && (
+        <p className={`whitespace-pre-wrap ${exact === null ? "" : "font-medium"}`}>
+          {number !== null && (
+            <span className="mr-2 inline-grid min-w-5 place-items-center rounded-full bg-teal-700 px-1.5 text-xs leading-5 text-white tabular-nums">
+              {number}
+            </span>
+          )}
+          {words}
+        </p>
+      )}
       {text !== null && exact !== null && (
         <p className="flex gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
           {deed && <DeedIcon deed={deed} />}

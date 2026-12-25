@@ -34,9 +34,11 @@ use crate::{
     settings_window, voice,
 };
 use aside::KeepsAside;
-use desktop::{By, ScreenDesktop, SpokenDesktop, give_keyboard_back};
+use desktop::{By, ScreenDesktop, SpokenDesktop};
 use person::PanelPerson;
-use view::View;
+use view::{View, Words};
+
+pub use desktop::give_keyboard_back;
 
 const MOST_STEPS: u32 = 40;
 const MOST_TIME: Duration = Duration::from_secs(10 * 60);
@@ -59,6 +61,7 @@ const LOOK_AGAIN: Duration = Duration::from_millis(20);
 /// How the user sees a task in the list of usage.
 const LONGEST_NAME: usize = 60;
 const DOCTOR_IS_TESTING: &str = "Doctor is testing Sky-Dev right now. Try again when it is done.";
+const NOT_HERE: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself, then press “I have done it”.";
 const NO_ESC: &str = "Sky-Dev cannot hear the Esc key, so it did not start in Control mode. Open Settings, then Doctor, and check the permissions.";
 /// The button "I need help" says this for the user. The model answers in the
 /// language it was asked in, and this is not it.
@@ -156,6 +159,8 @@ impl Task {
         self.used_panel();
         self.takeover().held = true;
         self.session.pause();
+        // Somebody may have called.
+        voice::hush(app);
         view::update(app, |view| view.pause(false));
     }
 
@@ -164,6 +169,7 @@ impl Task {
         self.used_panel();
         self.takeover().held = false;
         self.session.resume();
+        voice::task_resumed(app);
         view::update(app, view::View::resume);
     }
 
@@ -207,10 +213,38 @@ pub fn resume(app: &AppHandle) {
     }
 }
 
-/// Changes the running task. It goes on with the new instruction at once.
-/// `spoken` says how the user asked, which is how they are answered.
-pub fn tell(app: &AppHandle, text: &str, spoken: bool) -> Result<(), ModelsError> {
-    let text = commands::checked(text)?;
+/// Something the user has typed, or said with the talk key held down.
+pub struct Told {
+    pub text: String,
+    /// They are answered the way that they have asked.
+    pub spoken: bool,
+    /// Where the pointer was then, if the system told. It is what they mean by
+    /// "this" and "here".
+    pub pointer: Option<Point>,
+}
+
+impl Told {
+    pub const fn typed(text: String) -> Self {
+        Self {
+            text,
+            spoken: false,
+            pointer: None,
+        }
+    }
+
+    pub const fn spoken(text: String, pointer: Option<Point>) -> Self {
+        Self {
+            text,
+            spoken: true,
+            pointer,
+        }
+    }
+}
+
+/// Answers the question that is open, or changes the running task. It goes on
+/// at once.
+pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
+    let text = commands::checked(&told.text)?;
     let task = app
         .state::<Current>()
         .task()
@@ -219,19 +253,30 @@ pub fn tell(app: &AppHandle, text: &str, spoken: bool) -> Result<(), ModelsError
     if task.single {
         return Err(ModelsError::Told(task.is_busy().to_owned()));
     }
-    task.person.set_spoken(spoken);
+    let words = view::read(app, View::takes_words_as);
+    if words == Words::Refused {
+        return Err(ModelsError::Told(NOT_HERE.to_owned()));
+    }
+    task.person.set_spoken(told.spoken);
+    if let Words::Answer(question) = words {
+        task.resume(app);
+        task.person.receive(question, Some(text));
+        return Ok(());
+    }
+    view::update(app, |view| view.change(&text));
+    task.session.pointed_at(told.pointer);
     task.session.instruct(text);
     task.resume(app);
     Ok(())
 }
 
 /// Starts a task the user asked for by voice, the way the bar is set.
-pub async fn start_spoken(app: &AppHandle, text: &str) -> Result<(), ModelsError> {
-    let text = commands::checked(text)?;
+pub async fn start_spoken(app: &AppHandle, told: Told) -> Result<(), ModelsError> {
+    let text = commands::checked(&told.text)?;
     after_step(app).await;
     let chosen = blocking(app, |models| Ok(Preferences::load(models)?.mode)).await?;
     let mode = voice::mode_for(&text, chosen);
-    start(app, text, mode, true).await
+    start(app, Told { text, ..told }, mode).await
 }
 
 /// The user has done the step that a guide shows them. `at` is when they said
@@ -245,9 +290,6 @@ pub fn did_it(app: &AppHandle, at: Instant) {
 /// Shows the step of a guide again, and reads it out. Whoever asks for that
 /// wants to hear it.
 pub fn show_again(app: &AppHandle) {
-    let Some(task) = app.state::<Current>().task() else {
-        return;
-    };
     if !view::read(app, View::is_their_turn) {
         return;
     }
@@ -256,10 +298,8 @@ pub fn show_again(app: &AppHandle) {
         voice::say(app, &step);
     }
     // Their next key is for the app, and not for the button they pressed.
-    if !task.session.is_typing_to_us() {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move { give_keyboard_back(&app).await });
-    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { give_keyboard_back(&app).await });
 }
 
 /// The user is stuck. The model explains the step in another way.
@@ -272,10 +312,10 @@ pub fn need_help(app: &AppHandle) {
     }
 }
 
-/// The user would rather have it done than do it: the same request, once more
-/// and in Control.
+/// The user would rather have it done than do it: the same wish, once more and
+/// in Control.
 pub async fn do_it(app: &AppHandle) -> Result<(), ModelsError> {
-    let request = view::read(app, |view| view.request().to_owned());
+    let wish = view::read(app, |view| view.wish().to_owned());
     let spoken = app
         .state::<Current>()
         .task()
@@ -285,8 +325,12 @@ pub async fn do_it(app: &AppHandle) -> Result<(), ModelsError> {
     while is_running(app) && start_waiting.elapsed() < TIME_FOR_A_STEP_TO_END {
         sleep(LOOK_AGAIN).await;
     }
-    let text = commands::checked(&format!("Do it for me: {request}"))?;
-    start(app, text, ModeName::Control, spoken).await
+    let told = Told {
+        text: commands::checked(&format!("{} {wish}", voice::DO_IT))?,
+        spoken,
+        pointer: None,
+    };
+    start(app, told, ModeName::Control).await
 }
 
 /// The talk key went down or came up. Its keys are no step of a guide.
@@ -299,6 +343,13 @@ pub fn talks(app: &AppHandle, talking: bool) {
 /// Whether a guide shows a step, and waits for the user to do it.
 pub fn guides(app: &AppHandle) -> bool {
     view::read(app, View::is_their_turn)
+}
+
+/// Whether a guide waits for the user to come back from another app.
+pub fn is_elsewhere(app: &AppHandle) -> bool {
+    app.state::<Current>()
+        .task()
+        .is_some_and(|task| task.session.is_elsewhere())
 }
 
 /// The last step that the user said, if it was a moment ago.
@@ -409,14 +460,13 @@ fn prepare(models: &Models) -> Result<Prepared, ModelsError> {
     })
 }
 
-/// `spoken` says whether the user asked aloud. Then the questions and the
-/// result are read out as well.
-async fn start(
-    app: &AppHandle,
-    text: String,
-    mode: ModeName,
-    spoken: bool,
-) -> Result<(), ModelsError> {
+/// If the user asked aloud, the questions and the result are read out as well.
+async fn start(app: &AppHandle, told: Told, mode: ModeName) -> Result<(), ModelsError> {
+    let Told {
+        text,
+        spoken,
+        pointer,
+    } = told;
     let Prepared {
         ready,
         planner,
@@ -440,6 +490,7 @@ async fn start(
     let person = PanelPerson::new(app.clone(), shorten(&text), ready, false, spoken);
     let task = Task::new(app, person, mode, false);
     task.used_panel();
+    task.session.pointed_at(pointer);
     app.state::<Current>().begin(&task)?;
     view::update(app, |view| view.start(&text, mode));
     voice::task_started(app);
@@ -461,10 +512,19 @@ async fn start(
         app.state::<Current>().end();
         voice::task_ended(&app);
         if let Some(answer) = answer {
-            voice::say(&app, &answer);
+            say_to_the_end(&app, &answer, ending.watching).await;
         }
     });
     Ok(())
+}
+
+/// Says something after a task. Esc twice cuts it short, for as long as it
+/// takes.
+async fn say_to_the_end(app: &AppHandle, text: &str, watching: Option<Arc<dyn Watching>>) {
+    voice::say(app, text);
+    if watching.is_some() {
+        voice::until_quiet(app).await;
+    }
 }
 
 /// How a task ended.
@@ -474,6 +534,8 @@ struct Ending {
     text: String,
     /// The user ended it.
     stopped: bool,
+    /// Hears Esc for as long as somebody keeps it.
+    watching: Option<Arc<dyn Watching>>,
 }
 
 impl Ending {
@@ -483,6 +545,7 @@ impl Ending {
             worked: false,
             text: reason.to_owned(),
             stopped: false,
+            watching: None,
         }
     }
 }
@@ -534,11 +597,12 @@ async fn run(
     task.over.store(true, Ordering::Relaxed);
     let (worked, text) = describe(&outcome, provider);
     let stopped = outcome == Outcome::Stopped;
-    marks::end(app, watching, (!stopped).then_some(text.as_str())).await;
+    marks::end(app, watching.clone(), (!stopped).then_some(text.as_str())).await;
     Ending {
         worked,
         text,
         stopped,
+        watching,
     }
 }
 
@@ -595,7 +659,7 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
         Action::OpenApp(_) | Action::FocusWindow(_)
     );
     if mode == ModeName::Preview && names_something {
-        return start(app, said, chosen, true).await;
+        return start(app, Told::spoken(said, spoken.pointer), chosen).await;
     }
 
     let settings = Settings {
@@ -622,8 +686,9 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
     voice::hush(app);
 
     let app = app.clone();
+    let pointer = spoken.pointer;
     tauri::async_runtime::spawn(async move {
-        let taken = take(
+        let (taken, watching) = take(
             &app,
             &task,
             settings,
@@ -642,7 +707,8 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
             )))
         );
         let (note, aloud) = if unknown {
-            match start(&app, said.clone(), voice::mode_for(&said, chosen), true).await {
+            let told = Told::spoken(said.clone(), pointer);
+            match start(&app, told, voice::mode_for(&said, chosen)).await {
                 // The bar shows the task now.
                 Ok(()) => return,
                 Err(error) => (error.to_string(), true),
@@ -650,15 +716,18 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
         } else {
             taken.map_or_else(|why| (why.to_owned(), true), |taken| explain(taken, chosen))
         };
+        voice::told(&app, &said, note.clone());
         if aloud {
-            voice::say(&app, &note);
+            say_to_the_end(&app, &note, watching).await;
         }
-        voice::told(&app, &said, note);
     });
     Ok(())
 }
 
-/// Takes the step, and returns how it ended or why it did not begin.
+/// How a step that was said ended, or why it did not begin, and what still
+/// hears Esc.
+type TakenAndWatched = (Result<Taken, &'static str>, Option<Arc<dyn Watching>>);
+
 async fn take(
     app: &AppHandle,
     task: &Task,
@@ -666,15 +735,15 @@ async fn take(
     planner: Arc<Client>,
     decider: Arc<Client>,
     spoken: Spoken,
-) -> Result<Taken, &'static str> {
+) -> TakenAndWatched {
     let turn = app.state::<Turn>();
     let Ok(_turn) = turn.0.try_lock() else {
-        return Err(DOCTOR_IS_TESTING);
+        return (Err(DOCTOR_IS_TESTING), None);
     };
     let watching = watch(app, task).await;
     // Without a way to stop it at once, Sky-Dev does not touch the keyboard.
     if watching.is_none() && task.mode == ModeName::Control {
-        return Err(NO_ESC);
+        return (Err(NO_ESC), None);
     }
     let acts = task.mode == ModeName::Control;
     let by = if matches!(spoken.step.action, Action::Click { .. }) {
@@ -694,8 +763,8 @@ async fn take(
         .take(spoken.step, &spoken.said, spoken.understood, &task.session)
         .await;
     let_go(task).await;
-    drop(watching);
-    Ok(taken)
+    task.over.store(true, Ordering::Relaxed);
+    (Ok(taken), watching)
 }
 
 /// What came of a step that was said, and what to do about it. `chosen` is how
@@ -744,7 +813,11 @@ fn explain(taken: Taken, chosen: ModeName) -> (String, bool) {
         Refusal::Failed(error) => return (error.to_string(), true),
         // A single step asks for no other way of working. For anything that is
         // left, saying more is the way out.
-        Refusal::NoPlace(_) | Refusal::Unclear | Refusal::NoControl | Refusal::KeepsControl => {
+        Refusal::NoPlace(_)
+        | Refusal::Unclear
+        | Refusal::NewWish
+        | Refusal::NoControl
+        | Refusal::KeepsControl => {
             "Sky-Dev could not tell what that would do. Say what you want in a full sentence."
         }
     };
@@ -804,7 +877,7 @@ fn describe(outcome: &Outcome, planner: ProviderId) -> (bool, String) {
 
 /// Listens for Esc and for the user taking over. `None` if the system does
 /// not allow it.
-async fn watch(app: &AppHandle, task: &Task) -> Option<Box<dyn Watching>> {
+async fn watch(app: &AppHandle, task: &Task) -> Option<Arc<dyn Watching>> {
     let (handle, watched) = (app.clone(), task.clone());
     let watching = System::run(app, move |platform| {
         platform
@@ -815,11 +888,16 @@ async fn watch(app: &AppHandle, task: &Task) -> Option<Box<dyn Watching>> {
         .await
         .inspect_err(|error| tracing::warn!(%error, "cannot listen for Esc"))
         .ok()
+        .map(Arc::from)
 }
 
 /// Runs on the system's input thread, so it must be quick.
 fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
     if task.over.load(Ordering::Relaxed) {
+        // The answer is still being read out.
+        if task.takeover().watch.react(event) == Some(Reaction::Stop) {
+            hush_soon(app);
+        }
         marks::touched(app, event);
         return;
     }
@@ -832,8 +910,7 @@ fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
             takeover.stop_pressed.get_or_insert(event.at);
             task.session.stop();
             // Nor does Sky-Dev finish its sentence.
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move { voice::hush(&app) });
+            hush_soon(app);
         }
         Some(Reaction::Pause) if !task.leaves_input_to_user() => {
             takeover.last_use = Some(event.at);
@@ -844,6 +921,12 @@ fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
         }
         _ => {}
     }
+}
+
+/// Not on the thread that the system waits for.
+fn hush_soon(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { voice::hush(&app) });
 }
 
 async fn paused(app: AppHandle, task: Task) {

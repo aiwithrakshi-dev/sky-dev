@@ -1,6 +1,6 @@
 //! What the panel shows. Rust keeps it, and the page only draws it.
 
-use std::sync::PoisonError;
+use std::{iter, sync::PoisonError};
 
 use serde::Serialize;
 use sky_core::{Deed, StepReport};
@@ -20,6 +20,8 @@ pub struct View {
     mode: ModeName,
     /// What the user asked for.
     request: String,
+    /// The same, with everything that they have said about it since.
+    wish: String,
     /// What is happening right now.
     activity: String,
     warning: Option<String>,
@@ -65,6 +67,20 @@ pub struct Question {
     pub text: String,
     /// Set if it is a request for permission.
     pub permission: Option<Permission>,
+    /// It is about a password or a code. The user enters it in the app that
+    /// wants it, and only says that they have.
+    pub theirs: bool,
+}
+
+/// What becomes of something that the user says while a task runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Words {
+    /// They change the task.
+    Change,
+    /// They answer the question with this number.
+    Answer(u64),
+    /// They may be a password or a code, so nobody gets them.
+    Refused,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,15 +105,30 @@ impl View {
             phase: Phase::Working,
             mode,
             request: request.to_owned(),
+            wish: request.to_owned(),
             activity: "Starting…".to_owned(),
             below: self.below,
             ..Self::default()
         };
     }
 
-    /// What the user asked for, last.
-    pub fn request(&self) -> &str {
-        &self.request
+    /// What the user wants, with everything that they have said about it.
+    pub fn wish(&self) -> &str {
+        &self.wish
+    }
+
+    pub fn change(&mut self, wish: &str) {
+        self.wish.push_str("\nThen: ");
+        self.wish.push_str(wish);
+    }
+
+    /// What words are for right now.
+    pub fn takes_words_as(&self) -> Words {
+        match &self.question {
+            Some(question) if question.theirs => Words::Refused,
+            Some(question) if question.permission.is_none() => Words::Answer(question.id),
+            _ => Words::Change,
+        }
     }
 
     pub fn end(&mut self, worked: bool, text: String) {
@@ -132,19 +163,29 @@ impl View {
         self.phase == Phase::YourTurn
     }
 
-    /// The step that the user is to do. The warning comes first, and Sky-Dev's
-    /// own English words only if the model has said nothing.
+    /// The step that the user is to do, after whatever was explained just before
+    /// it. Warnings come first, and Sky-Dev's own English words only if the
+    /// model has said nothing.
     pub fn step_aloud(&self) -> Option<String> {
-        let step = self.steps.last()?;
-        let says = if step.purpose.trim().is_empty() {
-            &step.description
-        } else {
-            &step.purpose
-        };
-        Some(match &step.caution {
-            Some(caution) => format!("{caution} {says}"),
-            None => says.clone(),
-        })
+        let (step, before) = self.steps.split_last()?;
+        let explained = before
+            .iter()
+            .rev()
+            .take_while(|step| step.deed.is_none())
+            .count();
+        let parts = before
+            .iter()
+            .skip(before.len() - explained)
+            .chain(iter::once(step))
+            .flat_map(|step| {
+                let says = if step.purpose.trim().is_empty() {
+                    &step.description
+                } else {
+                    &step.purpose
+                };
+                step.caution.iter().chain(iter::once(says))
+            });
+        Some(parts.cloned().collect::<Vec<_>>().join(" "))
     }
 
     pub fn pause(&mut self, continues_alone: bool) {
@@ -172,9 +213,9 @@ impl View {
         }
     }
 
-    /// Adds a step, or shows the last one anew. Returns a warning that this
-    /// one did not have before.
-    pub fn add_step(&mut self, report: &StepReport) -> Option<String> {
+    /// Adds a step, or shows the last one anew. Returns whether that one has a
+    /// warning that it did not have before.
+    pub fn add_step(&mut self, report: &StepReport) -> bool {
         let caution = if self.mode == ModeName::Guide {
             drawing::caution(report)
         } else if report.for_the_user {
@@ -184,10 +225,15 @@ impl View {
                 .would_ask
                 .map(|reason| format!("Sky-Dev would ask you first, because {reason}."))
         };
+        // An explanation has words of its own.
+        let explained = report
+            .annotation
+            .as_ref()
+            .and_then(|annotation| annotation.text.clone());
         let step = StepView {
             number: report.number,
             description: report.description.clone(),
-            purpose: report.purpose.clone(),
+            purpose: explained.unwrap_or_else(|| report.purpose.clone()),
             caution: caution.clone(),
             deed: report.deed,
         };
@@ -197,11 +243,11 @@ impl View {
             {
                 let is_new = last.caution != caution;
                 *last = step;
-                caution.filter(|_| is_new)
+                caution.is_some() && is_new
             }
             _ => {
                 self.steps.push(step);
-                None
+                false
             }
         }
     }
@@ -242,6 +288,8 @@ pub fn read<T>(app: &AppHandle, read: impl FnOnce(&View) -> T) -> T {
 
 #[cfg(test)]
 mod tests {
+    use sky_core::{Annotation, Shape};
+
     use super::*;
 
     fn report(number: u32, would_ask: Option<&'static str>) -> StepReport {
@@ -263,15 +311,15 @@ mod tests {
     fn a_guide_waits_for_the_user_and_says_what_to_do() {
         let mut view = View::default();
         view.start("How do I send it?", ModeName::Guide);
-        assert_eq!(view.add_step(&report(1, None)), None);
+        assert!(!view.add_step(&report(1, None)));
         assert_eq!(view.your_turn().as_deref(), Some("Schicke sie ab."));
         assert!(view.is_their_turn());
 
         // The Decider had doubts: the same step, now with a warning.
         let warning = "Careful: this may send or publish something.";
         let doubted = report(1, Some("this may send or publish something"));
-        assert_eq!(view.add_step(&doubted).as_deref(), Some(warning));
-        assert_eq!(view.add_step(&doubted), None);
+        assert!(view.add_step(&doubted));
+        assert!(!view.add_step(&doubted));
         assert_eq!(view.steps.len(), 1);
         assert_eq!(
             view.step_aloud().unwrap(),
@@ -300,6 +348,84 @@ mod tests {
         );
         view.end(true, "Done".to_owned());
         assert_eq!(view.your_turn(), None);
+    }
+
+    #[test]
+    fn an_explanation_is_said_before_the_step_that_comes_with_it() {
+        let explains = |text: &str, would_ask| StepReport {
+            description: format!("Note: {text}"),
+            purpose: String::new(),
+            deed: None,
+            annotation: Some(Annotation {
+                shape: Shape::Highlight,
+                text: Some(text.to_owned()),
+            }),
+            ..report(1, would_ask)
+        };
+        let mut view = View::default();
+        view.start("How do I send it?", ModeName::Guide);
+        view.add_step(&explains("From before.", None));
+        view.add_step(&report(1, None));
+        for text in ["Up here.", "It is blue."] {
+            view.add_step(&explains(text, None));
+        }
+        view.add_step(&report(2, None));
+        assert_eq!(
+            view.step_aloud().as_deref(),
+            Some("Up here. It is blue. Schicke sie ab.")
+        );
+        // In the list it has its words once, where a step has them.
+        assert_eq!(view.steps[2].purpose, "Up here.");
+
+        view.add_step(&explains("This one.", Some("this may do harm")));
+        view.add_step(&report(3, None));
+        assert_eq!(
+            view.step_aloud().as_deref(),
+            Some("Careful: this may do harm. This one. Schicke sie ab.")
+        );
+    }
+
+    #[test]
+    fn what_was_said_later_belongs_to_the_wish() {
+        let mut view = View::default();
+        view.start("Share it with Ana", ModeName::Guide);
+        view.change("Not Ana, Bob");
+        assert_eq!(view.wish(), "Share it with Ana\nThen: Not Ana, Bob");
+        view.start("Something else", ModeName::Guide);
+        assert_eq!(view.wish(), "Something else");
+    }
+
+    #[test]
+    fn words_go_where_they_belong() {
+        let mut view = View::default();
+        view.start("Sign in", ModeName::Control);
+        assert_eq!(view.takes_words_as(), Words::Change);
+        let question = Question {
+            id: 7,
+            text: "Which Ana?".to_owned(),
+            permission: None,
+            theirs: false,
+        };
+        view.ask(question.clone());
+        assert_eq!(view.takes_words_as(), Words::Answer(7));
+        // What is typed now may be the password.
+        view.ask(Question {
+            theirs: true,
+            ..question.clone()
+        });
+        assert_eq!(view.takes_words_as(), Words::Refused);
+        // Nobody can allow something by saying anything.
+        view.ask(Question {
+            permission: Some(Permission {
+                reason: String::new(),
+                seconds: 30,
+                only_shows: false,
+            }),
+            ..question
+        });
+        assert_eq!(view.takes_words_as(), Words::Change);
+        view.answered(7);
+        assert_eq!(view.takes_words_as(), Words::Change);
     }
 
     #[test]

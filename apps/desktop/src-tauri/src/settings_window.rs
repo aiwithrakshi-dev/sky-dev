@@ -2,13 +2,18 @@
 
 use tauri::{AppHandle, Manager, Window, WindowEvent};
 
-use crate::panel;
+use crate::{panel, platform::System};
 
 const LABEL: &str = "settings";
 
 pub fn show(app: &AppHandle) {
     panel::make_room(app);
     show_window(app, LABEL);
+}
+
+pub fn is_open(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL)
+        .is_some_and(|window| window.is_visible().unwrap_or(false))
 }
 
 /// Out of the way while Sky-Dev works.
@@ -26,6 +31,9 @@ pub fn show_window(app: &AppHandle, label: &str) {
         tracing::error!(label, "a window does not exist");
         return;
     };
+    if let Err(error) = System::platform(app).apps.may_take_the_keyboard() {
+        tracing::debug!(%error, "the system may keep the keyboard where it is");
+    }
     let shown = window
         .unminimize()
         .and_then(|()| window.show())

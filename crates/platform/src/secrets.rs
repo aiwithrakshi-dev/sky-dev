@@ -1,4 +1,6 @@
 /// Fields that are never read, and never typed into, whatever the user says.
+/// Whole words. A browser tells that a field is for a password, whatever it is
+/// called, but not that one is for a code from a text message.
 const SECRET_FIELDS: &[&str] = &[
     "password",
     "passwords",
@@ -31,21 +33,140 @@ const SECRET_FIELDS: &[&str] = &[
     "cvc",
     "cvv2",
     "card code",
+    // French, Spanish, Portuguese and Italian.
+    "mot de passe",
+    "code de vérification",
+    "code de sécurité",
+    "code de confirmation",
+    "code secret",
+    "code à usage unique",
+    "cryptogramme",
+    "contraseña",
+    "clave secreta",
+    "clave de acceso",
+    "código de verificación",
+    "código de seguridad",
+    "código de confirmación",
+    "senha",
+    "palavra passe",
+    "código de verificação",
+    "código de segurança",
+    "código de confirmação",
+    "codice di verifica",
+    "codice di sicurezza",
+    "codice di conferma",
+    // Polish, Czech, Turkish, Russian and Ukrainian.
+    "hasło",
+    "kod weryfikacyjny",
+    "kod zabezpieczający",
+    "heslo",
+    "ověřovací kód",
+    "şifre",
+    "doğrulama kodu",
+    "güvenlik kodu",
+    "пароль",
+    "код подтверждения",
+    "проверочный код",
+    "код безопасности",
+    "код підтвердження",
+    // Indonesian, Malay and Vietnamese.
+    "kata sandi",
+    "kata laluan",
+    "kode verifikasi",
+    "mật khẩu",
+    "mã xác minh",
+    "mã xác nhận",
 ];
+
+/// The same in languages that put words together or write them without spaces.
+/// Matched anywhere.
+const SECRET_PARTS: &[&str] = &[
+    // German, Dutch, Swedish, Norwegian, Danish and Finnish.
+    "passwort",
+    "kennwort",
+    "geheimzahl",
+    "kartenprüfnummer",
+    "bestätigungscode",
+    "sicherheitscode",
+    "einmalcode",
+    "wachtwoord",
+    "verificatiecode",
+    "beveiligingscode",
+    "lösenord",
+    "verifieringskod",
+    "säkerhetskod",
+    "passord",
+    "adgangskode",
+    "bekræftelseskode",
+    "bekreftelseskode",
+    "sikkerhedskode",
+    "sikkerhetskode",
+    "salasana",
+    "vahvistuskoodi",
+    // Hindi and Marathi, Kannada, Tamil, Telugu, Malayalam and Bengali.
+    "पासवर्ड",
+    "ओटीपी",
+    "सत्यापन कोड",
+    "ಪಾಸ್ವರ್ಡ್",
+    "ಗುಪ್ತಪದ",
+    "ಒಟಿಪಿ",
+    "ಪರಿಶೀಲನಾ ಕೋಡ್",
+    "கடவுச்சொல்",
+    "పాస్వర్డ్",
+    "പാസ്വേഡ്",
+    "পাসওয়ার্ড",
+    // Chinese, Japanese and Korean.
+    "密码",
+    "密碼",
+    "验证码",
+    "驗證碼",
+    "安全码",
+    "安全碼",
+    "パスワード",
+    "暗証番号",
+    "確認コード",
+    "認証コード",
+    "セキュリティコード",
+    "비밀번호",
+    "인증번호",
+    "인증 코드",
+    "확인 코드",
+    // Arabic, Persian, Hebrew, Greek and Thai.
+    "كلمة المرور",
+    "كلمة السر",
+    "رمز التحقق",
+    "رمز عبور",
+    "סיסמה",
+    "סיסמא",
+    "קוד אימות",
+    "κωδικός",
+    "รหัสผ่าน",
+    "รหัสยืนยัน",
+];
+
+/// Whether the user can type into a control of this kind.
+pub(crate) fn takes_text(role: &str) -> bool {
+    // A page may ask for a code with a field for numbers.
+    ["text field", "combo box", "spinner"].contains(&role)
+}
 
 /// Whether a control is a field for a password or a one-time code, by its name.
 pub(crate) fn is_secret_field(role: &str, label: &str) -> bool {
-    ["text field", "combo box"].contains(&role) && names_a_secret(label)
+    takes_text(role) && names_a_secret(label)
 }
 
 /// Whether something with this name on it is about a password or a code.
 #[must_use]
 pub fn names_a_secret(label: &str) -> bool {
-    let words: Vec<String> = label
-        .to_lowercase()
+    // These two only say how letters are joined, and not everybody writes
+    // them.
+    let label = label.to_lowercase().replace(['\u{200c}', '\u{200d}'], "");
+    if SECRET_PARTS.iter().any(|part| label.contains(part)) {
+        return true;
+    }
+    let words: Vec<&str> = label
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_owned)
         .collect();
     let label = format!(" {} ", words.join(" "));
     SECRET_FIELDS
@@ -94,7 +215,7 @@ pub fn is_password_manager(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_password_manager, is_secret_field};
+    use super::{is_password_manager, is_secret_field, names_a_secret};
 
     #[test]
     fn fields_for_passwords_and_codes_are_recognised() {
@@ -108,12 +229,41 @@ mod tests {
             "CVV",
             "Recovery key",
         ] {
-            assert!(is_secret_field("text field", label), "{label}");
+            for role in ["text field", "combo box", "spinner"] {
+                assert!(is_secret_field(role, label), "{role} {label}");
+            }
             // A link or a button of that name leads somewhere.
             assert!(!is_secret_field("link", label), "{label}");
         }
         for label in ["Message", "Shipping", "Opinion", "Code", ""] {
             assert!(!is_secret_field("text field", label), "{label}");
+        }
+    }
+
+    #[test]
+    fn secrets_are_recognised_in_other_languages() {
+        for label in [
+            "Passwort eingeben",
+            "Neues Passwort",
+            "Ihr Bestätigungscode",
+            "Mot de passe",
+            "Contraseña",
+            "Código de verificação",
+            "Senha",
+            "Пароль",
+            "पासवर्ड डालें",
+            // With and without the sign that joins the letters.
+            "ಪಾಸ್\u{200c}ವರ್ಡ್",
+            "ಪಾಸ್ವರ್ಡ್",
+            "输入密码",
+            "パスワードを入力",
+            "비밀번호 입력",
+            "أدخل كلمة المرور",
+        ] {
+            assert!(names_a_secret(label), "{label}");
+        }
+        for label in ["Desenhar", "Nachricht", "Nom", "标题", "संदेश"] {
+            assert!(!names_a_secret(label), "{label}");
         }
     }
 

@@ -540,8 +540,34 @@ jobs:
             [Win32.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
           }
           function Click-Middle($element) {
+            if (-not $element) { throw 'There is nothing to click' }
             $place = $element.Current.BoundingRectangle
             Click-At ($place.X + $place.Width / 2) ($place.Y + $place.Height / 2)
+          }
+          # Where an item of a classic menu is. Windows itself knows best.
+          Add-Type -Namespace Win32 -Name Menu -MemberDefinition @'
+            [StructLayout(LayoutKind.Sequential)] public struct Area { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr window);
+            [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int index);
+            [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuStringW(IntPtr menu, uint item, System.Text.StringBuilder text, int most, uint flags);
+            [DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr window, IntPtr menu, uint item, out Area area);
+          '@
+          function Click-MenuItem($window, $menu, $name) {
+            foreach ($index in 0..([Win32.Menu]::GetMenuItemCount($menu) - 1)) {
+              $text = [System.Text.StringBuilder]::new(100)
+              # By its place, and not by its number.
+              $null = [Win32.Menu]::GetMenuStringW($menu, $index, $text, 100, 0x400)
+              if ($text.ToString().Replace('&', '') -notlike $name) { continue }
+              $area = [Win32.Menu+Area]::new()
+              if (-not [Win32.Menu]::GetMenuItemRect($window, $menu, $index, [ref]$area)) { throw "$name has no place" }
+              $x, $y = (($area.Left + $area.Right) / 2), (($area.Top + $area.Bottom) / 2)
+              $there = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x, $y)).Current
+              "Clicking $name at $x, $y, where there is '$($there.Name)' of process $($there.ProcessId)"
+              Click-At $x $y
+              return
+            }
+            throw "The menu has no item called $name"
           }
           function Find-In($root, $name) {
             $root.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) |
@@ -575,13 +601,14 @@ jobs:
           [System.Windows.Forms.SendKeys]::SendWait('Lunch on Friday')
           Wait-ForDrawing 'Open the Edit menu.'
           Write-Drawing 'The note was written'
-          Click-Middle (Find-In $editor 'Edit')
+          $menuBar = [Win32.Menu]::GetMenu($notepad.MainWindowHandle)
+          Click-MenuItem $notepad.MainWindowHandle $menuBar 'Edit'
           # The next step is an item of the menu. Drawing it must not close it.
           Wait-ForDrawing 'Choose the whole note.'
           $menu = [Win32.Find]::FindWindowW('#32768', [NullString]::Value)
           if (-not [Win32.User]::IsWindowVisible($menu)) { throw 'The menu has closed' }
           Photograph 'windows-guide-menu.png'
-          Click-Middle (Find-In ([System.Windows.Automation.AutomationElement]::FromHandle($menu)) 'Select All*')
+          Click-MenuItem $notepad.MainWindowHandle ([Win32.Menu]::GetSubMenu($menuBar, 1)) 'Select All*'
           Wait-ForDrawing 'This is your note'
           Wait-For 'You have written a note.'
           Write-Bar 'The guide is over'
@@ -638,6 +665,22 @@ jobs:
           if ((Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log") -match 'marmalade|lunch on friday') { throw 'What was typed is in the log' }
           Stop-Process $notepad
           Set-Content said.txt ''
+
+          # Nobody is asked to type a password into Sky-Dev: there is no place
+          # for it, and the model only hears that it was done.
+          if (-not ((Read-Window) -ceq 'Settings')) { Press 'Options' }
+          Press 'Control'
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Sign me in')
+          Press 'Play'
+          Wait-For 'Please enter your password.'
+          Wait-ForName 'Do this in the app first'
+          Write-Bar 'A password is needed'
+          $line = $window.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Do this in the app first'))
+          if ($line.Current.IsEnabled) { throw 'A password could be typed into the bar' }
+          Press 'I have done it'
+          Wait-For 'You are signed in.'
 
           # The settings open from the bar as well. A single command that is
           # spoken only happens for real if the bar is not set to Preview.
@@ -765,7 +808,26 @@ jobs:
           if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar did not hide' }
           $running = @(Get-Process sky-dev).Count
           if ($running -ne 1) { throw "Expected one copy of the app, found $running" }
+          $app.Kill()
 
+          # Windows makes our pages larger for someone who wants larger text.
+          # Everything still has to be in the bar.
+          $setting = 'HKCU:\Software\Microsoft\Accessibility'
+          if (-not (Test-Path $setting)) { $null = New-Item $setting }
+          Set-ItemProperty $setting TextScaleFactor 175 -Type DWord
+          Start-Sleep 2
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 15
+          $handle = [Win32.Find]::FindWindowW([NullString]::Value, 'Ask Sky-Dev')
+          $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+          Wait-ForName 'Hide'
+          $bar = $window.Current.BoundingRectangle
+          foreach ($name in 'Options', 'Play', 'Hide') {
+            $button = $window.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::NameProperty, $name)).Current.BoundingRectangle
+            "With text at 175 percent, the bar is at $bar, and $name at $button"
+            if (-not $bar.Contains($button)) { throw "$name is outside of the bar" }
+          }
           Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log"
           $app.Kill()
       - uses: actions/upload-artifact@v7

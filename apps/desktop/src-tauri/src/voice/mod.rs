@@ -12,7 +12,7 @@ mod words;
 
 use std::{
     collections::VecDeque,
-    fmt,
+    fmt, mem,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -29,7 +29,7 @@ use tokio::{
 };
 
 use crate::{
-    agent::{self, Situation},
+    agent::{self, Situation, Told},
     models::{self, Listener, Models, ModelsError, blocking},
     panel,
     platform::System,
@@ -38,7 +38,7 @@ use crate::{
 use words::{Action, Now, Why};
 
 pub use shortcut::{resume as resume_shortcut, start, suspend as suspend_shortcut};
-pub use words::mode_for;
+pub use words::{DO_IT, mode_for};
 
 const SETTING: &str = "voice";
 /// Tells the panel whether Sky-Dev listens.
@@ -245,6 +245,9 @@ struct Inner {
     by_user: bool,
     /// A task runs, and a word may stop it.
     for_task: bool,
+    /// The user has pressed Pause, and did not want to be heard until they go
+    /// on.
+    paused: bool,
     key_down: bool,
     /// What was said with the talk key down is still on its way.
     key_speech: bool,
@@ -523,6 +526,7 @@ pub fn pill_hidden(app: &AppHandle) {
 pub fn task_started(app: &AppHandle) {
     change(app, |inner| {
         inner.by_user = false;
+        inner.paused = false;
         // What was being said belongs to what came before.
         inner.hush();
         if inner.settings.while_working {
@@ -537,6 +541,23 @@ pub fn task_ended(app: &AppHandle) {
     change(app, |inner| {
         inner.by_user = false;
         inner.for_task = false;
+        inner.paused = false;
+    });
+}
+
+/// The user has pressed Pause. Until they go on, only the talk key opens the
+/// microphone.
+pub fn task_paused(app: &AppHandle) {
+    change(app, |inner| {
+        inner.paused = mem::take(&mut inner.for_task);
+        inner.by_user = false;
+    });
+}
+
+/// The task goes on, and so does listening, if it did before.
+pub fn task_resumed(app: &AppHandle) {
+    change(app, |inner| {
+        inner.for_task |= mem::take(&mut inner.paused);
     });
 }
 
@@ -556,6 +577,7 @@ pub fn stop(app: &AppHandle) {
     change(app, |inner| {
         inner.by_user = false;
         inner.for_task = false;
+        inner.paused = false;
         inner.key_speech = false;
         inner.hush();
     });
@@ -613,6 +635,13 @@ pub fn say(app: &AppHandle, text: &str) {
             }
         });
     });
+}
+
+/// Returns once nothing is being said aloud.
+pub async fn until_quiet(app: &AppHandle) {
+    while with(app, |inner| inner.speaking.is_some()) {
+        sleep(KEY_LOOK_AGAIN).await;
+    }
 }
 
 /// Ends what is being said aloud.
@@ -989,7 +1018,10 @@ async fn understand(
         last: agent::last_spoken(app),
     };
     let meant = words::understand(&transcript.text, &now);
-    let action = words::decide(agent::situation(app), meant, held);
+    let mut action = words::decide(agent::situation(app), meant, held);
+    if !held && agent::is_elsewhere(app) {
+        action = action.from_elsewhere();
+    }
     let name = action.name();
     let heard = Words {
         text: transcript.text.trim(),
@@ -1080,13 +1112,15 @@ async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Ins
             agent::marks::clear(app);
             Outcome::Done
         }
-        Action::Start(text) => match agent::start_spoken(app, &text).await {
-            // The bar shows the task now.
-            Ok(()) => Outcome::Done,
-            Err(error) => told(error.to_string()),
-        },
-        Action::Tell(text) => match agent::tell(app, &text, true) {
-            Ok(()) => hint("Sky-Dev is changing the task.".to_owned()),
+        Action::Start(text) => {
+            match agent::start_spoken(app, Told::spoken(text, heard.pointer)).await {
+                // The bar shows the task now.
+                Ok(()) => Outcome::Done,
+                Err(error) => told(error.to_string()),
+            }
+        }
+        Action::Tell(text) => match agent::tell(app, &Told::spoken(text, heard.pointer)) {
+            Ok(()) => hint("Sky-Dev has heard it, and goes on from there.".to_owned()),
             Err(error) => told(error.to_string()),
         },
         Action::Ignore(Why::Nothing) => Outcome::Done,
@@ -1096,6 +1130,10 @@ async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Ins
         )),
         Action::Ignore(Why::ClickNeedsKey) => hint(format!(
             "Hold {} while you say “click”. Then Sky-Dev clicks where your pointer is.",
+            shortcut(app)
+        )),
+        Action::Ignore(Why::Elsewhere) => hint(format!(
+            "The step is in another app, and Sky-Dev waits until you are back. To go on from here, hold {} and say it again.",
             shortcut(app)
         )),
         Action::Ignore(Why::NeedsKey) => {

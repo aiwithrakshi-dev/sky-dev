@@ -120,6 +120,37 @@ impl Apps for SystemApps {
         Ok(())
     }
 
+    fn leave_ours(&self) -> Result<()> {
+        if !self.ours_in_front()? {
+            return Ok(());
+        }
+        // Sky-Dev has no menu bar of its own, so while one of its windows is in
+        // use the bar still belongs to the app behind it. That app may have no
+        // window: with the Finder, it is the desktop.
+        let Some(app) = NSWorkspace::sharedWorkspace()
+            .menuBarOwningApplication()
+            .filter(|app| !is_ours(app))
+        else {
+            return Ok(());
+        };
+        let process = app.processIdentifier();
+        let start = Instant::now();
+        while front().is_none_or(|app| app.processIdentifier() != process) {
+            if start.elapsed() > RAISE_TIMEOUT {
+                return Err(PlatformError::system(
+                    "Leaving the bar",
+                    "macOS did not allow it",
+                ));
+            }
+            // Its windows stay as they are, and the one it used last gets the
+            // keyboard.
+            ax::set(&connect(process), "AXFrontmost", CFBoolean::new(true));
+            app.activateWithOptions(NSApplicationActivationOptions::empty());
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
     fn bring_to_front(&self, window: WindowId) -> Result<()> {
         let window = self.known.find(window).ok_or(PlatformError::NoWindow)?;
         let app = connect(window.process);
@@ -173,10 +204,8 @@ impl Apps for SystemApps {
         if output.status.success() {
             Ok(())
         } else {
-            tracing::warn!(
-                reason = %String::from_utf8_lossy(&output.stderr),
-                "could not open the app"
-            );
+            // What it says about that has the name in it.
+            tracing::warn!(code = output.status.code(), "could not open the app");
             Err(PlatformError::NoSuchApp(name.to_owned()))
         }
     }

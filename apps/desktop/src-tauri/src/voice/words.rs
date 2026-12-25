@@ -7,6 +7,8 @@ use sky_platform::{Key, parse_keys};
 
 use crate::{agent::Situation, preferences::ModeName};
 
+/// Begins a request of someone who would rather not do it themselves.
+pub const DO_IT: &str = "Do it for me:";
 /// With fewer words than this, something heard by the way is not a request.
 const LEAST_WORDS: usize = 2;
 /// A command is said by itself, and not inside a sentence to someone else.
@@ -195,6 +197,9 @@ pub enum Why {
     /// Someone else in the room may say "click it", and the pointer is always
     /// on something.
     ClickNeedsKey,
+    /// A guide waits until the user is back from another app. It would have to
+    /// look at that one.
+    Elsewhere,
 }
 
 /// What Sky-Dev does about something that was said.
@@ -221,6 +226,17 @@ pub enum Action {
 }
 
 impl Action {
+    /// The same for someone who is in another app and has not held the talk key
+    /// down. A guide would look at that app to go on, and the word may have
+    /// come from a video.
+    #[must_use]
+    pub fn from_elsewhere(self) -> Self {
+        match self {
+            Self::Next | Self::Help => Self::Ignore(Why::Elsewhere),
+            action => action,
+        }
+    }
+
     /// For the log, where the words themselves do not belong.
     pub const fn name(&self) -> &'static str {
         match self {
@@ -373,6 +389,13 @@ fn only_moves(action: &sky_core::Action) -> bool {
 /// to be shown something: then doing it for them is not what they want.
 pub fn mode_for(text: &str, chosen: ModeName) -> ModeName {
     let acts = [ModeName::Control, ModeName::Background].contains(&chosen);
+    if text.starts_with(DO_IT) {
+        return if chosen == ModeName::Guide {
+            ModeName::Control
+        } else {
+            chosen
+        };
+    }
     if acts && asks_to_be_shown(text) {
         ModeName::Guide
     } else {
@@ -1229,6 +1252,24 @@ mod tests {
             assert_eq!(mode_for("How do I print?", chosen), used);
         }
         assert_eq!(mode_for("Print it.", ModeName::Control), ModeName::Control);
+        // "Try again" after "Do it for me" does not begin to guide again.
+        for (chosen, used) in [
+            (ModeName::Guide, ModeName::Control),
+            (ModeName::Control, ModeName::Control),
+            (ModeName::Preview, ModeName::Preview),
+        ] {
+            assert_eq!(mode_for("Do it for me: How do I print?", chosen), used);
+        }
+    }
+
+    #[test]
+    fn a_word_from_another_app_leads_to_no_look_at_it() {
+        for action in [Action::Next, Action::Help] {
+            assert_eq!(action.from_elsewhere(), Action::Ignore(Why::Elsewhere));
+        }
+        for action in [Action::Stop, Action::Pause, Action::Repeat, Action::Clear] {
+            assert_eq!(action.clone().from_elsewhere(), action);
+        }
     }
 
     #[test]

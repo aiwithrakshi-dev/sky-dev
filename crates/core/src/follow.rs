@@ -5,10 +5,17 @@
 //! costs little: after a step that was taken for done too early, the model sees
 //! in the next picture that it was not, and for a step that was not noticed
 //! there is always the button "I did it".
+//!
+//! What happens in another app is not about the step. While one is in front,
+//! nothing is over, so no picture is taken, unless the step itself has led
+//! there.
 
 use std::time::{Duration, Instant};
 
-use sky_platform::{Element, MouseButton, OpenWindow, Point, Rect, UserEvent, UserInput};
+use sky_platform::{
+    Element, KNOWS_WHERE_CLICKS_GO, Key, MouseButton, OpenWindow, Point, Rect, UserEvent,
+    UserInput, WindowId,
+};
 
 use crate::Move;
 
@@ -27,9 +34,24 @@ const MOST_PATIENCE: u32 = 4;
 /// Nobody holds a button for this long. The system did not tell that it was
 /// let go.
 const HELD_TOO_LONG: Duration = Duration::from_secs(10);
+/// Whoever comes back from another app with a click has clicked at most this
+/// long before that is noticed.
+const COMING_BACK: Duration = Duration::from_secs(1);
 /// How far from a spot without a control a click may be, in screen units. Also
 /// how far something has to be dragged.
 const REACH: f64 = 48.0;
+
+/// Where a step is, beside its spot.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Surroundings {
+    /// Where something is dragged from, if it is a control.
+    pub from: Option<Rect>,
+    /// The window in front when the step was planned, and the one that the
+    /// spot is in.
+    pub windows: Vec<OpenWindow>,
+    /// Every window that is open, for a step that opens one.
+    pub open: Vec<WindowId>,
+}
 
 /// What can be told about the screen without taking a picture of it.
 #[derive(Debug, Clone, Default)]
@@ -48,9 +70,13 @@ enum Sign {
         button: MouseButton,
         count: u8,
     },
-    Drag,
+    /// Begins somewhere in here.
+    Drag(Rect),
     Scroll,
-    Keys,
+    /// `switches` if the keys are for going to another app.
+    Keys {
+        switches: bool,
+    },
     Text,
     /// A window of this app is in front.
     App(String),
@@ -85,50 +111,61 @@ pub(crate) struct Follow {
     focused: Option<Instant>,
     /// Since when it has been gone.
     gone: Option<Instant>,
-    /// The window that the step is in, and whether another one is in front.
-    window: Option<OpenWindow>,
+    /// The windows that the step is in, and whether another one is in front.
+    windows: Vec<OpenWindow>,
     place: Whereabouts,
-    /// How many events belong to the step, once it is done. Kept, because the
-    /// control may move or go away with the click.
-    done: Option<usize>,
+    /// The windows that were open before the step, if it is to open one.
+    open: Vec<WindowId>,
+    /// When the user last went to another app, and when they were back.
+    left: Option<Instant>,
+    back: Option<Instant>,
+    /// How many events belong to a click that completes the step. Kept,
+    /// because the control may move or go away with the click.
+    clicked: Option<usize>,
     /// When something without an event showed that it is done.
     seen: Option<Instant>,
+    /// Whether the system tells of clicks on our own windows. The bar may lie
+    /// over the control, and then it is the bar that gets the click.
+    knows_where_clicks_go: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Whereabouts {
     Here,
-    /// In another window of the same app, such as a dialog that has opened.
+    /// In another window of the same app, such as a dialog that has opened, or
+    /// in one that was not there before a step that opens something.
     OtherWindow,
     /// In another app. What they do there has nothing to do with the step.
     Away,
 }
 
 impl Follow {
-    /// `at` is the spot that was pointed out, if the step has one, `window` is
-    /// where it is, and `times` says how often the same step was shown in a
-    /// row, counting this one.
+    /// `at` is the spot that was pointed out, if the step has one, and `spots`
+    /// says more about where it is. `times` says how often the same step was
+    /// shown in a row, counting this one.
     pub fn new(
         step: &Move,
         at: Option<Point>,
         control: Option<&Element>,
-        window: Option<OpenWindow>,
+        spots: Surroundings,
         times: u32,
         now: Instant,
     ) -> Self {
+        let around = |at: Point| Rect::new(at.x - REACH, at.y - REACH, 2.0 * REACH, 2.0 * REACH);
         let sign = match step {
             Move::Click { button, count, .. } => Sign::Click {
                 button: *button,
                 count: *count,
             },
-            Move::Drag { .. } => Sign::Drag,
+            Move::Drag { from, .. } => Sign::Drag(spots.from.unwrap_or(around(*from))),
             Move::Scroll { .. } => Sign::Scroll,
-            Move::PressKeys(_) => Sign::Keys,
+            Move::PressKeys(keys) => Sign::Keys {
+                switches: switches_apps(keys),
+            },
             Move::TypeText(_) => Sign::Text,
             Move::OpenApp(name) => Sign::App(name.clone()),
             Move::FocusWindow(title) => Sign::Window(title.clone()),
         };
-        let around = |at: Point| Rect::new(at.x - REACH, at.y - REACH, 2.0 * REACH, 2.0 * REACH);
         Self {
             sign,
             control: control.cloned(),
@@ -139,63 +176,118 @@ impl Follow {
                 .is_some_and(|control| control.focused)
                 .then_some(now),
             gone: None,
-            window,
+            windows: spots.windows,
             place: Whereabouts::Here,
-            done: None,
+            open: spots.open,
+            left: None,
+            back: None,
+            clicked: None,
             seen: None,
+            knows_where_clicks_go: KNOWS_WHERE_CLICKS_GO,
         }
+    }
+
+    /// Whether another app is in front, as far as was last seen.
+    pub fn is_away(&self) -> bool {
+        self.place == Whereabouts::Away
+    }
+
+    /// Whether the control that was pointed out is not there any more.
+    pub fn is_lost(&self) -> bool {
+        self.gone.is_some()
+    }
+
+    /// For a step that could only be shown once the user was in another app:
+    /// whether they had done it before, and nothing else, and it has led them
+    /// there.
+    pub fn has_led_away(&mut self, input: &[UserEvent]) -> bool {
+        let done = self.completed_by(input);
+        let is_the_step = |event: &UserEvent| {
+            matches!(
+                event.input,
+                UserInput::ButtonDown { at, .. }
+                    if self.area.is_some_and(|area| area.contains(at))
+            )
+        };
+        matches!(self.sign, Sign::Click { .. })
+            && self.led_there(input, done)
+            && input
+                .iter()
+                .filter(|event| begins_something(event))
+                .all(is_the_step)
     }
 
     /// What became of the control and the window. Call after
     /// [`look`](Self::look): a click is judged by where the control was before
     /// it.
     pub fn keep_up(&mut self, glance: &Glance, now: Instant) {
-        if let Some(before) = &self.control {
-            match glance
-                .controls
-                .iter()
-                .find(|control| control.id == before.id)
-            {
-                Some(control) => {
-                    self.gone = None;
-                    let in_sight = control.bounds.width >= 1.0 && control.bounds.height >= 1.0;
-                    let place = in_sight.then_some(control.bounds);
-                    if self.shows_that_it_was_done(before, control)
-                        || self.sign == Sign::Scroll && place != self.area
-                    {
-                        self.seen = Some(now);
-                    }
-                    self.area = place;
-                    self.focused = control.focused.then(|| self.focused.unwrap_or(now));
-                    self.control = Some(control.clone());
-                }
-                None => {
-                    self.gone.get_or_insert(now);
-                }
-            }
+        if let Some(front) = &glance.front {
+            self.see_in_front(front, now);
         }
-
-        let Some(front) = &glance.front else {
+        let Some(before) = &self.control else {
             return;
         };
-        let has_come = match &self.sign {
-            Sign::App(name) => is_app(front, name),
-            Sign::Window(title) => is_called(front, title),
-            _ => {
-                let window = self.window.get_or_insert_with(|| front.clone());
-                self.place = if front.app != window.app {
-                    Whereabouts::Away
-                } else if front.id != window.id {
-                    Whereabouts::OtherWindow
-                } else {
-                    Whereabouts::Here
-                };
-                return;
-            }
+        let found = glance
+            .controls
+            .iter()
+            .find(|control| control.id == before.id);
+        let Some(control) = found else {
+            self.gone.get_or_insert(now);
+            return;
         };
-        if has_come {
+        self.gone = None;
+        let in_sight = control.bounds.width >= 1.0 && control.bounds.height >= 1.0;
+        let area = in_sight.then_some(control.bounds);
+        self.focused = control.focused.then(|| self.focused.unwrap_or(now));
+        if self.is_away() {
+            // The other app lies over it, or has changed what it says. Whether
+            // the user has done something to it shows once they are back.
+            if self.sign != Sign::Scroll {
+                self.area = area;
+            }
+            return;
+        }
+        let was_scrolled = self.sign == Sign::Scroll && area != self.area;
+        if was_scrolled || self.shows_that_it_was_done(before, control) {
+            self.seen = Some(now);
+        }
+        self.area = area;
+        self.control = Some(control.clone());
+    }
+
+    fn see_in_front(&mut self, front: &OpenWindow, now: Instant) {
+        // Whether it is the one that the step is to bring there.
+        let has_come = match &self.sign {
+            Sign::App(name) => Some(is_app(front, name)),
+            Sign::Window(title) => Some(is_called(front, title)),
+            _ => None,
+        };
+        if self.windows.is_empty() {
+            self.windows.push(front.clone());
+        }
+        let is_one = |same: fn(&OpenWindow, &OpenWindow) -> bool| {
+            self.windows.iter().any(|window| same(window, front))
+        };
+        let is_new = has_come.is_some() && !self.open.contains(&front.id);
+        let place = if has_come == Some(true) || is_one(|window, front| window.id == front.id) {
+            Whereabouts::Here
+        } else if is_one(|window, front| window.app == front.app) || is_new {
+            Whereabouts::OtherWindow
+        } else {
+            Whereabouts::Away
+        };
+        if has_come == Some(true) {
             self.seen.get_or_insert(now);
         }
+        let was_away = self.is_away();
+        if place == Whereabouts::Away && !was_away {
+            self.left = Some(now);
+        } else if place != Whereabouts::Away && was_away {
+            self.back = Some(now);
+            // Only what brought them back may have been about this app.
+            self.since = now.checked_sub(COMING_BACK).unwrap_or(now);
+        }
+        self.place = place;
     }
 
     /// Touchpads, touch screens and tools for dictation do things without a
@@ -213,10 +305,10 @@ impl Follow {
 
     /// Judges what the user did since the last look at the screen.
     pub fn look(&mut self, input: &[UserEvent], now: Instant) -> Option<Followed> {
-        self.done = self
-            .completed_by(input)
-            .or(self.done)
-            .filter(|done| *done <= input.len());
+        let done = self.completed_by(input);
+        if self.is_away() && !self.led_there(input, done) {
+            return None;
+        }
         let last = input.last();
         let quiet = last.map(|event| now.saturating_duration_since(event.at));
         // Nothing is over while a button is held.
@@ -226,15 +318,18 @@ impl Follow {
             return None;
         }
 
-        if let Some(done) = self.done {
+        if let Some(done) = done {
             // Whoever clicks on has finished typing.
-            let still_typing = self.sign == Sign::Text && done == input.len();
+            let still_typing =
+                self.sign == Sign::Text && !input.iter().skip(done).any(is_button_down);
             let wait = if still_typing { THINKING } else { SETTLED };
+            let used = done.max(self.before_they_were_back(input));
             return quiet
                 .is_none_or(|quiet| quiet >= wait)
-                .then_some(Followed::Did(done));
+                .then_some(Followed::Did(used));
         }
         if let Some(seen) = self.seen {
+            let seen = self.back.map_or(seen, |back| seen.max(back));
             let quiet = quiet.unwrap_or(Duration::MAX);
             let wait = if self.sign == Sign::Text {
                 THINKING
@@ -245,15 +340,15 @@ impl Follow {
             return over.then_some(Followed::Did(input.len()));
         }
 
-        if self.place == Whereabouts::Away {
-            return None;
-        }
         let strays = || input.iter().filter(|event| self.is_something_else(event));
         // A spot without a control does not move along when the page does.
         let has_moved = self.control.is_none()
             && self.area.is_some()
             && strays().any(|event| event.input == UserInput::Wheel);
-        let is_lost = self.gone.is_some() || has_moved || self.place == Whereabouts::OtherWindow;
+        // For a step that opens something, that is on the way.
+        let has_led_away = self.place == Whereabouts::OtherWindow
+            && !matches!(self.sign, Sign::App(_) | Sign::Window(_));
+        let is_lost = self.gone.is_some() || has_moved || has_led_away;
         let patience = if is_lost { THINKING } else { DETOUR } * self.times.clamp(1, MOST_PATIENCE);
         let since = strays().next_back().map(|event| event.at).max(self.gone)?;
         (now.saturating_duration_since(since) >= patience
@@ -265,43 +360,85 @@ impl Follow {
     /// looking again for the same reason.
     pub fn wait_on(&mut self, now: Instant) {
         self.since = now;
-        self.done = None;
+        self.clicked = None;
         if self.gone.take().is_some() {
             // The app has built it anew, and only the place is left of it.
             self.control = None;
         }
     }
 
+    /// Whether the step itself has brought the other app to the front, as a
+    /// click on the taskbar does, or Enter in the Start menu. Then nothing else
+    /// was begun between the two.
+    fn led_there(&self, input: &[UserEvent], done: Option<usize>) -> bool {
+        done.zip(self.left).is_some_and(|(done, left)| {
+            let (step, after) = input.split_at(done.min(input.len()));
+            step.last().is_none_or(|last| last.at <= left)
+                && !after
+                    .iter()
+                    .take_while(|event| event.at <= left)
+                    .any(begins_something)
+        })
+    }
+
+    /// How many of the events are about what the user did in another app.
+    fn before_they_were_back(&self, input: &[UserEvent]) -> usize {
+        let Some(back) = self.back else {
+            return 0;
+        };
+        // Taking hold of something brings its window to the front.
+        let early = if matches!(self.sign, Sign::Drag(_)) {
+            COMING_BACK
+        } else {
+            Duration::ZERO
+        };
+        input
+            .iter()
+            .take_while(|event| event.at + early < back)
+            .count()
+    }
+
     /// How many of the events belong to the step, if they complete it.
-    fn completed_by(&self, input: &[UserEvent]) -> Option<usize> {
-        match &self.sign {
-            Sign::Click { button, count } => self
-                .clicked(input, *button, *count)
-                .or_else(|| self.pressed_a_key(input)),
-            Sign::Drag => dragged(input),
+    fn completed_by(&mut self, input: &[UserEvent]) -> Option<usize> {
+        if let Sign::Click { button, count } = self.sign {
+            // It may be the click that brings the app back to the front.
+            self.clicked = self
+                .clicked_by(input, button, count)
+                .or(self.clicked)
+                .filter(|clicked| *clicked <= input.len());
+            return self.clicked.or_else(|| self.pressed_a_key(input));
+        }
+        let elsewhere = self.before_they_were_back(input);
+        let input = input.get(elsewhere..)?;
+        let done = match self.sign {
+            Sign::Drag(from) => dragged(input, from),
             Sign::Scroll => run(input, |event| {
                 event.input == UserInput::Wheel || is_key(event)
             }),
-            Sign::Keys => run(input, |event| {
-                !event.in_our_window && matches!(event.input, UserInput::KeyDown { .. })
+            Sign::Keys { switches: wanted } => run(input, |event| {
+                !event.in_our_window
+                    && matches!(
+                        event.input,
+                        UserInput::KeyDown { switches, .. } if switches == wanted
+                    )
             }),
             Sign::Text => run(input, is_key),
-            Sign::App(_) | Sign::Window(_) => None,
-        }
+            Sign::Click { .. } | Sign::App(_) | Sign::Window(_) => None,
+        };
+        done.map(|done| elsewhere + done)
     }
 
-    /// Counts also if the system says that it went to one of our windows: a Mac
-    /// names the app that had the keyboard before the click.
-    fn clicked(&self, input: &[UserEvent], button: MouseButton, count: u8) -> Option<usize> {
+    fn clicked_by(&self, input: &[UserEvent], button: MouseButton, count: u8) -> Option<usize> {
         let area = self.area?;
         let mut clicks = 0;
         let mut down = false;
         for (index, event) in input.iter().enumerate() {
+            let is_ours = self.knows_where_clicks_go && event.in_our_window;
             match event.input {
                 UserInput::ButtonDown {
                     button: Some(pressed),
                     at,
-                } if pressed == button && area.contains(at) => down = true,
+                } if pressed == button && area.contains(at) && !is_ours => down = true,
                 UserInput::ButtonDown { .. } => (down, clicks) = (false, 0),
                 UserInput::ButtonUp { at, .. } if down => {
                     down = false;
@@ -320,15 +457,18 @@ impl Follow {
     /// What Enter or the space bar do for people who use no mouse.
     fn pressed_a_key(&self, input: &[UserEvent]) -> Option<usize> {
         let focused = self.focused?;
+        let since = self.back.map_or(focused, |back| focused.max(back));
         let first = input
             .iter()
-            .position(|event| is_key(event) && event.at > focused)?;
+            .position(|event| is_key(event) && event.at > since)?;
         Some(first + 1)
     }
 
     /// Whether this shows that the user is doing something else.
     fn is_something_else(&self, event: &UserEvent) -> bool {
         let counts = match event.input {
+            // On the way to another app, or back.
+            UserInput::KeyDown { switches: true, .. } => false,
             UserInput::KeyDown { .. } | UserInput::ButtonDown { .. } => true,
             // Looking for something that is still there.
             UserInput::Wheel => self.control.is_none() || self.gone.is_some(),
@@ -340,9 +480,28 @@ impl Follow {
     }
 }
 
+/// How many of the events were a step that turned out to be done before it was
+/// shown. They must not count for the step after it.
+pub(crate) fn used_by(step: &Move, control: &Element, input: &[UserEvent]) -> usize {
+    match step {
+        Move::TypeText(_) => run(input, is_key).unwrap_or(0),
+        Move::Click { .. } => input
+            .iter()
+            .position(|event| {
+                matches!(
+                    event.input,
+                    UserInput::ButtonUp { at, .. } if control.bounds.contains(at)
+                )
+            })
+            .map_or(0, |released| released + 1),
+        _ => 0,
+    }
+}
+
 /// Whether a step does not have to be shown, because the user was faster than
 /// the model: they have gone through a form with the Tab key, for example.
-/// `planned` is the control as the model saw it.
+/// `planned` is the control as the model saw it. `None` if it saw another
+/// state than the one that this step begins with.
 pub(crate) fn is_done(step: &Move, planned: Option<&Element>, now: &Element) -> bool {
     match step {
         Move::Click {
@@ -362,9 +521,37 @@ fn takes_text(element: &Element) -> bool {
     ["text field", "document"].contains(&element.role)
 }
 
-/// Escape gets people out of things. It types and scrolls nothing.
+/// Escape gets people out of things. It types and scrolls nothing, and neither
+/// does going to another app.
 fn is_key(event: &UserEvent) -> bool {
-    !event.in_our_window && event.input == UserInput::KeyDown { escape: false }
+    !event.in_our_window
+        && event.input
+            == UserInput::KeyDown {
+                escape: false,
+                switches: false,
+            }
+}
+
+fn begins_something(event: &UserEvent) -> bool {
+    matches!(
+        event.input,
+        UserInput::KeyDown { .. } | UserInput::ButtonDown { .. } | UserInput::Wheel
+    )
+}
+
+fn is_button_down(event: &UserEvent) -> bool {
+    matches!(event.input, UserInput::ButtonDown { .. })
+}
+
+/// Whether keys are for going to another app, as the systems tell about them in
+/// [`UserInput::KeyDown`].
+fn switches_apps(keys: &[Key]) -> bool {
+    let tab = keys.contains(&Key::Tab);
+    if cfg!(target_os = "macos") {
+        tab && keys.contains(&Key::Meta)
+    } else {
+        tab && keys.contains(&Key::Alt) || keys.contains(&Key::Meta) || keys == [Key::Alt]
+    }
 }
 
 /// Everything up to the last of these before the next click.
@@ -373,17 +560,21 @@ fn run(input: &[UserEvent], counts: impl Fn(&UserEvent) -> bool) -> Option<usize
     let end = input
         .iter()
         .skip(first)
-        .position(|event| matches!(event.input, UserInput::ButtonDown { .. }))
+        .position(is_button_down)
         .map_or(input.len(), |next| first + next);
     let last = input.iter().take(end).rposition(counts)?;
     Some(last + 1)
 }
 
-fn dragged(input: &[UserEvent]) -> Option<usize> {
+/// Something has to be taken hold of where the step begins. People also drag
+/// windows around, and mark words.
+fn dragged(input: &[UserEvent], from: Rect) -> Option<usize> {
     let mut start: Option<Point> = None;
     for (index, event) in input.iter().enumerate() {
         match (event.input, start) {
-            (UserInput::ButtonDown { at, .. }, _) => start = Some(at),
+            (UserInput::ButtonDown { at, .. }, _) => {
+                start = Some(at).filter(|at| from.contains(*at))
+            }
             (UserInput::ButtonUp { at, .. }, Some(from)) => {
                 if (at.x - from.x).hypot(at.y - from.y) > REACH {
                     return Some(index + 1);
@@ -432,9 +623,20 @@ mod tests {
 
     const LEFT: Option<MouseButton> = Some(MouseButton::Left);
     const RIGHT: Option<MouseButton> = Some(MouseButton::Right);
-    const KEY: UserInput = UserInput::KeyDown { escape: false };
+    const KEY: UserInput = UserInput::KeyDown {
+        escape: false,
+        switches: false,
+    };
     const KEY_UP: UserInput = UserInput::KeyUp { escape: false };
-    const ESCAPE: UserInput = UserInput::KeyDown { escape: true };
+    const ESCAPE: UserInput = UserInput::KeyDown {
+        escape: true,
+        switches: false,
+    };
+    /// Alt, or Tab while it is held.
+    const SWITCH: UserInput = UserInput::KeyDown {
+        escape: false,
+        switches: true,
+    };
     const WHEEL: UserInput = UserInput::Wheel;
     /// Inside the button, beside it, and far away.
     const IN: (f64, f64) = (120.0, 110.0);
@@ -511,7 +713,12 @@ mod tests {
         let start = Instant::now();
         let at = Some(Point::new(140.0, 110.0));
         let word = window(1, "Word", "Letter");
-        let mut follow = Follow::new(step, at, control.as_ref(), Some(word.clone()), times, start);
+        let spots = Surroundings {
+            from: None,
+            windows: vec![word.clone()],
+            open: vec![word.id, WindowId(2)],
+        };
+        let mut follow = Follow::new(step, at, control.as_ref(), spots, times, start);
         let mut glance = Glance {
             controls: control.into_iter().collect(),
             front: Some(word),
@@ -554,12 +761,6 @@ mod tests {
                 "a click on it",
                 &single,
                 vec![(100, Input(down(LEFT, IN))), (200, Input(up(LEFT, IN)))],
-                Some((900, Did(2))),
-            ),
-            (
-                "a Mac says that it went to our bar",
-                &single,
-                vec![(100, Ours(down(LEFT, IN))), (200, Ours(up(LEFT, IN)))],
                 Some((900, Did(2))),
             ),
             (
@@ -626,6 +827,26 @@ mod tests {
         }
         // Nothing at all, for a minute.
         assert_eq!(follow(&single, 1, Vec::new()), None);
+    }
+
+    #[test]
+    fn a_click_on_our_own_bar_reaches_no_control() {
+        let start = Instant::now();
+        let spots = Surroundings::default();
+        let single = click(MouseButton::Left, 1);
+        let mut follow = Follow::new(&single, None, Some(&button(1)), spots, 1, start);
+        let input = [down(LEFT, IN), up(LEFT, IN)].map(|input| UserEvent {
+            input,
+            in_our_window: true,
+            at: start,
+        });
+        let later = start + SETTLED;
+        // Windows knows which window was hit.
+        follow.knows_where_clicks_go = true;
+        assert_eq!(follow.look(&input, later), None);
+        // A Mac says this of every click after the bar had the keyboard.
+        follow.knows_where_clicks_go = false;
+        assert_eq!(follow.look(&input, later), Some(Followed::Did(2)));
     }
 
     #[test]
@@ -710,7 +931,18 @@ mod tests {
                     (200, Input(KEY)),
                     (20_000, Front(word())),
                 ],
-                Some((20_050, Else)),
+                None,
+            ),
+            (
+                "and come back with a click beside it",
+                vec![
+                    (100, Front(chat())),
+                    (200, Input(KEY)),
+                    (20_000, stray(BESIDE)),
+                    (20_100, Input(up(LEFT, BESIDE))),
+                    (20_200, Front(word())),
+                ],
+                Some((28_000, Else)),
             ),
             (
                 "a dialog of the same app opens",
@@ -724,6 +956,317 @@ mod tests {
         ] {
             assert_eq!(follow(&step, 1, events), verdict, "{name}");
         }
+    }
+
+    /// Alt and Tab, and then the other app.
+    fn to_the_chat(at: u64) -> Vec<(u64, Then)> {
+        vec![
+            (at, Input(SWITCH)),
+            (at + 50, Input(SWITCH)),
+            (at + 100, Input(KEY_UP)),
+            (at + 150, Input(KEY_UP)),
+            (at + 200, Front(window(2, "Chat", "Ana"))),
+        ]
+    }
+
+    /// The same way back.
+    fn back_again(at: u64) -> Vec<(u64, Then)> {
+        let mut events = to_the_chat(at);
+        events.pop();
+        events.push((at + 200, Front(window(1, "Word", "Letter"))));
+        events
+    }
+
+    fn one_after_the_other(parts: Vec<Vec<(u64, Then)>>) -> Vec<(u64, Then)> {
+        parts.into_iter().flatten().collect()
+    }
+
+    fn keys(keys: &[Key]) -> Move {
+        Move::PressKeys(keys.to_vec())
+    }
+
+    #[test]
+    fn nothing_in_another_app_completes_a_step() {
+        let point = Point::new(140.0, 110.0);
+        let far = (500.0, 480.0);
+        // They write, turn the wheel and move something there.
+        let busy = |at: u64| {
+            vec![
+                (at, Input(KEY)),
+                (at + 50, Input(KEY_UP)),
+                (at + 1000, Input(WHEEL)),
+                (at + 2000, Input(down(LEFT, BESIDE))),
+                (at + 2500, Input(up(LEFT, far))),
+            ]
+        };
+        let hidden = || {
+            Control(Some(Element {
+                bounds: Rect::new(100.0, 100.0, 0.0, 0.0),
+                ..button(1)
+            }))
+        };
+        let button_with_keyboard = Element {
+            focused: true,
+            ..button(1)
+        };
+        for (name, step, control) in [
+            ("typing", Move::TypeText("Ana".into()), button(1)),
+            (
+                "a shortcut",
+                keys(&[Key::Control, Key::Char('s')]),
+                button(1),
+            ),
+            (
+                "scrolling",
+                Move::Scroll {
+                    at: Some(point),
+                    element: None,
+                    right: 0,
+                    down: 5,
+                },
+                button(1),
+            ),
+            (
+                "dragging",
+                Move::Drag {
+                    from: point,
+                    to: point,
+                },
+                button(1),
+            ),
+            (
+                "a button that has the keyboard",
+                click(MouseButton::Left, 1),
+                button_with_keyboard,
+            ),
+            (
+                "opening something",
+                Move::OpenApp("Notepad".into()),
+                button(1),
+            ),
+            (
+                "another window",
+                Move::FocusWindow("Report".into()),
+                button(1),
+            ),
+        ] {
+            // Only a look at a message.
+            let events = to_the_chat(100);
+            let verdict = follow_from(&step, Some(control.clone()), 1, events);
+            assert_eq!(verdict, None, "{name}: gone to the chat");
+            // The chat lies over the control, and they answer there.
+            let events = one_after_the_other(vec![
+                to_the_chat(100),
+                vec![(350, hidden())],
+                busy(1000),
+                vec![(9000, Control(Some(control.clone())))],
+                back_again(9100),
+            ]);
+            let verdict = follow_from(&step, Some(control), 1, events);
+            assert_eq!(verdict, None, "{name}: answered there, and came back");
+        }
+    }
+
+    #[test]
+    fn a_step_can_be_done_after_coming_back() {
+        use Followed::Did;
+        let single = click(MouseButton::Left, 1);
+        let text = Move::TypeText("Ana".into());
+        let there = || {
+            one_after_the_other(vec![
+                to_the_chat(100),
+                vec![(5000, Input(KEY)), (5050, Input(KEY_UP))],
+            ])
+        };
+        let field = |value: &str| Element {
+            role: "text field",
+            value: Some(value.into()),
+            ..button(1)
+        };
+        for (name, step, control, events, verdict) in [
+            (
+                "typed after coming back",
+                &text,
+                field(""),
+                one_after_the_other(vec![
+                    there(),
+                    back_again(9000),
+                    vec![(10_000, Input(KEY)), (10_050, Input(KEY_UP))],
+                ]),
+                // Nothing of what came before it is left for the next step.
+                Some((12_550, Did(11))),
+            ),
+            (
+                "typed before, and looked at once more",
+                &text,
+                field(""),
+                one_after_the_other(vec![
+                    vec![
+                        (100, Input(KEY)),
+                        (150, Input(KEY_UP)),
+                        (200, Control(Some(field("A")))),
+                    ],
+                    to_the_chat(1000),
+                    back_again(9000),
+                ]),
+                Some((11_700, Did(10))),
+            ),
+            (
+                "the click that brings the app back",
+                &single,
+                button(1),
+                one_after_the_other(vec![
+                    there(),
+                    vec![
+                        (9000, Input(down(LEFT, IN))),
+                        (9100, Input(up(LEFT, IN))),
+                        (9200, Front(window(1, "Word", "Letter"))),
+                    ],
+                ]),
+                Some((9800, Did(8))),
+            ),
+            (
+                "clicked, and gone to a message at once",
+                &single,
+                button(1),
+                one_after_the_other(vec![
+                    vec![(100, Input(down(LEFT, IN))), (150, Input(up(LEFT, IN)))],
+                    to_the_chat(400),
+                    back_again(9000),
+                ]),
+                Some((9850, Did(10))),
+            ),
+        ] {
+            assert_eq!(
+                follow_from(step, Some(control), 1, events),
+                verdict,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_step_may_be_in_another_window_than_the_one_in_front() {
+        // Two windows stand side by side, and the step is in the other one.
+        let step = click(MouseButton::Left, 1);
+        let (word, chrome) = (window(1, "Word", "Letter"), window(7, "Chrome", "News"));
+        let spots = Surroundings {
+            windows: vec![word.clone(), chrome.clone()],
+            ..Surroundings::default()
+        };
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut follow = Follow::new(&step, None, Some(&button(1)), spots, 1, start);
+        let see = |follow: &mut Follow, front: &OpenWindow, ms| {
+            let glance = Glance {
+                controls: vec![button(1)],
+                front: Some(front.clone()),
+            };
+            follow.keep_up(&glance, at(ms));
+            follow.is_away()
+        };
+        assert!(!see(&mut follow, &word, 50));
+        assert!(!see(&mut follow, &chrome, 1000));
+        assert!(see(&mut follow, &window(2, "Chat", "Ana"), 1500));
+        assert!(!see(&mut follow, &chrome, 2000));
+        let input = [down(LEFT, IN), up(LEFT, IN)].map(|input| UserEvent {
+            input,
+            in_our_window: false,
+            at: at(3000),
+        });
+        assert_eq!(follow.look(&input, at(3700)), Some(Followed::Did(2)));
+    }
+
+    #[test]
+    fn a_step_may_lead_to_another_app() {
+        use Followed::{Did, Else};
+        let other = |at| (at, Front(window(7, "Chrome", "News")));
+        for (name, step, events, verdict) in [
+            (
+                "a click on the taskbar",
+                click(MouseButton::Left, 1),
+                vec![
+                    (100, Input(down(LEFT, IN))),
+                    (150, Input(up(LEFT, IN))),
+                    other(300),
+                ],
+                Some((850, Did(2))),
+            ),
+            (
+                "Windows and E",
+                keys(&[Key::Meta, Key::Char('e')]),
+                vec![
+                    (100, Input(SWITCH)),
+                    (150, Input(SWITCH)),
+                    (200, Input(KEY_UP)),
+                    (250, Input(KEY_UP)),
+                    other(400),
+                ],
+                Some((950, Did(2))),
+            ),
+            (
+                "Enter in the Start menu",
+                keys(&[Key::Enter]),
+                vec![(100, Input(KEY)), (150, Input(KEY_UP)), other(300)],
+                Some((850, Did(1))),
+            ),
+            (
+                "a name typed there, with Enter",
+                Move::TypeText("chrome".into()),
+                vec![
+                    (100, Input(KEY)),
+                    (150, Input(KEY_UP)),
+                    (300, Input(KEY)),
+                    (350, Input(KEY_UP)),
+                    other(500),
+                ],
+                Some((2850, Did(3))),
+            ),
+            // Windows calls it by a name that the model does not know.
+            (
+                "an app that was not open before",
+                Move::OpenApp("Browser".into()),
+                vec![
+                    (100, Input(down(LEFT, BESIDE))),
+                    (150, Input(up(LEFT, BESIDE))),
+                    other(300),
+                ],
+                Some((8100, Else)),
+            ),
+        ] {
+            assert_eq!(follow(&step, 1, events), verdict, "{name}");
+        }
+    }
+
+    #[test]
+    fn what_was_done_early_is_used_up() {
+        let events = |inputs: &[UserInput]| -> Vec<UserEvent> {
+            let at = Instant::now();
+            let event = |input: &UserInput| UserEvent {
+                input: *input,
+                in_our_window: false,
+                at,
+            };
+            inputs.iter().map(event).collect()
+        };
+        let text = Move::TypeText("Hi".into());
+        let single = click(MouseButton::Left, 1);
+        let field = button(1);
+        // A click into the next field, the words, and the click after them.
+        let input = events(&[
+            down(LEFT, IN),
+            up(LEFT, IN),
+            KEY,
+            KEY_UP,
+            KEY,
+            KEY_UP,
+            down(LEFT, BESIDE),
+            up(LEFT, BESIDE),
+        ]);
+        assert_eq!(used_by(&text, &field, &input), 5);
+        assert_eq!(used_by(&single, &field, &input), 2);
+        assert_eq!(used_by(&keys(&[Key::Enter]), &field, &input), 0);
+        assert_eq!(used_by(&text, &field, &[]), 0);
     }
 
     #[test]
@@ -752,10 +1295,11 @@ mod tests {
     fn typing_and_shortcuts_are_noticed_without_the_keys() {
         use Followed::{Did, Else};
         let text = Move::TypeText("Hello".into());
-        let keys = Move::PressKeys(vec![sky_platform::Key::Control]);
+        let keys = keys(&[Key::Control, Key::Char('b')]);
         let typing = |count: u64, pause: u64| -> Vec<(u64, Then)> {
             (0..count)
-                .map(|index| (100 + index * pause, Input(KEY)))
+                .map(|index| 100 + index * pause)
+                .flat_map(|down| [(down, Input(KEY)), (down + 50, Input(KEY_UP))])
                 .collect()
         };
         for (name, step, events, verdict) in [
@@ -763,7 +1307,13 @@ mod tests {
                 "typing, with time to think",
                 &text,
                 typing(3, 2000),
-                Some((6600, Did(3))),
+                Some((6650, Did(5))),
+            ),
+            (
+                "someone who looks for each key",
+                &text,
+                typing(8, 1000),
+                Some((9650, Did(15))),
             ),
             (
                 "typing, and then a click on something",
@@ -776,7 +1326,7 @@ mod tests {
                     ]);
                     events
                 },
-                Some((1650, Did(3))),
+                Some((1650, Did(5))),
             ),
             (
                 "typing into our own bar",
@@ -844,6 +1394,15 @@ mod tests {
                 &drag,
                 vec![(100, Input(down(LEFT, IN))), (1500, Input(up(LEFT, far)))],
                 Some((2200, Did(2))),
+            ),
+            (
+                "a window that is moved out of the way",
+                &drag,
+                vec![
+                    (100, Input(down(LEFT, BESIDE))),
+                    (1500, Input(up(LEFT, far))),
+                ],
+                Some((8100, Else)),
             ),
             (
                 "a click is no drag",
@@ -1039,7 +1598,8 @@ mod tests {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let step = click(MouseButton::Left, 1);
-        let mut follow = Follow::new(&step, None, Some(&button(1)), None, 1, start);
+        let nowhere = Surroundings::default();
+        let mut follow = Follow::new(&step, None, Some(&button(1)), nowhere, 1, start);
         follow.keep_up(&Glance::default(), at(100));
         assert_eq!(follow.look(&[], at(2700)), Some(Followed::Else));
         // The same picture as before: the page has only built it anew.

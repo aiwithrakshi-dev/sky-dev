@@ -1,6 +1,7 @@
 use std::{
     collections::VecDeque,
     sync::{Mutex, MutexGuard},
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -20,6 +21,8 @@ pub enum Script {
     Fail(ProviderError),
     /// Never answers.
     Hang,
+    /// Something happens while the model takes its time, and then it answers.
+    Meanwhile(Box<dyn FnOnce() + Send>, Box<Script>),
 }
 
 /// One tool call. Adds a purpose where one is needed.
@@ -50,6 +53,13 @@ pub fn fails(error: ProviderError) -> Script {
 pub fn hangs() -> Script {
     Script::Hang
 }
+
+pub fn meanwhile(action: impl FnOnce() + Send + 'static, then: Script) -> Script {
+    Script::Meanwhile(Box::new(action), Box::new(then))
+}
+
+/// How long a model takes while something happens.
+const PLANNING: Duration = Duration::from_secs(5);
 
 /// Follows a script, whatever is on the screen.
 pub struct ScriptedPlanner {
@@ -125,9 +135,14 @@ impl Planner for ScriptedPlanner {
     ) -> Result<Reply> {
         self.requests().push(request.clone());
         let number = self.requests().len();
-        let next = self.script.lock().unwrap().pop_front();
+        let mut next = self.script.lock().unwrap().pop_front();
+        while let Some(Script::Meanwhile(action, then)) = next {
+            action();
+            tokio::time::sleep(PLANNING).await;
+            next = Some(*then);
+        }
         let (text, calls) = match next {
-            None => ("The script is over.".to_owned(), Vec::new()),
+            None | Some(Script::Meanwhile(..)) => ("The script is over.".to_owned(), Vec::new()),
             Some(Script::Say(text)) => (text, Vec::new()),
             Some(Script::Fail(error)) => return Err(error),
             Some(Script::Hang) => {

@@ -60,10 +60,15 @@ export function Bar({
   const running = isRunning(task);
   const guides = running && task.mode === "guide";
   const listening = voice.state !== "off";
+  const { question } = task;
+  // What is typed now may be a password, and nobody is to get that.
+  const isTheirs = question?.theirs === true;
   let label = "What should Sky-Dev do?";
-  if (guides) label = "Ask about this step";
+  if (isTheirs) label = "Do this in the app first";
+  else if (question && !question.permission) label = "Your answer";
+  else if (guides) label = "Ask about this step";
   else if (running) label = "Change the task";
-  const canSend = text.trim() !== "" && !busy && !blocked;
+  const canSend = text.trim() !== "" && !busy && !blocked && !isTheirs;
 
   // Opening the pill is for typing into it.
   useEffect(() => {
@@ -112,6 +117,7 @@ export function Bar({
         aria-label={label}
         placeholder={listening && !running ? "Say or type what Sky-Dev should do" : label}
         rows={1}
+        disabled={isTheirs}
         className="field-sizing-content max-h-24 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-5 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
         value={text}
         onChange={(event) => {

@@ -4,15 +4,15 @@
 use std::{
     mem,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
 
 use sky_core::{Glance, StepReport};
-use sky_platform::{MARKS_TITLE, PlatformError, Rect, UserEvent, UserInput, Watching};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use sky_platform::{MARKS_TITLE, PlatformError, Point, Rect, UserEvent, UserInput, Watching};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 use tokio::time::sleep;
 
 use super::{
@@ -20,7 +20,8 @@ use super::{
     view,
 };
 use crate::{
-    overlay::{self, Displays},
+    bar_place,
+    overlay::{self, Area, Displays},
     panel,
     platform::System,
     preferences::ModeName,
@@ -37,9 +38,10 @@ const FOLLOW: Duration = Duration::from_millis(300);
 /// How long it stays if nobody does anything.
 const MOST_TIME_LEFT: Duration = Duration::from_secs(2 * 60);
 
-/// The button that takes everything off the screen, with room for its shadow.
+/// The button that takes everything off the screen, with room for its shadow,
+/// in the units of its page.
 const BUTTON: (f64, f64) = (168.0, 60.0);
-/// Between the button and the bottom of the display.
+/// Between the button and the end of the display.
 const MARGIN: f64 = 12.0;
 /// Every button's label begins with this. The page finds out from it.
 const BUTTON_LABEL: &str = "marks-";
@@ -56,12 +58,30 @@ struct Inner {
     drawings: Drawings,
     /// Marked controls that something lies over.
     covered: Vec<u32>,
+    /// Whether what was drawn last stays long enough for its control to move.
+    is_followed: bool,
     canvases: Vec<Canvas>,
     displays: Displays,
+    /// Where the pointer was when something was last drawn. The user is on that
+    /// display, if the bar does not tell.
+    pointer: Option<Point>,
     ticks: u32,
     /// Set once the task is over.
     left: Option<Left>,
-    button: Option<WebviewWindow>,
+    /// The button that clears the screen, and where it is, in screen units.
+    button: Option<(WebviewWindow, Rect)>,
+}
+
+impl Inner {
+    /// On the display that has something on it, or else on the user's.
+    fn canvas(&self) -> Option<&Canvas> {
+        let is_theirs = |canvas: &&Canvas| self.pointer.is_some_and(|at| canvas.page.shows(at));
+        self.canvases
+            .iter()
+            .find(|canvas| canvas.shown.shows_something())
+            .or_else(|| self.canvases.iter().find(is_theirs))
+            .or(self.canvases.first())
+    }
 }
 
 /// The overlay of one display.
@@ -74,8 +94,9 @@ struct Canvas {
 
 struct Left {
     since: Instant,
-    /// Tells when the user works on. Stops listening when it is dropped.
-    watching: Option<Box<dyn Watching>>,
+    /// Tells when the user works on. Stops listening when nobody has it any
+    /// more.
+    watching: Option<Arc<dyn Watching>>,
 }
 
 fn lock(app: &AppHandle) -> MutexGuard<'_, Inner> {
@@ -145,25 +166,21 @@ fn page(window: &WebviewWindow) -> tauri::Result<Page> {
     Ok(Page::new(
         (corner.x, corner.y),
         (size.width, size.height),
-        window.scale_factor()?,
+        System::page_scale(window.scale_factor()?),
         // Windows counts in pixels.
         cfg!(target_os = "macos"),
     ))
 }
 
-/// Draws a step or an explanation. A step that is shown again stays where it
-/// is. `moves_bar` says that the bar may get out of the way for it.
-pub async fn show(app: &AppHandle, report: &StepReport, moves_bar: bool) {
+/// Draws a step or an explanation. `moves_bar` says that the bar may get out
+/// of the way for it. Call [`add`] first.
+pub async fn show(app: &AppHandle, moves_bar: bool) {
+    let pointer = pointer(app).await;
     let (controls, focus) = {
         let mut inner = lock(app);
-        let mode = inner.mode;
-        inner.drawings.add(report, mode);
-        inner.covered.clear();
-        inner.ticks = 0;
-        // What Sky-Dev does itself is over before anything could move.
-        let is_followed = mode == ModeName::Guide || report.deed.is_none();
+        inner.pointer = pointer;
         (
-            is_followed.then(|| inner.drawings.controls()),
+            inner.is_followed.then(|| inner.drawings.controls()),
             inner.drawings.focus(),
         )
     };
@@ -173,10 +190,29 @@ pub async fn show(app: &AppHandle, report: &StepReport, moves_bar: bool) {
     if moves_bar && let Some(focus) = focus {
         panel::make_way(app, focus).await;
     }
+    move_button(app);
     draw(app);
     // Nobody waits for this: it only matters if a menu has just been opened.
     let app = app.clone();
     tauri::async_runtime::spawn(async move { lift(&app).await });
+}
+
+/// Takes in what is to be drawn next. A step that is shown again stays where it
+/// is: then this returns true.
+pub fn add(app: &AppHandle, report: &StepReport) -> bool {
+    let mut inner = lock(app);
+    let mode = inner.mode;
+    inner.covered.clear();
+    inner.ticks = 0;
+    // What Sky-Dev does itself is over before anything could move.
+    inner.is_followed = mode == ModeName::Guide || report.deed.is_none();
+    inner.drawings.add(report, mode)
+}
+
+async fn pointer(app: &AppHandle) -> Option<Point> {
+    System::run(app, |platform| platform.input.pointer())
+        .await
+        .ok()
 }
 
 /// Keeps the numbers of the marked controls right, also when another window of
@@ -207,15 +243,20 @@ fn draw(app: &AppHandle) {
             mode,
             drawings,
             canvases,
+            pointer,
+            button,
             ..
         } = &mut *inner;
-        // Words about no place in particular are said where the bar is.
+        // Words about no place in particular are said where the bar is, or
+        // else where the user is.
+        let their_place = bar.map(|bar| bar.center()).or(*pointer);
         let says_captions = canvases
             .iter()
-            .position(|canvas| bar.is_some_and(|bar| canvas.page.shows(bar.center())))
+            .position(|canvas| their_place.is_some_and(|place| canvas.page.shows(place)))
             .unwrap_or(0);
+        let button = button.as_ref().map(|(_, area)| *area);
         for (index, canvas) in canvases.iter_mut().enumerate() {
-            let drawing = drawings.on(&canvas.page, bar, index == says_captions);
+            let drawing = drawings.on(&canvas.page, bar, button, index == says_captions);
             if drawing == canvas.shown {
                 continue;
             }
@@ -230,8 +271,9 @@ fn draw(app: &AppHandle) {
     view::set_marks(app, can_be_cleared);
 }
 
-/// What has become of everything that is marked. The marks move along.
-pub async fn keep_up(app: &AppHandle) -> Glance {
+/// What has become of everything that is marked. The marks move along, and if
+/// `moves_bar`, the bar does not stay on what the user has to see.
+pub async fn keep_up(app: &AppHandle, moves_bar: bool) -> Glance {
     let (known, covered, closely, turn, displays) = {
         let mut inner = lock(app);
         inner.ticks += 1;
@@ -245,8 +287,9 @@ pub async fn keep_up(app: &AppHandle) -> Glance {
                 .then(|| inner.displays.clone()),
         )
     };
+    // There is none while they are asleep.
     if let Some(before) = displays
-        && overlay::displays(app).is_ok_and(|now| now != before)
+        && overlay::displays(app).is_ok_and(|now| !now.is_empty() && now != before)
     {
         tracing::info!("the displays have changed");
         tauri::async_runtime::spawn(open(app.clone(), turn));
@@ -292,12 +335,22 @@ pub async fn keep_up(app: &AppHandle) -> Glance {
             control.bounds = Rect::new(x, y, 0.0, 0.0);
         }
     }
-    {
+    let focus = {
         let mut inner = lock(app);
         if inner.turn == turn {
             inner.covered = covered;
             inner.drawings.follow(&controls);
         }
+        inner.drawings.focus()
+    };
+    // It may have grown since, or the pointer has left it, or the control has
+    // come under it.
+    if closely
+        && moves_bar
+        && let Some(focus) = focus
+    {
+        panel::make_way(app, focus).await;
+        move_button(app);
     }
     draw(app);
     Glance { controls, front }
@@ -332,10 +385,12 @@ pub fn clear(app: &AppHandle) {
 /// The task is over. What was explained stays until the user works on, and so
 /// does the answer if nobody can read it in the bar. Whoever stopped the task
 /// gets none, and wants a clean screen.
-pub async fn end(app: &AppHandle, mut watching: Option<Box<dyn Watching>>, answer: Option<&str>) {
+pub async fn end(app: &AppHandle, watching: Option<Arc<dyn Watching>>, answer: Option<&str>) {
     let bar_is_there = panel::place(app).is_some();
+    let pointer = pointer(app).await;
     let turn = {
         let mut inner = lock(app);
+        inner.pointer = pointer;
         inner.drawings.end_step();
         match answer {
             Some(answer) if !bar_is_there => inner.drawings.say(answer),
@@ -347,7 +402,7 @@ pub async fn end(app: &AppHandle, mut watching: Option<Box<dyn Watching>>, answe
         } else {
             inner.left = Some(Left {
                 since: Instant::now(),
-                watching: watching.take(),
+                watching,
             });
             Some(inner.turn)
         }
@@ -358,12 +413,12 @@ pub async fn end(app: &AppHandle, mut watching: Option<Box<dyn Watching>>, answe
         return;
     };
     draw(app);
-    settle_button(app).await;
     tauri::async_runtime::spawn(stay(app.clone(), turn));
 }
 
 /// Looks after what is left, without taking a picture of anything.
 async fn stay(app: AppHandle, turn: u64) {
+    settle_button(&app).await;
     loop {
         sleep(FOLLOW).await;
         let is_over = {
@@ -382,7 +437,7 @@ async fn stay(app: AppHandle, turn: u64) {
             draw(&app);
             return;
         }
-        keep_up(&app).await;
+        keep_up(&app, true).await;
     }
 }
 
@@ -396,13 +451,15 @@ pub fn touched(app: &AppHandle, event: UserEvent) {
         UserInput::ButtonDown { at, .. } => Some(at),
         _ => return,
     };
+    let turn = lock(app).turn;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let ours = match at {
             Some(at) => System::run(&app, move |platform| platform.apps.ours_at(at)).await,
             None => Ok(Some(false)),
         };
-        if ours != Ok(Some(true)) {
+        // By now the next task may have begun.
+        if ours != Ok(Some(true)) && lock(&app).turn == turn {
             take_down(&app);
             draw(&app);
         }
@@ -422,7 +479,7 @@ fn take_down(app: &AppHandle) -> u64 {
         (mem::replace(&mut *inner, empty), turn)
     };
     close(old.canvases);
-    overlay::close(old.button.into_iter().collect());
+    overlay::close(old.button.into_iter().map(|(button, _)| button).collect());
     // Ends the watching, which can wait for the thread that watches.
     drop(old.left.and_then(|left| left.watching));
     turn
@@ -432,29 +489,23 @@ fn take_down(app: &AppHandle) -> u64 {
 /// task, and in a guide while the bar is put away.
 pub async fn settle_button(app: &AppHandle) {
     let bar_is_there = panel::place(app).is_some();
-    let (wanted, over, unwanted) = {
+    let (over, unwanted, turn) = {
         let mut inner = lock(app);
         let guides = inner.mode == ModeName::Guide && !inner.canvases.is_empty();
         let wanted = inner.left.is_some() || (guides && !bar_is_there);
         if !wanted {
-            (false, None, inner.button.take())
+            (None, inner.button.take(), inner.turn)
         } else if inner.button.is_some() {
             return;
         } else {
-            // On the display that has something on it.
-            let canvas = inner
-                .canvases
-                .iter()
-                .find(|canvas| canvas.shown != Drawing::default())
-                .or(inner.canvases.first());
-            (true, canvas.map(|canvas| canvas.window.clone()), None)
+            let over = inner.canvas().map(|canvas| canvas.window.clone());
+            (over, None, inner.turn)
         }
     };
-    overlay::close(unwanted.into_iter().collect());
-    let Some(over) = over.filter(|_| wanted) else {
+    overlay::close(unwanted.into_iter().map(|(button, _)| button).collect());
+    let Some(over) = over else {
         return;
     };
-    let turn = lock(app).turn;
     match button(app, &over) {
         Ok(button) => {
             let unused = {
@@ -463,10 +514,12 @@ pub async fn settle_button(app: &AppHandle) {
                     inner.button = Some(button);
                     None
                 } else {
-                    Some(button)
+                    Some(button.0)
                 }
             };
             overlay::close(unused.into_iter().collect());
+            // What is written keeps off it.
+            draw(app);
             lift(app).await;
         }
         // The bar, the tray and the voice can do the same.
@@ -474,9 +527,7 @@ pub async fn settle_button(app: &AppHandle) {
     }
 }
 
-/// The button stands at the bottom, in the middle, where it is in the way of
-/// the least. If the bar is there, it stands at the top.
-fn button(app: &AppHandle, over: &WebviewWindow) -> tauri::Result<WebviewWindow> {
+fn button(app: &AppHandle, over: &WebviewWindow) -> tauri::Result<(WebviewWindow, Rect)> {
     let (width, height) = BUTTON;
     let label = format!("{BUTTON_LABEL}{}", BUTTONS.fetch_add(1, Ordering::Relaxed));
     let button = overlay::drawn_on(app, label, MARKS_TITLE)?
@@ -487,23 +538,95 @@ fn button(app: &AppHandle, over: &WebviewWindow) -> tauri::Result<WebviewWindow>
         // A Mac uses up the first click on a window that is not in front.
         .accept_first_mouse(true)
         .build()?;
-    if let Some(monitor) = over.current_monitor()? {
-        let scale = monitor.scale_factor();
-        let area = monitor.work_area();
-        let across = (f64::from(area.size.width) - width * scale) / 2.0;
-        let down = if panel::is_low(app) {
-            MARGIN * scale
-        } else {
-            f64::from(area.size.height) - (height + MARGIN) * scale
-        };
-        button.set_position(PhysicalPosition::new(
-            area.position.x + across.round() as i32,
-            area.position.y + down.round() as i32,
-        ))?;
-        // Another scaling makes it another size.
-        button.set_size(tauri::LogicalSize::new(width, height))?;
+    let marked = lock(app).drawings.areas();
+    let placed = button_area(app, over, &marked)
+        .and_then(|(area, there)| overlay::put(&button, area).map(|()| there));
+    match placed {
+        Ok(there) => Ok((button, there)),
+        Err(error) => {
+            // The user has worked on in the meantime, and the display that it
+            // was for has no window of ours any more.
+            overlay::close(vec![button]);
+            Err(error)
+        }
     }
-    Ok(button)
+}
+
+/// Moves the button that clears the screen off what is marked now, and to the
+/// end of the display where the bar is not.
+fn move_button(app: &AppHandle) {
+    let (button, before, over, marked) = {
+        let inner = lock(app);
+        let Some((button, area)) = &inner.button else {
+            return;
+        };
+        let Some(canvas) = inner.canvas() else {
+            return;
+        };
+        (
+            button.clone(),
+            *area,
+            canvas.window.clone(),
+            inner.drawings.areas(),
+        )
+    };
+    let moved = button_area(app, &over, &marked).and_then(|(area, there)| {
+        if there != before {
+            overlay::put(&button, area)?;
+        }
+        Ok(there)
+    });
+    match moved {
+        Ok(there) => {
+            if let Some((_, area)) = &mut lock(app).button {
+                *area = there;
+            }
+        }
+        Err(error) => tracing::warn!(%error, "could not move the button that clears the screen"),
+    }
+}
+
+/// Where the button belongs on the display of an overlay: for the window
+/// itself, and in screen units.
+fn button_area(
+    app: &AppHandle,
+    over: &WebviewWindow,
+    marked: &[Rect],
+) -> tauri::Result<(Area, Rect)> {
+    let monitor = over
+        .current_monitor()?
+        .or(over.primary_monitor()?)
+        .ok_or(tauri::Error::WindowNotFound)?;
+    let scale = monitor.scale_factor();
+    // Pixels to a unit of the screen. Windows counts in pixels.
+    let unit = if cfg!(target_os = "macos") {
+        scale
+    } else {
+        1.0
+    };
+    let page = System::page_scale(scale) / unit;
+    let room = monitor.work_area();
+    let display = Rect::new(
+        f64::from(room.position.x) / unit,
+        f64::from(room.position.y) / unit,
+        f64::from(room.size.width) / unit,
+        f64::from(room.size.height) / unit,
+    );
+    let size = (BUTTON.0 * page, BUTTON.1 * page);
+    let at_top = panel::is_low(app);
+    let there = bar_place::for_button(display, size, MARGIN * page, at_top, marked);
+    let pixels = |length: f64| (length * unit).round();
+    let area = Area {
+        corner: PhysicalPosition::new(pixels(there.x) as i32, pixels(there.y) as i32),
+        size: PhysicalSize::new(pixels(there.width) as u32, pixels(there.height) as u32),
+        scale,
+    };
+    Ok((area, there))
+}
+
+/// Whether a window is the small button that clears the screen.
+pub fn is_button(window: &WebviewWindow) -> bool {
+    window.label().starts_with(BUTTON_LABEL)
 }
 
 /// Whether there is something on the screen that the user can clear.

@@ -91,6 +91,13 @@ impl Observation {
         })
     }
 
+    /// Whether anything looks different from an earlier observation, or a
+    /// control says something else: a number that goes up by one can hardly be
+    /// seen.
+    pub(crate) fn differs_from(&self, earlier: &Self) -> bool {
+        self.changed_since(Some(earlier)).next().is_some() || self.list() != earlier.list()
+    }
+
     /// Whether something happened since an earlier look. Counts only on the
     /// display with this position, if it is on one.
     pub(crate) fn has_moved_on_from(&self, earlier: &Self, at: Option<Point>) -> bool {
@@ -109,6 +116,16 @@ impl Observation {
 
     pub(crate) fn element(&self, id: u32) -> Option<&Element> {
         self.elements().iter().find(|element| element.id == id)
+    }
+
+    /// The control that has taken the place of one that is gone: a page that
+    /// loads anew builds all of them anew.
+    pub(crate) fn same_as(&self, gone: &Element) -> Option<&Element> {
+        self.elements().iter().find(|element| {
+            element.role == gone.role
+                && element.label == gone.label
+                && element.bounds.contains(gone.bounds.center())
+        })
     }
 
     fn elements(&self) -> &[Element] {
@@ -160,21 +177,17 @@ impl Observation {
                 let element = self.element(*id).ok_or_else(|| {
                     format!("there is no control {id} in the latest list. It may have disappeared")
                 })?;
-                usable(element)?;
                 Ok((element.bounds.center(), Some(element)))
             }
             Place::Named(name) => {
                 let element = self.named(name)?;
-                usable(element)?;
                 Ok((element.bounds.center(), Some(element)))
             }
             Place::Pointer => {
                 let position = self
                     .pointer
                     .ok_or_else(|| "it is not known where the pointer is".to_owned())?;
-                let element = self.element_at(position);
-                element.map_or(Ok(()), usable)?;
-                Ok((position, element))
+                Ok((position, self.element_at(position)))
             }
             Place::Pixel { display, x, y } => {
                 let shot = self
@@ -296,6 +309,8 @@ impl Observation {
     }
 }
 
+/// Whether something can be done with a control. The error is written for the
+/// model.
 pub(crate) fn usable(element: &Element) -> std::result::Result<(), String> {
     if element.enabled {
         Ok(())
@@ -447,8 +462,6 @@ mod tests {
 
         for (place, reason) in [
             (Place::Element(9), "no control 9"),
-            (Place::Element(3), "disabled"),
-            (Place::Named("Gone".into()), "disabled"),
             (Place::Named("Sending".into()), "called \"Sending\""),
             (pixel(3, 0.0, 0.0), "no display 3"),
             (pixel(1, 1280.0, 0.0), "outside"),
@@ -574,9 +587,27 @@ mod tests {
             enabled: false,
             ..send
         };
-        let error = look(vec![off]).locate(&Place::Pointer).unwrap_err();
-        assert!(error.contains("disabled"), "{error}");
+        assert!(usable(&off).unwrap_err().contains("disabled"));
         assert!(observation().locate(&Place::Pointer).is_err());
+    }
+
+    #[test]
+    fn a_control_that_was_built_anew_is_found_again() {
+        let save = |id, x| element(id, "Save", Rect::new(x, 100.0, 40.0, 20.0));
+        let screen = |elements| Observation {
+            window: Some(WindowContents {
+                elements,
+                ..observation().window.unwrap()
+            }),
+            ..Observation::default()
+        };
+        let gone = save(5, 200.0);
+        let now = screen(vec![save(8, 400.0), save(9, 202.0)]);
+        assert_eq!(now.same_as(&gone).map(|now| now.id), Some(9));
+        assert_eq!(screen(vec![save(8, 400.0)]).same_as(&gone), None);
+        // The same place, but something else.
+        let other = element(9, "Delete", Rect::new(200.0, 100.0, 40.0, 20.0));
+        assert_eq!(screen(vec![other]).same_as(&gone), None);
     }
 
     #[test]

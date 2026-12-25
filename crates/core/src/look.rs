@@ -1,11 +1,12 @@
 //! Looks at a real computer.
 
 use std::{
+    sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
 
-use sky_platform::{Frame, Platform, PlatformError, Rect, Result, Which};
+use sky_platform::{Frame, Platform, PlatformError, Rect, Result, Which, WindowContents};
 
 use crate::{BackgroundHands, Observation, Shot};
 
@@ -15,9 +16,32 @@ const QUALITY: u8 = 80;
 /// For the list of controls, on top of the pictures.
 const LIST_TOKENS: usize = 2000;
 
+/// Where fields for passwords and codes were at the last look.
+///
+/// A picture is not taken at the very moment in which the window is read. A
+/// page that goes on by itself after the last digit may be gone when it is
+/// read, and still be in the picture.
+#[derive(Debug, Default)]
+pub struct Secrets(Mutex<Vec<Rect>>);
+
+impl Secrets {
+    /// What has to be black in the pictures: every such field that is there
+    /// now, or was at the last look. Without a window nobody knows, so what is
+    /// known stays.
+    fn areas(&self, window: Option<&WindowContents>) -> Vec<Rect> {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut areas = last.clone();
+        if let Some(window) = window {
+            last.clone_from(&window.secrets);
+            areas.extend(&window.secrets);
+        }
+        areas
+    }
+}
+
 /// Every display, and the controls of the window in front. Blocks for a
 /// moment.
-pub fn look_at_screen(platform: &Platform) -> Result<Observation> {
+pub fn look_at_screen(platform: &Platform, secrets: &Secrets) -> Result<Observation> {
     let start = Instant::now();
     // At the same time, because both mostly wait for the system.
     let (pictures, window) = thread::scope(|scope| {
@@ -28,22 +52,20 @@ pub fn look_at_screen(platform: &Platform) -> Result<Observation> {
             .unwrap_or_else(|_| Err(PlatformError::system("Reading the window", "it crashed")));
         (pictures, window)
     });
-    let (pictures, captured) = pictures?;
+    let (pictures, captured, shrunk) = pictures?;
     // The agent can work from the pictures alone.
     let window = window
         .inspect_err(|error| tracing::warn!(%error, "could not read the window"))
         .ok();
     let encoding = Instant::now();
-    let secrets: &[Rect] = window
-        .as_ref()
-        .map_or(&[], |window| window.secrets.as_slice());
+    let secrets = secrets.areas(window.as_ref());
     let shots = (1..)
         .zip(pictures)
-        .map(|(number, picture)| shot(number, picture, secrets))
+        .map(|(number, picture)| shot(number, picture, &secrets))
         .collect::<Result<_>>()?;
     tracing::info!(
         capture_ms = captured.as_millis() as u64,
-        encode_ms = encoding.elapsed().as_millis() as u64,
+        encode_ms = (shrunk + encoding.elapsed()).as_millis() as u64,
         total_ms = start.elapsed().as_millis() as u64,
         "looked"
     );
@@ -59,19 +81,25 @@ pub fn look_at_screen(platform: &Platform) -> Result<Observation> {
     })
 }
 
-/// Every display, already as small as a model gets it.
-fn pictures(platform: &Platform) -> Result<(Vec<Frame>, Duration)> {
+/// Every display, already as small as a model gets it, with the time for
+/// taking the pictures and for making them small.
+fn pictures(platform: &Platform) -> Result<(Vec<Frame>, Duration, Duration)> {
     let start = Instant::now();
+    let mut shrunk = Duration::ZERO;
     let mut pictures = Vec::new();
     for display in platform.capture.displays()? {
         match platform.capture.capture(&display) {
-            Ok(frame) => pictures.push(frame.downscaled(LONGEST_EDGE)),
+            Ok(frame) => {
+                let start = Instant::now();
+                pictures.push(frame.downscaled(LONGEST_EDGE));
+                shrunk += start.elapsed();
+            }
             // It was unplugged a moment ago.
             Err(PlatformError::DisplayGone) => {}
             Err(error) => return Err(error),
         }
     }
-    Ok((pictures, start.elapsed()))
+    Ok((pictures, start.elapsed().saturating_sub(shrunk), shrunk))
 }
 
 /// No model gets to see what is in a field for a password or a code. Dots
@@ -129,7 +157,11 @@ pub fn look_at_pointer(platform: &Platform) -> Result<Observation> {
 }
 
 /// Nothing but the window that the task works in. Blocks for a moment.
-pub fn look_at_window(platform: &Platform, background: &BackgroundHands) -> Result<Observation> {
+pub fn look_at_window(
+    platform: &Platform,
+    background: &BackgroundHands,
+    secrets: &Secrets,
+) -> Result<Observation> {
     let read = |which| platform.accessibility.read(which, LIST_TOKENS);
     let mut contents = match background.window() {
         // It may have been closed by the last step.
@@ -140,10 +172,11 @@ pub fn look_at_window(platform: &Platform, background: &BackgroundHands) -> Resu
     background.mark_typing(&mut contents);
 
     // The agent can work from the list alone.
+    let secrets = secrets.areas(Some(&contents));
     let shots = platform
         .capture
         .capture_window(contents.window)
-        .and_then(|frame| shot(1, frame.downscaled(LONGEST_EDGE), &contents.secrets))
+        .and_then(|frame| shot(1, frame.downscaled(LONGEST_EDGE), &secrets))
         .inspect_err(|error| tracing::warn!(%error, "could not see the window"))
         .into_iter()
         .collect();
@@ -153,4 +186,30 @@ pub fn look_at_window(platform: &Platform, background: &BackgroundHands) -> Resu
         one_window: true,
         pointer: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use sky_platform::WindowId;
+
+    use super::*;
+
+    #[test]
+    fn a_code_stays_black_while_the_page_changes() {
+        let code = Rect::new(100.0, 200.0, 80.0, 20.0);
+        let pin = Rect::new(300.0, 200.0, 80.0, 20.0);
+        let window = |secrets: &[Rect]| WindowContents {
+            secrets: secrets.to_vec(),
+            ..WindowContents::withheld(WindowId(1), "Browser".into())
+        };
+        let known = Secrets::default();
+        assert_eq!(known.areas(Some(&window(&[]))), []);
+        assert_eq!(known.areas(Some(&window(&[code]))), [code]);
+        // The window could not be read, and then the next page is there.
+        assert_eq!(known.areas(None), [code]);
+        assert_eq!(known.areas(Some(&window(&[pin]))), [code, pin]);
+        // The page before it is gone from the pictures as well by now.
+        assert_eq!(known.areas(Some(&window(&[]))), [pin]);
+        assert_eq!(known.areas(None), []);
+    }
 }

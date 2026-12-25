@@ -23,7 +23,7 @@ import { ModePicker } from "./ModePicker";
 import { MODES } from "./modes";
 import { QuestionCard } from "./QuestionCard";
 import { SystemPermissions } from "./SystemPermissions";
-import { isRunning } from "./task";
+import { isRunning, wordsOf } from "./task";
 import { bad, button, link, muted, quietButton, sheet } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
@@ -257,7 +257,7 @@ export function Panel() {
               // What the answer was about goes with it.
               if (task.marks) void clearMarks();
             }}
-            onTryAgain={() => void run(() => start(task.request))}
+            onTryAgain={() => void run(() => start(task.wish))}
           />
         )}
         {outcome && (
@@ -344,7 +344,7 @@ function Progress({ task, onPutAway, onTryAgain }: ProgressProps) {
       </p>
       {guides && <GuideStep task={task} />}
       {!open && latest && !task.result && !guides && (
-        <p className="mt-1 truncate">{latest.description}</p>
+        <p className="mt-1 truncate">{latest.deed ? latest.description : wordsOf(latest)}</p>
       )}
       {open && task.steps.length > 0 && (
         <ol
@@ -360,8 +360,9 @@ function Progress({ task, onPutAway, onTryAgain }: ProgressProps) {
                 {step.deed && step.number}
               </span>
               <div className="min-w-0 wrap-break-word">
-                <p>{step.description}</p>
-                <p className={muted}>{step.purpose}</p>
+                {/* An explanation has no words but its own. */}
+                <p>{step.deed ? step.description : wordsOf(step)}</p>
+                {step.deed && <p className={muted}>{step.purpose}</p>}
                 {step.caution && (
                   <p className="text-amber-800 dark:text-amber-300">{step.caution}</p>
                 )}

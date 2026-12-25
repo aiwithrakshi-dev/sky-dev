@@ -69,6 +69,11 @@ impl Apps for SystemApps {
     fn front(&self) -> Result<Option<OpenWindow>> {
         let window = front();
         let theirs = !window.is_invalid() && process::id_of(window) != std::process::id();
+        let window = if open_windows::is_desktop(window) {
+            open_windows::desktop()
+        } else {
+            window
+        };
         Ok(theirs.then(|| describe(window)))
     }
 
@@ -109,6 +114,17 @@ impl Apps for SystemApps {
         Ok(())
     }
 
+    fn may_take_the_keyboard(&self) -> Result<()> {
+        input::nudge()
+    }
+
+    fn leave_ours(&self) -> Result<()> {
+        if self.ours_in_front()? {
+            self.bring_to_front(open_windows::id(open_windows::behind_ours()?))?;
+        }
+        Ok(())
+    }
+
     fn bring_to_front(&self, window: WindowId) -> Result<()> {
         let window = open_windows::handle(window);
         // SAFETY: an invalid window makes these fail.
@@ -120,11 +136,16 @@ impl Apps for SystemApps {
             }
             small
         };
-        if front() == window && !restored {
+        // Windows may put another window behind the icons of the desktop.
+        let is_there = || {
+            let front = front();
+            front == window || open_windows::is_desktop(window) && open_windows::is_desktop(front)
+        };
+        if is_there() && !restored {
             return Ok(());
         }
         let start = Instant::now();
-        while front() != window {
+        while !is_there() {
             if start.elapsed() > RAISE_TIMEOUT {
                 return Err(PlatformError::system(RAISING, "Windows did not allow it"));
             }
@@ -137,7 +158,7 @@ impl Apps for SystemApps {
             }
             // It is usually in front at once.
             let asked = Instant::now();
-            while front() != window && asked.elapsed() < RAISE_AGAIN {
+            while !is_there() && asked.elapsed() < RAISE_AGAIN {
                 thread::sleep(LOOK_AGAIN);
             }
         }

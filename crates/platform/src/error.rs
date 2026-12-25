@@ -45,6 +45,18 @@ pub enum PlatformError {
 }
 
 impl PlatformError {
+    /// What happened, for the log. That one holds no names of windows, and
+    /// nothing that was typed or said.
+    #[must_use]
+    pub fn for_log(&self) -> String {
+        match self {
+            Self::NoSuchKey(_) => "no such key".to_owned(),
+            Self::NoSuchApp(_) => "no such app".to_owned(),
+            Self::NoSuchWindow { .. } => "no such window".to_owned(),
+            other => other.to_string(),
+        }
+    }
+
     pub fn system(action: &'static str, reason: impl ToString) -> Self {
         // System messages often end in a full stop and a line break.
         let reason = reason.to_string();
@@ -52,5 +64,29 @@ impl PlatformError {
             action,
             reason: reason.trim_end_matches(['.', '\r', '\n', ' ']).to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_gets_no_names() {
+        for error in [
+            PlatformError::NoSuchKey('Ü'),
+            PlatformError::NoSuchApp("Ana salary".into()),
+            PlatformError::NoSuchWindow {
+                title: "Ana salary".into(),
+                open: "“Ana salary letter”".into(),
+            },
+        ] {
+            let log = error.for_log();
+            assert!(!log.contains("Ana") && !log.contains('Ü'), "{log}");
+        }
+        assert_eq!(
+            PlatformError::ControlGone.for_log(),
+            PlatformError::ControlGone.to_string()
+        );
     }
 }

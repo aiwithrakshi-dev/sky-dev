@@ -12,7 +12,8 @@ use std::{sync::Arc, time::Duration};
 use serde_json::json;
 use sky_core::{Agent, Caution, Event, Mode, Outcome, Session, Settings};
 use sky_fake_desktop::{
-    Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, together,
+    Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, meanwhile,
+    together,
 };
 use sky_platform::{UserEvent, UserInput};
 use tokio::time::{Instant, sleep};
@@ -51,6 +52,20 @@ impl User {
 
     fn types(&self, text: &str) {
         self.does(self.mail.is_typed_into(text));
+    }
+
+    /// Goes to another app with Alt and Tab, or comes back from it.
+    fn goes_to(&self, app: Option<&str>) {
+        self.does(self.mail.is_left_for(app));
+    }
+
+    /// Does something once a minute has passed.
+    fn does_later(&self, action: fn(&Self)) {
+        let user = self.clone();
+        tokio::spawn(async move {
+            sleep(Duration::from_secs(60)).await;
+            action(&user);
+        });
     }
 
     /// Does one thing after the other, each time a step is shown.
@@ -157,6 +172,13 @@ async fn a_question_is_answered_in_one_reply() {
     let (news, _) = guide.planner.news(0);
     let pointer = "Their pointer is at 150,90 on display 1, on control 3.";
     assert!(news.contains(pointer), "{news}");
+    // Or pointed at when they said it, wherever it is by now.
+    let moved = Guide::new(Answers::Never, [done()]);
+    moved.user.mail.point_at(Some("More"));
+    let sync = sky_platform::Point::new(300.0, 180.0);
+    moved.user.session.pointed_at(Some(sync));
+    assert_eq!(moved.run().await, finished());
+    assert!(moved.planner.news(0).0.contains(pointer));
     let system = &guide.planner.requests()[0].system;
     assert!(system.contains("This is a guide"));
 }
@@ -342,26 +364,318 @@ async fn the_model_is_only_asked_when_something_else_has_happened() {
 
 #[tokio::test(start_paused = true)]
 async fn other_apps_are_nobodys_business() {
-    let guide = Guide::new(Answers::Never, [click("More"), done()]);
+    let steps: Vec<(&str, Script, fn(&User))> = vec![
+        ("a click", click("More"), |user| user.clicks("More")),
+        (
+            "typing",
+            call("type_text", json!({ "element_id": "$To", "text": "Sam" })),
+            |user| {
+                user.clicks("To");
+                user.types("Sam");
+            },
+        ),
+        (
+            "typing what only they know",
+            call("type_text", json!({})),
+            |user| user.types("Sam"),
+        ),
+        (
+            "a shortcut",
+            call("press_keys", json!({ "keys": "ctrl+s" })),
+            |user| user.types("s"),
+        ),
+        (
+            "scrolling",
+            call(
+                "scroll",
+                json!({ "element_id": "$More", "direction": "down", "steps": 3 }),
+            ),
+            |user| user.does(vec![UserInput::Wheel]),
+        ),
+        (
+            "opening an app",
+            call("open_app", json!({ "name": "Notepad" })),
+            |user| user.goes_to(Some("Notepad")),
+        ),
+    ];
+    for (name, step, is_done) in steps {
+        let guide = Guide::new(Answers::Never, [step, done()]);
+        guide.user.clicks("New message");
+        let user = guide.user.clone();
+        guide.user.does_in_turn(vec![|user| {
+            // They answer a message, for a few minutes.
+            user.goes_to(Some("Chat"));
+            user.types("On my way");
+            user.does(vec![UserInput::Wheel]);
+        }]);
+        let later = tokio::spawn(async move {
+            sleep(Duration::from_secs(300)).await;
+            let looks = user.mail.looks();
+            user.types("See you");
+            user.goes_to(None);
+            sleep(Duration::from_secs(60)).await;
+            is_done(&user);
+            looks
+        });
+        assert_eq!(guide.run().await, finished(), "{name}");
+        // No picture was taken while the chat was in front, and nothing about
+        // it was sent.
+        assert_eq!(later.await.unwrap(), 1, "{name}");
+        assert_eq!(guide.requests(), 2, "{name}");
+        let (news, _) = guide.planner.news(1);
+        assert!(news.contains("The person did this step"), "{name}: {news}");
+        assert!(!news.contains("Chat"), "{name}: {news}");
+        assert!(!guide.user.session.is_elsewhere());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn nor_are_they_while_the_model_plans() {
+    // The user goes to a chat while the model thinks, and the model makes a
+    // mistake. Nobody looks before they are back.
+    let guide = Guide::new(Answers::Never, []);
     let user = guide.user.clone();
-    guide.user.does_in_turn(vec![|user| {
-        // They answer a message, for a few minutes.
-        user.mail.is_left_for(Some("Chat"));
-        user.types("On my way");
-    }]);
-    let later = tokio::spawn(async move {
-        sleep(Duration::from_secs(300)).await;
-        let looks = user.mail.looks();
-        user.types("See you");
-        user.mail.is_left_for(None);
-        sleep(Duration::from_secs(60)).await;
-        user.clicks("More");
-        looks
+    let user_again = guide.user.clone();
+    let guide = Guide {
+        planner: Arc::new(ScriptedPlanner::new([
+            meanwhile(
+                move || user.goes_to(Some("Chat")),
+                call("click", json!({ "label": "Nothing like this" })),
+            ),
+            // The same while it plans a place in a picture.
+            meanwhile(
+                move || user_again.goes_to(Some("Chat")),
+                call("click", json!({ "x": 150, "y": 90 })),
+            ),
+            done(),
+        ])),
+        ..guide
+    };
+    guide.user.does_later(|user| user.goes_to(None));
+    let user = guide.user.clone();
+    tokio::spawn(async move {
+        sleep(Duration::from_secs(90)).await;
+        user.goes_to(None);
+        sleep(Duration::from_secs(30)).await;
+        user.clicks("Sync");
     });
     assert_eq!(guide.run().await, finished());
-    // No picture was taken while the chat was in front, and none was sent.
-    assert_eq!(later.await.unwrap(), 1);
+    assert!(guide.user.person.events().contains(&Event::Away));
+    for request in 0..guide.requests() {
+        let (news, _) = guide.planner.news(request);
+        assert!(!news.contains("Chat"), "{news}");
+    }
+    assert_eq!(guide.shown(), ["Click the button “Sync”"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_may_lead_to_another_app_itself() {
+    let guide = Guide::new(Answers::Never, [click("Sync"), done()]);
+    guide.user.does_in_turn(vec![|user| {
+        user.clicks("Sync");
+        // Not with Alt and Tab: the click has opened it.
+        let _ = user.mail.is_left_for(Some("Browser"));
+    }]);
+    let start = Instant::now();
+    assert_eq!(guide.run().await, finished());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    let (news, _) = guide.planner.news(1);
+    assert!(news.contains("of the app \"Browser\""), "{news}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_done_before_i_did_it_is_not_the_next_step() {
+    let guide = Guide::new(
+        Answers::Never,
+        [
+            together(vec![
+                ("type_text", json!({ "element_id": "$To", "text": "Sam" })),
+                (
+                    "type_text",
+                    json!({ "element_id": "$Message", "text": "Hi" }),
+                ),
+                ("click", json!({ "element_id": "$Send" })),
+            ]),
+            done(),
+        ],
+    );
+    guide.user.clicks("New message");
+    let user = guide.user.clone();
+    guide.user.does_in_turn(vec![
+        |user| {
+            user.clicks("To");
+            user.types("Sam");
+        },
+        |_| {},
+        |user| user.clicks("Send"),
+    ]);
+    tokio::spawn(async move {
+        // Pressed before Sky-Dev has noticed it by itself.
+        sleep(Duration::from_millis(600)).await;
+        user.session.did_it(Instant::now().into_std());
+        sleep(Duration::from_secs(30)).await;
+        // The second step is still there.
+        assert_eq!(
+            user.mail.drawn(),
+            ["Type “Hi” into the text field “Message”"]
+        );
+        user.clicks("Message");
+        user.types("Hi");
+    });
+    assert_eq!(guide.run().await, finished());
+    let sent = [("Sam".to_owned(), "Hi".to_owned())];
+    assert_eq!(guide.user.mail.sent(), sent);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_spot_is_only_named_by_what_is_there() {
+    let spot = || call("click", json!({ "x": 150, "y": 90 }));
+    // A page is around everything on it, and says nothing about the spot.
+    let guide = Guide::new(Answers::Never, [spot(), done()]);
+    guide.user.mail.is_covered_by("document", "Sheet");
+    guide.user.does_later(|user| user.clicks("Sync"));
+    assert_eq!(guide.run().await, finished());
+    assert_eq!(guide.shown(), ["Click a spot that has no name"]);
+    // So the Decider is asked.
+    let questions = guide.decider.questions();
+    assert!(questions[0].facts.contains("a spot that has no name"));
+
+    // The user has moved on in the picture that the model has seen.
+    let guide = Guide::new(Answers::Never, []);
+    let user = guide.user.clone();
+    let guide = Guide {
+        planner: Arc::new(ScriptedPlanner::new([
+            meanwhile(move || user.clicks("New message"), spot()),
+            done(),
+        ])),
+        ..guide
+    };
+    assert_eq!(guide.run().await, finished());
+    assert!(guide.shown().is_empty());
+    let (news, pictures) = guide.planner.news(1);
+    assert!(news.contains("has changed since your picture"), "{news}");
+    assert_eq!(pictures, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_control_that_was_built_anew_is_marked_again() {
+    let guide = Guide::new(Answers::Never, [click("More"), done()]);
+    guide
+        .user
+        .does_in_turn(vec![|user| user.mail.is_loaded_again()]);
+    guide.user.does_later(|user| user.clicks("More"));
+    assert_eq!(guide.run().await, finished());
+    let shown = guide.user.mail.shown();
+    assert_eq!(shown.len(), 2);
+    let numbers: Vec<_> = shown
+        .iter()
+        .map(|report| report.element.as_ref().unwrap().id)
+        .collect();
+    assert_ne!(numbers[0], numbers[1]);
+    assert_eq!(shown[0].description, shown[1].description);
+    // The model has not heard of it.
     assert_eq!(guide.requests(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_words_yes_and_allow_are_for_is_looked_into() {
+    for control in ["Yes", "Allow"] {
+        let mut guide = Guide::new(
+            Answers::Never,
+            [call("click", json!({ "x": 150, "y": 90 })), done()],
+        );
+        guide.decider = Arc::new(ScriptedDecider::new(Some("careful")));
+        guide.user.mail.is_covered_by("button", control);
+        guide
+            .user
+            .does_later(|user| user.session.did_it(Instant::now().into_std()));
+        assert_eq!(guide.run().await, finished());
+        let shown = guide.user.mail.shown();
+        let warned: Vec<_> = shown.iter().map(|step| step.would_ask.is_some()).collect();
+        assert_eq!(warned, [false, true], "{control}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn pointing_at_a_protection_comes_with_a_warning() {
+    let guide = Guide::new(
+        Answers::Never,
+        [together(vec![
+            (
+                "annotate",
+                json!({ "x": 150, "y": 90, "text": "This turns it off" }),
+            ),
+            ("done", json!({ "summary": "x" })),
+        ])],
+    );
+    guide
+        .user
+        .mail
+        .is_covered_by("button", "Real-time protection");
+    assert_eq!(guide.run().await, finished());
+    let shown = guide.user.mail.shown();
+    assert!(shown[0].would_ask.unwrap().contains("protects"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_cannot_be_used_can_still_be_explained() {
+    let guide = Guide::new(
+        Answers::Never,
+        [together(vec![
+            (
+                "annotate",
+                json!({ "element_id": "$Sync", "text": "Fetches new mail" }),
+            ),
+            ("done", json!({ "summary": "x" })),
+        ])],
+    );
+    guide.user.mail.is_grey("Sync");
+    assert_eq!(guide.run().await, finished());
+    assert_eq!(guide.requests(), 1);
+    assert_eq!(guide.user.mail.drawn(), ["Note: Fetches new mail"]);
+
+    // But nobody is told to click it.
+    let guide = Guide::new(Answers::Never, [click("Sync"), done()]);
+    guide.user.mail.is_grey("Sync");
+    assert_eq!(guide.run().await, finished());
+    assert!(guide.shown().is_empty());
+    assert!(guide.planner.news(1).0.contains("is disabled"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_may_be_typed_anywhere() {
+    for step in [
+        call("ask_user", json!({ "question": "Which Sam?" })),
+        // A question for permission, to see something that is often a trick.
+        call("open_app", json!({ "name": "PowerShell" })),
+    ] {
+        let guide = Guide::new(Answers::Never, [step, done()]);
+        let user = guide.user.clone();
+        guide
+            .user
+            .person
+            .when_asked(move || user.session.instruct("The one from work".to_owned()));
+        let start = Instant::now();
+        assert_eq!(guide.run().await, finished());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        let (news, _) = guide.planner.news(1);
+        assert!(news.contains("has just said something new"), "{news}");
+        assert!(
+            news.contains("The person says: The one from work"),
+            "{news}"
+        );
+        assert!(!news.contains("did not allow"), "{news}");
+    }
+
+    // Nobody waits for an answer for ever.
+    let guide = Guide::new(
+        Answers::Never,
+        [
+            call("ask_user", json!({ "question": "Which Sam?" })),
+            done(),
+        ],
+    );
+    assert_eq!(guide.run().await, Outcome::NobodyThere(PATIENCE));
 }
 
 #[tokio::test(start_paused = true)]
@@ -416,6 +730,43 @@ async fn nothing_is_drawn_or_noticed_during_a_pause() {
     );
     assert_eq!(guide.shown(), [more.clone(), more]);
     assert_eq!(guide.requests(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn going_on_after_a_pause_does_not_look_at_another_app() {
+    let guide = Guide::new(Answers::Never, [click("More"), done()]);
+    let user = guide.user.clone();
+    guide.user.does_in_turn(vec![|user| {
+        user.session.pause();
+        user.goes_to(Some("Bank"));
+    }]);
+    let later = tokio::spawn(async move {
+        sleep(Duration::from_secs(30)).await;
+        // The bar floats above the bank's window.
+        user.session.resume();
+        sleep(Duration::from_secs(60)).await;
+        let looks = (user.mail.looks(), user.session.is_elsewhere());
+        user.goes_to(None);
+        sleep(Duration::from_secs(5)).await;
+        let back = user.mail.looks();
+        user.clicks("More");
+        (looks, back)
+    });
+    assert_eq!(guide.run().await, finished());
+    // Once they are back, one look shows that the step is still the right one.
+    assert_eq!(later.await.unwrap(), ((1, true), 2));
+    assert_eq!(guide.requests(), 2);
+    assert!(!guide.planner.news(1).0.contains("Bank"));
+
+    // A pause that is over before anyone has looked at it.
+    let guide = Guide::new(Answers::Never, [click("More"), done()]);
+    guide.user.does_in_turn(vec![|user| {
+        user.session.pause();
+        user.session.resume();
+    }]);
+    guide.user.does_later(|user| user.clicks("More"));
+    assert_eq!(guide.run().await, finished());
+    assert_eq!(guide.shown().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

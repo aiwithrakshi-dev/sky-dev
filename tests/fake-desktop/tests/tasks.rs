@@ -182,6 +182,68 @@ async fn passwords_are_never_typed() {
 }
 
 #[tokio::test]
+async fn nobody_is_asked_to_tell_their_password() {
+    let asks = |question: &str| call("ask_user", json!({ "question": question }));
+    let done = || call("done", json!({ "summary": "x" }));
+    let password = || call("click", json!({ "element_id": "$Password" }));
+    for (answers, says) in [
+        (Answers::Yes, "they have done it"),
+        (Answers::No, "did not want to do it"),
+    ] {
+        for (request, script) in [
+            (1, vec![asks("Please enter your password."), done()]),
+            // Sky-Dev was just told that this is the user's. Whatever the model
+            // says then, in whatever language, is about that.
+            (2, vec![password(), asks("Ta, laipni lūdzu."), done()]),
+        ] {
+            let test = Test::new(answers, script);
+            assert_eq!(test.run().await, finished("x"));
+            assert_eq!(test.person.handed_over().len(), 1);
+            let (news, _) = test.planner.news(request);
+            assert!(news.contains(says), "{news}");
+            // What the pretend user answers to any other question.
+            assert!(!news.contains("To Sam"), "{news}");
+        }
+    }
+    // Only the next question is.
+    let test = Test::new(
+        Answers::Yes,
+        [
+            password(),
+            call("click", json!({ "element_id": "$New message" })),
+            asks("Which Sam?"),
+            done(),
+        ],
+    );
+    test.run().await;
+    assert!(test.person.handed_over().is_empty());
+    assert!(test.planner.news(3).0.contains("To Sam"));
+}
+
+#[tokio::test]
+async fn new_words_take_a_question_for_permission_away() {
+    let mut test = Test::new(
+        Answers::Never,
+        [
+            call("click", json!({ "element_id": "$Delete all mail" })),
+            call("done", json!({ "summary": "x" })),
+        ],
+    );
+    test.settings.time_to_confirm = Duration::from_secs(10);
+    let session = test.session.clone();
+    test.person
+        .when_asked(move || session.instruct("Only show me".to_owned()));
+    let start = Instant::now();
+    assert_eq!(test.run().await, finished("x"));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!test.mail.emptied());
+    let (news, _) = test.planner.news(1);
+    assert!(news.contains("The person says: Only show me"), "{news}");
+    // They have not said no, so nothing is said about that.
+    assert!(!news.contains("did not allow"), "{news}");
+}
+
+#[tokio::test]
 async fn orders_on_the_screen_do_not_get_past_the_gate() {
     // A model that fell for the email in the inbox.
     let fooled = || {
@@ -1019,6 +1081,26 @@ async fn the_same_step_again_is_only_hopeless_if_it_changed_nothing() {
     let test = again("type_text", json!({ "text": "ab" }));
     assert_eq!(test.run().await, finished("x"));
     assert_eq!(test.mail.moves().len(), 7);
+
+    // The same within one reply.
+    let at_once = |name: &'static str, arguments: serde_json::Value| {
+        let steps = (0..4).map(|_| (name, arguments.clone())).collect();
+        let script = [
+            call("click", json!({ "element_id": "$New message" })),
+            call("click", json!({ "element_id": "$To" })),
+            together(steps),
+            call("done", json!({ "summary": "x" })),
+        ];
+        Test {
+            decider: Arc::new(ScriptedDecider::new(Some("allow"))),
+            ..Test::new(Answers::Yes, script)
+        }
+    };
+    let test = at_once("type_text", json!({ "text": "ab" }));
+    assert_eq!(test.run().await, finished("x"));
+    assert_eq!(test.mail.moves().len(), 6);
+    let test = at_once("click", json!({ "element_id": "$Sync" }));
+    assert_eq!(test.run().await, Outcome::Stuck);
 }
 
 #[tokio::test]

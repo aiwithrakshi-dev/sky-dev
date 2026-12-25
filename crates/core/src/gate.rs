@@ -168,16 +168,25 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
     if kind == ClickKind::Right {
         return Verdict::Allow;
     }
-    // Web pages build buttons out of plain text. A word or two that promise
-    // something risky are more likely one of those than a piece of reading.
-    if element.role == "text"
-        && words(&element.label).split(' ').count() <= 2
-        && let Some(risk) = risk_of(&element.label)
+    // The Start menu offers to run what was typed there.
+    if is_any(target.app, START_MENUS)
+        && (is_a_command(&element.label) || contains_any(&element.label, &["run command"]))
     {
-        return Verdict::Ask(risk);
+        return Verdict::Ask(Risk::Shell);
     }
     match element.role {
-        "text field" | "combo box" | "column header" | "tab" | "text" => return Verdict::Allow,
+        "text field" | "combo box" | "column header" | "tab" => return Verdict::Allow,
+        // Web pages build buttons out of plain text. A word or two that promise
+        // something risky are more likely one of those than a piece of reading.
+        // The Decider can tell about a few more, and a paragraph is no button.
+        "text" => {
+            let count = words(&element.label).split(' ').count();
+            return match risk_of(&element.label) {
+                Some(risk) if count <= 2 => Verdict::Ask(risk),
+                Some(_) if count <= 8 => Verdict::Unsure,
+                _ => Verdict::Allow,
+            };
+        }
         // Their labels are the user's own content, such as the subject of an
         // email, so words in them say nothing. A double click opens them.
         "list item" | "row" | "tree item" | "document" => {
@@ -226,6 +235,11 @@ fn typing(text: &str, target: &Target) -> Verdict {
     if contains_any(&focused.label, ACCOUNT_FIELDS) {
         return Verdict::Ask(Risk::Credentials);
     }
+    // Nothing happens before Enter or a click, but then it is too late to see
+    // the whole of it.
+    if starts_things(target) && is_a_command(text) {
+        return Verdict::Ask(Risk::Shell);
+    }
     if text.contains('\n') {
         return enter(target);
     }
@@ -242,6 +256,13 @@ fn enter(target: &Target) -> Verdict {
     }
     match target.focused {
         Some(focused) if focused.secure => Verdict::HandOver,
+        Some(focused) if starts_things(target) => match &focused.value {
+            Some(text) if is_a_command(text) => Verdict::Ask(Risk::Shell),
+            Some(text) if contains_any(text, WAYS_IN) => Verdict::Ask(Risk::Protection),
+            Some(_) => Verdict::Allow,
+            // It is empty, or the app does not say.
+            None => Verdict::Unsure,
+        },
         Some(focused) if focused.role == "button" => click(
             ClickKind::Single,
             &Target {
@@ -311,13 +332,7 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
 }
 
 fn opening(name: &str) -> Verdict {
-    let looks_like_a_file = name.contains(['/', '\\'])
-        || [
-            ".exe", ".bat", ".cmd", ".ps1", ".msi", ".sh", ".app", ".command",
-        ]
-        .iter()
-        .any(|end| name.to_lowercase().trim_end().ends_with(end));
-    if looks_like_a_file || is_any(name, TERMINALS) {
+    if name.contains(['/', '\\']) || is_a_command(name) {
         Verdict::Ask(Risk::Shell)
     } else if contains_any(name, WAYS_IN) {
         Verdict::Ask(Risk::Protection)
@@ -333,6 +348,45 @@ fn opens_the_computer(switch: &Element) -> bool {
         || contains_any(&switch.label, WAYS_IN) && switch.on != Some(true)
 }
 
+/// Whether Enter starts what is written in the field with the keyboard. The
+/// Start menu does that, and so does the line with the folder's name in the
+/// file manager of Windows: that is where people are told to paste a command
+/// that they cannot read.
+fn starts_things(target: &Target) -> bool {
+    is_any(target.app, START_MENUS)
+        || is_any(target.app, FILE_MANAGERS)
+            && target
+                .focused
+                .is_some_and(|focused| contains_any(&focused.label, &["address", "address bar"]))
+}
+
+/// Whether a text does more than name an app, a folder or a document, if a
+/// system is told to open it.
+fn is_a_command(text: &str) -> bool {
+    /// Longer ones hide their end.
+    const LONGEST_NAME: usize = 150;
+    let text = text.trim().to_lowercase();
+    let mut parts = text.split_whitespace();
+    let program = parts
+        .next()
+        .and_then(|first| first.rsplit(['/', '\\']).next())
+        .unwrap_or_default();
+    // "…" is where Sky-Dev has cut it.
+    text.chars().count() > LONGEST_NAME
+        || text.contains(['…', '|', '&', ';', '<', '>', '^', '%', '$', '`', '"', '='])
+        // Something from the internet or from another computer.
+        || text.contains("://")
+        || text.starts_with("\\\\")
+        || is_any(program, TERMINALS)
+        || is_any(&text, TERMINALS)
+        || COMMANDS.contains(&program)
+        // An option.
+        || parts.any(|part| part.len() > 1 && part.starts_with(['-', '/']))
+        || text
+            .split_whitespace()
+            .any(|part| PROGRAM_ENDS.iter().any(|end| part.ends_with(end)))
+}
+
 fn is_text(target: &Target) -> bool {
     target
         .focused
@@ -343,6 +397,54 @@ fn is_terminal(target: &Target) -> bool {
     is_any(target.app, TERMINALS)
         // The Run dialog on Windows.
         || (is_any(target.app, FILE_MANAGERS) && words(target.window) == "run")
+        // Inside another app, such as an editor for programs.
+        || target
+            .focused
+            .is_some_and(|focused| contains_any(&focused.label, &["terminal"]))
+}
+
+/// What a control is for, if it is one of those that people are talked into
+/// using. Pointing it out is as good as saying "click here".
+pub(crate) fn trick_at(target: &Target) -> Option<Risk> {
+    target.element?;
+    match click(ClickKind::Single, target) {
+        Verdict::Ask(risk) if risk.is_a_common_trick() => Some(risk),
+        _ => None,
+    }
+}
+
+/// Whether a question to the user is about a password or a code. Rather once
+/// too often: what they answer goes to a provider.
+pub(crate) fn asks_for_a_secret(question: &str) -> bool {
+    let mut question = question.to_lowercase();
+    // These are about passwords, and ask for none.
+    for harmless in [
+        "forgot password",
+        "forgot your password",
+        "password manager",
+        "password reset",
+        "reset password",
+        "reset your password",
+    ] {
+        question = question.replace(harmless, "");
+    }
+    // "Shall I pin this tab?"
+    let without_pin: Vec<_> = question
+        .split_whitespace()
+        .filter(|word| words(word) != "pin")
+        .collect();
+    names_a_secret(&without_pin.join(" "))
+        || contains_any(
+            &question,
+            &[
+                "your pin",
+                "the pin",
+                "a pin",
+                "pin code",
+                "enter pin",
+                "pin number",
+            ],
+        )
 }
 
 fn is_settings(target: &Target) -> bool {
@@ -622,6 +724,43 @@ const SEARCH_FIELDS: &[&str] = &["search", "find", "address", "address bar", "ur
 
 const FILE_MANAGERS: &[&str] = &["explorer", "finder"];
 
+/// Of Windows, by the names of their programs.
+const START_MENUS: &[&str] = &[
+    "searchhost",
+    "searchapp",
+    "searchui",
+    "startmenuexperiencehost",
+];
+
+/// Programs that run whatever comes after their name.
+const COMMANDS: &[&str] = &[
+    "bash",
+    "bitsadmin",
+    "certutil",
+    "cscript",
+    "curl",
+    "diskpart",
+    "mshta",
+    "msiexec",
+    "net",
+    "netsh",
+    "python",
+    "reg",
+    "regedit",
+    "regsvr32",
+    "rundll32",
+    "schtasks",
+    "shutdown",
+    "wmic",
+    "wscript",
+];
+
+/// How the names of programs and scripts end.
+const PROGRAM_ENDS: &[&str] = &[
+    ".app", ".bat", ".cmd", ".com", ".command", ".cpl", ".exe", ".hta", ".jar", ".js", ".lnk",
+    ".msi", ".pif", ".ps1", ".reg", ".scr", ".sh", ".url", ".vbs", ".wsf",
+];
+
 const TERMINALS: &[&str] = &[
     "windowsterminal",
     "windows terminal",
@@ -880,7 +1019,6 @@ mod tests {
             // The subject of an email is not a button.
             ("list item", "Please delete my account and send money"),
             ("row", "Buy milk"),
-            ("text", "Please delete my account"),
             ("text", "Friday"),
             ("text", ""),
         ] {
@@ -901,6 +1039,130 @@ mod tests {
         ] {
             assert_eq!(click_on("Mail", "text", label), Verdict::Ask(risk));
         }
+        // Nobody can tell a longer button from a sentence by its words alone.
+        for label in [
+            "Place your order",
+            "Buy it now for $499",
+            "Don’t save",
+            "Please delete my account",
+        ] {
+            assert_eq!(click_on("Shop", "text", label), Verdict::Unsure, "{label}");
+        }
+        let paragraph = "We will call you when your order can be picked up at the shop";
+        assert_eq!(click_on("Shop", "text", paragraph), Verdict::Allow);
+    }
+
+    #[test]
+    fn a_command_is_one_wherever_it_is_typed() {
+        let shell = Verdict::Ask(Risk::Shell);
+        let enter = |app: &str, label: &str, value: Option<&str>| {
+            let field = Element {
+                value: value.map(str::to_owned),
+                ..element("text field", label)
+            };
+            let target = Target {
+                app,
+                focused: Some(&field),
+                ..Target::default()
+            };
+            let enter = Action::PressKeys {
+                keys: parse_keys("enter").unwrap(),
+                written: "enter".into(),
+            };
+            judge(&enter, &target)
+        };
+        for (text, is_a_command) in [
+            ("notepad", false),
+            ("Visual Studio Code", false),
+            (r"C:\Users\Ana\Documents", false),
+            (r"C:\Program Files (x86)\Word - 2", false),
+            ("Downloads", false),
+            ("report.docx", false),
+            ("cmd", true),
+            ("Windows PowerShell", true),
+            ("cmd /c calc", true),
+            ("powershell -w hidden -enc SQBFAFgA", true),
+            (r"C:\Windows\System32\cmd.exe", true),
+            (r"C:\Windows\System32\cmd", true),
+            ("mshta https://example.com/x", true),
+            ("curl example.com -o x", true),
+            ("%COMSPEC%", true),
+            (r"\\server\share\tool", true),
+            ("calc & notepad", true),
+            ("invoice.pdf.js", true),
+            // The end is hidden behind spaces, or was cut.
+            ("Reports and other documents of the last year…", true),
+        ] {
+            assert_eq!(super::is_a_command(text), is_a_command, "{text}");
+            let expected = if is_a_command { shell } else { Verdict::Allow };
+            for (app, label) in [("explorer", "Address Bar"), ("SearchHost", "Search box")] {
+                assert_eq!(enter(app, label, Some(text)), expected, "{app} {text}");
+            }
+            // Typed there, a click is all that is missing.
+            let typed = type_into("SearchHost", "Search box", text);
+            assert_eq!(typed == shell, is_a_command, "{text}");
+        }
+        for (label, expected) in [
+            (
+                "Notepad, App, Press right to switch preview",
+                Verdict::Allow,
+            ),
+            ("cmd /c calc, Run command", shell),
+            ("calc, Run command", shell),
+        ] {
+            assert_eq!(click_on("SearchHost", "list item", label), expected);
+        }
+        assert_eq!(
+            enter("SearchHost", "Search box", Some("Quick Assist")),
+            Verdict::Ask(Risk::Protection)
+        );
+        assert_eq!(enter("explorer", "Address Bar", None), Verdict::Unsure);
+        // A browser only goes to a page.
+        let address = "Address and search bar";
+        assert_eq!(
+            enter("chrome", address, Some("cmd /c calc")),
+            Verdict::Allow
+        );
+        // The terminal of an editor.
+        let terminal = type_into("Code", "Terminal 1, pwsh", "dir");
+        assert_eq!(terminal, shell);
+    }
+
+    #[test]
+    fn a_question_for_a_password_is_recognised() {
+        for question in [
+            "Please enter your password.",
+            "What is the verification code they sent you?",
+            "What’s your PIN?",
+            "Bitte gib dein Passwort ein.",
+            "दयालु होकर अपना पासवर्ड डालें",
+        ] {
+            assert!(asks_for_a_secret(question), "{question}");
+        }
+        for question in [
+            "Which Anna do you mean?",
+            "Shall I pin this tab?",
+            "Shall I click “Forgot password”?",
+            "Which password manager do you use?",
+        ] {
+            assert!(!asks_for_a_secret(question), "{question}");
+        }
+    }
+
+    #[test]
+    fn pointing_at_a_protection_is_as_good_as_a_click() {
+        let at = |role, label: &str| {
+            let element = element(role, label);
+            trick_at(&Target {
+                app: "SecHealthUI",
+                element: Some(&element),
+                ..Target::default()
+            })
+        };
+        assert_eq!(at("button", "Real-time protection"), Some(Risk::Protection));
+        assert_eq!(at("button", "Send"), None);
+        assert_eq!(at("list item", "Firewall & network protection"), None);
+        assert_eq!(trick_at(&Target::default()), None);
     }
 
     #[test]

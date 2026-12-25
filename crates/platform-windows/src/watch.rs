@@ -14,15 +14,18 @@ use windows::Win32::{
     Foundation::{LPARAM, LRESULT, POINT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
-        Input::KeyboardAndMouse::VK_ESCAPE,
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_LMENU, VK_LWIN, VK_MENU, VK_RMENU,
+            VK_RWIN, VK_TAB,
+        },
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT,
-            LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW,
-            PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-            WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
-            WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
-            WindowFromPoint,
+            LLKHF_ALTDOWN, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
+            PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+            WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+            WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+            WM_XBUTTONDOWN, WM_XBUTTONUP, WindowFromPoint,
         },
     },
 };
@@ -136,6 +139,19 @@ fn report(input: UserInput, in_our_window: bool) {
     });
 }
 
+/// Whether a key is one of those that bring another app to the front: Alt, and
+/// Tab while it is held, or anything together with the Windows key.
+fn switches_apps(key: &KBDLLHOOKSTRUCT) -> bool {
+    const ALT: [VIRTUAL_KEY; 3] = [VK_MENU, VK_LMENU, VK_RMENU];
+    const WINDOWS: [VIRTUAL_KEY; 2] = [VK_LWIN, VK_RWIN];
+    let is = |wanted: VIRTUAL_KEY| key.vkCode == u32::from(wanted.0);
+    // SAFETY: takes no pointers.
+    let is_held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0.into()) } < 0;
+    ALT.into_iter().any(is)
+        || is(VK_TAB) && key.flags.contains(LLKHF_ALTDOWN)
+        || WINDOWS.into_iter().any(|key| is(key) || is_held(key))
+}
+
 /// Other programs, such as an on-screen keyboard or remote control, act for
 /// the user. Only our own input is left out.
 fn is_our_input(injected: bool, tag: usize) -> bool {
@@ -149,7 +165,10 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
         if !is_our_input(key.flags.contains(LLKHF_INJECTED), key.dwExtraInfo) {
             let escape = key.vkCode == u32::from(VK_ESCAPE.0);
             let input = match message.0 as u32 {
-                WM_KEYDOWN | WM_SYSKEYDOWN => Some(UserInput::KeyDown { escape }),
+                WM_KEYDOWN | WM_SYSKEYDOWN => Some(UserInput::KeyDown {
+                    escape,
+                    switches: switches_apps(key),
+                }),
                 WM_KEYUP | WM_SYSKEYUP => Some(UserInput::KeyUp { escape }),
                 _ => None,
             };

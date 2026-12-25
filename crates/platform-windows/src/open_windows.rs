@@ -6,15 +6,19 @@ use windows::{
         Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
         UI::WindowsAndMessaging::{
-            EnumWindows, GA_ROOT, GWL_STYLE, GetAncestor, GetShellWindow, GetWindowLongW,
-            GetWindowRect, InternalGetWindowText, IsWindowVisible, WINDOW_STYLE, WS_CAPTION,
-            WS_POPUP, WindowFromPoint,
+            EnumWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
+            GetShellWindow, GetWindowLongW, GetWindowRect, InternalGetWindowText, IsIconic,
+            IsWindowVisible, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
         },
     },
     core::BOOL,
 };
 
-use crate::{failed, process};
+use crate::{failed, last_front, process};
+
+/// The taskbar on the main display and on the others.
+const TASKBARS: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
 /// Whether a window, or the window around it, is one the user can use in
 /// Sky-Dev. The overlay lets everything through, so it does not count.
@@ -52,10 +56,61 @@ pub fn handle(id: WindowId) -> HWND {
     HWND(id.0 as usize as *mut _)
 }
 
+/// The desktop with its icons is a window as well.
+pub fn desktop() -> HWND {
+    // SAFETY: takes no arguments.
+    unsafe { GetShellWindow() }
+}
+
+/// Windows sometimes puts another window behind the icons.
+pub fn is_desktop(window: HWND) -> bool {
+    window == desktop() || class(window) == "WorkerW"
+}
+
+/// Whether a window is one that people work in. Some programs keep others above
+/// everything, to show or to catch something. Nobody can use the keyboard
+/// there, and many of them cannot even be seen.
+pub fn is_for_people(window: HWND) -> bool {
+    let style = ex_style(window);
+    ![WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT]
+        .into_iter()
+        .any(|kind| style.contains(kind))
+}
+
+/// The window behind Sky-Dev's own: the one that the user worked in before
+/// they used ours, or the desktop.
+pub fn behind_ours() -> Result<HWND> {
+    // SAFETY: takes no pointers.
+    let is_small = |window: HWND| unsafe { IsIconic(window) }.as_bool();
+    let last = last_front::get()
+        .filter(|window| is_desktop(*window) || is_shown(*window) && !is_small(*window));
+    if let Some(last) = last {
+        return Ok(last);
+    }
+    // Windows did not tell. One that always stays on top says nothing about
+    // where the user is, so it comes last.
+    let mut others = of_others()?;
+    others.retain(|window| is_for_people(*window) && !is_small(*window));
+    others.sort_by_key(|window| ex_style(*window).contains(WS_EX_TOPMOST));
+    Ok(others.first().copied().unwrap_or_else(desktop))
+}
+
+fn ex_style(window: HWND) -> WINDOW_EX_STYLE {
+    // SAFETY: takes no pointers. An invalid window has no style.
+    WINDOW_EX_STYLE(unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32)
+}
+
+/// What kind of window it is, by the name that its program gave that kind.
+fn class(window: HWND) -> String {
+    let mut text = [0; 64];
+    // SAFETY: Windows is told the size of `text` and writes no further.
+    let length = unsafe { GetClassNameW(window, &mut text) };
+    String::from_utf16_lossy(&text[..usize::try_from(length).unwrap_or(0)])
+}
+
 /// The user's windows, front to back.
 pub fn of_others() -> Result<Vec<HWND>> {
-    // SAFETY: takes no arguments.
-    let desktop = unsafe { GetShellWindow() };
+    let desktop = desktop();
     Ok(shown()?
         .into_iter()
         .filter(|window| {
@@ -76,7 +131,10 @@ pub fn opened_by(window: HWND) -> Vec<HWND> {
     let is_opened = |window: HWND| {
         // SAFETY: takes no pointers. An invalid window has no style.
         let style = WINDOW_STYLE(unsafe { GetWindowLongW(window, GWL_STYLE) } as u32);
-        style.contains(WS_POPUP) && !style.contains(WS_CAPTION)
+        style.contains(WS_POPUP)
+            && !style.contains(WS_CAPTION)
+            // It belongs to the same program as the windows of folders.
+            && !TASKBARS.contains(&&*class(window))
     };
     let process = process::id_of(window);
     shown()

@@ -64,9 +64,9 @@ impl TakeoverWatch {
             // A single Escape may become a double one. Letting go of something
             // is the end of what was noticed before.
             UserInput::KeyUp { .. }
-            | UserInput::KeyDown { escape: true }
+            | UserInput::KeyDown { escape: true, .. }
             | UserInput::ButtonUp { .. } => None,
-            UserInput::KeyDown { escape: false }
+            UserInput::KeyDown { escape: false, .. }
             | UserInput::ButtonDown { .. }
             | UserInput::Wheel => Some(Reaction::Pause),
             UserInput::PointerMoved(to) => self.is_deliberate(to, at).then_some(Reaction::Pause),
@@ -76,18 +76,18 @@ impl TakeoverWatch {
     fn is_second_escape(&mut self, input: UserInput, at: Instant) -> bool {
         let recent = |since: Instant| at.duration_since(since) <= DOUBLE_PRESS;
         match (input, &self.escape) {
-            (UserInput::KeyDown { escape: true }, Escape::Once(first)) if recent(*first) => {
+            (UserInput::KeyDown { escape: true, .. }, Escape::Once(first)) if recent(*first) => {
                 self.escape = Escape::Idle;
                 return true;
             }
             // Still held.
-            (UserInput::KeyDown { escape: true }, Escape::Down(_)) => {}
-            (UserInput::KeyDown { escape: true }, _) => self.escape = Escape::Down(at),
+            (UserInput::KeyDown { escape: true, .. }, Escape::Down(_)) => {}
+            (UserInput::KeyDown { escape: true, .. }, _) => self.escape = Escape::Down(at),
             (UserInput::KeyUp { escape: true }, Escape::Down(first)) => {
                 self.escape = Escape::Once(*first);
             }
             // Another key in between.
-            (UserInput::KeyDown { escape: false }, _) => self.escape = Escape::Idle,
+            (UserInput::KeyDown { escape: false, .. }, _) => self.escape = Escape::Idle,
             _ => {}
         }
         false
@@ -118,9 +118,15 @@ mod tests {
 
     use super::*;
 
-    const ESCAPE_DOWN: UserInput = UserInput::KeyDown { escape: true };
+    const ESCAPE_DOWN: UserInput = UserInput::KeyDown {
+        escape: true,
+        switches: false,
+    };
     const ESCAPE_UP: UserInput = UserInput::KeyUp { escape: true };
-    const LETTER: UserInput = UserInput::KeyDown { escape: false };
+    const LETTER: UserInput = UserInput::KeyDown {
+        escape: false,
+        switches: false,
+    };
     const CLICK: UserInput = UserInput::ButtonDown {
         button: Some(MouseButton::Left),
         at: Point::new(0.0, 0.0),

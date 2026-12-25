@@ -3,10 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use sky_core::{
-    BackgroundHands, Desktop, Glance, Observation, Session, StepReport, leave_our_window,
+    BackgroundHands, Desktop, Glance, Observation, Secrets, Session, StepReport, leave_our_window,
     look_at_focus, look_at_pointer, look_at_screen, look_at_window,
 };
-use sky_platform::{PlatformError, Point, Result, WindowContents};
+use sky_platform::{PlatformError, Point, Result, WindowContents, WindowId};
 use tauri::AppHandle;
 use tokio::time::sleep;
 
@@ -17,6 +17,9 @@ use crate::{platform::System, preferences::ModeName};
 const TIME_PER_STEP: Duration = Duration::from_millis(700);
 /// Before a step that really happens.
 const NOTICE: Duration = Duration::from_millis(150);
+/// Without the keyboard, the bar has less to show in a guide. Whether it is in
+/// the way can be told once it has got smaller.
+const TIME_TO_FOLD: Duration = Duration::from_millis(120);
 /// A click happens where the pointer was when the user had said so. Further
 /// away than this, nobody knows which place they meant. In screen units.
 const STILL: f64 = 12.0;
@@ -26,6 +29,7 @@ pub struct ScreenDesktop {
     mode: ModeName,
     session: Arc<Session>,
     background: Arc<BackgroundHands>,
+    secrets: Arc<Secrets>,
 }
 
 impl ScreenDesktop {
@@ -35,6 +39,7 @@ impl ScreenDesktop {
             mode: task.mode,
             session: Arc::clone(&task.session),
             background: Arc::clone(&task.background),
+            secrets: Arc::default(),
         }
     }
 
@@ -46,14 +51,18 @@ impl ScreenDesktop {
 #[async_trait::async_trait]
 impl Desktop for ScreenDesktop {
     async fn observe(&self) -> Result<Observation> {
+        let secrets = Arc::clone(&self.secrets);
         if self.in_background() {
             let background = Arc::clone(&self.background);
             System::run(&self.app, move |platform| {
-                look_at_window(platform, &background)
+                look_at_window(platform, &background, &secrets)
             })
             .await
         } else {
-            System::run(&self.app, look_at_screen).await
+            System::run(&self.app, move |platform| {
+                look_at_screen(platform, &secrets)
+            })
+            .await
         }
     }
 
@@ -72,12 +81,15 @@ impl Desktop for ScreenDesktop {
         let guides = self.mode == ModeName::Guide;
         let explains = report.deed.is_none();
         let is_typing = self.session.is_typing_to_us();
+        let was_there = marks::add(&self.app, report);
+        // First, because without the keyboard the bar gets smaller. Whoever has
+        // clicked into it since the step was shown is about to ask something.
+        if guides && !explains && !is_typing && !was_there && give_keyboard_back(&self.app).await {
+            sleep(TIME_TO_FOLD).await;
+        }
         // Where Sky-Dev clicks by itself, it clicks through the bar.
         let has_to_be_seen = guides || explains || self.mode == ModeName::Preview;
-        marks::show(&self.app, report, has_to_be_seen && !is_typing).await;
-        if guides && !explains && !is_typing {
-            give_keyboard_back(&self.app).await;
-        }
+        marks::show(&self.app, has_to_be_seen && !is_typing).await;
         // Whatever the user has to read stays on the screen.
         if guides || explains {
             return;
@@ -91,7 +103,17 @@ impl Desktop for ScreenDesktop {
     }
 
     async fn glance(&self) -> Glance {
-        marks::keep_up(&self.app).await
+        marks::keep_up(&self.app, !self.session.is_typing_to_us()).await
+    }
+
+    async fn open_windows(&self) -> Vec<WindowId> {
+        System::run(&self.app, |platform| platform.apps.windows())
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "could not list the windows"))
+            .unwrap_or_default()
+            .iter()
+            .map(|window| window.id)
+            .collect()
     }
 
     async fn wipe(&self) {
@@ -100,11 +122,17 @@ impl Desktop for ScreenDesktop {
 }
 
 /// After the user has used the bar, their keys go to the app that they work in
-/// again.
-pub async fn give_keyboard_back(app: &AppHandle) {
-    if let Err(error) = System::run(app, leave_our_window).await {
+/// again. Returns whether one of our windows had the keyboard.
+pub async fn give_keyboard_back(app: &AppHandle) -> bool {
+    let given = System::run(app, |platform| {
+        let had_it = platform.apps.ours_in_front()?;
+        leave_our_window(platform)?;
+        Ok(had_it)
+    });
+    given.await.unwrap_or_else(|error| {
         tracing::warn!(%error, "could not give the keyboard back");
-    }
+        false
+    })
 }
 
 /// What a single step that was said is judged by. No pictures are taken and

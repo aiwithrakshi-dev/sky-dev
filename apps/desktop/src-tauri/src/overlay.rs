@@ -15,6 +15,7 @@ use tokio::{sync::watch, time::timeout};
 
 #[cfg(windows)]
 use crate::panel;
+use crate::platform::System;
 
 const PAINT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Every overlay's label begins with this.
@@ -53,16 +54,48 @@ pub enum Kind {
     Test,
 }
 
-/// Where every display is, in pixels. Changes when one is connected or set up
-/// differently.
-pub type Displays = Vec<(PhysicalPosition<i32>, PhysicalSize<u32>)>;
+/// Where a window goes, in the pixels of the display that it is on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub corner: PhysicalPosition<i32>,
+    pub size: PhysicalSize<u32>,
+    /// How that display is scaled: 1.5 for 150 percent.
+    pub scale: f64,
+}
+
+/// Every display. Changes when one is connected or set up differently.
+pub type Displays = Vec<Area>;
 
 pub fn displays(app: &AppHandle) -> tauri::Result<Displays> {
     Ok(app
         .available_monitors()?
         .iter()
-        .map(|monitor| (*monitor.position(), *monitor.size()))
+        .map(|monitor| Area {
+            corner: *monitor.position(),
+            size: *monitor.size(),
+            scale: monitor.scale_factor(),
+        })
         .collect())
+}
+
+/// Moves a window, also to a display that is scaled in another way.
+pub fn put(window: &WebviewWindow, area: Area) -> tauri::Result<()> {
+    let Area {
+        corner,
+        size,
+        scale,
+    } = area;
+    if cfg!(target_os = "macos") {
+        // A Mac counts in points, and a window that gets larger keeps its lower
+        // edge where it is, so the place comes second.
+        window.set_size(size.to_logical::<f64>(scale))?;
+        window.set_position(corner.to_logical::<f64>(scale))
+    } else {
+        // Moving to a display with other scaling resizes the window, so the
+        // size comes second.
+        window.set_position(corner)?;
+        window.set_size(size)
+    }
 }
 
 /// Covers every display. Returns once all of them have drawn, or `None` if
@@ -72,23 +105,10 @@ pub async fn open(app: &AppHandle, kind: Kind) -> tauri::Result<Option<Vec<Webvi
         Kind::Agent => "",
         Kind::Test => "test-",
     };
-    let turn = OPENED.fetch_add(1, Ordering::Relaxed);
     let mut windows = Vec::new();
-    for (index, (corner, size)) in displays(app)?.into_iter().enumerate() {
-        let label = format!("{LABEL}{kind}{turn}-{index}");
-        let window = drawn_on(app, label, OVERLAY_TITLE)?
-            // Until it lets clicks through, it is in nobody's way.
-            .inner_size(1.0, 1.0)
-            .build()?;
-        window.set_ignore_cursor_events(true)?;
-        // Moving to a display with other scaling resizes the window, so the
-        // size comes second.
-        window.set_position(corner)?;
-        window.set_size(PhysicalSize::new(
-            size.width,
-            size.height.saturating_sub(LESS_HIGH),
-        ))?;
-        windows.push(window);
+    if let Err(error) = cover(app, kind, &mut windows).await {
+        close(windows);
+        return Err(error);
     }
 
     let state = app.state::<Painted>();
@@ -104,6 +124,34 @@ pub async fn open(app: &AppHandle, kind: Kind) -> tauri::Result<Option<Vec<Webvi
     }
     close(windows);
     Ok(None)
+}
+
+/// Makes one window for each display, and adds it to the others at once.
+async fn cover(app: &AppHandle, kind: &str, windows: &mut Vec<WebviewWindow>) -> tauri::Result<()> {
+    let turn = OPENED.fetch_add(1, Ordering::Relaxed);
+    let displays = displays(app)?;
+    for index in 0..displays.len() {
+        let label = format!("{LABEL}{kind}{turn}-{index}");
+        let window = drawn_on(app, label, OVERLAY_TITLE)?
+            // Until it lets clicks through, it is in nobody's way.
+            .inner_size(1.0, 1.0)
+            .build()?;
+        windows.push(window.clone());
+        window.set_ignore_cursor_events(true)?;
+    }
+    // A Mac moves every window out from under the menu bar that is not above
+    // it.
+    if cfg!(target_os = "macos") {
+        let lifted = System::run(app, |platform| platform.apps.lift_drawings()).await;
+        if let Err(error) = lifted {
+            tracing::warn!(%error, "the drawings may not reach the menu bar");
+        }
+    }
+    for (window, mut area) in windows.iter().zip(displays) {
+        area.size.height = area.size.height.saturating_sub(LESS_HIGH);
+        put(window, area)?;
+    }
+    Ok(())
 }
 
 /// A window without a frame that is above everything, in no list of windows
@@ -122,6 +170,8 @@ pub fn drawn_on<'a>(
         .decorations(false)
         .shadow(false)
         .resizable(false)
+        // "Show desktop" puts every window away that can be.
+        .minimizable(false)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)

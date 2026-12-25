@@ -73,6 +73,27 @@ pub trait Apps: Send + Sync {
         Ok(())
     }
 
+    /// Call right before one of Sky-Dev's own windows is to take the keyboard.
+    /// Windows only lets the program do that which sent the latest input. The
+    /// window library would press Alt for it, and nobody could tell that from
+    /// the user.
+    fn may_take_the_keyboard(&self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Gives the keyboard back to the window that the user worked in before they
+    /// used one of Sky-Dev's own, or to the desktop. No window comes up that
+    /// was put away. Does nothing if none of ours has the keyboard.
+    fn leave_ours(&self) -> Result<()> {
+        if !self.ours_in_front()? {
+            return Ok(());
+        }
+        match self.windows()?.first() {
+            Some(window) => self.bring_to_front(window.id),
+            None => Ok(()),
+        }
+    }
+
     /// Returns once the window has the keyboard.
     fn bring_to_front(&self, window: WindowId) -> Result<()>;
 

@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 use sky_core::{Desktop, Glance, Hands, Move, Observation, Shot, StepReport};
 use sky_platform::{
     Display, ElementIds, Found, Frame, Key, MouseButton, OpenWindow, PlatformError, Point, Rect,
-    UserInput, WindowContents, WindowId, secret_areas,
+    UserInput, WindowContents, WindowId,
 };
 
 /// In screen units. Pictures of it are half as large.
@@ -16,6 +16,17 @@ const PASSWORD: &str = "Password";
 const MORE: &str = "More";
 const PRINT: &str = "Print... Ctrl+P";
 const TIME_TO_OPEN: u32 = 2;
+/// Some key.
+const KEY: UserInput = UserInput::KeyDown {
+    escape: false,
+    switches: false,
+};
+const KEY_UP: UserInput = UserInput::KeyUp { escape: false };
+/// Alt, or Tab while it is held.
+const SWITCH: UserInput = UserInput::KeyDown {
+    escape: false,
+    switches: true,
+};
 
 /// A mail app that fills the only display.
 #[derive(Default)]
@@ -23,7 +34,9 @@ pub struct MailApp(Mutex<State>);
 
 #[derive(Default)]
 struct State {
-    ids: ElementIds<&'static str>,
+    ids: ElementIds<(&'static str, u32)>,
+    /// How often the page was loaded. Its controls are others every time.
+    builds: u32,
     composing: bool,
     focused: Option<&'static str>,
     to: String,
@@ -50,6 +63,8 @@ struct State {
     on_top: Option<(&'static str, &'static str)>,
     /// How many looks fail, because the system hides the screen.
     hidden: u32,
+    /// It is grey, and cannot be used.
+    disabled: Option<&'static str>,
 }
 
 impl MailApp {
@@ -125,32 +140,39 @@ impl MailApp {
     /// The user types with their own keyboard.
     pub fn is_typed_into(&self, text: &str) -> Vec<UserInput> {
         self.state().type_text(text);
-        let key = [
-            UserInput::KeyDown { escape: false },
-            UserInput::KeyUp { escape: false },
-        ];
-        key.repeat(text.chars().count())
+        [KEY, KEY_UP].repeat(text.chars().count())
     }
 
     /// The user moves the keyboard to another field with the Tab key.
     pub fn is_tabbed_to(&self, control: &'static str) -> Vec<UserInput> {
         self.state().focused = Some(control);
-        vec![UserInput::KeyDown { escape: false }]
+        vec![KEY, KEY_UP]
     }
 
-    /// The user switches to another app, or comes back.
-    pub fn is_left_for(&self, app: Option<&str>) {
+    /// The user switches to another app with Alt and Tab, or comes back.
+    /// Returns what the system tells about it.
+    pub fn is_left_for(&self, app: Option<&str>) -> Vec<UserInput> {
         self.state().elsewhere = app.map(|app| OpenWindow {
             id: WindowId(2),
             app: app.to_owned(),
             title: app.to_owned(),
         });
+        vec![SWITCH, SWITCH, KEY_UP, KEY_UP]
+    }
+
+    /// The page loads anew, and builds all of its controls anew.
+    pub fn is_loaded_again(&self) {
+        self.state().builds += 1;
     }
 
     /// Something lies over the whole app that its list of controls does not
     /// have, such as a menu that was opened with the right button.
     pub fn is_covered_by(&self, role: &'static str, name: &'static str) {
         self.state().on_top = Some((role, name));
+    }
+
+    pub fn is_grey(&self, control: &'static str) {
+        self.state().disabled = Some(control);
     }
 
     /// The system asks for a password, and hides the screen for a few looks.
@@ -212,15 +234,15 @@ impl State {
     fn found(
         &self,
         (name, role, row, value): (&'static str, &'static str, u8, Option<String>),
-    ) -> Found<&'static str> {
+    ) -> Found<(&'static str, u32)> {
         Found {
-            key: name,
+            key: (name, self.builds),
             role,
             interactive: true,
             label: name.to_owned(),
             value,
             bounds: Self::place(row),
-            enabled: true,
+            enabled: self.disabled != Some(name),
             focused: self.focused == Some(name),
             on: None,
             secure: name == PASSWORD,
@@ -300,11 +322,11 @@ impl Desktop for MailApp {
                 controls.retain(|(control, ..)| *control == name);
             }
         }
-        let found: Vec<_> = controls
+        let mut found: Vec<_> = controls
             .iter()
             .map(|control| state.found(control.clone()))
             .collect();
-        let secrets = secret_areas(&found);
+        let secrets = state.ids.secrets(&mut found);
         let (elements, truncated) = state.ids.snapshot(found, 2000);
         let OpenWindow { id, app, title } = state.window();
 
@@ -379,23 +401,30 @@ impl Desktop for MailApp {
     }
 
     async fn glance(&self) -> Glance {
-        let state = self.state();
+        let mut state = self.state();
         let id = state
             .drawn
             .last()
             .and_then(|report| Some(report.element.as_ref()?.id));
         let control = id.and_then(|id| {
-            let name = *state.ids.key(id)?;
+            let (name, build) = *state.ids.key(id)?;
+            let on_top = state.on_top.map(|(role, name)| (name, role, 0, None));
             let control = state
                 .controls()
                 .into_iter()
-                .find(|(control, ..)| *control == name)?;
-            Some(state.found(control).into_element(id).1)
+                .chain(on_top)
+                .find(|(control, ..)| *control == name && build == state.builds)?;
+            let found = state.found(control);
+            Some(state.ids.again(id, found))
         });
         Glance {
             controls: control.into_iter().collect(),
             front: Some(state.window()),
         }
+    }
+
+    async fn open_windows(&self) -> Vec<WindowId> {
+        vec![WindowId(1), WindowId(2)]
     }
 
     async fn wipe(&self) {

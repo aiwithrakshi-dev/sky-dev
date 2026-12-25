@@ -3,14 +3,15 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use sky_platform::{PANEL_TITLE, Rect};
+use sky_platform::{PANEL_TITLE, Point, Rect};
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
 };
+use tokio::sync::Mutex;
 
 use crate::{
-    agent::{self, marks, view},
+    agent::{self, give_keyboard_back, marks, view},
     bar_place::{Bar, Pill},
     platform::System,
     settings_window, voice,
@@ -29,6 +30,8 @@ const HIGHEST: f64 = 600.0;
 
 /// The bar is near the bottom of its display, so its cards are above the pill.
 static IS_LOW: AtomicBool = AtomicBool::new(false);
+/// Held while the bar is moved. Where it goes depends on where it is.
+static MOVING: Mutex<()> = Mutex::const_new(());
 
 /// Makes the bar, hidden until it is needed.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -43,6 +46,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .shadow(false)
         .resizable(false)
         .maximizable(false)
+        // "Show desktop" puts every window away that can be. Stop stays.
+        .minimizable(false)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
@@ -73,12 +78,28 @@ pub fn show(app: &AppHandle) {
 
 /// Shows the bar to someone who talks to it. If it is there already, the
 /// keyboard stays where it is: taking it would close the menu that they are
-/// talking about.
+/// talking about. Otherwise it opens where it does not cover what they point
+/// at.
 pub fn show_for_talking(app: &AppHandle) {
     if place(app).is_some() {
         voice::pill_opened(app);
-    } else {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Ok(Point { x, y }) = System::run(&app, |platform| platform.input.pointer()).await {
+            stay_clear_of(&app, Rect::new(x, y, 1.0, 1.0)).await;
+        }
+        show(&app);
+    });
+}
+
+/// Shows the bar to someone who may be typing in their app. What they type goes
+/// on to that app.
+pub async fn show_beside(app: &AppHandle) {
+    if place(app).is_none() {
         show(app);
+        give_keyboard_back(app).await;
     }
 }
 
@@ -140,7 +161,7 @@ impl Stand {
         let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) else {
             return Ok(None);
         };
-        let scale = window.scale_factor()?;
+        let scale = System::page_scale(window.scale_factor()?);
         let units = if cfg!(target_os = "macos") {
             1.0
         } else {
@@ -162,22 +183,44 @@ impl Stand {
 
     /// The bar as it stands. The user may have dragged it to the other end.
     fn settled(&self) -> Bar {
-        self.bar
-            .with_height(self.bar.area.height, PILL, self.display)
+        let Rect { width, height, .. } = self.bar.area;
+        self.bar.with_size(width, height, PILL, self.display)
     }
 
     fn move_to(&self, app: &AppHandle, bar: Bar) -> tauri::Result<()> {
         IS_LOW.store(bar.is_low, Ordering::Relaxed);
         view::set_below(app, bar.is_low);
         let (old, new) = (self.bar.area, bar.area);
-        if new.height != old.height {
-            self.window.set_size(LogicalSize::new(WIDTH, new.height))?;
-        }
+        // Less than a pixel is only a matter of rounding.
+        let differs = |old: f64, new: f64| (new - old).abs() >= 1.0;
+        let is_resized = differs(old.width, new.width) || differs(old.height, new.height);
         // A bar that only grows downwards stays put, also in the middle of
-        // being dragged.
-        if (new.y - old.y).abs() >= 1.0 {
-            self.window
-                .set_position(LogicalPosition::new(new.x, new.y))?;
+        // being dragged. A Mac keeps the lower edge where it is instead.
+        let is_moved = differs(old.x, new.x)
+            || differs(old.y, new.y)
+            || cfg!(target_os = "macos") && is_resized;
+        if cfg!(target_os = "macos") {
+            if is_resized {
+                self.window
+                    .set_size(LogicalSize::new(new.width, new.height))?;
+            }
+            if is_moved {
+                self.window
+                    .set_position(LogicalPosition::new(new.x, new.y))?;
+            }
+            return Ok(());
+        }
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = scaled(new, 1.0 / self.units);
+        if is_resized {
+            self.window.set_size(PhysicalSize::new(width, height))?;
+        }
+        if is_moved {
+            self.window.set_position(PhysicalPosition::new(x, y))?;
         }
         Ok(())
     }
@@ -190,9 +233,13 @@ fn scaled(rect: Rect, by: f64) -> Rect {
 /// The page tells how much room it needs.
 #[tauri::command]
 pub async fn fit_panel(app: AppHandle, height: f64) {
+    let _turn = MOVING.lock().await;
     let height = height.clamp(PILL.height, HIGHEST);
     let fitted = Stand::of(&app).and_then(|stand| match stand {
-        Some(stand) => stand.move_to(&app, stand.bar.with_height(height, PILL, stand.display)),
+        Some(stand) => stand.move_to(
+            &app,
+            stand.bar.with_size(WIDTH, height, PILL, stand.display),
+        ),
         None => Ok(()),
     });
     if let Err(error) = fitted {
@@ -202,31 +249,35 @@ pub async fn fit_panel(app: AppHandle, height: f64) {
 
 /// Goes to the other end of the display if the bar covers what the user has to
 /// see, which is in screen units. Stays while the pointer is on it: then it is
-/// about to be used.
-pub async fn make_way(app: &AppHandle, seen: Rect) {
-    if place(app).is_none() {
-        return;
-    }
-    let stand = match Stand::of(app) {
-        Ok(Some(stand)) => stand,
-        Ok(None) => return,
-        Err(error) => {
-            tracing::warn!(%error, "could not tell where the bar is");
-            return;
-        }
+/// about to be used. Returns whether it has moved.
+pub async fn make_way(app: &AppHandle, seen: Rect) -> bool {
+    let Some(bar) = place(app) else {
+        return false;
     };
-    let seen = scaled(seen, stand.units);
-    let Some(there) = stand.settled().clear_of(seen, PILL, stand.display) else {
-        return;
-    };
-    let bar = scaled(stand.bar.area, 1.0 / stand.units);
     let pointer = System::run(app, |platform| platform.input.pointer()).await;
     if pointer.is_ok_and(|pointer| bar.contains(pointer)) {
-        return;
+        return false;
     }
-    if let Err(error) = stand.move_to(app, there) {
+    stay_clear_of(app, seen).await
+}
+
+/// The same, whether the bar can be seen or not, and wherever the pointer is.
+async fn stay_clear_of(app: &AppHandle, seen: Rect) -> bool {
+    let _turn = MOVING.lock().await;
+    let moved = Stand::of(app).and_then(|stand| {
+        let Some(stand) = stand else {
+            return Ok(false);
+        };
+        let seen = scaled(seen, stand.units);
+        match stand.settled().clear_of(seen, PILL, stand.display) {
+            Some(there) => stand.move_to(app, there).map(|()| true),
+            None => Ok(false),
+        }
+    });
+    moved.unwrap_or_else(|error| {
         tracing::warn!(%error, "could not move the bar out of the way");
-    }
+        false
+    })
 }
 
 /// The bar is above everything, so it would cover the settings. During a task
@@ -240,8 +291,13 @@ pub fn make_room(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub async fn hide_panel(window: WebviewWindow) {
+pub async fn hide_panel(app: AppHandle, window: WebviewWindow) {
     hide(&window);
+    // A Mac leaves the keyboard with a program whose window has gone. If the
+    // settings are open, that is where the user goes on.
+    if !settings_window::is_open(&app) {
+        give_keyboard_back(&app).await;
+    }
 }
 
 fn hide(window: &WebviewWindow) {

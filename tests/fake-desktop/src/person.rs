@@ -18,6 +18,8 @@ pub enum Answers {
 pub struct FakePerson {
     answers: Answers,
     confirmations: Mutex<Vec<Confirmation>>,
+    /// What only they may do.
+    handed_over: Mutex<Vec<String>>,
     events: Mutex<Vec<Event>>,
     /// What the user does before answering.
     when_asked: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -34,6 +36,7 @@ impl FakePerson {
         Self {
             answers,
             confirmations: Mutex::default(),
+            handed_over: Mutex::default(),
             events: Mutex::default(),
             when_asked: Mutex::default(),
             when_shown: Mutex::default(),
@@ -59,6 +62,10 @@ impl FakePerson {
         self.confirmations.lock().unwrap()
     }
 
+    pub fn handed_over(&self) -> Vec<String> {
+        self.handed_over.lock().unwrap().clone()
+    }
+
     pub fn events(&self) -> MutexGuard<'_, Vec<Event>> {
         self.events.lock().unwrap()
     }
@@ -82,9 +89,27 @@ impl Person for FakePerson {
 
     async fn answer(&self, _question: &str) -> Option<String> {
         self.noticed.notify_one();
+        let action = self.when_asked.lock().unwrap().take();
+        if let Some(action) = action {
+            action();
+        }
         match self.answers {
             Answers::Yes => Some("To Sam".to_owned()),
             Answers::No => None,
+            Answers::Never => pending().await,
+        }
+    }
+
+    async fn hand_over(&self, request: &str) -> bool {
+        self.handed_over.lock().unwrap().push(request.to_owned());
+        self.noticed.notify_one();
+        let action = self.when_asked.lock().unwrap().take();
+        if let Some(action) = action {
+            action();
+        }
+        match self.answers {
+            Answers::Yes => true,
+            Answers::No => false,
             Answers::Never => pending().await,
         }
     }

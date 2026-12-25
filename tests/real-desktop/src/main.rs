@@ -22,7 +22,7 @@ use std::{
 
 use sky_core::{
     Access, Agent, BackgroundHands, Caution, ControlHands, Desktop, HandedOver, Mode, Observation,
-    Outcome, Session, Settings, StepReport, look_at_screen, look_at_window,
+    Outcome, Secrets, Session, Settings, StepReport, look_at_screen, look_at_window,
 };
 use sky_fake_desktop::{FakePerson, ScriptedDecider, ScriptedPlanner};
 use sky_platform::{Platform, PlatformError, Point, WindowContents};
@@ -32,6 +32,7 @@ use tasks::{How, Task};
 struct RealDesktop {
     platform: Arc<Platform>,
     background: Option<Arc<BackgroundHands>>,
+    secrets: Arc<Secrets>,
     /// The latest picture, in case the task fails.
     picture: Mutex<Vec<u8>>,
 }
@@ -40,11 +41,12 @@ struct RealDesktop {
 impl Desktop for RealDesktop {
     async fn observe(&self) -> Result<Observation, PlatformError> {
         let (platform, background) = (self.platform.clone(), self.background.clone());
+        let secrets = self.secrets.clone();
         let seen = tokio::task::spawn_blocking(move || match background {
             Some(background) if background.in_background() => {
-                look_at_window(&platform, &background)
+                look_at_window(&platform, &background, &secrets)
             }
-            _ => look_at_screen(&platform),
+            _ => look_at_screen(&platform, &secrets),
         })
         .await
         .unwrap()?;
@@ -157,6 +159,7 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
     let desktop = Arc::new(RealDesktop {
         platform: platform.clone(),
         background,
+        secrets: Arc::default(),
         picture: Mutex::default(),
     });
     let agent = Agent {

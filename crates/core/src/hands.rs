@@ -287,14 +287,7 @@ impl ControlHands {
 /// has it. The user may just have used the panel, and what follows is meant
 /// for the window behind it. Blocks for a moment.
 pub fn leave_our_window(platform: &Platform) -> Result<()> {
-    if !platform.apps.ours_in_front()? {
-        return Ok(());
-    }
-    match platform.apps.windows()?.first() {
-        Some(window) => platform.apps.bring_to_front(window.id),
-        // The bare desktop.
-        None => Ok(()),
-    }
+    platform.apps.leave_ours()
 }
 
 /// The gate has already looked at the field the model meant. This looks at the
