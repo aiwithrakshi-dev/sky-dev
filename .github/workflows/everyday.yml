@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       os:
-        description: The machine to use, such as macos-latest
+        description: The machine to use, such as macos-latest for Apple silicon
         required: true
   pull_request:
 
@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Macs are often all in use. Then start this by hand with another one.
-        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["windows-latest", "macos-latest"]') }}
+        # An Intel Mac, because Apple silicon ones are often all in use.
+        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["windows-latest", "macos-26-intel"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:

@@ -20,8 +20,10 @@ env:
 
 jobs:
   macos:
-    runs-on: macos-latest
-    timeout-minutes: 45
+    # Intel machines, because Apple silicon ones are often all in use. The
+    # workflow Installers builds for both.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
     defaults:

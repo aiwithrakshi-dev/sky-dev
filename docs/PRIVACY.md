@@ -109,9 +109,10 @@ Sky-Dev contacts the providers you connect when you press a button:
 **Download** gets a speech model from `huggingface.co`, which passes the request on
 to a server of its own, under `hf.co`. They learn your internet address, the name of
 the model and the version of Sky-Dev. Nothing else is sent, and nobody is asked
-again after that. The model is a file on this computer, in the folder
-`speech-models` next to the logs. **Delete** removes it. Its own **Test** sends
-nothing.
+again after that. The model is a file on this computer, in a folder called
+`speech-models`. That is in `%LOCALAPPDATA%\com.aiwithrakshi.Sky-Dev` on Windows and
+in `~/Library/Application Support/com.aiwithrakshi.Sky-Dev` on a Mac. **Delete**
+removes it. **Test** in that list sends nothing.
 
 ## On this computer
 

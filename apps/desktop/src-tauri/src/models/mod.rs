@@ -22,7 +22,7 @@ pub use listener::Listener;
 /// The name next to the keys in Keychain Access and Credential Manager.
 const KEY_SERVICE: &str = "com.aiwithrakshi.Sky-Dev";
 const SETTING: &str = "models";
-/// Where the speech models are kept, next to the logs.
+/// Where the speech models are kept.
 const SPEECH_MODELS: &str = "speech-models";
 
 /// What a model is used for.
