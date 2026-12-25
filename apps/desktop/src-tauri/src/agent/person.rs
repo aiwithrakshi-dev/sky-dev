@@ -27,6 +27,9 @@ pub struct PanelPerson {
     /// The task's name in the list of usage.
     name: String,
     ready: Ready,
+    /// A single step that was said. It is over before anyone could read how
+    /// it goes, and the bar may still show the task before it.
+    single: bool,
     open: Mutex<Option<(u64, oneshot::Sender<Answer>)>>,
 }
 
@@ -34,11 +37,12 @@ pub struct PanelPerson {
 type Answer = Option<String>;
 
 impl PanelPerson {
-    pub fn new(app: AppHandle, name: String, ready: Ready) -> Self {
+    pub fn new(app: AppHandle, name: String, ready: Ready, single: bool) -> Self {
         Self {
             app,
             name,
             ready,
+            single,
             open: Mutex::new(None),
         }
     }
@@ -123,6 +127,7 @@ impl Person for PanelPerson {
 
     fn tell(&self, event: Event) {
         match event {
+            Event::Looking | Event::Planning | Event::Step(_) if self.single => {}
             Event::Looking => {
                 view::update(&self.app, |view| {
                     view.set_activity("Looking at the screen…")

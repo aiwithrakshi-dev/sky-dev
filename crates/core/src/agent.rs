@@ -132,6 +132,64 @@ pub enum Outcome {
     ScreenFailed(PlatformError),
 }
 
+/// Why a step was not carried out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The place it names is not there. In words for the model.
+    NoPlace(String),
+    /// Only the user may enter passwords and codes.
+    HandOver,
+    /// The user did not allow it, or did not answer in time.
+    NotAllowed,
+    /// Nobody could say whether it is harmless.
+    Unclear,
+    /// The user has used the computer since it was looked at.
+    TakenOver,
+    /// It needs the mouse or keyboard, which this task may not use.
+    NoControl,
+    /// The user wants to keep the mouse and keyboard.
+    KeepsControl,
+    Failed(PlatformError),
+}
+
+impl Refusal {
+    fn for_model(&self) -> String {
+        let text = match self {
+            Self::NoPlace(problem) => return format!("Not done: {problem}."),
+            Self::Failed(error) => return format!("Not done: {error}"),
+            Self::HandOver => {
+                "Not done: only the person may enter passwords and codes. Use ask_user to ask them to do it."
+            }
+            Self::NotAllowed => {
+                "Not done: the person did not allow this. Do not try to reach the same result another way."
+            }
+            Self::Unclear => "Not done.",
+            Self::TakenOver => {
+                "Not done: the person used the computer in the meantime. Look at the screen again."
+            }
+            Self::NoControl => {
+                "Not done: this needs the mouse or keyboard, which Sky-Dev may not use for this task. Find another way, or end the task and say what is missing."
+            }
+            Self::KeepsControl => {
+                "Not done: the person wants to keep the mouse and keyboard. Find another way, or end the task and say what is missing."
+            }
+        };
+        text.to_owned()
+    }
+}
+
+/// How one step ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Taken {
+    /// Carried out. Says exactly what was done.
+    Done(String),
+    /// Shown to the user and not carried out: a preview, or a step that only
+    /// points something out.
+    Shown(StepReport),
+    NotDone(Refusal),
+    Stopped,
+}
+
 #[derive(Clone)]
 pub enum Mode {
     /// Plans and shows. There is nothing here that could act.
@@ -176,6 +234,19 @@ struct Reach<'a> {
     control: Option<&'a Arc<dyn Hands>>,
 }
 
+/// What a step is checked against.
+struct Check<'a> {
+    number: u32,
+    screen: &'a Observation,
+    /// What the user wants, including later changes.
+    wishes: &'a [String],
+    session: &'a Session,
+    /// How often the task had been paused when the screen was looked at.
+    pauses: u64,
+    /// When the user asked for exactly this step, if they did.
+    asked: Option<Instant>,
+}
+
 /// How a step ended, in words for the model.
 enum After {
     /// Continue with this result.
@@ -215,16 +286,49 @@ impl Agent {
         }
     }
 
-    async fn work(&self, task: &str, session: &Session) -> Outcome {
-        let mut request = Request {
-            model: self.settings.planner_model.clone(),
-            system: prompt::system(&self.mode),
-            turns: Vec::new(),
-            tools: tools(),
-            answer_schema: None,
-            max_tokens: REPLY_TOKENS,
+    /// Takes one step that the user asked for in so many words. There is no
+    /// plan and no model that looks at the screen, but the step passes the
+    /// same safety gate as a planned one, and stopping ends it at once.
+    /// `asked` is when the words were understood.
+    pub async fn take(&self, step: Step, said: &str, asked: Instant, session: &Session) -> Taken {
+        tokio::select! {
+            biased;
+            () = session.cancel().cancelled() => Taken::Stopped,
+            () = sleep(self.settings.most_time) => {
+                Taken::NotDone(Refusal::Failed(PlatformError::TimedOut("That step")))
+            }
+            taken = self.take_one(step, said, asked, session) => taken,
+        }
+    }
+
+    async fn take_one(&self, step: Step, said: &str, asked: Instant, session: &Session) -> Taken {
+        // A task waits here until the user lets it go on. A single step that
+        // waited would happen long after it was said.
+        if session.is_paused() {
+            return Taken::NotDone(Refusal::TakenOver);
+        }
+        let pauses = session.pauses();
+        let screen = if step.action.is_judged_by_the_screen() {
+            match self.desktop.observe().await {
+                Ok(screen) => screen,
+                Err(error) => return Taken::NotDone(Refusal::Failed(error)),
+            }
+        } else {
+            Observation::default()
         };
-        let mut reach = match &self.mode {
+        let check = Check {
+            number: 1,
+            screen: &screen,
+            wishes: &[said.to_owned()],
+            session,
+            pauses,
+            asked: Some(asked),
+        };
+        self.attempt(&step, check, &mut self.reach()).await
+    }
+
+    fn reach(&self) -> Reach<'_> {
+        match &self.mode {
             Mode::Preview => Reach {
                 hands: None,
                 control: None,
@@ -237,7 +341,19 @@ impl Agent {
                 hands: Some(hands),
                 control: control.as_ref(),
             },
+        }
+    }
+
+    async fn work(&self, task: &str, session: &Session) -> Outcome {
+        let mut request = Request {
+            model: self.settings.planner_model.clone(),
+            system: prompt::system(&self.mode),
+            turns: Vec::new(),
+            tools: tools(),
+            answer_schema: None,
+            max_tokens: REPLY_TOKENS,
         };
+        let mut reach = self.reach();
         // What the user wants, including later changes.
         let mut wishes = vec![task.to_owned()];
         let mut news = vec![Input::Text(prompt::said(task))];
@@ -363,10 +479,15 @@ impl Agent {
                 let after = if session.has_instructions() {
                     After::failed("Not done: the person has just said something new.")
                 } else {
-                    let taken_over = || session.pauses() != pauses;
-                    let screen = now.as_ref().unwrap_or(model_saw);
-                    self.take_step(steps, step, screen, &wishes, &mut reach, &taken_over)
-                        .await
+                    let check = Check {
+                        number: steps,
+                        screen: now.as_ref().unwrap_or(model_saw),
+                        wishes: &wishes,
+                        session,
+                        pauses,
+                        asked: None,
+                    };
+                    self.take_step(step, check, &mut reach).await
                 };
                 match after {
                     After::End(outcome) => return outcome,
@@ -389,16 +510,8 @@ impl Agent {
         self.planner.plan(request, &says, session.cancel()).await
     }
 
-    /// Checks a step, then shows it or carries it out.
-    async fn take_step(
-        &self,
-        number: u32,
-        step: Step,
-        screen: &Observation,
-        wishes: &[String],
-        reach: &mut Reach<'_>,
-        taken_over: &(dyn Fn() -> bool + Send + Sync),
-    ) -> After {
+    /// Takes a planned step, and says in words for the model how it went.
+    async fn take_step(&self, step: Step, check: Check<'_>, reach: &mut Reach<'_>) -> After {
         match &step.action {
             Action::Done(summary) => return After::End(Outcome::Finished(summary.clone())),
             Action::AskUser(question) => {
@@ -413,10 +526,36 @@ impl Agent {
             }
             _ => {}
         }
+        let acts = reach.hands.is_some();
+        match self.attempt(&step, check, reach).await {
+            Taken::Done(_) => After::worked("Done. Check the effect."),
+            Taken::Shown(_) if acts => After::worked("Shown to the person."),
+            Taken::Shown(report) if report.for_the_user => After::worked(
+                "Preview: shown to the person as a step only they may do. Continue as if they had done it.",
+            ),
+            Taken::Shown(_) => After::worked(
+                "Preview: shown to the person and not carried out. Continue as if it had worked.",
+            ),
+            Taken::NotDone(refusal) => After::failed(refusal.for_model()),
+            // Stopping drops the whole task wherever it is, so no step comes
+            // back with this.
+            Taken::Stopped => After::End(Outcome::Stopped),
+        }
+    }
 
+    /// Checks a step, then shows it or carries it out.
+    async fn attempt(&self, step: &Step, check: Check<'_>, reach: &mut Reach<'_>) -> Taken {
+        let Check {
+            number,
+            screen,
+            wishes,
+            session,
+            pauses,
+            asked,
+        } = check;
         let located = match locate(&step.action, screen) {
             Ok(located) => located,
-            Err(problem) => return After::failed(format!("Not done: {problem}.")),
+            Err(problem) => return Taken::NotDone(Refusal::NoPlace(problem)),
         };
         let target = screen.target(located.element);
         let description = describe(&step.action, located.element, target.app);
@@ -430,7 +569,8 @@ impl Agent {
             for_the_user: false,
         };
 
-        let verdict = match self.settings.caution.apply(judge(&step.action, &target)) {
+        let by_rules = self.settings.caution.apply(judge(&step.action, &target));
+        let verdict = match by_rules {
             Verdict::Unsure => {
                 let place = format!("app {:?}, window {:?}", target.app, target.window);
                 self.consult(
@@ -451,51 +591,40 @@ impl Agent {
                 _ => None,
             };
             report.for_the_user = verdict == Verdict::HandOver;
-            self.show(report).await;
-            return After::worked(match (reach.hands, verdict) {
-                (Some(_), _) => "Shown to the person.",
-                (None, Verdict::HandOver) => {
-                    "Preview: shown to the person as a step only they may do. Continue as if they had done it."
-                }
-                (None, _) => {
-                    "Preview: shown to the person and not carried out. Continue as if it had worked."
-                }
-            });
+            self.show(&report).await;
+            return Taken::Shown(report);
         };
 
+        // What was looked at is what is there, unless the person has used the
+        // computer since.
+        let mut looked = pauses;
         match verdict {
             Verdict::Allow => {}
-            Verdict::HandOver => {
-                return After::failed(
-                    "Not done: only the person may enter passwords and codes. Use ask_user to ask them to do it.",
-                );
-            }
+            Verdict::HandOver => return Taken::NotDone(Refusal::HandOver),
             Verdict::Ask(risk) => {
                 if !self.may(description, risk.reason()).await {
-                    return After::failed(
-                        "Not done: the person did not allow this. Do not try to reach the same result another way.",
-                    );
+                    return Taken::NotDone(Refusal::NotAllowed);
                 }
+                // The person read exactly what would happen and said yes,
+                // after whatever they did before. Reaching for the mouse to
+                // answer is not taking over.
+                looked = session.pauses();
             }
             // `consult` never returns this. Doing nothing is the safe reading.
-            Verdict::Unsure => return After::failed("Not done."),
+            Verdict::Unsure => return Taken::NotDone(Refusal::Unclear),
         }
 
-        self.show(report).await;
-        // Showing and asking take time.
-        if taken_over() {
-            return After::failed(
-                "Not done: the person used the computer in the meantime. Look at the screen again.",
-            );
+        self.show(&report).await;
+        // Showing takes time, and so does asking a model.
+        if session.pauses() != looked {
+            return Taken::NotDone(Refusal::TakenOver);
         }
         let start = Instant::now();
         let mut result = hands.act(&movement).await;
         if result == Err(PlatformError::NeedsControl) {
             // Asked once. After a no, the task goes on without.
             let Some(control) = reach.control.take() else {
-                return After::failed(
-                    "Not done: this needs the mouse or keyboard, which Sky-Dev may not use for this task. Find another way, or end the task and say what is missing.",
-                );
+                return Taken::NotDone(Refusal::NoControl);
             };
             let allowed = self
                 .may(
@@ -504,9 +633,7 @@ impl Agent {
                 )
                 .await;
             if !allowed {
-                return After::failed(
-                    "Not done: the person wants to keep the mouse and keyboard. Find another way, or end the task and say what is missing.",
-                );
+                return Taken::NotDone(Refusal::KeepsControl);
             }
             reach.hands = Some(control);
             result = control.act(&movement).await;
@@ -514,11 +641,20 @@ impl Agent {
         match result {
             Ok(()) => {
                 tracing::info!(number, ms = start.elapsed().as_millis() as u64, "acted");
-                After::worked("Done. Check the effect.")
+                if let Some(asked) = asked {
+                    // From the words being understood to the step being
+                    // done. Asking a model or the person first takes longer.
+                    tracing::info!(
+                        ms = asked.elapsed().as_secs_f64() * 1000.0,
+                        by_rules = by_rules == Verdict::Allow,
+                        "instant command"
+                    );
+                }
+                Taken::Done(report.description)
             }
             Err(error) => {
                 tracing::info!(number, %error, "not done");
-                After::failed(format!("Not done: {error}"))
+                Taken::NotDone(Refusal::Failed(error))
             }
         }
     }
@@ -533,9 +669,9 @@ impl Agent {
         timeout(confirmation.time, self.person.confirm(&confirmation)).await == Ok(true)
     }
 
-    async fn show(&self, report: StepReport) {
-        self.desktop.point_out(&report).await;
-        self.person.tell(Event::Step(report));
+    async fn show(&self, report: &StepReport) {
+        self.desktop.point_out(report).await;
+        self.person.tell(Event::Step(report.clone()));
     }
 
     /// Asks the Decider about a step the rules do not cover. Any problem

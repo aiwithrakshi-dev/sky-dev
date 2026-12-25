@@ -50,6 +50,16 @@ struct Reader {
     ids: ElementIds<Control>,
 }
 
+/// How much of a window to read.
+#[derive(Clone, Copy)]
+enum Extent {
+    /// Every control, up to about this many model tokens.
+    Controls(usize),
+    /// Only the control that has the keyboard. One question to the app
+    /// instead of one about everything in its window.
+    Focus,
+}
+
 /// A control in another app.
 struct Control {
     /// Windows' own identity for it.
@@ -82,7 +92,13 @@ impl WindowReader {
 impl Accessibility for WindowReader {
     fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents> {
         self.worker.run(TIME_LIMIT * 3, move |reader| {
-            reader.read(which, token_budget)
+            reader.read(which, Extent::Controls(token_budget))
+        })
+    }
+
+    fn read_focus(&self, which: Which) -> Result<WindowContents> {
+        self.worker.run(TIME_LIMIT * 2, move |reader| {
+            reader.read(which, Extent::Focus)
         })
     }
 
@@ -160,7 +176,7 @@ impl Reader {
             .map_err(|_| PlatformError::ControlGone)
     }
 
-    fn read(&mut self, which: Which, token_budget: usize) -> Result<WindowContents> {
+    fn read(&mut self, which: Which, extent: Extent) -> Result<WindowContents> {
         // SAFETY: takes no arguments.
         let front = unsafe { GetForegroundWindow() };
         let window = match which {
@@ -179,7 +195,16 @@ impl Reader {
         if is_password_manager(&app) {
             return Ok(WindowContents::withheld(open_windows::id(window), app));
         }
-        let found = controls(self.automation()?, window).map_err(failed(ACTION))?;
+        let automation = self.automation()?;
+        let (found, token_budget) = match extent {
+            Extent::Controls(token_budget) => (
+                controls(automation, window).map_err(failed(ACTION))?,
+                token_budget,
+            ),
+            // The keyboard is in the window in front, and nowhere else.
+            Extent::Focus if window == front => (focused(automation), usize::MAX),
+            Extent::Focus => (Vec::new(), usize::MAX),
+        };
         let (elements, truncated) = self.ids.snapshot(found, token_budget);
         Ok(WindowContents {
             window: open_windows::id(window),
@@ -255,6 +280,24 @@ fn controls(
         // A control that disappeared while being read is left out.
         .filter_map(|index| unsafe { control(&list.GetElement(index).ok()?).ok() })
         .collect())
+}
+
+/// The control that has the keyboard. Empty if the app does not say, which
+/// the safety gate treats as not knowing.
+fn focused(automation: &IUIAutomation2) -> Vec<Found<Control>> {
+    // SAFETY: every object comes from UI Automation and is used on its thread.
+    let found = unsafe {
+        cache_request(automation)
+            .and_then(|request| automation.GetFocusedElementBuildCache(&request))
+            .and_then(|element| control(&element))
+    };
+    match found {
+        Ok(found) => vec![found],
+        Err(error) => {
+            tracing::debug!(%error, "could not tell what has the keyboard");
+            Vec::new()
+        }
+    }
 }
 
 /// # Safety

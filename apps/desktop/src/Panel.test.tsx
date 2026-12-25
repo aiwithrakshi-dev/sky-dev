@@ -403,6 +403,33 @@ test("answers a question", async () => {
   expect(calls).toContainEqual(["answer", { id: 7, text: null }]);
 });
 
+test("asks about a single step that was said, while no task runs", async () => {
+  const { calls } = core();
+  render(<Panel />);
+  await box();
+  await hear({ state: "listening" });
+  expect(screen.getByText("Listening")).toBeTruthy();
+  const permission = { reason: "this may close something", seconds: 30 };
+  await show({ ...IDLE, question: { id: 9, text: "Press alt+f4 in Notepad", permission } });
+  expect(screen.getByText("Needs you")).toBeTruthy();
+  expect(screen.queryByText("Listening")).toBeNull();
+  expect(screen.getByRole("alertdialog").textContent).toContain("Press alt+f4 in Notepad");
+  // There is no task to pause or stop, only a question to answer.
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  press("Allow once");
+  expect(calls).toContainEqual(["answer", { id: 9, text: "yes" }]);
+
+  await show(IDLE);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await hear({
+    state: "listening",
+    heard: "close the window",
+    note: "Done: Press alt+f4 in Notepad.",
+  });
+  expect(screen.getByText("“close the window”")).toBeTruthy();
+  expect(screen.getByText("Done: Press alt+f4 in Notepad.")).toBeTruthy();
+});
+
 test("asks for permission with a time limit, and nothing is allowed by accident", async () => {
   const { calls } = core();
   render(<Panel />);

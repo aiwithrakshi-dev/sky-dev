@@ -7,7 +7,7 @@ use sky_core::{Hands, Move};
 use sky_platform::{PlatformError, Rect, Result};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::panel;
+use crate::{panel, platform::System};
 
 pub struct KeepsAside {
     pub app: AppHandle,
@@ -20,6 +20,10 @@ impl Hands for KeepsAside {
         let points = match step {
             Move::Click { at, .. } | Move::Scroll { at: Some(at), .. } => vec![*at],
             Move::Drag { from, to } => vec![*from, *to],
+            // The wheel turns what is under the pointer, wherever that is.
+            Move::Scroll { at: None, .. } => {
+                vec![System::run(&self.app, |platform| platform.input.pointer()).await?]
+            }
             _ => Vec::new(),
         };
         let mut see_through = None;

@@ -73,6 +73,17 @@ pub trait Accessibility: Send + Sync {
     /// password manager.
     fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents>;
 
+    /// The same window with nothing in it but the control that has the
+    /// keyboard, which is what a key press is judged by. Counts as the latest
+    /// read. A system that can ask for just that control answers much sooner
+    /// than this does.
+    fn read_focus(&self, which: Which) -> Result<WindowContents> {
+        let mut contents = self.read(which, usize::MAX)?;
+        contents.elements.retain(|element| element.focused);
+        contents.truncated = false;
+        Ok(contents)
+    }
+
     /// A control from the latest [`read`](Self::read), as it is right now.
     fn check(&self, control: u32) -> Result<Element>;
 

@@ -17,8 +17,9 @@ use windows::{
                 ShellExecuteW,
             },
             WindowsAndMessaging::{
-                GA_ROOT, GetAncestor, GetForegroundWindow, IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE,
-                SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+                GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
+                GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+                SetForegroundWindow, ShowWindow,
             },
         },
     },
@@ -31,6 +32,11 @@ const OPENING: &str = "Opening the app";
 const RAISING: &str = "Switching the window";
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 const RAISE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long one try may take before the next.
+const RAISE_AGAIN: Duration = Duration::from_millis(50);
+/// A window that does not answer holds a step up no longer than this.
+const SETTLE_TIMEOUT: Duration = Duration::from_millis(100);
+const LOOK_AGAIN: Duration = Duration::from_millis(2);
 
 pub struct SystemApps {
     /// The Start menu needs COM.
@@ -64,11 +70,16 @@ impl Apps for SystemApps {
     fn bring_to_front(&self, window: WindowId) -> Result<()> {
         let window = open_windows::handle(window);
         // SAFETY: an invalid window makes these fail.
-        unsafe {
-            if IsIconic(window).as_bool() {
+        let restored = unsafe {
+            let small = IsIconic(window).as_bool();
+            if small {
                 // Returns whether it was visible before, which does not matter.
                 let _ = ShowWindow(window, SW_RESTORE);
             }
+            small
+        };
+        if front() == window && !restored {
+            return Ok(());
         }
         let start = Instant::now();
         while front() != window {
@@ -78,12 +89,17 @@ impl Apps for SystemApps {
             // Windows only lets the program that sent the latest input do
             // this. An event that does nothing is enough.
             input::nudge()?;
-            // SAFETY: as above. Success is checked by the loop.
+            // SAFETY: as above. Success is checked by the loops.
             if !unsafe { SetForegroundWindow(window) }.as_bool() {
                 tracing::debug!("Windows kept the other window in front");
             }
-            thread::sleep(Duration::from_millis(50));
+            // It is usually in front at once.
+            let asked = Instant::now();
+            while front() != window && asked.elapsed() < RAISE_AGAIN {
+                thread::sleep(LOOK_AGAIN);
+            }
         }
+        settle(window);
         Ok(())
     }
 
@@ -128,6 +144,33 @@ impl Apps for SystemApps {
 fn front() -> HWND {
     // SAFETY: an invalid window gives an invalid result.
     unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) }
+}
+
+/// Waits until a window that came to the front has heard so. Only then has it
+/// given the keyboard to one of its controls: before that, keys would go
+/// nowhere, and nobody could say what they would be typed into.
+fn settle(window: HWND) {
+    // SAFETY: takes no pointers. An invalid window has no thread.
+    let owner = unsafe { GetWindowThreadProcessId(window, None) };
+    if owner == 0 {
+        return;
+    }
+    let start = Instant::now();
+    while start.elapsed() < SETTLE_TIMEOUT {
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..GUITHREADINFO::default()
+        };
+        // SAFETY: `info` says how large it is, and outlives the call.
+        let asked = unsafe { GetGUIThreadInfo(owner, &raw mut info) };
+        // A program that does not say is not worth waiting for.
+        if asked.is_err() || info.hwndActive == window {
+            return;
+        }
+        thread::sleep(LOOK_AGAIN);
+    }
+    // A dialog of that window may have the keyboard instead.
+    tracing::debug!("the window in front did not take the keyboard itself");
 }
 
 /// Everything in the Start menu, as the name shown and the name to start it by.

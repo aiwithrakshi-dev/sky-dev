@@ -171,14 +171,15 @@ const HEARING: Record<Voice["state"], [string, string] | null> = {
 };
 
 /**
- * What Sky-Dev is doing, in a word. A task comes first: while one runs, the
- * microphone button shows that Sky-Dev listens.
+ * What Sky-Dev is doing, in a word. A question comes first, also one about a
+ * single step that was said while no task runs. Then a task: while one runs,
+ * the microphone button shows that Sky-Dev listens.
  */
 function State({ task, voice }: { task: Task; voice: Voice }) {
   let shown: [string, string] | null;
-  if (task.phase === "paused") shown = ["Paused", "bg-amber-500"];
+  if (task.question) shown = ["Needs you", "bg-amber-500"];
+  else if (task.phase === "paused") shown = ["Paused", "bg-amber-500"];
   else if (task.phase !== "working") shown = HEARING[voice.state];
-  else if (task.question) shown = ["Needs you", "bg-amber-500"];
   else shown = ["Working", PULSE];
   return (
     // Always there, so that screen readers say the changes.

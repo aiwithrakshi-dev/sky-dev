@@ -16,11 +16,12 @@ mod takeover;
 
 pub use action::{Action, ClickKind, Direction, Place, Step, parse, tools};
 pub use agent::{
-    Agent, Confirmation, Desktop, Event, Hands, Mode, Move, Outcome, Person, Settings, StepReport,
+    Agent, Confirmation, Desktop, Event, Hands, Mode, Move, Outcome, Person, Refusal, Settings,
+    StepReport, Taken,
 };
 pub use gate::{Caution, Risk, Target, Verdict, judge};
-pub use hands::{Access, BackgroundHands, ControlHands, HandedOver};
-pub use look::{look_at_screen, look_at_window};
+pub use hands::{Access, BackgroundHands, ControlHands, HandedOver, leave_our_window};
+pub use look::{look_at_focus, look_at_screen, look_at_window};
 pub use screen::{Observation, Shot};
 pub use session::Session;
 pub use takeover::{Reaction, TakeoverWatch};

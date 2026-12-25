@@ -56,6 +56,12 @@ const TIME_FOR_A_COMMAND: Duration = Duration::from_secs(15);
 const TICK: Duration = Duration::from_millis(500);
 /// How long after the talk key came up its words may still arrive.
 const KEY_GRACE: Duration = Duration::from_secs(3);
+/// Fingers leave the keys of a shortcut one after the other. Sky-Dev presses
+/// none of its own until this long after the talk key came up.
+const LET_GO: Duration = Duration::from_millis(150);
+/// Someone who keeps the talk key down is saying the next thing.
+const TIME_TO_LET_GO: Duration = Duration::from_secs(30);
+const KEY_LOOK_AGAIN: Duration = Duration::from_millis(20);
 
 /// How the user wants to talk to Sky-Dev.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,9 +102,9 @@ pub struct VoiceView {
     state: State,
     /// The talk key is down.
     held: bool,
-    /// What was understood, when Sky-Dev did not simply do it.
+    /// What was understood, when there is something to say about it.
     heard: Option<String>,
-    /// What Sky-Dev made of it.
+    /// What Sky-Dev made of it, or what came of it.
     note: Option<String>,
     problem: Option<Problem>,
 }
@@ -757,10 +763,10 @@ async fn understand(
     };
 
     let arrived = Instant::now();
-    let said = words::understand(&transcript.text);
+    let said = words::understand(&transcript.text, cfg!(target_os = "macos"));
     let action = words::decide(agent::situation(app), said, held);
     let name = action.name();
-    let outcome = act(app, action, transcript.text.trim()).await;
+    let outcome = act(app, action, transcript.text.trim(), arrived).await;
     tracing::info!(
         action = name,
         act_ms = arrived.elapsed().as_secs_f64() * 1000.0,
@@ -771,13 +777,32 @@ async fn understand(
     outcome
 }
 
-/// `heard` is what the user said, for when they have to see it again.
-async fn act(app: &AppHandle, action: Action, heard: &str) -> Outcome {
+/// `heard` is what the user said, for when they have to see it again, and
+/// `understood` is when Sky-Dev knew.
+async fn act(app: &AppHandle, action: Action, heard: &str, understood: Instant) -> Outcome {
     let told = |note: String| Outcome::Told {
         heard: heard.to_owned(),
         note,
     };
     match action {
+        Action::Take(step) => {
+            let Some(understood) = talk_key_is_up(app, understood).await else {
+                return told(format!(
+                    "Let go of {} first, then say it again.",
+                    shortcut(app)
+                ));
+            };
+            let spoken = agent::Spoken {
+                step,
+                said: heard.to_owned(),
+                understood,
+            };
+            match agent::take_spoken(app, spoken).await {
+                // What came of it follows when it is done.
+                Ok(()) => Outcome::Done,
+                Err(error) => told(error.to_string()),
+            }
+        }
         Action::Stop => {
             agent::stop(app);
             Outcome::Done
@@ -809,6 +834,41 @@ async fn act(app: &AppHandle, action: Action, heard: &str) -> Outcome {
             shortcut(app)
         )),
     }
+}
+
+/// Sky-Dev's own keys would mix with the talk key while that is down: "page
+/// down" with Ctrl held changes the tab instead. Waits until the talk key has
+/// been up for a moment. Returns when the words can be acted on, which is
+/// `understood` if there was nothing to wait for. `None` if the key stays
+/// down.
+async fn talk_key_is_up(app: &AppHandle, understood: Instant) -> Option<Instant> {
+    let start = Instant::now();
+    let mut waited = false;
+    loop {
+        let (down, released) = with(app, |inner| (inner.key_down, inner.key_released));
+        let wait = if down {
+            KEY_LOOK_AGAIN
+        } else {
+            match released.map(|released| released.elapsed()) {
+                Some(up_for) if up_for < LET_GO => LET_GO - up_for,
+                _ if waited => return Some(Instant::now()),
+                _ => return Some(understood),
+            }
+        };
+        if start.elapsed() >= TIME_TO_LET_GO {
+            return None;
+        }
+        waited = true;
+        sleep(wait).await;
+    }
+}
+
+/// Shows what came of something that was said, next to the words.
+pub fn told(app: &AppHandle, heard: &str, note: String) {
+    change(app, |inner| {
+        inner.view.heard = Some(heard.to_owned());
+        inner.view.note = Some(note);
+    });
 }
 
 async fn record(app: &AppHandle, speech: &Speech, usage: Usage, timing: Timing) {
