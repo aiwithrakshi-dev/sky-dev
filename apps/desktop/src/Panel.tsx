@@ -170,7 +170,7 @@ export function Panel() {
     >
       <div
         ref={measure}
-        className={`flex shrink-0 px-3 py-2 ${task.below ? "flex-col-reverse" : "flex-col"}`}
+        className={`flex shrink-0 px-3 pt-1 pb-3 ${task.below ? "flex-col-reverse" : "flex-col"}`}
       >
         <h1 className="sr-only">Ask Sky-Dev</h1>
         <Bar

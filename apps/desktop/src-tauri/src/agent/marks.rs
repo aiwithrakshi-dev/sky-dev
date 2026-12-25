@@ -475,7 +475,7 @@ pub async fn settle_button(app: &AppHandle) {
 }
 
 /// The button stands at the bottom, in the middle, where it is in the way of
-/// the least.
+/// the least. If the bar is there, it stands at the top.
 fn button(app: &AppHandle, over: &WebviewWindow) -> tauri::Result<WebviewWindow> {
     let (width, height) = BUTTON;
     let label = format!("{BUTTON_LABEL}{}", BUTTONS.fetch_add(1, Ordering::Relaxed));
@@ -491,7 +491,11 @@ fn button(app: &AppHandle, over: &WebviewWindow) -> tauri::Result<WebviewWindow>
         let scale = monitor.scale_factor();
         let area = monitor.work_area();
         let across = (f64::from(area.size.width) - width * scale) / 2.0;
-        let down = f64::from(area.size.height) - (height + MARGIN) * scale;
+        let down = if panel::is_low(app) {
+            MARGIN * scale
+        } else {
+            f64::from(area.size.height) - (height + MARGIN) * scale
+        };
         button.set_position(PhysicalPosition::new(
             area.position.x + across.round() as i32,
             area.position.y + down.round() as i32,

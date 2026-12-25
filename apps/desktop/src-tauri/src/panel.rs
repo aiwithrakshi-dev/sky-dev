@@ -118,6 +118,11 @@ pub fn place(app: &AppHandle) -> Option<Rect> {
         .then(|| area(&window).ok())?
 }
 
+/// Whether the bar can be seen near the bottom of its display.
+pub fn is_low(app: &AppHandle) -> bool {
+    place(app).is_some() && matches!(Stand::of(app), Ok(Some(stand)) if stand.settled().is_low)
+}
+
 /// The bar on its display, both in the units of its page.
 struct Stand {
     window: WebviewWindow,
@@ -153,6 +158,12 @@ impl Stand {
             units,
             window,
         }))
+    }
+
+    /// The bar as it stands. The user may have dragged it to the other end.
+    fn settled(&self) -> Bar {
+        self.bar
+            .with_height(self.bar.area.height, PILL, self.display)
     }
 
     fn move_to(&self, app: &AppHandle, bar: Bar) -> tauri::Result<()> {
@@ -204,11 +215,8 @@ pub async fn make_way(app: &AppHandle, seen: Rect) {
             return;
         }
     };
-    // The user may have dragged it to the other end.
-    let bar = stand
-        .bar
-        .with_height(stand.bar.area.height, PILL, stand.display);
-    let Some(there) = bar.clear_of(scaled(seen, stand.units), PILL, stand.display) else {
+    let seen = scaled(seen, stand.units);
+    let Some(there) = stand.settled().clear_of(seen, PILL, stand.display) else {
         return;
     };
     let bar = scaled(stand.bar.area, 1.0 / stand.units);

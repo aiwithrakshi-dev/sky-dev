@@ -184,11 +184,11 @@ unsafe extern "system" fn on_mouse(code: i32, message: WPARAM, data: LPARAM) -> 
     if code >= 0 {
         // SAFETY: Windows passes this structure for mouse events.
         let mouse = unsafe { &*(data.0 as *const MSLLHOOKSTRUCT) };
-        if !is_our_input(mouse.flags & LLMHF_INJECTED != 0, mouse.dwExtraInfo) {
-            if let Some(input) = pointer_input(message.0 as u32, mouse.pt) {
-                // SAFETY: takes no pointers.
-                report(input, is_ours(unsafe { WindowFromPoint(mouse.pt) }));
-            }
+        if !is_our_input(mouse.flags & LLMHF_INJECTED != 0, mouse.dwExtraInfo)
+            && let Some(input) = pointer_input(message.0 as u32, mouse.pt)
+        {
+            // SAFETY: takes no pointers.
+            report(input, is_ours(unsafe { WindowFromPoint(mouse.pt) }));
         }
     }
     // SAFETY: passes on exactly what Windows gave us.
