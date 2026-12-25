@@ -159,7 +159,7 @@ impl Stand {
         IS_LOW.store(bar.is_low, Ordering::Relaxed);
         view::set_below(app, bar.is_low);
         let (old, new) = (self.bar.area, bar.area);
-        if new.height > old.height || new.height < old.height {
+        if new.height != old.height {
             self.window.set_size(LogicalSize::new(WIDTH, new.height))?;
         }
         // A bar that only grows downwards stays put, also in the middle of

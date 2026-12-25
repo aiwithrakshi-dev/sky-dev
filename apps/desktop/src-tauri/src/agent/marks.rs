@@ -11,7 +11,7 @@ use std::{
 };
 
 use sky_core::{Glance, StepReport};
-use sky_platform::{Element, MARKS_TITLE, PlatformError, Rect, UserEvent, UserInput, Watching};
+use sky_platform::{MARKS_TITLE, PlatformError, Rect, UserEvent, UserInput, Watching};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
 use tokio::time::sleep;
 
@@ -241,7 +241,7 @@ pub async fn keep_up(app: &AppHandle) -> Glance {
             inner.covered.clone(),
             ticks % TICKS_TO_LOOK_CLOSELY == 1,
             inner.turn,
-            (ticks % TICKS_TO_COUNT_DISPLAYS == 0 && !inner.canvases.is_empty())
+            (ticks.is_multiple_of(TICKS_TO_COUNT_DISPLAYS) && !inner.canvases.is_empty())
                 .then(|| inner.displays.clone()),
         )
     };

@@ -372,7 +372,9 @@ impl Desktop for MailApp {
     async fn point_out(&self, report: &StepReport) {
         let mut state = self.state();
         state.shown.push(report.clone());
-        state.drawn.retain(|drawn| drawn.number != report.number);
+        state
+            .drawn
+            .retain(|drawn| drawn.deed.is_none() || drawn.number != report.number);
         state.drawn.push(report.clone());
     }
 

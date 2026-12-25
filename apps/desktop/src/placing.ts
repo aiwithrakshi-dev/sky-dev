@@ -15,6 +15,11 @@ export interface NoteToPlace {
 
 /** Between a note and the edge of the display. */
 const EDGE = 12;
+/**
+ * How much further away a note may go where it is crowded, such as beside the
+ * tabs of a ribbon. Then an arrow says what it is about.
+ */
+const FURTHER = [0, 50, 100, 150, 200, 300, 400];
 
 /**
  * Finds a place for each note: beside what it is about, whole on the display,
@@ -24,20 +29,23 @@ const EDGE = 12;
 export function placeNotes(notes: NoteToPlace[], page: Size, avoid: Rect[]): Rect[] {
   const seen = [...avoid, ...notes.map(({ about }) => about)];
   return notes.map((note) => {
-    const [first, ...others] = beside(note, page);
-    let best = first;
-    let least = covers(first, seen);
-    for (const place of others) {
-      const covered = covers(place, seen);
-      if (covered < least) [best, least] = [place, covered];
+    let best: Rect | null = null;
+    let least = Infinity;
+    for (const further of FURTHER) {
+      for (const place of beside({ ...note, gap: note.gap + further }, page)) {
+        const covered = covers(place, seen);
+        if (covered < least) [best, least] = [place, covered];
+      }
+      if (least === 0) break;
     }
-    seen.push(best);
-    return best;
+    const place = best ?? { x: EDGE, y: EDGE, ...note.size };
+    seen.push(place);
+    return place;
   });
 }
 
 /** The places around something, the best one first, moved onto the display. */
-function beside({ about, size, gap }: NoteToPlace, page: Size): [Rect, ...Rect[]] {
+function beside({ about, size, gap }: NoteToPlace, page: Size): Rect[] {
   const { width, height } = size;
   const middle = middleOf(about);
   const [before, over] = [about.x - gap - width, about.y - gap - height];
@@ -77,6 +85,15 @@ export const covers = (rect: Rect, others: Rect[]) =>
       Math.min(rect.y + rect.height, other.y + other.height) - Math.max(rect.y, other.y);
     return sum + Math.max(0, width) * Math.max(0, height);
   }, 0);
+
+/** How far two rectangles are apart. */
+export function distance(one: Rect, other: Rect): number {
+  const [right, down] = [
+    Math.max(one.x, other.x) - Math.min(one.x + one.width, other.x + other.width),
+    Math.max(one.y, other.y) - Math.min(one.y + one.height, other.y + other.height),
+  ];
+  return Math.hypot(Math.max(0, right), Math.max(0, down));
+}
 
 /** Where the way from the middle of a rectangle to a point leaves it. */
 export function edgeTowards(rect: Rect, to: Point): Point {

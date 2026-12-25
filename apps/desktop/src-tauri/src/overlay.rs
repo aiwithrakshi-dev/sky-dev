@@ -13,6 +13,7 @@ use tauri::{
 };
 use tokio::{sync::watch, time::timeout};
 
+#[cfg(windows)]
 use crate::panel;
 
 const PAINT_TIMEOUT: Duration = Duration::from_secs(10);

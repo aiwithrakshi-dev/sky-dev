@@ -203,10 +203,6 @@ impl Session {
         verdict
     }
 
-    pub(crate) fn has_input(&self) -> bool {
-        !self.guided().input.is_empty()
-    }
-
     /// Whether they have said that this step is done. What they said before
     /// it was shown was about another one.
     pub(crate) fn takes_did_it(&self, shown: Instant) -> bool {
@@ -299,7 +295,7 @@ mod tests {
         does(&session, KEY, true);
         assert!(session.is_typing_to_us());
         session.forget_input();
-        assert!(!session.has_input());
+        assert_eq!(noticed(&session), 0);
         assert!(!session.is_typing_to_us());
 
         for _ in 0..2 * MOST_INPUT {
@@ -325,10 +321,10 @@ mod tests {
         let session = Session::default();
         session.pause();
         does(&session, CLICK, false);
-        assert!(!session.has_input());
+        assert_eq!(noticed(&session), 0);
         session.resume();
         does(&session, CLICK, false);
-        assert!(session.has_input());
+        assert_eq!(noticed(&session), 1);
     }
 
     #[test]

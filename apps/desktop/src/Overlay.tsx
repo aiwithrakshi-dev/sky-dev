@@ -1,17 +1,34 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { MarkIcon } from "./icons";
+import { DeedIcon, MarkIcon } from "./icons";
 import { overlayPainted, type Drawing, type Mark, type Note, type Point, type Rect } from "./ipc";
-import { along, around, between, covers, edgeTowards, grown, placeNotes } from "./placing";
+import {
+  along,
+  around,
+  between,
+  covers,
+  distance,
+  edgeTowards,
+  grown,
+  placeNotes,
+} from "./placing";
 
-const NOTHING: Drawing = { pointer: null, marks: [], caption: null, avoid: [] };
+const NOTHING: Drawing = {
+  pointer: null,
+  marks: [],
+  caption: null,
+  captionOnTop: false,
+  avoid: [],
+};
 /** Between a mark and what it is around. */
 const ROOM = 5;
 /** Between a note and what it is about. */
 const GAP = 10;
 /** An arrow needs some length to be seen. */
 const ARROW = 72;
+/** A note further away than this needs an arrow to what it is about. */
+const NEAR = 32;
 /** The size of Sky-Dev's pointer. */
 const POINTER = { width: 26, height: 30 };
 
@@ -20,7 +37,7 @@ export function Overlay() {
   const [drawing, setDrawing] = useState(NOTHING);
   const [places, setPlaces] = useState<ReadonlyMap<number, Rect>>(new Map());
   const cards = useRef(new Map<number, HTMLElement>());
-  const { pointer, marks, caption, avoid } = drawing;
+  const { pointer, marks, caption, captionOnTop, avoid } = drawing;
 
   useEffect(() => {
     // Only this display's drawing: `listen` from the event module hears all.
@@ -98,7 +115,10 @@ export function Overlay() {
         </svg>
       )}
       {caption && (
-        <div className="absolute inset-x-4 bottom-24 flex justify-center">
+        <div
+          className={`absolute inset-x-4 flex justify-center ${captionOnTop ? "" : "bottom-36"}`}
+          style={captionOnTop ? { top: below(avoid) } : undefined}
+        >
           <div className={`${sheet} flex max-w-2xl gap-3 rounded-2xl px-4 py-3 text-base`}>
             <span className="mt-0.5 text-teal-700 dark:text-teal-400">
               <MarkIcon />
@@ -116,20 +136,35 @@ export function Overlay() {
 const sheet =
   "border border-neutral-200 bg-white shadow-lg shadow-black/25 dark:border-neutral-700 dark:bg-neutral-900";
 
-function Words({ note: { number, title, text, caution } }: { note: Note }) {
+/** Under whatever stands at the top of the display, such as the bar. */
+const below = (avoid: Rect[]) =>
+  Math.max(
+    24,
+    ...avoid.filter(({ y }) => y < window.innerHeight / 2).map(({ y, height }) => y + height + 12),
+  );
+
+/**
+ * What the model says comes first, because it is in the user's language. What
+ * to do exactly is always there as well: that is Sky-Dev's own, whatever the
+ * model was made to say.
+ */
+function Words({ note: { number, deed, text, exact, caution } }: { note: Note }) {
   return (
     <div className="space-y-1 wrap-break-word">
-      {title !== null && (
-        <p className="font-medium">
-          {number !== null && (
-            <span className="mr-2 inline-grid min-w-5 place-items-center rounded-full bg-teal-700 px-1.5 text-xs leading-5 text-white tabular-nums">
-              {number}
-            </span>
-          )}
-          {title}
+      <p className={`whitespace-pre-wrap ${exact === null ? "" : "font-medium"}`}>
+        {number !== null && (
+          <span className="mr-2 inline-grid min-w-5 place-items-center rounded-full bg-teal-700 px-1.5 text-xs leading-5 text-white tabular-nums">
+            {number}
+          </span>
+        )}
+        {text ?? exact}
+      </p>
+      {text !== null && exact !== null && (
+        <p className="flex gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+          {deed && <DeedIcon deed={deed} />}
+          <span className="line-clamp-4 min-w-0">{exact}</span>
         </p>
       )}
-      {text !== null && <p className="whitespace-pre-wrap">{text}</p>}
       {caution !== null && <p className="text-amber-800 dark:text-amber-300">{caution}</p>}
     </div>
   );
@@ -139,16 +174,14 @@ function Words({ note: { number, title, text, caution } }: { note: Note }) {
 function Shape({ mark, note }: { mark: Mark; note: Rect | undefined }) {
   const { shape, area, from } = mark;
   const target = grown(area, ROOM);
-  const way: [Point, Point] | null = from
-    ? [from, edgeTowards(target, from)]
-    : shape === "arrow"
-      ? note
-        ? between(note, target)
-        : shortWay(target)
-      : null;
+  const isFar = note !== undefined && distance(note, target) > NEAR;
+  let way: [Point, Point] | null = null;
+  if (from) way = [from, edgeTowards(target, from)];
+  else if (note && (shape === "arrow" || isFar)) way = between(note, target);
+  else if (shape === "arrow") way = shortWay(target);
   return (
     <>
-      {shape === "outline" && (
+      {shape === "highlight" && (
         <div
           className="absolute rounded-md ring-3 ring-teal-500 outline-2 outline-offset-3 outline-white/90 motion-safe:animate-notice"
           style={{ left: target.x, top: target.y, width: target.width, height: target.height }}

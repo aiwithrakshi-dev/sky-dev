@@ -192,7 +192,9 @@ impl View {
             deed: report.deed,
         };
         match self.steps.last_mut() {
-            Some(last) if last.number == report.number => {
+            Some(last)
+                if last.number == report.number && last.deed.is_some() && step.deed.is_some() =>
+            {
                 let is_new = last.caution != caution;
                 *last = step;
                 caution.filter(|_| is_new)

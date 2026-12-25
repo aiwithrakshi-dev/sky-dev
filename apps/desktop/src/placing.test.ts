@@ -1,7 +1,16 @@
 import { expect, test } from "vitest";
 
 import type { Rect } from "./ipc";
-import { along, around, between, covers, edgeTowards, grown, placeNotes } from "./placing";
+import {
+  along,
+  around,
+  between,
+  covers,
+  distance,
+  edgeTowards,
+  grown,
+  placeNotes,
+} from "./placing";
 
 const PAGE = { width: 1280, height: 720 };
 const NOTE = { width: 200, height: 60 };
@@ -25,13 +34,22 @@ test("a note goes below what it is about, or to the next side that is free", () 
   const above = rect(540, 230, 200, 60);
   const right = rect(690, 285, 200, 60);
   const left = rect(390, 285, 200, 60);
+  // Something under the button, above it and beside it.
+  const [under, over, beside] = [
+    rect(600, 350, 80, 40),
+    rect(600, 240, 80, 40),
+    rect(700, 300, 80, 30),
+  ];
   expect(place(button)).toEqual(below);
-  expect(place(button, [below])).toEqual(above);
-  expect(place(button, [below, above])).toEqual(right);
-  expect(place(button, [below, above, right])).toEqual(left);
-  // With no free side, the one where it hides the least.
+  expect(place(button, [under])).toEqual(above);
+  expect(place(button, [under, over])).toEqual(right);
+  expect(place(button, [under, over, beside])).toEqual(left);
+  // With no free side, further away on the one that has room.
   const full = [rect(0, 0, 535, 720), rect(745, 0, 535, 720), rect(535, 335, 210, 385)];
-  expect(place(button, [...full, rect(540, 230, 200, 5)])).toEqual(above);
+  expect(place(button, [...full, rect(540, 230, 200, 5)])).toEqual({ ...above, y: 130 });
+  // With no room anywhere, where it hides the least.
+  const everything = rect(0, 0, 1280, 720);
+  expect(place(button, [everything, everything, rect(0, 0, 1280, 335)])).toEqual(below);
 });
 
 test("a note stays on the display and off what it is about, wherever that is", () => {
@@ -117,4 +135,36 @@ test("a line can be kept free of notes", () => {
 test("rectangles grow, and are put around others", () => {
   expect(grown(rect(10, 20, 30, 40), 5)).toEqual(rect(5, 15, 40, 50));
   expect(around(rect(10, 20, 30, 40), rect(50, 0, 10, 10))).toEqual(rect(10, 0, 50, 60));
+});
+
+test("where it is crowded, a note goes further away", () => {
+  const large = { width: 300, height: 90 };
+  const row = (count: number, width: number, gap: number) =>
+    Array.from({ length: count }, (_, index) => rect(200 + index * (width + gap), 60, width, 30));
+  for (const [name, controls] of [
+    ["the tabs of a ribbon", row(3, 60, 4)],
+    ["a toolbar", row(8, 32, 6)],
+    [
+      "a column of buttons",
+      Array.from({ length: 5 }, (_, index) => rect(560, 100 + index * 44, 160, 32)),
+    ],
+  ] as const) {
+    const notes = placeNotes(
+      controls.map((about) => ({ about, size: large, gap: 10 })),
+      { width: 1920, height: 1040 },
+      [],
+    );
+    notes.forEach((note, index) => {
+      const others = notes.filter((_, other) => other !== index);
+      expect(covers(note, [...others, ...controls]), `${name}, ${index.toString()}`).toBe(0);
+    });
+  }
+});
+
+test("rectangles are as far apart as their nearest edges", () => {
+  const button = rect(100, 100, 50, 20);
+  expect(distance(button, rect(110, 105, 10, 10))).toBe(0);
+  expect(distance(button, rect(160, 100, 10, 20))).toBe(10);
+  expect(distance(button, rect(100, 60, 50, 20))).toBe(20);
+  expect(distance(button, rect(153, 124, 5, 5))).toBe(5);
 });

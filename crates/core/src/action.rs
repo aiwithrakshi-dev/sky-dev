@@ -97,6 +97,15 @@ pub enum Action {
 }
 
 impl Action {
+    /// Whether it is something that is done, and not only shown, asked or
+    /// waited for.
+    pub(crate) fn is_a_deed(&self) -> bool {
+        !matches!(
+            self,
+            Self::Wait(_) | Self::Annotate { .. } | Self::AskUser(_) | Self::Done(_)
+        )
+    }
+
     /// Whether it names a spot in a picture. That is only right for as long
     /// as the picture is.
     pub(crate) fn uses_pixels(&self) -> bool {
@@ -116,21 +125,6 @@ impl Action {
             | Self::Fill { place, .. } => place.as_ref(),
             _ => None,
         }
-    }
-
-    /// The same, somewhere else.
-    pub(crate) fn at(&self, elsewhere: Place) -> Self {
-        let mut moved = self.clone();
-        match &mut moved {
-            Self::Click { place, .. } => *place = elsewhere,
-            Self::Scroll { place, .. }
-            | Self::Annotate { place, .. }
-            | Self::Fill { place, .. } => {
-                *place = Some(elsewhere);
-            }
-            _ => {}
-        }
-        moved
     }
 
     /// Whether the safety gate judges it by what is on the screen. Turning

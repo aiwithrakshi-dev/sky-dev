@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
+  CheckIcon,
   CloseIcon,
   MarkIcon,
   MicIcon,
@@ -13,6 +14,7 @@ import {
 } from "./icons";
 import {
   continueTask,
+  didIt,
   hidePanel,
   pauseTask,
   startListening,
@@ -22,6 +24,7 @@ import {
   type Task,
   type Voice,
 } from "./ipc";
+import { isRunning } from "./task";
 
 interface Props {
   task: Task;
@@ -54,9 +57,12 @@ export function Bar({
 }: Props) {
   const [text, setText] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
-  const running = task.phase === "working" || task.phase === "paused";
+  const running = isRunning(task);
+  const guides = running && task.mode === "guide";
   const listening = voice.state !== "off";
-  const label = running ? "Change the task" : "What should Sky-Dev do?";
+  let label = "What should Sky-Dev do?";
+  if (guides) label = "Ask about this step";
+  else if (running) label = "Change the task";
   const canSend = text.trim() !== "" && !busy && !blocked;
 
   // Opening the pill is for typing into it.
@@ -77,7 +83,7 @@ export function Bar({
 
   return (
     <form
-      className="flex min-h-14 items-center gap-1 rounded-[28px] border border-neutral-200 bg-white py-1.5 pr-2 pl-1 shadow-lg shadow-black/20 focus-within:border-teal-600 dark:border-neutral-700 dark:bg-neutral-900 dark:focus-within:border-teal-500"
+      className="my-1 flex min-h-14 items-center gap-1 rounded-[28px] border border-neutral-200 bg-white py-1.5 pr-2 pl-1 shadow-lg shadow-black/20 focus-within:border-teal-600 dark:border-neutral-700 dark:bg-neutral-900 dark:focus-within:border-teal-500"
       onSubmit={(event) => {
         event.preventDefault();
         send();
@@ -140,12 +146,24 @@ export function Bar({
               <SendIcon />
             </button>
           )}
+          {guides && (
+            // Always in the same place, so that it can be found without
+            // looking.
+            <button
+              type="button"
+              disabled={task.phase !== "yourTurn"}
+              className="flex h-10 shrink-0 items-center gap-1 rounded-full bg-teal-700 pr-3.5 pl-2.5 font-medium text-white transition-colors hover:bg-teal-800 disabled:bg-neutral-200 disabled:text-neutral-500 dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
+              onClick={() => void didIt()}
+            >
+              <CheckIcon />I did it
+            </button>
+          )}
           {task.phase === "paused" ? (
             <RoundButton name="Play" look={main} onClick={continueTask}>
               <PlayIcon />
             </RoundButton>
           ) : (
-            <RoundButton name="Pause" look={main} onClick={pauseTask}>
+            <RoundButton name="Pause" look={guides ? quiet : main} onClick={pauseTask}>
               <PauseIcon />
             </RoundButton>
           )}
@@ -195,6 +213,8 @@ function State({ task, voice }: { task: Task; voice: Voice }) {
   let shown: [string, string] | null;
   if (task.question) shown = ["Needs you", "bg-amber-500"];
   else if (task.phase === "paused") shown = ["Paused", "bg-amber-500"];
+  // It may stay like this for minutes, so nothing moves.
+  else if (task.phase === "yourTurn") shown = ["Your turn", "bg-amber-500"];
   else if (task.phase === "working") shown = ["Working", PULSE];
   else if (voice.speaking) shown = ["Speaking", "bg-indigo-500 motion-safe:animate-pulse"];
   else shown = HEARING[voice.state];

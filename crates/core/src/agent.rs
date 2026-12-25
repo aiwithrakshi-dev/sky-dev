@@ -164,6 +164,8 @@ pub struct Confirmation {
 /// What the user gets to see of a step.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepReport {
+    /// Counts what is done. Something that is only explained has the number of
+    /// the step before it.
     pub number: u32,
     pub description: String,
     pub purpose: String,
@@ -197,7 +199,7 @@ pub enum Event {
     Planning,
     /// A piece of what the model says while it plans.
     Says(String),
-    /// One with the number of the last step replaces it.
+    /// A step with the number of the last one is the same step, shown anew.
     Step(StepReport),
     /// In a guide: the step can be seen, and Sky-Dev waits for the user to do
     /// it.
@@ -275,7 +277,7 @@ pub enum Taken {
     Done(String),
     /// Shown to the user and not carried out: a preview, or a step that only
     /// points something out.
-    Shown(StepReport),
+    Shown(Box<StepReport>),
     NotDone(Refusal),
     Stopped,
 }
@@ -555,6 +557,8 @@ impl Agent {
         let mut results: Vec<ToolResult> = Vec::new();
         let mut seen: Option<Observation> = None;
         let mut steps = 0;
+        // Those that the user counts along with.
+        let mut deeds = 0;
         let mut replies = 0;
         let mut mistakes = 0;
         let mut last_step: Option<(Action, u32)> = None;
@@ -695,6 +699,7 @@ impl Agent {
                     }
                     steps += 1;
                 }
+                deeds += u32::from(step.action.is_a_deed());
                 mistakes = 0;
                 session.until_running().await;
                 let explains = matches!(step.action, Action::Annotate { .. });
@@ -702,7 +707,7 @@ impl Agent {
                     After::failed(NEW_WISH)
                 } else {
                     let check = Check {
-                        number: steps,
+                        number: deeds,
                         screen: now.as_ref().unwrap_or(model_saw),
                         planned: model_saw,
                         follows: unseen,
@@ -960,7 +965,7 @@ impl Agent {
             };
             report.for_the_user = verdict == Verdict::HandOver;
             self.show(&report).await;
-            return Taken::Shown(report);
+            return Taken::Shown(Box::new(report));
         };
 
         // What was looked at is what is there, unless the person has used the

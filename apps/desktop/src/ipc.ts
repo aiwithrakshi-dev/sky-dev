@@ -132,7 +132,7 @@ export interface UsageSummary {
 }
 
 /** What Sky-Dev may do during a task. */
-export type Mode = "preview" | "background" | "control";
+export type Mode = "preview" | "guide" | "background" | "control";
 
 /** When Sky-Dev asks before a step. */
 export type Caution = "always" | "dangerous" | "never";
@@ -184,22 +184,47 @@ export interface VoiceStatus {
 /** What the panel shows, mirroring agent/view.rs. */
 export interface Task {
   mode: Mode;
-  phase: "idle" | "working" | "paused" | "ended";
+  /** In "yourTurn", a guide waits for the user to do the last step. */
+  phase: "idle" | "working" | "yourTurn" | "paused" | "ended";
   /** This pause ends when the user stops using the computer. */
   continuesAlone: boolean;
   request: string;
   activity: string;
   warning: string | null;
-  steps: { number: number; description: string; purpose: string; caution: string | null }[];
+  steps: Step[];
   question: Question | null;
   result: { worked: boolean; text: string } | null;
+  /** There is something on the screen that the user can clear. */
+  marks: boolean;
+  /** The bar is near the bottom of the display, so its cards are above it. */
+  below: boolean;
 }
+
+export interface Step {
+  number: number;
+  /** Exactly what to do, in Sky-Dev's own words. */
+  description: string;
+  /** What the model says about it, in the user's language. */
+  purpose: string;
+  caution: string | null;
+  /** `null` for something that is only explained. */
+  deed: Deed | null;
+}
+
+/** What there is to do at a step. */
+export type Deed =
+  "click" | "doubleClick" | "rightClick" | "drag" | "scroll" | "type" | "press" | "open";
 
 export interface Question {
   id: number;
   text: string;
   /** Set if it is a request for permission. */
-  permission: { reason: string; seconds: number } | null;
+  permission: {
+    reason: string;
+    seconds: number;
+    /** Nothing happens after a yes. The user is only shown how to do it. */
+    onlyShows: boolean;
+  } | null;
 }
 
 export interface PanelStatus extends Preferences {
@@ -224,6 +249,8 @@ export interface Drawing {
   marks: Mark[];
   /** What is said about no place in particular. */
   caption: Note | null;
+  /** At the bottom it would be in the way. */
+  captionOnTop: boolean;
   /** What nothing should be written over, such as the bar. */
   avoid: Rect[];
 }
@@ -231,7 +258,7 @@ export interface Drawing {
 export interface Mark {
   /** The same for as long as the mark is there. */
   id: number;
-  shape: "outline" | "circle" | "arrow" | "note";
+  shape: "highlight" | "circle" | "arrow" | "note";
   /** What it is about. */
   area: Rect;
   /** Where something is dragged from. */
@@ -242,10 +269,11 @@ export interface Mark {
 export interface Note {
   /** Of a step. */
   number: number | null;
-  /** What to do, exactly. */
-  title: string | null;
-  /** What the model says about it. */
+  deed: Deed | null;
+  /** What the model says about it, in the user's language. */
   text: string | null;
+  /** Exactly what to do, in Sky-Dev's own words. */
+  exact: string | null;
   caution: string | null;
 }
 
@@ -288,6 +316,16 @@ export const answer = async (id: number, text: string | null) => {
 export const pauseTask = () => invoke("pause_task");
 export const continueTask = () => invoke("continue_task");
 export const stopTask = () => invoke("stop_task");
+/** The user has done the step of a guide, and Sky-Dev has not noticed. */
+export const didIt = () => invoke("did_it");
+/** Draws the step of a guide once more, and says it aloud. */
+export const showAgain = () => invoke("show_again");
+/** Has the step explained in another way. */
+export const needHelp = () => invoke("need_help");
+/** The same request once more, for Sky-Dev to do. */
+export const doItForMe = () => invoke("do_it_for_me");
+/** Takes everything off the screen that Sky-Dev has drawn. */
+export const clearMarks = () => invoke("clear_marks");
 
 export const startListening = () => invoke("listen");
 /** Also puts away what the bar said about listening. */
