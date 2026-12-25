@@ -159,8 +159,9 @@ impl Task {
     }
 }
 
-/// Stops the running task, if there is one.
+/// Stops the running task, if there is one, and whatever Sky-Dev is saying.
 pub fn stop(app: &AppHandle) {
+    voice::hush(app);
     let Some(task) = app.state::<Current>().task() else {
         return;
     };
@@ -182,7 +183,8 @@ pub fn resume(app: &AppHandle) {
 }
 
 /// Changes the running task. It goes on with the new instruction at once.
-pub fn tell(app: &AppHandle, text: &str) -> Result<(), ModelsError> {
+/// `spoken` says how the user asked, which is how they are answered.
+pub fn tell(app: &AppHandle, text: &str, spoken: bool) -> Result<(), ModelsError> {
     let text = commands::checked(text)?;
     let task = app
         .state::<Current>()
@@ -192,6 +194,7 @@ pub fn tell(app: &AppHandle, text: &str) -> Result<(), ModelsError> {
     if task.single {
         return Err(ModelsError::Told(task.is_busy().to_owned()));
     }
+    task.person.set_spoken(spoken);
     task.session.instruct(text);
     task.resume(app);
     Ok(())
@@ -202,7 +205,7 @@ pub async fn start_spoken(app: &AppHandle, text: &str) -> Result<(), ModelsError
     let text = commands::checked(text)?;
     after_step(app).await;
     let mode = blocking(app, |models| Ok(Preferences::load(models)?.mode)).await?;
-    start(app, text, mode).await
+    start(app, text, mode, true).await
 }
 
 /// Waits for a step that was said a moment ago, but not for its question.
@@ -304,7 +307,14 @@ fn prepare(models: &Models) -> Result<Prepared, ModelsError> {
     })
 }
 
-async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
+/// `spoken` says whether the user asked aloud. Then the questions and the
+/// result are read out as well.
+async fn start(
+    app: &AppHandle,
+    text: String,
+    mode: ModeName,
+    spoken: bool,
+) -> Result<(), ModelsError> {
     let Prepared {
         ready,
         planner,
@@ -326,7 +336,7 @@ async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), Mode
         time_to_confirm: TIME_TO_CONFIRM,
         caution: preferences.caution,
     };
-    let person = PanelPerson::new(app.clone(), shorten(&text), ready, false);
+    let person = PanelPerson::new(app.clone(), shorten(&text), ready, false, spoken);
     let task = Task::new(app, person, mode, false);
     task.used_panel();
     app.state::<Current>().begin(&task)?;
@@ -335,7 +345,7 @@ async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), Mode
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let outcome = run(
+        let ending = run(
             &app,
             &task,
             settings,
@@ -344,14 +354,39 @@ async fn start(app: &AppHandle, text: String, mode: ModeName) -> Result<(), Mode
             &text,
         )
         .await;
-        view::update(&app, |view| view.end(outcome));
+        // Whoever stopped it knows that it stopped.
+        let answer = (task.person.is_spoken() && !ending.stopped).then(|| ending.text.clone());
+        view::update(&app, |view| view.end(ending.worked, ending.text));
         app.state::<Current>().end();
         voice::task_ended(&app);
+        if let Some(answer) = answer {
+            voice::say(&app, &answer);
+        }
     });
     Ok(())
 }
 
-/// Runs a task, and returns whether it worked and what to tell the user.
+/// How a task ended.
+struct Ending {
+    worked: bool,
+    /// What to tell the user.
+    text: String,
+    /// The user ended it.
+    stopped: bool,
+}
+
+impl Ending {
+    /// It never began. The reason says what to do next.
+    fn refused(reason: &str) -> Self {
+        Self {
+            worked: false,
+            text: reason.to_owned(),
+            stopped: false,
+        }
+    }
+}
+
+/// Runs a task, and returns how it ended.
 async fn run(
     app: &AppHandle,
     task: &Task,
@@ -359,16 +394,16 @@ async fn run(
     planner: Arc<sky_providers::Client>,
     decider: Arc<sky_providers::Client>,
     text: &str,
-) -> (bool, String) {
+) -> Ending {
     let turn = app.state::<Turn>();
     let Ok(_turn) = turn.0.try_lock() else {
-        return (false, DOCTOR_IS_TESTING.to_owned());
+        return Ending::refused(DOCTOR_IS_TESTING);
     };
     let watching = watch(app, task).await;
     if watching.is_none() {
         // Without a way to stop it at once, Sky-Dev does not touch the mouse.
         if task.mode == ModeName::Control {
-            return (false, NO_ESC.to_owned());
+            return Ending::refused(NO_ESC);
         }
         view::update(app, |view| {
             view.warn("Pressing Esc twice will not stop this. Use the Stop button.");
@@ -400,7 +435,12 @@ async fn run(
     let_go(task).await;
     drop(watching);
     overlay::close(overlays);
-    describe(&outcome, provider)
+    let (worked, text) = describe(&outcome, provider);
+    Ending {
+        worked,
+        text,
+        stopped: outcome == Outcome::Stopped,
+    }
 }
 
 /// Nothing may stay pressed, however the work ended.
@@ -454,7 +494,7 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
         Action::OpenApp(_) | Action::FocusWindow(_)
     );
     if mode == ModeName::Preview && names_something {
-        return start(app, said, preferences.mode).await;
+        return start(app, said, preferences.mode, true).await;
     }
 
     let settings = Settings {
@@ -465,12 +505,14 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
         time_to_confirm: TIME_TO_CONFIRM,
         caution: preferences.caution,
     };
-    let person = PanelPerson::new(app.clone(), shorten(&said), ready, true);
+    let person = PanelPerson::new(app.clone(), shorten(&said), ready, true, true);
     let task = Task::new(app, person, mode, true);
     // Whoever says "scroll down" may still be moving the pointer to where it
     // should happen. That is not taking over. A click or a key is.
     task.used_panel();
     app.state::<Current>().begin(&task)?;
+    // What was being said belongs to what came before.
+    voice::hush(app);
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -492,15 +534,18 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
                 PlatformError::NoSuchApp(_) | PlatformError::NoSuchWindow { .. }
             )))
         );
-        let note = if unknown {
-            match start(&app, said.clone(), preferences.mode).await {
+        let (note, aloud) = if unknown {
+            match start(&app, said.clone(), preferences.mode, true).await {
                 // The bar shows the task now.
                 Ok(()) => return,
-                Err(error) => error.to_string(),
+                Err(error) => (error.to_string(), true),
             }
         } else {
-            taken.map_or_else(str::to_owned, |taken| explain(taken, mode))
+            taken.map_or_else(|why| (why.to_owned(), true), |taken| explain(taken, mode))
         };
+        if aloud {
+            voice::say(&app, &note);
+        }
         voice::told(&app, &said, note);
     });
     Ok(())
@@ -541,10 +586,12 @@ async fn take(
     Ok(taken)
 }
 
-/// What came of a step that was said, and what to do about it.
-fn explain(taken: Taken, mode: ModeName) -> String {
+/// What came of a step that was said, and what to do about it. The second
+/// value says whether that is worth reading out: what happened as it was
+/// said, and what the user did themselves, is not.
+fn explain(taken: Taken, mode: ModeName) -> (String, bool) {
     let refusal = match taken {
-        Taken::Done(description) => return format!("Done: {description}."),
+        Taken::Done(description) => return (format!("Done: {description}."), false),
         Taken::Shown(report) if mode == ModeName::Preview => {
             let caution = if report.for_the_user {
                 " Sky-Dev would leave this to you.".to_owned()
@@ -553,18 +600,20 @@ fn explain(taken: Taken, mode: ModeName) -> String {
                     format!(" Sky-Dev would ask you first, because {reason}.")
                 })
             };
-            return format!(
+            let shown = format!(
                 "Preview: {}. Nothing was changed.{caution} Choose Control in the options to have it done.",
                 report.description
             );
+            return (shown, true);
         }
-        Taken::Shown(report) => return format!("{}.", report.description),
-        Taken::Stopped => return "Stopped.".to_owned(),
+        Taken::Shown(report) => return (format!("{}.", report.description), false),
+        Taken::Stopped => return ("Stopped.".to_owned(), false),
         Taken::NotDone(refusal) => refusal,
     };
     let reason = match refusal {
         Refusal::HandOver => "passwords and codes are yours alone. Type it yourself.",
-        Refusal::NotAllowed => "you did not allow it.",
+        // They said no themselves, or were not there to say yes.
+        Refusal::NotAllowed => return ("Not done: you did not allow it.".to_owned(), false),
         Refusal::TakenOver => "you were using the mouse or keyboard at that moment. Say it again.",
         Refusal::Failed(PlatformError::PasswordField) => {
             "that is a password field. Type in it yourself."
@@ -572,14 +621,14 @@ fn explain(taken: Taken, mode: ModeName) -> String {
         Refusal::Failed(PlatformError::Interrupted) => {
             "you used the computer in the middle of it. Say it again."
         }
-        Refusal::Failed(error) => return error.to_string(),
+        Refusal::Failed(error) => return (error.to_string(), true),
         // A single step names no place and asks for no other way of working,
         // so these do not come up. Saying more is the way out of all of them.
         Refusal::NoPlace(_) | Refusal::Unclear | Refusal::NoControl | Refusal::KeepsControl => {
             "Sky-Dev could not tell what that would do. Say what you want in a full sentence."
         }
     };
-    format!("Not done: {reason}")
+    (format!("Not done: {reason}"), true)
 }
 
 /// `can_stop` says whether Esc is heard. Without that, nothing here uses the

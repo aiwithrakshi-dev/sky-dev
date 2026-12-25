@@ -1,7 +1,9 @@
-//! Listening: the microphone, the talk key, and what spoken words do.
+//! Listening and speaking: the microphone, the talk key, what spoken words
+//! do, and what Sky-Dev says aloud.
 //!
 //! Sound leaves this computer only as speech that was just detected, and only
 //! to the Transcriber the user chose. Nothing that was said is kept or logged.
+//! Sky-Dev speaks with the system's own voice, which sends nothing anywhere.
 
 pub mod commands;
 mod shortcut;
@@ -15,8 +17,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sky_core::{SystemSpeaker, aloud};
 use sky_platform::{Access, Permission};
-use sky_providers::{CancellationToken, Client, ProviderError, Timing, Transcriber, Usage};
+use sky_providers::{
+    CancellationToken, Client, ProviderError, Speaker, Timing, Transcriber, Usage,
+};
 use sky_voice::{Heard, Microphone, Pace, Utterance, VoiceError};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
@@ -62,6 +67,12 @@ const LET_GO: Duration = Duration::from_millis(150);
 /// Someone who keeps the talk key down is saying the next thing.
 const TIME_TO_LET_GO: Duration = Duration::from_secs(30);
 const KEY_LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// How long Sky-Dev's voice is still in the room, and on its way through the
+/// loudspeaker and the microphone, after it has said the last word.
+const ECHO: Duration = Duration::from_millis(700);
+/// How many of the last things Sky-Dev said it remembers the time of. What
+/// was heard meanwhile may still be waiting to be looked at.
+const SPOKE_KEPT: usize = 8;
 
 /// How the user wants to talk to Sky-Dev.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +84,8 @@ pub struct VoiceSettings {
     pub on_open: bool,
     /// Go on listening for "stop", "pause" and "continue" during a task.
     pub while_working: bool,
+    /// Say answers aloud to someone who asked aloud.
+    pub speaks: bool,
 }
 
 impl Default for VoiceSettings {
@@ -81,6 +94,7 @@ impl Default for VoiceSettings {
             shortcut: "Ctrl+Space".to_owned(),
             on_open: true,
             while_working: true,
+            speaks: true,
         }
     }
 }
@@ -102,6 +116,8 @@ pub struct VoiceView {
     state: State,
     /// The talk key is down.
     held: bool,
+    /// Sky-Dev is saying something aloud.
+    speaking: bool,
     /// What was understood, when there is something to say about it.
     heard: Option<String>,
     /// What Sky-Dev made of it, or what came of it.
@@ -116,6 +132,7 @@ impl fmt::Debug for VoiceView {
             .debug_struct("VoiceView")
             .field("state", &self.state)
             .field("held", &self.held)
+            .field("speaking", &self.speaking)
             .finish_non_exhaustive()
     }
 }
@@ -239,6 +256,15 @@ struct Inner {
     hearing: bool,
     /// Utterances that are being turned into text.
     pending: u32,
+
+    /// What is being said aloud.
+    speaking: Option<Speaking>,
+    /// How many things were said aloud. The end of an earlier one must not
+    /// be taken for the end of a later one.
+    said: u64,
+    /// When Sky-Dev spoke lately, the latest last.
+    spoke: VecDeque<Spoke>,
+
     view: VoiceView,
     /// What the panel was told last.
     shown: VoiceView,
@@ -248,6 +274,31 @@ struct Open {
     microphone: Microphone,
     /// Ends what is on its way to the provider.
     cancel: CancellationToken,
+}
+
+struct Speaking {
+    /// Which of the things that were said this is.
+    id: u64,
+    /// Ends it in the middle of a word.
+    cancel: CancellationToken,
+}
+
+/// A stretch of time in which Sky-Dev spoke. Its voice reaches its own
+/// microphone.
+#[derive(Clone, Copy)]
+struct Spoke {
+    from: Instant,
+    /// `None` while it is still speaking.
+    until: Option<Instant>,
+}
+
+/// Something the microphone took for speech, and when.
+struct Said {
+    utterance: Utterance,
+    /// When the microphone noticed the beginning of it.
+    began: Instant,
+    /// When it had been quiet for long enough to be sure of the end.
+    ended: Instant,
 }
 
 /// What speech is sent with.
@@ -261,8 +312,13 @@ struct Speech {
 enum Outcome {
     /// It was done, or there was nothing to do.
     Done,
-    /// The user should see what Sky-Dev made of it.
-    Told { heard: String, note: String },
+    /// The user should see what Sky-Dev made of it. `aloud` if it is an
+    /// answer to something they asked for, and not a hint about listening.
+    Told {
+        heard: String,
+        note: String,
+        aloud: bool,
+    },
     /// Listening cannot go on.
     Failed(Problem),
 }
@@ -314,6 +370,40 @@ impl Inner {
         self.key_speech = false;
     }
 
+    /// Ends what is being said aloud, in the middle of a word.
+    fn hush(&mut self) {
+        if let Some(speaking) = self.speaking.take() {
+            speaking.cancel.cancel();
+            self.ended_speaking();
+        }
+    }
+
+    fn began_speaking(&mut self) {
+        self.spoke.push_back(Spoke {
+            from: Instant::now(),
+            until: None,
+        });
+        if self.spoke.len() > SPOKE_KEPT {
+            self.spoke.pop_front();
+        }
+    }
+
+    fn ended_speaking(&mut self) {
+        if let Some(spoke) = self.spoke.back_mut() {
+            spoke.until.get_or_insert_with(Instant::now);
+        }
+    }
+
+    /// Whether the microphone took in sound, from `from` until `until`,
+    /// while Sky-Dev spoke or while its voice was still in the room. That is
+    /// its own voice, or someone talking over it, and neither is a request.
+    fn heard_itself(&self, from: Instant, until: Instant) -> bool {
+        self.spoke.iter().any(|spoke| {
+            let quiet_again = spoke.until.map(|until| until + ECHO);
+            until > spoke.from && quiet_again.is_none_or(|quiet| from < quiet)
+        })
+    }
+
     /// The user has read what there was to read.
     fn put_away(&mut self) {
         self.view.heard = None;
@@ -347,6 +437,7 @@ impl Inner {
             State::Listening
         };
         self.view.held = self.key_down && self.open.is_some();
+        self.view.speaking = self.speaking.is_some();
         if self.view == self.shown {
             return;
         }
@@ -413,13 +504,19 @@ pub fn pill_opened(app: &AppHandle) {
     });
 }
 
+/// Whoever puts the bar away has heard enough.
 pub fn pill_hidden(app: &AppHandle) {
-    change(app, |inner| inner.by_user = false);
+    change(app, |inner| {
+        inner.by_user = false;
+        inner.hush();
+    });
 }
 
 pub fn task_started(app: &AppHandle) {
     change(app, |inner| {
         inner.by_user = false;
+        // What was being said belongs to what came before.
+        inner.hush();
         if inner.settings.while_working {
             inner.refused = false;
             inner.for_task = true;
@@ -435,13 +532,73 @@ pub fn task_ended(app: &AppHandle) {
     });
 }
 
-/// Stops listening, whatever it was for.
+/// Stops listening, whatever it was for, and stops speaking.
 pub fn stop(app: &AppHandle) {
     change(app, |inner| {
         inner.by_user = false;
         inner.for_task = false;
         inner.key_speech = false;
+        inner.hush();
     });
+}
+
+/// Says something aloud in place of whatever was being said, if the user
+/// wants answers read out. Returns at once.
+pub fn say(app: &AppHandle, text: &str) {
+    let Some(text) = aloud(text) else {
+        return;
+    };
+    let begun = with(app, |inner| {
+        if !inner.settings.speaks {
+            return None;
+        }
+        inner.hush();
+        inner.said += 1;
+        let cancel = CancellationToken::new();
+        inner.speaking = Some(Speaking {
+            id: inner.said,
+            cancel: cancel.clone(),
+        });
+        inner.began_speaking();
+        inner.settle(app);
+        Some((inner.said, cancel))
+    });
+    let Some((id, cancel)) = begun else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let started = Instant::now();
+        let speaker = SystemSpeaker::new(System::platform(&app));
+        // What is said stays out of the log, like what is heard.
+        match speaker.speak(&text, &cancel).await {
+            Ok(()) => tracing::info!(
+                letters = text.chars().count(),
+                ms = started.elapsed().as_millis() as u64,
+                cut_short = cancel.is_cancelled(),
+                "spoke"
+            ),
+            Err(ProviderError::NoVoice(problem)) => tracing::warn!(problem, "could not speak"),
+            Err(error) => tracing::warn!(%error, "could not speak"),
+        }
+        with(&app, |inner| {
+            // Something else may be said by now.
+            if inner
+                .speaking
+                .as_ref()
+                .is_some_and(|speaking| speaking.id == id)
+            {
+                inner.speaking = None;
+                inner.ended_speaking();
+                inner.settle(&app);
+            }
+        });
+    });
+}
+
+/// Ends what is being said aloud.
+pub fn hush(app: &AppHandle) {
+    change(app, Inner::hush);
 }
 
 /// The talk key went down or came up. The system calls this, so it has to be
@@ -454,6 +611,8 @@ pub fn key(app: &AppHandle, down: bool) {
         }
         inner.key_down = down;
         if down {
+            // Whoever starts to talk does not want to be talked over.
+            inner.hush();
             inner.refused = false;
             inner.asked = true;
             inner.key_speech = true;
@@ -605,6 +764,7 @@ async fn hear(
     tauri::async_runtime::spawn(understand_all(app.clone(), turn, queue, speech));
 
     let mut last_speech = Instant::now();
+    let mut began = last_speech;
     let mut looked = Instant::now();
     loop {
         let going = match timeout(TICK, events.recv()).await {
@@ -617,10 +777,15 @@ async fn hear(
             }
             Ok(Some(Heard::Started)) => {
                 last_speech = Instant::now();
+                began = last_speech;
                 during(&app, turn, |inner| {
                     inner.hearing = true;
-                    inner.view.heard = None;
-                    inner.view.note = None;
+                    // Its own voice is no reason to take away what it is
+                    // reading out.
+                    if inner.speaking.is_none() {
+                        inner.view.heard = None;
+                        inner.view.note = None;
+                    }
                 })
             }
             Ok(Some(Heard::Dropped)) => during(&app, turn, |inner| {
@@ -635,8 +800,13 @@ async fn hear(
                     inner.hearing = false;
                     inner.pending += 1;
                 });
+                let said_now = Said {
+                    utterance,
+                    began,
+                    ended: last_speech,
+                };
                 // The other end is gone once listening has stopped.
-                going && said.send((utterance, Instant::now())).is_ok()
+                going && said.send(said_now).is_ok()
             }
             Ok(Some(Heard::Failed(error))) => {
                 let problem = Problem::device(&error);
@@ -677,16 +847,31 @@ async fn hear(
 async fn understand_all(
     app: AppHandle,
     turn: u64,
-    mut queue: mpsc::UnboundedReceiver<(Utterance, Instant)>,
+    mut queue: mpsc::UnboundedReceiver<Said>,
     speech: Speech,
 ) {
     let mut sent = VecDeque::new();
-    while let Some((utterance, ended)) = queue.recv().await {
+    while let Some(said) = queue.recv().await {
         if !with(&app, |inner| inner.turn == turn) {
             return;
         }
+        let Said {
+            utterance,
+            began,
+            ended,
+        } = said;
         let held = utterance.was_held();
-        let outcome = understand(&app, &speech, &mut sent, &utterance, ended).await;
+        // The quiet that showed it was over is not part of it.
+        let last_sound = ended.checked_sub(utterance.pause()).unwrap_or(ended);
+        // With the talk key down, the user is the one who speaks.
+        let own = !held && with(&app, |inner| inner.heard_itself(began, last_sound));
+        let outcome = if own {
+            tracing::info!("dropped what was heard while Sky-Dev spoke");
+            Outcome::Done
+        } else {
+            understand(&app, &speech, &mut sent, &utterance, ended).await
+        };
+        let mut answer = None;
         let going = during(&app, turn, |inner| {
             inner.pending = inner.pending.saturating_sub(1);
             if held && !inner.key_down {
@@ -694,7 +879,8 @@ async fn understand_all(
             }
             match outcome {
                 Outcome::Done => {}
-                Outcome::Told { heard, note } => {
+                Outcome::Told { heard, note, aloud } => {
+                    answer = aloud.then(|| note.clone());
                     inner.view.heard = Some(heard);
                     inner.view.note = Some(note);
                 }
@@ -703,6 +889,9 @@ async fn understand_all(
         });
         if !going {
             return;
+        }
+        if let Some(answer) = answer {
+            say(&app, &answer);
         }
     }
 }
@@ -780,14 +969,23 @@ async fn understand(
 /// `heard` is what the user said, for when they have to see it again, and
 /// `understood` is when Sky-Dev knew.
 async fn act(app: &AppHandle, action: Action, heard: &str, understood: Instant) -> Outcome {
+    // A hint about how to be heard. Reading it out would only add to the
+    // sound in the room.
+    let hint = |note: String| Outcome::Told {
+        heard: heard.to_owned(),
+        note,
+        aloud: false,
+    };
+    // Why something that was asked for did not begin.
     let told = |note: String| Outcome::Told {
         heard: heard.to_owned(),
         note,
+        aloud: true,
     };
     match action {
         Action::Take(step) => {
             let Some(understood) = talk_key_is_up(app, understood).await else {
-                return told(format!(
+                return hint(format!(
                     "Let go of {} first, then say it again.",
                     shortcut(app)
                 ));
@@ -820,16 +1018,16 @@ async fn act(app: &AppHandle, action: Action, heard: &str, understood: Instant) 
             Ok(()) => Outcome::Done,
             Err(error) => told(error.to_string()),
         },
-        Action::Tell(text) => match agent::tell(app, &text) {
-            Ok(()) => told("Sky-Dev is changing the task.".to_owned()),
+        Action::Tell(text) => match agent::tell(app, &text, true) {
+            Ok(()) => hint("Sky-Dev is changing the task.".to_owned()),
             Err(error) => told(error.to_string()),
         },
         Action::Ignore(Why::Nothing) => Outcome::Done,
-        Action::Ignore(Why::TooShort) => told(format!(
+        Action::Ignore(Why::TooShort) => hint(format!(
             "Say a little more, or hold {} while you speak.",
             shortcut(app)
         )),
-        Action::Ignore(Why::NeedsKey) => told(format!(
+        Action::Ignore(Why::NeedsKey) => hint(format!(
             "Hold {} while you speak to change the task. Without it, Sky-Dev follows only stop, pause and continue.",
             shortcut(app)
         )),
@@ -893,12 +1091,111 @@ mod tests {
         let fresh: VoiceSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(fresh, VoiceSettings::default());
         assert_eq!(fresh.shortcut, "Ctrl+Space");
-        assert!(fresh.on_open && fresh.while_working);
+        assert!(fresh.on_open && fresh.while_working && fresh.speaks);
 
+        // Settings from before Sky-Dev could speak say nothing about it.
         let changed: VoiceSettings =
             serde_json::from_str(r#"{"shortcut":"Alt+F8","onOpen":false}"#).unwrap();
         assert_eq!(changed.shortcut, "Alt+F8");
-        assert!(!changed.on_open && changed.while_working);
+        assert!(!changed.on_open && changed.while_working && changed.speaks);
+
+        let quiet: VoiceSettings = serde_json::from_str(r#"{"speaks":false}"#).unwrap();
+        assert!(!quiet.speaks);
+    }
+
+    #[test]
+    fn sky_dev_does_not_take_its_own_voice_for_a_request() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        // It spoke from the first second to the third.
+        let spoke = Inner {
+            spoke: VecDeque::from([Spoke {
+                from: at(1000),
+                until: Some(at(3000)),
+            }]),
+            ..Inner::default()
+        };
+        for (from, until, own) in [
+            // Said and done before it spoke.
+            (0, 900, false),
+            // The user was still talking when it began.
+            (500, 1100, true),
+            (1500, 2500, true),
+            // Its last word, still on the way through the room.
+            (2900, 3300, true),
+            (3500, 4200, true),
+            // Quiet again.
+            (3700, 4500, false),
+            (5000, 6000, false),
+        ] {
+            assert_eq!(
+                spoke.heard_itself(at(from), at(until)),
+                own,
+                "{from} to {until}"
+            );
+        }
+
+        // While it speaks, everything since it began is its own.
+        let speaking = Inner {
+            spoke: VecDeque::from([
+                Spoke {
+                    from: at(1000),
+                    until: Some(at(3000)),
+                },
+                Spoke {
+                    from: at(8000),
+                    until: None,
+                },
+            ]),
+            ..Inner::default()
+        };
+        assert!(speaking.heard_itself(at(8500), at(60_000)));
+        assert!(!speaking.heard_itself(at(5000), at(6000)));
+        // What it said before that is not forgotten: sound from then may
+        // still be waiting to be looked at.
+        assert!(speaking.heard_itself(at(1500), at(2500)));
+        // And nothing is its own, if it never spoke.
+        assert!(!Inner::default().heard_itself(at(0), at(9000)));
+    }
+
+    #[test]
+    fn it_remembers_only_the_last_few_things_it_said() {
+        let mut inner = Inner::default();
+        for _ in 0..SPOKE_KEPT + 3 {
+            inner.began_speaking();
+            inner.ended_speaking();
+        }
+        assert_eq!(inner.spoke.len(), SPOKE_KEPT);
+        assert!(inner.spoke.iter().all(|spoke| spoke.until.is_some()));
+        // The end of one is not moved by ending it again.
+        let ended = inner.spoke.back().and_then(|spoke| spoke.until);
+        inner.ended_speaking();
+        assert_eq!(inner.spoke.back().and_then(|spoke| spoke.until), ended);
+    }
+
+    #[test]
+    fn hushing_ends_what_is_being_said() {
+        let cancel = CancellationToken::new();
+        let mut inner = Inner {
+            speaking: Some(Speaking {
+                id: 1,
+                cancel: cancel.clone(),
+            }),
+            ..Inner::default()
+        };
+        inner.began_speaking();
+        inner.hush();
+        assert!(cancel.is_cancelled());
+        assert!(inner.speaking.is_none());
+        // From now on its voice fades from the room.
+        assert!(
+            inner
+                .spoke
+                .back()
+                .is_some_and(|spoke| spoke.until.is_some())
+        );
+        // Nothing to end is no trouble either.
+        Inner::default().hush();
     }
 
     #[test]
@@ -968,6 +1265,7 @@ mod tests {
         let view = VoiceView {
             state: State::Understanding,
             held: true,
+            speaking: true,
             heard: Some("Hello".to_owned()),
             note: None,
             problem: Some(Problem::no_model()),
@@ -977,6 +1275,7 @@ mod tests {
             serde_json::json!({
                 "state": "understanding",
                 "held": true,
+                "speaking": true,
                 "heard": "Hello",
                 "note": null,
                 "problem": {

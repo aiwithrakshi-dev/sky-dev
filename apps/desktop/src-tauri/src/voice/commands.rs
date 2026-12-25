@@ -47,6 +47,12 @@ pub async fn stop_listening(app: AppHandle) {
     super::stop(&app);
 }
 
+/// The bar's button that ends what Sky-Dev is saying.
+#[tauri::command]
+pub async fn stop_speaking(app: AppHandle) {
+    super::hush(&app);
+}
+
 #[tauri::command]
 pub async fn voice_status(app: AppHandle) -> VoiceStatus {
     with(&app, |inner| VoiceStatus {
@@ -62,17 +68,24 @@ pub async fn set_voice_options(
     app: AppHandle,
     on_open: bool,
     while_working: bool,
+    speaks: bool,
 ) -> Result<(), ModelsError> {
     let settings = with(&app, |inner| {
         inner.settings.on_open = on_open;
         inner.settings.while_working = while_working;
+        inner.settings.speaks = speaks;
         inner.settings.clone()
     });
     blocking(&app, move |models| settings.save(models)).await?;
-    if !while_working {
-        // It holds for the task that is running, too.
-        change(&app, |inner| inner.for_task = false);
-    }
+    // They hold for what is going on right now, too.
+    change(&app, |inner| {
+        if !while_working {
+            inner.for_task = false;
+        }
+        if !speaks {
+            inner.hush();
+        }
+    });
     Ok(())
 }
 

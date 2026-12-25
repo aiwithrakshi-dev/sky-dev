@@ -7,6 +7,7 @@ mod microphone;
 mod overlay;
 mod self_test;
 mod shortcut;
+mod speech;
 mod stop;
 
 use serde::Serialize;
@@ -175,6 +176,12 @@ pub async fn check_shortcut(app: AppHandle, shortcut: String) -> Report {
     let report = finish(&app, "shortcut", shortcut::check(&app, &shortcut, None)).await;
     voice::resume_shortcut(&app);
     report
+}
+
+/// Says one sentence aloud. Nothing is sent anywhere.
+#[tauri::command]
+pub async fn check_speech(app: AppHandle) -> Report {
+    finish(&app, "speech", speech::check(&app)).await
 }
 
 #[tauri::command]

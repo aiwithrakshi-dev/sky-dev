@@ -1,6 +1,6 @@
 //! What Sky-Dev needs from an operating system: capture, input, accessibility,
-//! apps and permissions. `sky-platform-windows` and `sky-platform-macos` implement
-//! these traits.
+//! apps, permissions and a voice. `sky-platform-windows` and
+//! `sky-platform-macos` implement these traits.
 //!
 //! **Screen units.** Positions use the coordinates the system itself uses for
 //! the mouse: physical pixels on Windows, points on macOS.
@@ -16,6 +16,8 @@ mod key;
 mod permission;
 mod secrets;
 mod watch;
+
+use std::sync::atomic::AtomicBool;
 
 pub use apps::{Apps, Gesture, OpenWindow, Which, WindowId};
 pub use element::{Element, ElementIds, Found, WindowContents};
@@ -108,6 +110,15 @@ pub trait Permissions: Send + Sync {
     fn request(&self, permission: Permission) -> Result<()>;
 }
 
+/// The voice that comes with the system.
+pub trait Speech: Send + Sync {
+    /// Says the text aloud with the voice chosen in the system's settings,
+    /// and returns when it has been said. Setting `stop` cuts it short within
+    /// a moment, which is not an error. One thing is said at a time: a second
+    /// call waits for the first.
+    fn say(&self, text: &str, stop: &AtomicBool) -> Result<()>;
+}
+
 /// One operating system's implementation.
 pub struct Platform {
     pub capture: Box<dyn Capture>,
@@ -116,4 +127,5 @@ pub struct Platform {
     pub apps: Box<dyn Apps>,
     pub permissions: Box<dyn Permissions>,
     pub watch: Box<dyn Watch>,
+    pub speech: Box<dyn Speech>,
 }

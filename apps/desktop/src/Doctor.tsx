@@ -6,6 +6,7 @@ import {
   checkMicrophone,
   checkOverlay,
   checkShortcut,
+  checkSpeech,
   checkStop,
   getVoiceStatus,
   type Report,
@@ -69,6 +70,12 @@ export function Doctor() {
           title="Hear the microphone"
           description="Listens for three seconds and shows how loud it was. Say something after you press Test. Nothing is recorded or sent."
           run={checkMicrophone}
+        />
+        <Check
+          {...check}
+          title="Speak aloud"
+          description="Says one sentence with your system’s voice, so turn the sound on. Nothing is sent anywhere."
+          run={checkSpeech}
         />
         <Check
           {...check}

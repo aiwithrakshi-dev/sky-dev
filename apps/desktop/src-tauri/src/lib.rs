@@ -64,6 +64,7 @@ pub fn run() -> tauri::Result<()> {
             doctor::check_microphone,
             doctor::check_overlay,
             doctor::check_shortcut,
+            doctor::check_speech,
             doctor::check_stop,
             doctor::doctor_status,
             doctor::request_permission,
@@ -91,6 +92,7 @@ pub fn run() -> tauri::Result<()> {
             voice::commands::set_talk_shortcut,
             voice::commands::set_voice_options,
             voice::commands::stop_listening,
+            voice::commands::stop_speaking,
             voice::commands::voice_status,
         ])
         .build(tauri::generate_context!())?;

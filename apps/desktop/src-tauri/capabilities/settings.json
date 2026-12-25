@@ -15,6 +15,7 @@
     "allow-check-overlay",
     "allow-check-role",
     "allow-check-shortcut",
+    "allow-check-speech",
     "allow-check-stop",
     "allow-doctor-status",
     "allow-hold-talk-shortcut",

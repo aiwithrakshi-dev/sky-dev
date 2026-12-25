@@ -74,13 +74,13 @@ pub async fn agree(app: AppHandle) -> Result<(), ModelsError> {
 
 #[tauri::command]
 pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
-    super::start(&app, checked(&text)?, mode).await
+    super::start(&app, checked(&text)?, mode, false).await
 }
 
 /// Changes the running task.
 #[tauri::command]
 pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> {
-    super::tell(&app, &text)
+    super::tell(&app, &text, false)
 }
 
 /// Answers a question or a request for permission. `None` means no.

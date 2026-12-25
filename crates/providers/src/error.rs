@@ -35,6 +35,9 @@ pub enum ProviderError {
     BadAddress(&'static str),
     #[error("speech-to-text is not offered here")]
     NoSpeech,
+    /// Says what to do next.
+    #[error("could not speak")]
+    NoVoice(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -107,6 +110,7 @@ impl ProviderError {
                 "{name} does not offer speech-to-text. Choose a Transcriber model from another provider in Settings."
             ),
             Self::BadAddress(problem) => (*problem).to_owned(),
+            Self::NoVoice(problem) => problem.clone(),
             Self::Cancelled => "Stopped.".to_owned(),
         }
     }

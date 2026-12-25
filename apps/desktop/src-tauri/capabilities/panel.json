@@ -21,6 +21,7 @@
     "allow-set-mode",
     "allow-start-task",
     "allow-stop-listening",
+    "allow-stop-speaking",
     "allow-stop-task",
     "allow-tell-task",
     "core:event:allow-listen",

@@ -90,11 +90,15 @@ export function VoiceSettings() {
     }
   }, [recording, busy]);
 
-  const options = (onOpen: boolean, whileWorking: boolean) =>
+  /** Saves the choices with one of them changed. */
+  const choose = (change: Partial<Pick<VoiceStatus, "onOpen" | "whileWorking" | "speaks">>) => {
+    if (!status) return;
+    const { onOpen, whileWorking, speaks } = { ...status, ...change };
     void run(async () => {
-      await setVoiceOptions(onOpen, whileWorking);
+      await setVoiceOptions({ onOpen, whileWorking, speaks });
       return load();
     });
+  };
 
   const record = () =>
     void run(async () => {
@@ -149,7 +153,7 @@ export function VoiceSettings() {
           checked={status?.onOpen ?? false}
           disabled={status === null || busy}
           onChange={(event) => {
-            if (status) options(event.target.checked, status.whileWorking);
+            choose({ onOpen: event.target.checked });
           }}
         />
         Listen as soon as the bar opens
@@ -161,10 +165,28 @@ export function VoiceSettings() {
           checked={status?.whileWorking ?? false}
           disabled={status === null || busy}
           onChange={(event) => {
-            if (status) options(status.onOpen, event.target.checked);
+            choose({ whileWorking: event.target.checked });
           }}
         />
         Keep listening for “stop”, “pause” and “continue” while Sky-Dev works
+      </label>
+      <label className="mt-2 flex items-start gap-3">
+        <input
+          type="checkbox"
+          className={box}
+          checked={status?.speaks ?? false}
+          disabled={status === null || busy}
+          onChange={(event) => {
+            choose({ speaks: event.target.checked });
+          }}
+        />
+        <span>
+          Say answers aloud when you ask by voice
+          <span className={`block ${muted}`}>
+            With your system’s voice, which sends nothing anywhere. People near you can hear it.
+            Questions are still answered in the bar.
+          </span>
+        </span>
       </label>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-700">

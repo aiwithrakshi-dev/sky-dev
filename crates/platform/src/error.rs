@@ -33,6 +33,10 @@ pub enum PlatformError {
     NeedsControl,
     #[error("The person started using the computer in the middle of this step.")]
     Interrupted,
+    #[error(
+        "Sky-Dev could not say that aloud: {0}. Check that a loudspeaker or headphones are connected and that the system has a voice, then try again."
+    )]
+    NoVoice(String),
     #[error("{action} failed: {reason}. Try again, and restart your computer if it keeps failing.")]
     System {
         action: &'static str,

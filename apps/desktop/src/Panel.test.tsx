@@ -20,7 +20,14 @@ const IDLE: Task = {
 };
 const WORKING: Task = { ...IDLE, phase: "working", request: "Reply to Ana", activity: "Planning…" };
 const NOTHING_MISSING: DoctorStatus = { permissions: [], blockedWindows: [] };
-const QUIET: Voice = { state: "off", held: false, heard: null, note: null, problem: null };
+const QUIET: Voice = {
+  state: "off",
+  held: false,
+  speaking: false,
+  heard: null,
+  note: null,
+  problem: null,
+};
 
 /** Stands in for the core, and returns the commands that were called. */
 function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => unknown> = {}) {
@@ -282,6 +289,31 @@ test("the microphone button turns listening on and off, and shows what it does",
   await hear({});
   expect(screen.getByRole("button", { name: "Listen" })).toBeTruthy();
   expect(screen.queryByText("Understanding")).toBeNull();
+});
+
+test("shows that it speaks, and stops speaking when told to", async () => {
+  const { called } = core();
+  render(<Panel />);
+  await box();
+  expect(screen.queryByRole("button", { name: "Stop speaking" })).toBeNull();
+
+  // Its own voice comes before listening: it does not listen over it.
+  await hear({ state: "listening", speaking: true });
+  expect(screen.getByText("Speaking")).toBeTruthy();
+  expect(screen.queryByText("Listening")).toBeNull();
+  press("Stop speaking");
+  expect(called("stop_speaking")).toBe(true);
+  await hear({ state: "listening" });
+  expect(screen.queryByText("Speaking")).toBeNull();
+  expect(screen.getByText("Listening")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop speaking" })).toBeNull();
+
+  // A question that is read out is still a question first.
+  await hear({ speaking: true });
+  await show({ ...WORKING, question: { id: 7, text: "Which Anna?", permission: null } });
+  expect(screen.getByText("Needs you")).toBeTruthy();
+  expect(screen.queryByText("Speaking")).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop speaking" })).toBeTruthy();
 });
 
 test("typing a request ends listening for one, but not for “stop” during a task", async () => {

@@ -30,6 +30,7 @@ function answer(answers: Record<string, unknown>) {
     keysByLabel: true,
     onOpen: true,
     whileWorking: true,
+    speaks: true,
     shortcutProblem: null,
   };
   const calls: [string, unknown][] = [];
@@ -157,19 +158,37 @@ test("chooses when Sky-Dev listens", async () => {
   render(<SettingsWindow />);
   const onOpen = await screen.findByRole("checkbox", { name: "Listen as soon as the bar opens" });
   const working = screen.getByRole("checkbox", { name: /while Sky-Dev works/ });
+  const speaks = screen.getByRole("checkbox", { name: /^Say answers aloud/ });
   await vi.waitFor(() => {
     expect(onOpen).toHaveProperty("checked", true);
   });
+  expect(speaks).toHaveProperty("checked", true);
   fireEvent.click(onOpen);
   await vi.waitFor(() => {
     expect(onOpen).toHaveProperty("checked", false);
   });
-  expect(calls).toContainEqual(["set_voice_options", { onOpen: false, whileWorking: true }]);
+  expect(calls).toContainEqual([
+    "set_voice_options",
+    { onOpen: false, whileWorking: true, speaks: true },
+  ]);
   fireEvent.click(working);
   await vi.waitFor(() => {
     expect(working).toHaveProperty("checked", false);
   });
-  expect(calls).toContainEqual(["set_voice_options", { onOpen: false, whileWorking: false }]);
+  expect(calls).toContainEqual([
+    "set_voice_options",
+    { onOpen: false, whileWorking: false, speaks: true },
+  ]);
+  // Whoever turns the voice off is told where it speaks from and who hears it.
+  expect(screen.getByText(/People near you can hear it/)).toBeTruthy();
+  fireEvent.click(speaks);
+  await vi.waitFor(() => {
+    expect(speaks).toHaveProperty("checked", false);
+  });
+  expect(calls).toContainEqual([
+    "set_voice_options",
+    { onOpen: false, whileWorking: false, speaks: false },
+  ]);
 });
 
 test("reads a new talk shortcut by what is printed on the key", async () => {
@@ -318,6 +337,22 @@ test("tests the talk shortcut that is saved", async () => {
   fireEvent.click(section.getByRole("button", { name: /^Test / }));
   expect(await section.findByText("Passed.")).toBeTruthy();
   expect(calls).toContainEqual(["check_shortcut", { shortcut: "Ctrl+Alt+KeyJ" }]);
+});
+
+test("says a sentence aloud", async () => {
+  const report: Report = {
+    passed: true,
+    summary: "Sky-Dev said a sentence with your system's voice.",
+    items: [{ label: "Voice", detail: "One sentence in 4.3 seconds", passed: true }],
+    pictures: [],
+  };
+  const calls = answer({ app_info: INFO, doctor_status: STATUS, check_speech: report });
+  openDoctor();
+  const section = within(screen.getByRole("region", { name: "Speak aloud" }));
+  expect(section.getByText(/Nothing is sent anywhere/)).toBeTruthy();
+  fireEvent.click(section.getByRole("button", { name: /^Test / }));
+  expect(await section.findByText(/One sentence in 4.3 seconds/)).toBeTruthy();
+  expect(named(calls)).toContain("check_speech");
 });
 
 test("listens to the microphone for a moment", async () => {

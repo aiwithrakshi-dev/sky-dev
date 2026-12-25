@@ -62,3 +62,11 @@ pub trait Transcriber: Send + Sync {
         cancel: &CancellationToken,
     ) -> Result<Transcript>;
 }
+
+/// Says text aloud.
+#[async_trait::async_trait]
+pub trait Speaker: Send + Sync {
+    /// Returns when the text has been said. `cancel` ends it in the middle of
+    /// a word, which is not an error.
+    async fn speak(&self, text: &str, cancel: &CancellationToken) -> Result<()>;
+}

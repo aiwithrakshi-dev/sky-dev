@@ -81,7 +81,7 @@ impl View {
         };
     }
 
-    pub fn end(&mut self, (worked, text): (bool, String)) {
+    pub fn end(&mut self, worked: bool, text: String) {
         self.phase = Phase::Ended;
         self.activity.clear();
         self.question = None;

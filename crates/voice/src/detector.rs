@@ -6,6 +6,7 @@ use crate::{RATE, VoiceError, wav};
 
 /// Sound is judged in pieces of 20 ms.
 const FRAME: usize = RATE as usize / 50;
+const PIECE: Duration = Duration::from_millis(20);
 /// Kept from before the first loud piece, so a soft first sound is not cut
 /// off.
 const LEAD: usize = 15;
@@ -67,6 +68,8 @@ pub enum Heard {
 pub struct Utterance {
     samples: Vec<i16>,
     held: bool,
+    /// How long it had been quiet when this was reported.
+    pause: Duration,
 }
 
 impl Utterance {
@@ -79,6 +82,13 @@ impl Utterance {
     #[must_use]
     pub fn was_held(&self) -> bool {
         self.held
+    }
+
+    /// The quiet that showed that the speaker had finished. The last sound
+    /// was this long before the utterance was reported.
+    #[must_use]
+    pub fn pause(&self) -> Duration {
+        self.pause
     }
 
     /// The sound as a WAV file.
@@ -258,6 +268,7 @@ impl Detector {
         tell(Heard::Spoke(Utterance {
             samples,
             held: speech.held,
+            pause: PIECE * u32::try_from(speech.quiet).unwrap_or(u32::MAX),
         }));
     }
 }
@@ -334,6 +345,8 @@ mod tests {
             unreachable!()
         };
         assert!(!utterance.was_held());
+        // It was reported once it had been quiet for long enough.
+        assert_eq!(utterance.pause(), Duration::from_millis(900));
         assert_eq!(utterance.wav().len(), 44 + utterance.samples.len() * 2);
     }
 
@@ -376,7 +389,10 @@ mod tests {
         detector.set_pace(Pace::Word);
         let heard = hear(&mut detector, &sound);
         assert_eq!(heard.len(), 2, "{heard:?}");
-        assert!(matches!(heard[1], Heard::Spoke(_)));
+        let Heard::Spoke(utterance) = &heard[1] else {
+            panic!("{heard:?}")
+        };
+        assert_eq!(utterance.pause(), Duration::from_millis(400));
     }
 
     #[test]
@@ -398,6 +414,8 @@ mod tests {
             panic!("{heard:?}")
         };
         assert!(utterance.was_held());
+        // The key came up a moment after the last word.
+        assert_eq!(utterance.pause(), Duration::from_millis(100));
         // Everything since the key went down, and 300 ms before it.
         let length = utterance.duration().as_millis();
         assert!((2450..=2550).contains(&length), "{length} ms");

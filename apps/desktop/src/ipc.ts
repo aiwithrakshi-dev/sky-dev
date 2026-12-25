@@ -118,6 +118,8 @@ export interface Voice {
   state: "off" | "starting" | "listening" | "hearing" | "understanding";
   /** The talk shortcut is held down. */
   held: boolean;
+  /** Sky-Dev is saying something aloud. */
+  speaking: boolean;
   /** What was understood, when Sky-Dev did not simply do it. */
   heard: string | null;
   /** What Sky-Dev made of it. */
@@ -139,6 +141,8 @@ export interface VoiceStatus {
   keysByLabel: boolean;
   onOpen: boolean;
   whileWorking: boolean;
+  /** Answers to what was asked aloud are said aloud. */
+  speaks: boolean;
   /** Why the talk shortcut does not work, if it does not. */
   shortcutProblem: string | null;
 }
@@ -194,6 +198,8 @@ export const checkCapture = () => invoke<Report>("check_capture");
 export const checkControls = () => invoke<Report>("check_controls");
 /** Listens for a few seconds. Nothing is recorded or sent. */
 export const checkMicrophone = () => invoke<Report>("check_microphone");
+/** Says one sentence with the system's voice. Nothing is sent anywhere. */
+export const checkSpeech = () => invoke<Report>("check_speech");
 export const checkOverlay = () => invoke<Report>("check_overlay");
 export const checkShortcut = (shortcut: string) => invoke<Report>("check_shortcut", { shortcut });
 /** Waits until the user presses Esc twice. */
@@ -226,9 +232,11 @@ export const stopTask = () => invoke("stop_task");
 export const startListening = () => invoke("listen");
 /** Also puts away what the bar said about listening. */
 export const stopListening = () => invoke("stop_listening");
+/** Ends what Sky-Dev is saying aloud. */
+export const stopSpeaking = () => invoke("stop_speaking");
 export const getVoiceStatus = () => invoke<VoiceStatus>("voice_status");
-export const setVoiceOptions = (onOpen: boolean, whileWorking: boolean) =>
-  invoke("set_voice_options", { onOpen, whileWorking });
+export const setVoiceOptions = (options: Pick<VoiceStatus, "onOpen" | "whileWorking" | "speaks">) =>
+  invoke("set_voice_options", options);
 /** Rejects with a message for the user if the keys cannot be used. */
 export const setTalkShortcut = (shortcut: string) => invoke("set_talk_shortcut", { shortcut });
 /** While the settings wait for new keys, the old ones must not start listening. */

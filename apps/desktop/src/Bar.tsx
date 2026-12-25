@@ -1,13 +1,23 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { CloseIcon, MarkIcon, MicIcon, PauseIcon, PlayIcon, SendIcon, StopIcon } from "./icons";
+import {
+  CloseIcon,
+  MarkIcon,
+  MicIcon,
+  PauseIcon,
+  PlayIcon,
+  QuietIcon,
+  SendIcon,
+  StopIcon,
+} from "./icons";
 import {
   continueTask,
   hidePanel,
   pauseTask,
   startListening,
   stopListening,
+  stopSpeaking,
   stopTask,
   type Task,
   type Voice,
@@ -117,6 +127,11 @@ export function Bar({
           if (event.key === "Escape" && !running) void hidePanel();
         }}
       />
+      {voice.speaking && (
+        <RoundButton name="Stop speaking" look={quiet} onClick={stopSpeaking}>
+          <QuietIcon />
+        </RoundButton>
+      )}
       <MicButton voice={voice} disabled={!canListen} />
       {running ? (
         <>
@@ -173,14 +188,16 @@ const HEARING: Record<Voice["state"], [string, string] | null> = {
 /**
  * What Sky-Dev is doing, in a word. A question comes first, also one about a
  * single step that was said while no task runs. Then a task: while one runs,
- * the microphone button shows that Sky-Dev listens.
+ * the microphone button shows that Sky-Dev listens. Then its own voice, which
+ * it does not listen over.
  */
 function State({ task, voice }: { task: Task; voice: Voice }) {
   let shown: [string, string] | null;
   if (task.question) shown = ["Needs you", "bg-amber-500"];
   else if (task.phase === "paused") shown = ["Paused", "bg-amber-500"];
-  else if (task.phase !== "working") shown = HEARING[voice.state];
-  else shown = ["Working", PULSE];
+  else if (task.phase === "working") shown = ["Working", PULSE];
+  else if (voice.speaking) shown = ["Speaking", "bg-indigo-500 motion-safe:animate-pulse"];
+  else shown = HEARING[voice.state];
   return (
     // Always there, so that screen readers say the changes.
     <span role="status" className="shrink-0 empty:hidden">

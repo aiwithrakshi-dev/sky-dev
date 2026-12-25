@@ -3,6 +3,8 @@
 //!
 //! Knows nothing about an operating system or a model vendor. It works through
 //! [`Desktop`], [`Hands`] and [`Person`], and the traits in `sky-providers`.
+//! [`SystemSpeaker`] is the one exception: it is the system's voice behind
+//! the `Speaker` trait.
 
 mod action;
 mod agent;
@@ -12,6 +14,7 @@ mod look;
 mod prompt;
 mod screen;
 mod session;
+mod speaker;
 mod takeover;
 
 pub use action::{Action, ClickKind, Direction, Place, Step, parse, tools};
@@ -24,4 +27,5 @@ pub use hands::{Access, BackgroundHands, ControlHands, HandedOver, leave_our_win
 pub use look::{look_at_focus, look_at_screen, look_at_window};
 pub use screen::{Observation, Shot};
 pub use session::Session;
+pub use speaker::{SystemSpeaker, aloud};
 pub use takeover::{Reaction, TakeoverWatch};
