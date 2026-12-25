@@ -26,8 +26,8 @@ pub struct Computer {
     pub controls: Vec<Element>,
     /// Where a click reaches a control whose middle is covered.
     pub in_sight: Option<Point>,
-    /// Something lies over all of it.
-    pub covered: bool,
+    /// Lies over all of them.
+    pub on_top: Option<Element>,
     /// The app of this window does not answer.
     pub busy: Option<WindowId>,
     /// The user opens this one while an app starts.
@@ -154,6 +154,11 @@ impl Accessibility for FakeComputer {
 
     fn read_at(&self, point: Point) -> Result<WindowContents> {
         let mut contents = self.read(Which::InFront)?;
+        let on_top = self.state().on_top.clone();
+        if let Some(on_top) = on_top {
+            contents.elements = vec![on_top];
+            return Ok(contents);
+        }
         contents
             .elements
             .retain(|element| element.bounds.contains(point));
@@ -176,7 +181,8 @@ impl Accessibility for FakeComputer {
     fn place_in_sight(&self, control: u32) -> Result<Option<Point>> {
         let bounds = self.check(control)?.bounds;
         let state = self.state();
-        Ok((!state.covered).then(|| state.in_sight.unwrap_or(bounds.center())))
+        let is_covered = state.on_top.is_some();
+        Ok((!is_covered).then(|| state.in_sight.unwrap_or(bounds.center())))
     }
 
     fn typing_is_secret(&self) -> Result<bool> {

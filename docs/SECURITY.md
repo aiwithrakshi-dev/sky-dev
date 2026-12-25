@@ -6,11 +6,21 @@
   window can report on themselves and nothing else.
 - Doctor stops before typing if its own test window does not have the keyboard.
 - Password fields are never read. Nor are fields that are called "verification code",
-  "PIN" or something like it, in English and in the common words of about thirty other
-  languages. All of them are black in the pictures. A field that was for a password
-  stays one when the page turns it into an ordinary field to show what was typed.
+  "SMS code", "6-digit code", "UPI PIN" or something like it, in English and in the
+  common words of about thirty other languages. All of them are black in the pictures.
+  A field that was for a password stays one when the page turns it into an ordinary
+  field to show what was typed.
+- Many pages call that field only "Code". Then it counts if the same window speaks of a
+  verification code. If nothing there says what the code is for, Sky-Dev takes it for an
+  ordinary one, as for a discount.
+- In an Indian address, "PIN code" is the postal code. Beside a city and a state it is an
+  ordinary field.
 - Nobody is asked to tell Sky-Dev a password or a code. When a task needs one, the bar
-  asks you to enter it in the app. It takes no text while that question is open.
+  asks you to enter it in the app. It takes no text while that question is open, only
+  one of its buttons: "I have done it", and "Yes" and "No" if it may have been a mere
+  question about a password. The model says when a question is of this kind, and
+  Sky-Dev also decides by itself: by the words, and because the task has just come to
+  such a field.
 - API keys are kept in the macOS Keychain or Windows Credential Manager. The
   settings page never receives one: you copy a key, and the Rust core takes it
   from the clipboard and then clears it.
@@ -38,7 +48,7 @@ Every step a model plans passes through it. Fixed rules decide first:
 | The step | What happens |
 |---|---|
 | Enters a password or a one-time code | Never done. Left to you |
-| Sends, deletes, pays, signs in, closes, changes system settings, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no |
+| Sends, deletes, pays, signs in, closes, restarts or switches off the computer, changes system settings, opens a terminal, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no. The time stands still while the task is paused |
 | Switches off a firewall, a virus scanner or another protection, or opens an app that lets others control the computer | Asks you first |
 | Scrolls, waits or shows a note | Allowed |
 | Anything the rules do not cover | The Decider model may allow it. If it is unsure or fails, Sky-Dev asks you |
@@ -47,8 +57,8 @@ You choose in the settings how often Sky-Dev asks:
 
 | Level | Asks before |
 |---|---|
-| Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command, changing system settings and switching off a protection. Also whatever the Decider finds risky |
-| Before every risky step | The same, and closing something or saving over a file |
+| Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command, restarting, changing system settings and switching off a protection. Also whatever the Decider finds risky |
+| Before every risky step | The same, and closing something, saving over a file, opening a terminal, and buttons whose name alone does not say what they do, such as "Yes" or "Apply" |
 | Never | Nothing. A mistake, or a page that tricks the model, can then cost money or files |
 
 Passwords and one-time codes are left to you at every level.
@@ -64,12 +74,20 @@ judges the control that would be used, not the reason the model gives.
 
 A step that names a place in a picture is judged by the control that is really there.
 A menu may lie over the control that the list of the window has at that place. If
-nothing there has a name of its own, the Decider is asked.
+nothing there has a name of its own, the Decider is asked. A step that names a control
+is judged by that control. If something else lies over it, such as a list of
+suggestions or a banner, nothing is clicked, and the model is told.
 
 **Commands do not only go into a terminal.** The Start menu of Windows, the line with
-the folder's name in File Explorer and the terminal inside an editor run what is typed
-there. Sky-Dev asks before it types a command into one of them, and before it presses
-Enter if the field holds one. A name, a folder or a document is no command.
+the folder's name in File Explorer, the box that Windows+R opens and the terminal inside
+an editor run what is typed there. Sky-Dev asks before it types a command into one of
+them, and shows the whole of it. Your yes also covers the Enter right after it, if the
+line still holds the same. In every other case Enter asks again. A name, a folder or a
+document is no command.
+
+What the lines in File Explorer are called depends on the language of Windows. So every
+field there counts, except the one for searching. If you give a file a name such as
+"index.js", the Decider looks at it, because that could also start the file.
 
 ## Guides
 
@@ -93,7 +111,8 @@ What is left is that a fooled model could lead **you** somewhere. So:
 What this cannot do:
 
 - **The rules know English words only.** In an app in another language, a warning can
-  be missing if the Decider does not notice either.
+  be missing if the Decider does not notice either. Passwords, codes and commands are
+  recognised in other languages as well.
 - **The model's sentence is free text.** It can be wrong, or be what a page made the
   model say. If it does not fit the exact step below it, trust the exact step.
 - **On a Mac, Esc twice does not work while a password field has the keyboard.** macOS
@@ -136,7 +155,8 @@ talk shortcut. Esc twice does not depend on anyone, so that is the one to rely o
   they would be another shortcut.
 - A question about permission is read out, but only ever answered in the bar. A voice
   in the room, or Sky-Dev's own, cannot allow anything. Other questions can also be
-  answered with the talk shortcut held down.
+  answered with the talk shortcut held down. Then every word counts, also "okay", and
+  only "stop" and "pause" keep their meaning.
 - What the microphone hears while Sky-Dev speaks is dropped, so it does not follow
   its own words. Holding the talk shortcut makes it quiet and listens to you.
 - Anything else is a request. It needs two words or more, and starts a task only
@@ -188,6 +208,8 @@ What voice cannot do:
 - It cannot click its own panel or settings, so it cannot give itself permission.
 - Background mode does not pause when you use the computer, because it does not
   need your mouse. Esc twice and Stop still work.
+- In Background, Sky-Dev looks at the one window it works in. If that one was closed or
+  does not answer, it sees nothing, and never the window that you have in front.
 - On Windows, apps that run as administrator cannot be controlled. Sky-Dev does not
   ask for those rights.
 

@@ -41,9 +41,10 @@ between those and the pixels of a picture sent to a model.
 Each control gets a number that stays the same while the control exists and is
 never used again. Passwords are kept out twice: the value is never requested
 from the system, and `Found::into_element` drops it for any secure field. A field
-that is called "Verification code" or the like counts as secure, too. Where such
-fields are goes along as `WindowContents::secrets`, and `look.rs` paints those places
-black before a picture is made smaller and sent.
+that is called "Verification code" or the like counts as secure, too. For the two names
+that mean different things, "Code" and "PIN code", `ElementIds::secrets` looks at the
+rest of the window. Where such fields are goes along as `WindowContents::secrets`, and
+`look.rs` paints those places black before a picture is made smaller and sent.
 
 - **Menus.** Windows gives an open menu a window of its own, and a Mac keeps menus
   outside of every window. Both are read along with the window in front, so that a
@@ -86,8 +87,11 @@ when the same step comes three times in a row and changes nothing, or when it is
 stopped.
 
 A question to the user ends as soon as they say or type something. An answer in the bar
-goes to the question that is open (`View::takes_words_as`). If the question is about a
-password or a code, `Person::hand_over` asks it, and nothing that is typed gets through.
+goes to the question that is open (`View::takes_words_as`), and becomes a part of what
+they want, which the Decider reads as well. If the question is about a password or a
+code, `Person::hand_over` asks it, and nothing that is typed gets through. One question
+is enough for a command: `Command` in `agent.rs` remembers the one that was allowed, and
+lets the Enter right after it pass.
 
 `Session` controls a task from outside. Stopping cancels one token that every part
 of the task waits on, which also closes the connection to the provider. The
@@ -126,6 +130,9 @@ less, but never lets it type a password.
   the same name, be enabled and not be a password field. If it moved, the pointer
   follows. Before every piece of typing, the field that has the keyboard is
   checked as well.
+- **Nothing in between.** Right before a click, the system is asked what the click would
+  reach (`place_in_sight`). If something else lies over all of the control, the step
+  fails with `PlatformError::Covered`: nobody has judged what lies there.
 - **Taking over.** If the user did anything between the plan and the step, the step
   is dropped and the agent looks again.
 - **Our own windows.** The panel lets clicks through while the agent clicks where
@@ -137,7 +144,8 @@ less, but never lets it type a password.
 
 `ControlHands` uses the mouse and keyboard. `BackgroundHands` asks the app itself,
 through UI Automation or the macOS accessibility API, and looks at one window
-only. Apps differ in what they offer. If a step is not possible, the user is asked
+only. While that one cannot be read, `look_at_window` returns nothing instead of the
+window in front. Apps differ in what they offer. If a step is not possible, the user is asked
 once whether Sky-Dev may use the mouse and keyboard for the rest of the task, and
 `HandedOver` continues from there. That is only offered if Control is turned on.
 
@@ -166,6 +174,13 @@ contents, has moved or is gone.
   there counts. The one exception is a step that has led there by itself, such as a
   click on the taskbar or Enter in the Start menu (`led_there`). The same goes for the
   time between two replies (`until_they_are_back`) and after a pause.
+- A guide goes on in the window that was looked at last, and in every one that comes up
+  by itself within 20 seconds after a step (`Here`): an app that opens slowly, or a
+  dialog. The agent watches for them while the model plans, too (`keep_track`).
+- While the bar has the keyboard, nobody can tell which window is in front. Then the one
+  behind the bar counts (`Desktop::behind_the_bar`).
+- A finger on a touch screen and a tool for dictation send no event. The system's clock
+  of the last input (`Input::idle_for`) at least says that somebody is there.
 - What was done before the step was shown counts if it was a click, because a user
   can be faster than a model. A field that was filled in meanwhile is not shown at all.
 - A control that the page builds anew is found again by its name and place.

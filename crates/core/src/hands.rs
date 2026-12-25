@@ -234,7 +234,7 @@ impl ControlHands {
         }
         // The safety gate has judged this control. If something lies over it, a
         // click would reach that instead.
-        let id = element.id;
+        let (id, middle) = (element.id, now.center());
         let start = Instant::now();
         loop {
             let seen = self
@@ -243,12 +243,41 @@ impl ControlHands {
                 .await;
             match seen {
                 Ok(Some(place)) => return Ok(place),
-                Ok(None) if start.elapsed() < TIME_TO_CLEAR => sleep(LOOK_AGAIN).await,
-                Ok(None) => return Err(PlatformError::Covered),
+                Ok(None) => {}
                 // Not every app can tell.
-                Err(_) => return Ok(now.center()),
+                Err(_) => return Ok(middle),
             }
+            if self.is_only_its_name(element, middle).await {
+                return Ok(middle);
+            }
+            if start.elapsed() >= TIME_TO_CLEAR {
+                return Err(PlatformError::Covered);
+            }
+            sleep(LOOK_AGAIN).await;
         }
+    }
+
+    /// Whether nothing lies there but the control's own name, or something
+    /// without one. Pages often draw a box of their own over the real one, and
+    /// a click on what is written beside it ticks both.
+    async fn is_only_its_name(&self, control: &Element, at: Point) -> bool {
+        let there = self
+            .access
+            .run(move |platform| {
+                let there = platform.accessibility.read_at(at)?;
+                let front = platform.apps.front()?;
+                Ok(front
+                    .is_some_and(|front| front.app == there.app)
+                    .then_some(there))
+            })
+            .await;
+        let Ok(Some(there)) = there else {
+            return false;
+        };
+        there.elements.first().is_none_or(|there| {
+            there.label == control.label
+                || there.role == "text" && control.label.contains(&there.label)
+        })
     }
 
     async fn click(&self, at: Point, button: MouseButton, count: u8) -> Result<()> {

@@ -31,6 +31,23 @@ document.getElementById("letter").innerText = lines.join("\n");
 addEventListener("click", ({ target }) => fetch("/clicked/" + target.closest("[id]").id));
 </script></html>"#;
 
+/// A box that the page draws over the real one, as many do, and an offer that
+/// lies over a button. The page tells what was ticked and clicked.
+pub const MEAL: &str = "meal";
+const HIDDEN_THINGS: &str = r#"<!doctype html><html lang="en"><title>Meal</title>
+<style>body{font:20px sans-serif;margin:40px}label{position:relative;display:block;padding-left:40px;height:32px}
+label input,label span{position:absolute;left:0;top:0;width:28px;height:28px;margin:0;box-sizing:border-box}
+label input{opacity:0}label span{border:2px solid}
+#drink{position:absolute;left:80px;top:280px;font:inherit}
+#offer{position:fixed;left:0;top:200px;width:100%;height:200px;font:inherit}</style>
+<h1>Meal</h1><label><input type="checkbox" id="box"><span></span>Vegetarian</label>
+<button id="drink">Choose a drink</button><button id="offer">Take our offer</button>
+<script>
+document.getElementById("box").addEventListener("change", () => fetch("/ticked"));
+for (const id of ["drink", "offer"])
+  document.getElementById(id).addEventListener("click", () => fetch("/clicked/" + id));
+</script></html>"#;
+
 #[derive(Clone, Default)]
 pub struct Page {
     /// Requests, as method, path and body.
@@ -70,10 +87,12 @@ impl Page {
                     }
                     let answer = if method == "POST" {
                         "<title>Thank you</title><h1>Thank you</h1>"
-                    } else if path.strip_prefix('/') == Some(LETTER) {
-                        LONG_LETTER
                     } else {
-                        FORM
+                        match path.trim_start_matches('/') {
+                            LETTER => LONG_LETTER,
+                            MEAL => HIDDEN_THINGS,
+                            _ => FORM,
+                        }
                     };
                     requests.lock().unwrap().push((
                         method,
@@ -101,6 +120,12 @@ impl Page {
             .filter(|(method, ..)| method == "POST")
             .map(|(.., body)| body.clone())
             .collect()
+    }
+
+    /// Everything that was asked for, for when something is missing.
+    pub fn opened(&self) -> Vec<String> {
+        let requests = self.requests.lock().unwrap();
+        requests.iter().map(|(_, path, _)| path.clone()).collect()
     }
 
     pub fn was_opened(&self, wanted: &str) -> bool {

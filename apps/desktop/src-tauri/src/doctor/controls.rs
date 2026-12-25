@@ -15,7 +15,8 @@ use crate::platform::System;
 
 const LABEL: &str = "test-window";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
-const STEP_TIMEOUT: Duration = Duration::from_secs(3);
+/// A slow computer that is busy with something else takes seconds.
+const STEP_TIMEOUT: Duration = Duration::from_secs(8);
 /// Letters, an accent, a symbol and another script.
 const TEXT: &str = "Sky-Dev 123 é ✓ 你好";
 /// Keep these two in step with `TestWindow.tsx`.

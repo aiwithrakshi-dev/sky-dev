@@ -164,18 +164,30 @@ async fn nothing_is_clicked_where_a_control_was_scrolled_away() {
 #[tokio::test]
 async fn nothing_is_clicked_through_what_lies_over_a_control() {
     let test = Test::new();
-    test.computer.state().covered = true;
     let step = click(&test.element(0));
-    let covered = Err(PlatformError::Covered);
-    assert_eq!(test.control().act(&step).await, covered);
-    assert!(test.input().is_empty());
+    let there = |role, label| Some(FakeComputer::control(9, role, label));
+    for (role, label) in [("button", "Delete draft"), ("text", "Ana Ruiz")] {
+        test.computer.state().on_top = there(role, label);
+        let clicked = test.control().act(&step).await;
+        assert_eq!(clicked, Err(PlatformError::Covered), "{role} {label}");
+        assert!(test.input().is_empty(), "{role} {label}");
+    }
     // It is only on its way out, such as the window that was in front.
     let (computer, hands) = (test.computer.clone(), test.control());
-    let clicked = tokio::spawn(async move { hands.act(&step).await });
+    let act = {
+        let step = step.clone();
+        tokio::spawn(async move { hands.act(&step).await })
+    };
     sleep(Duration::from_millis(100)).await;
-    computer.state().covered = false;
-    assert_eq!(clicked.await.unwrap(), Ok(()));
-    assert_eq!(test.input(), ["move 140,110", "click Left 1"]);
+    computer.state().on_top = None;
+    assert_eq!(act.await.unwrap(), Ok(()));
+    let clicks = ["move 140,110", "click Left 1"];
+    assert_eq!(test.input(), clicks);
+    // Pages draw a box of their own over the real one, with its name beside it.
+    test.computer.state().on_top = there("text", "Send");
+    test.computer.state().input.clear();
+    assert_eq!(test.control().act(&step).await, Ok(()));
+    assert_eq!(test.input(), clicks);
 }
 
 #[tokio::test]

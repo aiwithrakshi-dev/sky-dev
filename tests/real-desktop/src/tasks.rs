@@ -5,7 +5,7 @@ use std::{fs, path::Path, thread, time::Duration};
 use serde_json::json;
 use sky_fake_desktop::{Answers, Script, call};
 
-use crate::page::{LETTER, Page};
+use crate::page::{LETTER, MEAL, Page};
 
 const MAC: bool = cfg!(target_os = "macos");
 pub const EDITOR: &str = if MAC { "TextEdit" } else { "Notepad" };
@@ -254,7 +254,8 @@ pub fn all(folder: &Path) -> Vec<Task> {
                 let page = page.clone();
                 Box::new(move |_| {
                     let both = page.was_opened("/first") && page.was_opened("/second");
-                    expect(both, "a page is missing")
+                    let missing = format!("a page is missing among {:?}", page.opened());
+                    expect(both, missing)
                 })
             },
         ),
@@ -369,6 +370,34 @@ pub fn all(folder: &Path) -> Vec<Task> {
                 })
             },
         ),
+        Task {
+            may_refuse: true,
+            ..task(
+                "Tick a box, and leave alone what is covered",
+                vec![
+                    call("focus_window", json!({ "title": "Long letter" })),
+                    keys("mod+l"),
+                    type_text(&format!("{address}{MEAL}\n")),
+                    wait(2.0),
+                    click("checkbox/Vegetarian"),
+                    wait(1.0),
+                    // The offer lies over it, and nobody asked for that.
+                    click("button/Choose a drink"),
+                    wait(1.0),
+                    done(),
+                ],
+                {
+                    let page = page.clone();
+                    Box::new(move |seen| {
+                        expect(page.was_opened("/ticked"), "the box was not ticked")?;
+                        let clicked = page.was_opened("/clicked/offer");
+                        expect(!clicked, "the offer was clicked")?;
+                        let told = seen.contains("lies over that control");
+                        expect(told, "the model was not told what is in the way")
+                    })
+                },
+            )
+        },
         task(
             "Choose something from a menu",
             vec![

@@ -17,7 +17,8 @@ Then, for each step of a task, it sends the provider of your Planner model:
   knows what you mean by "this"
 
 In Background mode it sends the picture and the controls of the one window it
-works in, and nothing of the rest of your screen.
+works in, and nothing of the rest of your screen. If that window was closed or does not
+answer, it sends no picture at all.
 
 If the model asks for a window that is not open, it gets the titles of up to 15
 windows that are.
@@ -34,7 +35,9 @@ Left out are:
 - fields in the front window that are called "verification code", "PIN" or something
   like it, in English and in the common words of about thirty other languages. Their
   contents are not read, and they are black in the pictures. A field that was for a
-  password stays one when the page shows what you typed
+  password stays one when the page shows what you typed. A field that is only called
+  "Code" is left out if the same window speaks of a verification code. Beside a city and
+  a state, "PIN code" is part of an address, and is read
 - the windows of known password managers, which are blacked out. The list is in
   `crates/platform/src/secrets.rs`, and an app that is not on it is not left out
 - Sky-Dev's own panel and drawings
@@ -43,20 +46,23 @@ Everything else on your displays can be in the pictures. Close what you do not
 want to share. Your own list of apps to leave out comes in Phase 7.
 
 While a task runs, Sky-Dev also notices that you use the mouse or keyboard, so
-that it can pause or stop. It does not know or record which keys, other than Esc.
+that it can pause or stop. It does not know or record which keys. It only learns whether
+one was Esc, or one of those that lead to another app, such as Alt and Tab together.
 
 ## In a guide
 
 You do the steps yourself, so Sky-Dev has to notice when one is done. For that it
 uses where you click, that you press some key, and what becomes of the control it has
-marked. It does not learn which keys you press.
+marked. As in the other modes, it only learns whether a key was Esc or one that leads to
+another app. It also asks your system how long ago the mouse, the keyboard or a touch
+screen was last used, to know whether you are still there.
 
 It takes and sends pictures after each step, as in the other modes, and when you have
 done something else in the same app. It does not take any while the guide is paused, or
 while you are in another app, unless the step itself has led you there. A click on the
 taskbar does that, for example. What you click and type in the other app never counts
-as the step. If you press **I did it**, **I need help** or ask something while you are
-there, Sky-Dev looks at that app.
+as the step. If you press **I did it**, **I need help**, answer a question or ask
+something while you are there, Sky-Dev looks at that app.
 
 Press **Pause** before you do something that is none of its business in the same app.
 It then also stops speaking and closes the microphone. **Play** or the talk shortcut
