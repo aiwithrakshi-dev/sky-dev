@@ -68,24 +68,28 @@ function beside({ about, size, gap }: NoteToPlace, page: Size): Rect[] {
   ];
 }
 
-/** Between words about no place in particular and the end of the display. */
-const LOW = 144;
+/** Between words about no place in particular and the ends of the display. */
+const [HIGH, LOW] = [24, 144];
 
 /**
  * Finds a place for words about no place in particular: at the end of the
  * display that they are meant for, or at the other one, or at a side, wherever
- * they lie over the least of what someone has to see. `top` is below whatever
- * stands at the top of the display, such as the bar.
+ * they lie over the least of what someone has to see. Of what they are to
+ * `avoid`, such as the bar, they keep to the inner side.
  */
 export function placeCaption(
   size: Size,
   page: Size,
-  top: number,
   onTop: boolean,
-  seen: Rect[],
+  avoid: Rect[],
+  marked: Rect[],
 ): Rect {
-  const high = top;
-  const low = page.height - LOW - size.height;
+  const seen = [...avoid, ...marked];
+  const isHigh = ({ y, height }: Rect) => y + height / 2 < page.height / 2;
+  const above = avoid.filter(isHigh).map(({ y, height }) => y + height + EDGE);
+  const below = avoid.filter((area) => !isHigh(area)).map(({ y }) => y - EDGE);
+  const high = Math.max(HIGH, ...above);
+  const low = Math.min(page.height - LOW, ...below) - size.height;
   const ends = onTop ? [high, low] : [low, high];
   const sides = [
     (page.width - size.width) / 2,

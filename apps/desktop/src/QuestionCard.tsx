@@ -7,9 +7,13 @@ interface Props {
   question: Question;
   /** The user has pressed Pause. */
   held: boolean;
+  /** The pill is below the card. */
+  below: boolean;
 }
 
-export function QuestionCard({ question, held }: Props) {
+export function QuestionCard({ question, held, below }: Props) {
+  // In sight as well if the display is too low for the whole card.
+  const buttons = `sticky mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900 ${below ? "bottom-21" : "bottom-0"}`;
   const reply = (text: string | null) => answer(question.id, text);
 
   if (question.permission) {
@@ -74,8 +78,6 @@ export function QuestionCard({ question, held }: Props) {
   );
 }
 
-/** In sight as well if the display is too low for the whole card. */
-const buttons = "sticky bottom-0 mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900";
 /** It may name a whole letter, and the buttons have to stay in sight. */
 const title = "max-h-40 overflow-y-auto font-medium wrap-break-word whitespace-pre-wrap";
 

@@ -199,16 +199,11 @@ impl Reader {
         let known = self.control(id)?.element.clone();
         let automation = self.automation()?;
         // SAFETY: used on the thread that fetched it.
-        let (found, hidden) = unsafe {
-            let found = cache_request(automation)
-                .and_then(|request| control(&known.BuildUpdatedCache(&request)?));
-            // `false` if the app does not say.
-            let hidden = known
-                .CurrentIsOffscreen()
-                .is_ok_and(windows::core::BOOL::as_bool);
-            (found, hidden)
-        };
-        let mut found = found.map_err(|error| {
+        let mut found = unsafe {
+            cache_request(automation)
+                .and_then(|request| control(&known.BuildUpdatedCache(&request)?))
+        }
+        .map_err(|error| {
             if error.code().0 as u32 == UIA_E_TIMEOUT {
                 // The app is busy, and the control is most likely still there.
                 PlatformError::TimedOut(ACTION)
@@ -217,7 +212,12 @@ impl Reader {
                 PlatformError::ControlGone
             }
         })?;
-        if hidden {
+        // `false` if the app does not say.
+        //
+        // SAFETY: as above.
+        let is_hidden =
+            unsafe { known.CurrentIsOffscreen() }.is_ok_and(windows::core::BOOL::as_bool);
+        if is_hidden {
             found.bounds = Rect::new(found.bounds.x, found.bounds.y, 0.0, 0.0);
         } else {
             found.view = view(automation, &known, found.bounds);

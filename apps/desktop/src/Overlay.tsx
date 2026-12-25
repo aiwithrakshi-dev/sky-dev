@@ -87,8 +87,8 @@ export function Overlay() {
     if (caption && words) {
       const size = { width: words.offsetWidth, height: words.offsetHeight };
       const marked = marks.map(({ area }) => grown(area, 2 * ROOM));
-      const top = below(avoid);
-      const place = placeCaption(size, page, top, captionOnTop, [...marked, ...seen]);
+      const others = [...marked, ...ways, ...suggestions, ...(arrow ? [arrow] : [])];
+      const place = placeCaption(size, page, captionOnTop, avoid, others);
       setCaptionAt(place);
       seen.push(place);
     }
@@ -157,13 +157,6 @@ export function Overlay() {
 
 const sheet =
   "border border-neutral-200 bg-white shadow-lg shadow-black/25 dark:border-neutral-700 dark:bg-neutral-900";
-
-/** Under whatever stands at the top of the display, such as the bar. */
-const below = (avoid: Rect[]) =>
-  Math.max(
-    24,
-    ...avoid.filter(({ y }) => y < window.innerHeight / 2).map(({ y, height }) => y + height + 12),
-  );
 
 /**
  * What the model says comes first, because it is in the user's language. What

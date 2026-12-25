@@ -77,6 +77,12 @@ struct Inner {
 }
 
 impl Inner {
+    /// Whether there is something to clear, and nothing else to clear it with.
+    fn wants_button(&self, bar_is_there: bool) -> bool {
+        let guides = self.mode == ModeName::Guide && !self.canvases.is_empty();
+        self.left.is_some() || guides && !bar_is_there && self.drawings.can_be_cleared(self.mode)
+    }
+
     /// On the display that has something on it, or else on the user's.
     fn canvas(&self) -> Option<&Canvas> {
         let is_theirs = |canvas: &&Canvas| self.pointer.is_some_and(|at| canvas.page.shows(at));
@@ -390,6 +396,7 @@ pub fn wipe(app: &AppHandle) {
 pub fn again(app: &AppHandle) {
     lock(app).drawings.again();
     draw(app);
+    settle_button_soon(app);
 }
 
 /// The user wants a clean screen. A step goes on, and the next one is drawn
@@ -405,6 +412,10 @@ pub fn clear(app: &AppHandle) {
     }
     draw(app);
     // There is nothing left that it could clear.
+    settle_button_soon(app);
+}
+
+fn settle_button_soon(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move { settle_button(&app).await });
 }
@@ -531,10 +542,7 @@ pub async fn settle_button(app: &AppHandle) {
     let bar_is_there = panel::place(app).is_some();
     let (over, unwanted, turn) = {
         let mut inner = lock(app);
-        let guides = inner.mode == ModeName::Guide && !inner.canvases.is_empty();
-        let has_marks = inner.drawings.can_be_cleared(inner.mode);
-        let wanted = inner.left.is_some() || guides && !bar_is_there && has_marks;
-        if !wanted {
+        if !inner.wants_button(bar_is_there) {
             (None, inner.button.take(), inner.turn)
         } else if inner.button.is_some() {
             return;
@@ -549,9 +557,12 @@ pub async fn settle_button(app: &AppHandle) {
     };
     match button(app, &over) {
         Ok(button) => {
+            // The bar may have come back while it was built.
+            let bar_is_there = panel::place(app).is_some();
             let unused = {
                 let mut inner = lock(app);
-                if inner.turn == turn && inner.button.is_none() {
+                let is_wanted = inner.wants_button(bar_is_there) && inner.button.is_none();
+                if inner.turn == turn && is_wanted {
                     inner.button = Some(button);
                     None
                 } else {

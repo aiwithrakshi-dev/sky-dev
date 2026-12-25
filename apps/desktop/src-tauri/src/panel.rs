@@ -8,14 +8,14 @@ use std::{
 
 use sky_platform::{PANEL_TITLE, Point, Rect};
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalPosition, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tokio::{sync::Mutex, time::sleep};
 
 use crate::{
     agent::{self, give_keyboard_back, marks, view},
-    bar_place::{Bar, Pill},
+    bar_place::{Bar, Pill, brought_back},
     platform::System,
     settings_window, voice,
 };
@@ -31,8 +31,10 @@ const PILL: Pill = Pill {
 };
 const HIGHEST: f64 = 600.0;
 
-/// How long the system may take to give the bar the keyboard.
-const TIME_TO_GET_IT: Duration = Duration::from_millis(500);
+/// How long a system may take to give the bar the keyboard that did not ask for
+/// it. Windows was seen not to do that at all.
+const TIME_TO_GET_IT: Duration =
+    Duration::from_millis(if cfg!(target_os = "macos") { 300 } else { 0 });
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
 /// The bar is near the bottom of its display, so its cards are above the pill.
@@ -81,33 +83,63 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn show(app: &AppHandle) {
     ASKED_FOR.fetch_add(1, Ordering::Relaxed);
-    appear(app);
+    settings_window::show_window(app, LABEL);
+    has_appeared(app);
 }
 
-fn appear(app: &AppHandle) {
-    if place(app).is_none() {
-        bring_back(app);
-    }
-    settings_window::show_window(app, LABEL);
+/// Tells everyone else that the bar is there.
+fn has_appeared(app: &AppHandle) {
     voice::pill_opened(app);
     has_changed(app);
 }
 
-/// A display may have been unplugged while the bar was put away. Windows only
-/// moves the windows that can be seen.
-fn bring_back(app: &AppHandle) {
-    // Whoever is moving it right now puts it on a display.
-    let Ok(_turn) = MOVING.try_lock() else {
-        return;
+/// The parts of the displays that windows can use, in screen units, the main one
+/// first.
+fn rooms(window: &WebviewWindow) -> tauri::Result<Vec<Rect>> {
+    let main = window.primary_monitor()?.map(|monitor| *monitor.position());
+    let mut monitors = window.available_monitors()?;
+    monitors.sort_by_key(|monitor| Some(*monitor.position()) != main);
+    let room = |monitor: &Monitor| {
+        // A Mac counts in points, and every display has its own.
+        let unit = if cfg!(target_os = "macos") {
+            monitor.scale_factor()
+        } else {
+            1.0
+        };
+        let room = monitor.work_area();
+        Rect::new(
+            f64::from(room.position.x) / unit,
+            f64::from(room.position.y) / unit,
+            f64::from(room.size.width) / unit,
+            f64::from(room.size.height) / unit,
+        )
     };
-    let back = Stand::of(app).and_then(|stand| {
-        let there = stand
-            .as_ref()
-            .and_then(|stand| Some((stand, stand.bar.brought_back(PILL, stand.display)?)));
-        there.map_or(Ok(()), |(stand, there)| stand.move_to(app, there))
-    });
-    if let Err(error) = back {
-        tracing::warn!(%error, "could not bring the bar back to a display");
+    Ok(monitors.iter().map(room).collect())
+}
+
+/// Call before a window is shown. The display that it was on may have been
+/// unplugged since, and Windows only moves the windows that can be seen.
+pub fn bring_back(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
+    if window.is_visible()? {
+        return Ok(());
+    }
+    let is_bar = window.label() == LABEL;
+    let Some(there) = brought_back(
+        area(window)?,
+        &rooms(window)?,
+        is_bar.then_some(PILL.margin),
+    ) else {
+        return Ok(());
+    };
+    tracing::info!("a window was on a display that is gone");
+    if is_bar {
+        IS_LOW.store(false, Ordering::Relaxed);
+        view::set_below(app, false);
+    }
+    if cfg!(target_os = "macos") {
+        window.set_position(LogicalPosition::new(there.x, there.y))
+    } else {
+        window.set_position(PhysicalPosition::new(there.x, there.y))
     }
 }
 
@@ -129,23 +161,27 @@ pub fn show_for_talking(app: &AppHandle) {
     });
 }
 
-/// Shows the bar to someone who may be typing in their app. What they type goes
-/// on to that app.
+/// Shows the bar to someone who may be typing in their app, or have a menu open
+/// there. It does not ask for the keyboard.
 pub async fn show_beside(app: &AppHandle) {
     if place(app).is_some() {
         return;
     }
     let asked = ASKED_FOR.load(Ordering::Relaxed);
-    appear(app);
-    // It has only been asked to appear. It is there, and has the keyboard, a
-    // moment later, and before that there is nothing to give back.
+    settings_window::show_quietly(app, LABEL);
+    has_appeared(app);
+    // The answer to this comes once the bar is there.
+    let _ = place(app);
+    // It should not have the keyboard now. Nobody knows that of every system, and
+    // a Mac takes its time.
     let start = Instant::now();
-    while !give_keyboard_back(app).await && start.elapsed() < TIME_TO_GET_IT {
-        sleep(LOOK_AGAIN).await;
-        // By now the user wants to type into it.
-        if ASKED_FOR.load(Ordering::Relaxed) != asked {
+    loop {
+        // By now the user may have asked for it.
+        let is_wanted = ASKED_FOR.load(Ordering::Relaxed) != asked;
+        if is_wanted || give_keyboard_back(app).await || start.elapsed() >= TIME_TO_GET_IT {
             return;
         }
+        sleep(LOOK_AGAIN).await;
     }
 }
 

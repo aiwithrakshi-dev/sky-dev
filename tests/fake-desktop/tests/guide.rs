@@ -675,7 +675,10 @@ async fn a_step_that_leads_away_is_noticed_however_it_is_done() {
     assert!(guide.planner.news(1).0.contains("\"Browser\""));
 
     // Windows shows the Start menu with one program, and what is found in it
-    // with another.
+    // with another. A Mac has none.
+    if cfg!(target_os = "macos") {
+        return;
+    }
     let guide = Guide::new(
         Answers::Never,
         [

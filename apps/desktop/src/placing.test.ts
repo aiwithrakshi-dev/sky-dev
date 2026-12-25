@@ -85,7 +85,8 @@ test("a note about the whole display is still on it", () => {
 
 test("words about no place in particular lie on nothing that is marked", () => {
   const size = { width: 660, height: 74 };
-  const at = (onTop: boolean, seen: Rect[]) => placeCaption(size, PAGE, 24, onTop, seen);
+  const at = (onTop: boolean, marked: Rect[], avoid: Rect[] = []) =>
+    placeCaption(size, PAGE, onTop, avoid, marked);
   const [top, bottom] = [rect(310, 24, 660, 74), rect(310, 502, 660, 74)];
   expect(at(false, [])).toEqual(bottom);
   expect(at(true, [])).toEqual(top);
@@ -95,11 +96,15 @@ test("words about no place in particular lie on nothing that is marked", () => {
   expect(at(false, [save])).toEqual(top);
   // Something in the middle at both ends.
   expect(at(true, [tab, save])).toEqual({ ...bottom, x: 12 });
+  // The bar may stand at either end, and stays readable.
+  const [high, low] = [rect(318, 24, 644, 84), rect(318, 552, 644, 156)];
+  expect(at(true, [], [high])).toEqual({ ...top, y: 120 });
+  expect(at(false, [], [low])).toEqual({ ...bottom, y: 466 });
   // Nothing is ever outside of the display.
   for (const page of [PAGE, { width: 640, height: 300 }]) {
     for (const onTop of [true, false]) {
       const small = { width: Math.min(size.width, page.width - 32), height: 74 };
-      expect(isInside(placeCaption(small, page, 24, onTop, [tab, save]), page)).toBe(true);
+      expect(isInside(placeCaption(small, page, onTop, [], [tab, save]), page)).toBe(true);
     }
   }
 });

@@ -34,11 +34,22 @@ pub fn show_window(app: &AppHandle, label: &str) {
     if let Err(error) = System::platform(app).apps.may_take_the_keyboard() {
         tracing::debug!(%error, "the system may keep the keyboard where it is");
     }
-    let shown = window
-        .unminimize()
+    let shown = panel::bring_back(app, &window)
+        .and_then(|()| window.unminimize())
         .and_then(|()| window.show())
         .and_then(|()| window.set_focus());
     if let Err(error) = shown {
+        tracing::error!(%error, "could not show a window");
+    }
+}
+
+/// Shows a window without asking for the keyboard.
+pub fn show_quietly(app: &AppHandle, label: &str) {
+    let Some(window) = app.get_webview_window(label) else {
+        tracing::error!(label, "a window does not exist");
+        return;
+    };
+    if let Err(error) = panel::bring_back(app, &window).and_then(|()| window.show()) {
         tracing::error!(%error, "could not show a window");
     }
 }

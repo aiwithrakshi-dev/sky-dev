@@ -94,23 +94,26 @@ impl Bar {
         };
         (harm(there) < harm(self)).then_some(there)
     }
+}
 
-    /// Where the bar has to go if nobody can see it any more, because the
-    /// display that it was on is gone.
-    #[must_use]
-    pub fn brought_back(self, pill: Pill, display: Rect) -> Option<Self> {
-        let Rect { width, height, .. } = self.area;
-        let there = Self {
-            area: Rect::new(
-                display.x + (display.width - width) / 2.0,
-                display.y + pill.margin,
-                width,
-                height,
-            ),
-            is_low: false,
-        };
-        (!overlap(self.area, display)).then_some(there)
+/// Where a window goes that is on none of these displays any more: to the first
+/// one, in the middle, and `from_top` below its upper end if that is given. `None`
+/// if any of it can be seen where it is.
+#[must_use]
+pub fn brought_back(window: Rect, displays: &[Rect], from_top: Option<f64>) -> Option<Rect> {
+    let main = displays.first()?;
+    if displays.iter().any(|display| overlap(window, *display)) {
+        return None;
     }
+    let middle = |start: f64, room: f64, length: f64| start + (room - length).max(0.0) / 2.0;
+    Some(Rect {
+        x: middle(main.x, main.width, window.width),
+        y: from_top.map_or_else(
+            || middle(main.y, main.height, window.height),
+            |from_top| main.y + from_top,
+        ),
+        ..window
+    })
 }
 
 /// Where the small button goes that clears the screen. The bottom of a display,
@@ -282,15 +285,20 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_comes_back_from_a_display_that_is_gone() {
-        let on = |x, y| Bar {
-            area: Rect::new(x, y, 644.0, 84.0),
-            is_low: true,
-        };
-        let middle = Some(bar(24.0, 84.0, false));
-        assert_eq!(on(2558.0, 24.0).brought_back(PILL, DISPLAY), middle);
-        assert_eq!(on(638.0, 1284.0).brought_back(PILL, DISPLAY), middle);
-        // Dragged half off the display, it is where the user wants it.
-        assert_eq!(on(1800.0, 24.0).brought_back(PILL, DISPLAY), None);
+    fn a_window_comes_back_from_a_display_that_is_gone() {
+        let left = Rect::new(-1280.0, 0.0, 1280.0, 720.0);
+        let at = |x, y| Rect::new(x, y, 644.0, 84.0);
+        let back = |window, from_top| brought_back(window, &[DISPLAY, left], from_top);
+        for gone in [at(2558.0, 24.0), at(638.0, 1284.0), at(-2000.0, 100.0)] {
+            assert_eq!(back(gone, Some(24.0)), Some(at(638.0, 24.0)));
+            assert_eq!(back(gone, None), Some(at(638.0, 478.0)));
+        }
+        // On another display, or half off one, it is where the user wants it.
+        assert_eq!(back(at(-900.0, 24.0), None), None);
+        assert_eq!(back(at(1800.0, 24.0), None), None);
+        // Something larger than the display begins at its beginning.
+        let large = Rect::new(5000.0, 0.0, 4000.0, 2000.0);
+        assert_eq!(back(large, None), Some(Rect::new(0.0, 0.0, 4000.0, 2000.0)));
+        assert_eq!(brought_back(large, &[], None), None);
     }
 }

@@ -165,27 +165,31 @@ export function Panel() {
   // At the bottom of a display the cards are above the pill, which stays where
   // it is. For the keyboard and for screen readers it still comes first.
   return (
-    // With very large text, a small display may be too low for all of it. The
-    // window is as high as the page otherwise, so a scroll bar would only
-    // flicker.
-    <main className="flex h-screen flex-col overflow-y-auto text-sm [scrollbar-width:none]">
+    // With very large text, a small display may be too low for all of it. Then the
+    // cards scroll, and the pill with Stop stays. A scroll bar would flicker
+    // whenever the window grows, which is a moment after the page.
+    <main
+      className={`flex h-screen overflow-y-auto text-sm [scrollbar-width:none] ${task.below ? "flex-col-reverse" : "flex-col"}`}
+    >
       <div
         ref={measure}
-        className={`flex shrink-0 px-3 pt-1 pb-3 ${task.below ? "mt-auto flex-col-reverse" : "flex-col"}`}
+        className={`flex shrink-0 px-3 pt-1 pb-3 ${task.below ? "flex-col-reverse" : "flex-col"}`}
       >
         <h1 className="sr-only">Ask Sky-Dev</h1>
-        <Bar
-          task={task}
-          voice={voice}
-          busy={busy}
-          blocked={setup.missing !== null}
-          canListen={setup.missing === null && setup.allowed}
-          optionsOpen={options}
-          onOptions={() => {
-            setOptions(!options);
-          }}
-          onSend={send}
-        />
+        <div className={`sticky z-10 ${task.below ? "bottom-0" : "top-0"}`}>
+          <Bar
+            task={task}
+            voice={voice}
+            busy={busy}
+            blocked={setup.missing !== null}
+            canListen={setup.missing === null && setup.allowed}
+            optionsOpen={options}
+            onOptions={() => {
+              setOptions(!options);
+            }}
+            onSend={send}
+          />
+        </div>
         {setup.missing !== null && !running && (
           <section aria-labelledby="set-up" className={sheet}>
             <h2 id="set-up" className="font-medium">
@@ -246,7 +250,12 @@ export function Panel() {
         {setup.allowed && !running && <SystemPermissions />}
         {task.question && (
           <div className={sheet}>
-            <QuestionCard key={task.question.id} question={task.question} held={task.held} />
+            <QuestionCard
+              key={task.question.id}
+              question={task.question}
+              held={task.held}
+              below={task.below}
+            />
           </div>
         )}
         {task.mode === "guide" && <StepAloud task={task} />}

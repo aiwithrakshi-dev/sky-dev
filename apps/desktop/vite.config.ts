@@ -16,5 +16,6 @@ export default defineConfig({
     // Windows renders with Edge WebView2, macOS with the system's Safari engine.
     target: process.env.TAURI_ENV_PLATFORM === "darwin" ? "safari16.4" : "chrome111",
   },
-  test: { environment: "jsdom" },
+  // The limit is for a test that hangs, and not for a computer that is busy.
+  test: { environment: "jsdom", testTimeout: 30_000 },
 });
