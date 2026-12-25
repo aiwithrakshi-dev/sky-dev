@@ -28,6 +28,13 @@ const FILLERS: &[&str] = &[
     "can", "could", "dev", "hey", "it", "just", "now", "ok", "okay", "please", "sky", "skydev",
     "so", "task", "thank", "thanks", "that", "the", "this", "uh", "um", "would", "you",
 ];
+/// What speech models write when there was only noise, without the
+/// [`FILLERS`]. They learned to listen from films with subtitles.
+const SUBTITLES: &[&[&str]] = &[
+    &["for", "watching"],
+    &["much", "for", "watching"],
+    &["subtitles", "by", "amara", "org", "community"],
+];
 /// Words that point at something on the screen. What follows them is not the
 /// name of an app or a window, and finding it takes a look.
 const POINTERS: &[&str] = &[
@@ -181,6 +188,9 @@ pub fn understand(text: &str, mac: bool) -> Said {
     let Some(first) = plain.first() else {
         return Said::Nothing;
     };
+    if SUBTITLES.contains(&plain.as_slice()) {
+        return Said::Nothing;
+    }
     if all.len() <= LONGEST_COMMAND {
         // "Stop, stop!" is still one command.
         let command = if plain.iter().all(|word| word == first) {
@@ -497,6 +507,10 @@ mod tests {
             "Thanks!",
             "Okay.",
             "Um, uh.",
+            // Nobody said these.
+            "Thanks for watching!",
+            "Thank you so much for watching.",
+            "Subtitles by the Amara.org community",
         ] {
             assert_eq!(understand(text, false), Said::Nothing, "{text}");
         }
@@ -506,6 +520,7 @@ mod tests {
     fn everything_else_is_a_request_in_the_speakers_words() {
         for (text, words) in [
             ("Open the calculator.", 2),
+            ("Thanks for watching my dog.", 4),
             ("Hello.", 1),
             ("Don't stop.", 2),
             ("Don’t stop.", 2),

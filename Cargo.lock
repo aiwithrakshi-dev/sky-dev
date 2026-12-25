@@ -4046,6 +4046,7 @@ dependencies = [
  "sky-providers",
  "sky-store",
  "sky-voice",
+ "sky-whisper",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

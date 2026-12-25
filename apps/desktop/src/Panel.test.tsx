@@ -37,6 +37,7 @@ function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => 
     missing: null,
     receivers: ["Anthropic"],
     speech: "OpenAI",
+    speechHere: false,
     voice: QUIET,
     shortcut: "Ctrl+Space",
     allowed: true,
@@ -123,7 +124,7 @@ test("asks for permission once, and then starts what was typed", async () => {
   expect(await screen.findByText(/Send what it sees to Anthropic and OpenAI/)).toBeTruthy();
   expect(screen.getByText(/only asks before it pays, deletes or sends/)).toBeTruthy();
   // The one permission is also for listening, and says who gets what is said.
-  expect(screen.getByText(/What you say goes to OpenAI\./)).toBeTruthy();
+  expect(screen.getByText(/What you say goes to OpenAI, which turns it into text\./)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Listen" })).toHaveProperty("disabled", true);
 
   // Nothing starts before the user allows it.
@@ -385,7 +386,7 @@ test("asks once before it listens, if it was allowed before it could hear", asyn
   expect(screen.queryByText("Let Sky-Dev listen?")).toBeNull();
   await hear({ problem: { text: "Sky-Dev may not listen yet. Allow it first.", help: "agree" } });
   expect(screen.getByText("Let Sky-Dev listen?")).toBeTruthy();
-  expect(screen.getByText(/What you say is sent to OpenAI\./)).toBeTruthy();
+  expect(screen.getByText(/What you say goes to OpenAI, which turns it into text\./)).toBeTruthy();
 
   press("Allow listening");
   await vi.waitFor(() => {
@@ -393,6 +394,16 @@ test("asks once before it listens, if it was allowed before it could hear", asyn
   });
   expect(calls).toContainEqual(["allow_microphone", { allowed: true }]);
   expect(names().indexOf("allow_microphone")).toBeLessThan(names().indexOf("listen"));
+});
+
+test("says that the sound stays here when this computer turns speech into text", async () => {
+  core({ allowed: false, hears: false, speech: null, speechHere: true });
+  render(<Panel />);
+  await screen.findByText(/Allow Sky-Dev to use this computer/);
+  expect(screen.getByText(/so the sound does not leave it\./)).toBeTruthy();
+  // The text is part of what the planner gets.
+  expect(screen.getByText(/What you ask aloud, as text/)).toBeTruthy();
+  expect(screen.queryByText(/What you say goes to/)).toBeNull();
 });
 
 test("without the first permission, the card for that one asks about listening too", async () => {

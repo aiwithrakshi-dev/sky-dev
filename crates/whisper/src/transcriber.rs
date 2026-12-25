@@ -26,6 +26,21 @@ impl LocalTranscriber {
     pub const fn new(whisper: Arc<Whisper>, language: Option<String>) -> Self {
         Self { whisper, language }
     }
+
+    /// Loads a model, so that the first sentence does not have to wait for it.
+    pub async fn prepare(&self, model: &str) -> std::result::Result<(), WhisperError> {
+        let model = self
+            .whisper
+            .find(model)
+            .ok_or(WhisperError::NotDownloaded)?;
+        let whisper = Arc::clone(&self.whisper);
+        let ready = tokio::task::spawn_blocking(move || whisper.prepare(model)).await;
+        self.whisper.watch();
+        ready.map_err(|error| {
+            tracing::error!(%error, "loading the speech model was interrupted");
+            WhisperError::Broken
+        })?
+    }
 }
 
 /// Ends the calculation when nobody waits for the text any more.

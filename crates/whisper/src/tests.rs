@@ -207,12 +207,12 @@ impl Engine for Pretend {
         language: Option<&str>,
         stop: &AtomicBool,
     ) -> Result<String, WhisperError> {
-        while self.endless {
-            if stop.load(Ordering::Relaxed) {
-                ENDED.fetch_add(1, Ordering::Relaxed);
-                return Err(WhisperError::Cancelled);
+        if self.endless {
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1));
             }
-            std::thread::sleep(Duration::from_millis(1));
+            ENDED.fetch_add(1, Ordering::Relaxed);
+            return Err(WhisperError::Cancelled);
         }
         Ok(format!(
             " [Music] Heard {} samples in {}.",
@@ -493,6 +493,21 @@ async fn a_model_stays_in_memory_only_while_it_is_needed() {
     until("freeing the memory again", || !whisper.is_loaded()).await;
     // Other tests load models too.
     assert!(LOADED.load(Ordering::Relaxed) >= before + 2);
+}
+
+#[tokio::test]
+async fn a_model_can_be_ready_before_anyone_speaks() {
+    let folder = Folder::new();
+    let whisper = on_disk(&folder, &[("a", b"first")], Duration::from_millis(200));
+    let transcriber = LocalTranscriber::new(Arc::clone(&whisper), None);
+    transcriber.prepare("a").await.unwrap();
+    assert!(whisper.is_loaded());
+    // Nobody said anything after all.
+    until("freeing the memory", || !whisper.is_loaded()).await;
+    assert_eq!(
+        transcriber.prepare("z").await,
+        Err(WhisperError::NotDownloaded)
+    );
 }
 
 #[tokio::test]

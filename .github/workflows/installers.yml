@@ -309,7 +309,7 @@ jobs:
           }
           if (Read-Log | Where-Object { $_.fields.message -eq 'listening' }) { throw 'It listened without a model for speech' }
           Press 'Listen'
-          Wait-For 'Choose a Transcriber model first'
+          Wait-For 'To talk to Sky-Dev, open Settings'
           Write-Bar 'The microphone button, before a model for speech is chosen'
           Press 'Open Settings'
           Start-Sleep 2

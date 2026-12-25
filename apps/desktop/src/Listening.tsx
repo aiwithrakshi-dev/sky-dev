@@ -8,6 +8,7 @@ import {
   stopListening,
   type Voice,
 } from "./ipc";
+import { whereSoundGoes } from "./speech";
 import { bad, button, muted, quietButton, sheet } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
@@ -15,19 +16,21 @@ interface Props {
   voice: Voice;
   /** The user gave the one permission, perhaps before Sky-Dev could listen. */
   allowed: boolean;
-  /** Who gets what the user says, if a model for speech was chosen. */
+  /** Which provider gets what the user says, if it is one. */
   speech: string | null;
+  /** This computer turns speech into text by itself. */
+  speechHere: boolean;
 }
 
 /** What Sky-Dev made of what it heard, or why it does not listen. */
-export function Listening({ voice, allowed, speech }: Props) {
+export function Listening({ voice, allowed, speech, speechHere }: Props) {
   const { problem, heard, note } = voice;
   return (
     <>
       {problem &&
         (problem.help === "agree" ? (
           // Without the first permission, the card for that one asks for both.
-          allowed && <AllowListening speech={speech} />
+          allowed && <AllowListening soundGoes={whereSoundGoes(speech, speechHere)} />
         ) : (
           <Problem text={problem.text} help={problem.help} />
         ))}
@@ -91,7 +94,7 @@ function Problem({ text, help }: { text: string; help: keyof typeof HELP }) {
  * For someone who allowed Sky-Dev before it could listen. Everyone else agrees
  * to this in the one permission. Keep it in step with docs/PRIVACY.md.
  */
-function AllowListening({ speech }: { speech: string | null }) {
+function AllowListening({ soundGoes }: { soundGoes: string }) {
   const { busy, outcome, run } = useAction();
   return (
     <section aria-labelledby="listen" className={sheet}>
@@ -100,9 +103,7 @@ function AllowListening({ speech }: { speech: string | null }) {
       </h2>
       <p className={`mt-1 ${muted}`}>
         It uses your microphone while this bar is open, while it works on a task and while you hold
-        the talk shortcut. What you say is sent to{" "}
-        {speech ?? "the provider of the Transcriber model you choose"}. Sky-Dev does not keep the
-        sound. You only allow this once.
+        the talk shortcut. {soundGoes} Sky-Dev does not keep the sound. You only allow this once.
       </p>
       <div className="mt-3 flex gap-2">
         <button

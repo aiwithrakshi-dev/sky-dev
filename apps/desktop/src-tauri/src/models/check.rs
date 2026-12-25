@@ -9,7 +9,7 @@ use sky_providers::{
     Client, Decider, Input, Planner, Question, Request, Stop, Tool, Transcriber, Turn,
 };
 
-use super::{Choice, Models, ModelsError, Result, Role, log_speed, never};
+use super::{Choice, Models, ModelsError, Result, Role, never};
 
 /// How this shows up in the list of tasks.
 const TASK: &str = "Model test";
@@ -65,7 +65,7 @@ async fn planner(models: &Models, client: &Client, choice: &Choice) -> Result<St
         .await
         .map_err(ModelsError::provider(choice.provider))?;
     models.record(TASK, choice, reply.usage)?;
-    log_speed("planner test", choice, reply.timing);
+    choice.log_speed("planner test", reply.timing);
 
     let answer = (reply.stop == Stop::CallsTools)
         .then(|| reply.calls.iter().find(|call| call.name == TOOL))
@@ -118,7 +118,7 @@ async fn transcriber(models: &Models, client: &Client, choice: &Choice) -> Resul
         .await
         .map_err(ModelsError::provider(choice.provider))?;
     models.record(TASK, choice, transcript.usage)?;
-    log_speed("transcriber test", choice, transcript.timing);
+    choice.log_speed("transcriber test", transcript.timing);
     Ok(format!(
         "It took a short test sound, in {:.1} seconds.",
         transcript.timing.total.as_secs_f64()

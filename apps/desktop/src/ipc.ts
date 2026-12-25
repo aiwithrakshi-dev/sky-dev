@@ -81,6 +81,33 @@ export interface ModelsStatus {
   providers: { id: ProviderId; name: string; hasKey: boolean }[];
   roles: Partial<Record<Role, Choice>>;
   serverAddress: string | null;
+  /** What turns speech into text on this computer. It goes before the Transcriber. */
+  speechHere: SpeechChoice;
+}
+
+export interface SpeechChoice {
+  /** The speech model in use. `null` leaves it to the Transcriber of a provider. */
+  model: string | null;
+  /** What the user speaks. `null` if the model has to find it out each time. */
+  language: string | null;
+}
+
+/** A model that turns speech into text on this computer. */
+export interface SpeechModel {
+  id: string;
+  name: string;
+  about: string;
+  bytes: number;
+  downloaded: boolean;
+  /** How many of the bytes have arrived, while it is being downloaded. */
+  received: number | null;
+}
+
+export interface SpeechHere extends SpeechChoice {
+  /** Why this computer cannot do it, if it cannot. */
+  problem: string | null;
+  models: SpeechModel[];
+  languages: { code: string; name: string }[];
 }
 
 export interface Totals {
@@ -174,8 +201,10 @@ export interface PanelStatus extends Preferences {
   missing: string | null;
   /** Who gets what Sky-Dev sees. */
   receivers: string[];
-  /** Who gets what the user says, if a model for speech was chosen. */
+  /** Which provider gets what the user says, if it is one. */
   speech: string | null;
+  /** This computer turns speech into text, so nobody gets it. */
+  speechHere: boolean;
   voice: Voice;
   /** The keys that are held down to talk, as they are printed on a keyboard. */
   shortcut: string;
@@ -258,4 +287,18 @@ export const listModels = (provider: ProviderId, role: Role) =>
 export const setRole = (role: Role, provider: ProviderId, model: ModelInfo) =>
   invoke<null>("set_role", { role, provider, model });
 export const checkRole = (role: Role) => invoke<string>("check_role", { role });
+
+/** What this computer can do to turn speech into text by itself. */
+export const getSpeechHere = () => invoke<SpeechHere>("speech_here");
+/** Resolves when the model is there and in use, or when the user cancelled. */
+export const downloadSpeechModel = (model: string) =>
+  invoke<string>("download_speech_model", { model });
+export const cancelSpeechDownload = () => invoke<null>("cancel_speech_download");
+export const deleteSpeechModel = (model: string) => invoke<null>("remove_speech_model", { model });
+/** `null` leaves it to the Transcriber of a provider. */
+export const chooseSpeechModel = (model: string | null) =>
+  invoke<null>("use_speech_model", { model });
+export const setSpeechLanguage = (language: string | null) =>
+  invoke<null>("set_speech_language", { language });
+export const testSpeechModel = () => invoke<string>("test_speech_model");
 export const getUsage = () => invoke<UsageSummary>("usage");

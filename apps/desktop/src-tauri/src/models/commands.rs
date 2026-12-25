@@ -10,6 +10,7 @@ use super::{
     Choice, ModelSettings, Models, ModelsError, Result, Role, blocking, check, clipboard, key_name,
     never,
 };
+use crate::voice;
 
 const TASKS_SHOWN: u32 = 10;
 
@@ -95,7 +96,10 @@ pub async fn remove_key(app: AppHandle, provider: ProviderId) -> Result<()> {
     blocking(&app, move |models| {
         Ok(models.keys.remove(key_name(provider))?)
     })
-    .await
+    .await?;
+    // An open microphone would go on using it.
+    voice::listener_changed(&app);
+    Ok(())
 }
 
 /// Opens the page of the provider's website where keys are made.
@@ -172,9 +176,17 @@ pub async fn set_role(
                 tested: false,
             };
             settings.roles.insert(role, choice);
+            // Whoever chooses a provider for this wants it to be used.
+            if role == Role::Transcriber {
+                settings.speech_here.model = None;
+            }
         })
     })
-    .await
+    .await?;
+    if role == Role::Transcriber {
+        voice::listener_changed(&app);
+    }
+    Ok(())
 }
 
 /// Sends the chosen model a small test, which the provider charges for.

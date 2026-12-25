@@ -23,8 +23,10 @@ pub struct PanelStatus {
     missing: Option<String>,
     /// Who gets what Sky-Dev sees.
     receivers: Vec<&'static str>,
-    /// Who gets what the user says, if a model for speech was chosen.
+    /// Which provider gets what the user says, if it is one.
     speech: Option<&'static str>,
+    /// This computer turns speech into text, so nobody gets it.
+    speech_here: bool,
     /// Whether Sky-Dev listens, and what it made of what it heard.
     voice: VoiceView,
     /// The keys that are held down to talk.
@@ -46,13 +48,18 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
                 (None, providers.iter().map(|id| id.name()).collect())
             }
         };
+        let speech_here = models.listens_here()?;
+        let transcriber = if speech_here {
+            None
+        } else {
+            models.choice(Role::Transcriber)?
+        };
         Ok(PanelStatus {
             task,
             missing,
             receivers,
-            speech: models
-                .choice(Role::Transcriber)?
-                .map(|choice| choice.provider.name()),
+            speech: transcriber.map(|choice| choice.provider.name()),
+            speech_here,
             voice,
             shortcut,
             preferences: Preferences::load(models)?,

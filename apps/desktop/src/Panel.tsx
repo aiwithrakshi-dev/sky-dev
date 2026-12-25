@@ -27,8 +27,10 @@ import { OutcomeText, useAction } from "./useAction";
 interface Setup {
   missing: string | null;
   receivers: string[];
-  /** Who gets what the user says, if a model for speech was chosen. */
+  /** Which provider gets what the user says, if it is one. */
   speech: string | null;
+  /** This computer turns speech into text by itself. */
+  speechHere: boolean;
   /** The keys that are held down to talk. */
   shortcut: string;
   allowed: boolean;
@@ -161,6 +163,7 @@ export function Panel() {
           <Allow
             receivers={setup.receivers}
             speech={setup.speech}
+            speechHere={setup.speechHere}
             caution={setup.caution}
             pending={pending}
             busy={busy}
@@ -185,7 +188,7 @@ export function Panel() {
           <div className="mt-3 flex items-center justify-between gap-3 first:mt-0">
             <div className={muted}>
               <p>Pressing Esc twice stops Sky-Dev, in any app.</p>
-              {setup.speech !== null && (
+              {(setup.speechHere || setup.speech !== null) && (
                 <p>Hold {setup.shortcut} while you speak to talk to it, in any app.</p>
               )}
             </div>
@@ -195,7 +198,12 @@ export function Panel() {
           </div>
         </section>
       )}
-      <Listening voice={voice} allowed={setup.allowed} speech={setup.speech} />
+      <Listening
+        voice={voice}
+        allowed={setup.allowed}
+        speech={setup.speech}
+        speechHere={setup.speechHere}
+      />
       {setup.allowed && !running && <SystemPermissions />}
       {task.question && (
         <div className={sheet}>

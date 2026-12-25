@@ -141,14 +141,7 @@ impl Whisper {
         if stop.load(Ordering::Relaxed) {
             return Err(WhisperError::Cancelled);
         }
-        let mut current = match loaded.take() {
-            Some(current) if current.model == model.id => current,
-            other => {
-                // Two models may not fit into the memory.
-                drop(other);
-                self.load(model)?
-            }
-        };
+        let mut current = self.current(&mut loaded, model)?;
         let heard = current.engine.hear(sound, language, stop);
         current.used = Instant::now();
         // After a failure the next try starts afresh.
@@ -156,6 +149,30 @@ impl Whisper {
             *loaded = Some(current);
         }
         heard
+    }
+
+    /// Loads the model if it is not in memory yet.
+    pub(crate) fn prepare(&self, model: &'static Model) -> Result<(), WhisperError> {
+        let mut loaded = lock(&self.loaded);
+        let current = self.current(&mut loaded, model)?;
+        *loaded = Some(current);
+        Ok(())
+    }
+
+    /// Takes the model out of `loaded`, or loads it.
+    fn current(
+        &self,
+        loaded: &mut Option<Loaded>,
+        model: &'static Model,
+    ) -> Result<Loaded, WhisperError> {
+        match loaded.take() {
+            Some(current) if current.model == model.id => Ok(current),
+            other => {
+                // Two models may not fit into the memory.
+                drop(other);
+                self.load(model)
+            }
+        }
     }
 
     fn load(&self, model: &'static Model) -> Result<Loaded, WhisperError> {

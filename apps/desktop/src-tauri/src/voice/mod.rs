@@ -2,8 +2,9 @@
 //! do, and what Sky-Dev says aloud.
 //!
 //! Sound leaves this computer only as speech that was just detected, and only
-//! to the Transcriber the user chose. Nothing that was said is kept or logged.
-//! Sky-Dev speaks with the system's own voice, which sends nothing anywhere.
+//! to the Transcriber the user chose. If that is this computer, it does not
+//! leave at all. Nothing that was said is kept or logged. Sky-Dev speaks with
+//! the system's own voice, which sends nothing anywhere.
 
 pub mod commands;
 mod shortcut;
@@ -19,9 +20,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sky_core::{SystemSpeaker, aloud};
 use sky_platform::{Access, Permission};
-use sky_providers::{
-    CancellationToken, Client, ProviderError, Speaker, Timing, Transcriber, Usage,
-};
+use sky_providers::{CancellationToken, ProviderError, Speaker, Timing, Usage};
 use sky_voice::{Heard, Microphone, Pace, Utterance, VoiceError};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
@@ -31,7 +30,7 @@ use tokio::{
 
 use crate::{
     agent::{self, Situation},
-    models::{self, Choice, Models, ModelsError, Role, blocking},
+    models::{self, Listener, Models, ModelsError, blocking},
     panel,
     platform::System,
     preferences::Preferences,
@@ -187,7 +186,7 @@ impl Problem {
 
     fn no_model() -> Self {
         Self::new(
-            "Choose a Transcriber model first: open Settings, then Models.",
+            "To talk to Sky-Dev, open Settings, then Models. Download a speech model there, or choose a Transcriber.",
             Help::Settings,
         )
     }
@@ -201,17 +200,20 @@ impl Problem {
         Self::new(error.to_string(), help)
     }
 
-    fn provider(error: &ProviderError, choice: &Choice) -> Self {
-        let help = match error {
+    fn not_understood(error: &ProviderError, listener: &Listener) -> Self {
+        let help = match (listener, error) {
             // Nothing the settings would change.
-            ProviderError::RateLimited { .. }
-            | ProviderError::Overloaded
-            | ProviderError::Unreachable
-            | ProviderError::TimedOut
-            | ProviderError::Interrupted => Help::Retry,
+            (
+                Listener::Provider { .. },
+                ProviderError::RateLimited { .. }
+                | ProviderError::Overloaded
+                | ProviderError::Unreachable
+                | ProviderError::TimedOut
+                | ProviderError::Interrupted,
+            ) => Help::Retry,
             _ => Help::Settings,
         };
-        Self::new(error.explain(choice.provider), help)
+        Self::new(listener.explain(error), help)
     }
 
     /// For the log, where the name of a microphone does not belong.
@@ -272,7 +274,7 @@ struct Inner {
 
 struct Open {
     microphone: Microphone,
-    /// Ends what is on its way to the provider.
+    /// Ends what is being turned into text.
     cancel: CancellationToken,
 }
 
@@ -301,10 +303,9 @@ struct Said {
     ended: Instant,
 }
 
-/// What speech is sent with.
+/// Who turns speech into text while one microphone is open.
 struct Speech {
-    client: Client,
-    choice: Choice,
+    listener: Listener,
     cancel: CancellationToken,
 }
 
@@ -532,6 +533,17 @@ pub fn task_ended(app: &AppHandle) {
     });
 }
 
+/// Someone else turns speech into text from now on. Whoever did it before gets
+/// nothing more, not even what is being said at this moment.
+pub fn listener_changed(app: &AppHandle) {
+    change(app, |inner| {
+        // It opens again if it is still wanted.
+        if inner.open.is_some() || inner.opening {
+            inner.close();
+        }
+    });
+}
+
 /// Stops listening, whatever it was for, and stops speaking.
 pub fn stop(app: &AppHandle) {
     change(app, |inner| {
@@ -705,17 +717,15 @@ async fn open(app: AppHandle, turn: u64) {
 }
 
 async fn try_open(app: &AppHandle, turn: u64) -> Result<Open, Problem> {
-    let (choice, client) = blocking(app, |models| {
+    let listener = blocking(app, |models| {
         let preferences = Preferences::load(models)?;
         if !(preferences.allowed && preferences.hears) {
             return Ok(Err(Problem::not_agreed()));
         }
-        let Some(choice) = models.choice(Role::Transcriber)? else {
-            return Ok(Err(Problem::no_model()));
-        };
-        match models.client(choice.provider) {
-            Ok(client) => Ok(Ok((choice, client))),
-            // A key or an address is missing.
+        match models.listener() {
+            Ok(Some(listener)) => Ok(Ok(listener)),
+            Ok(None) => Ok(Err(Problem::no_model())),
+            // A key, an address or a speech model is missing.
             Err(ModelsError::Told(text)) => Ok(Err(Problem::new(text, Help::Settings))),
             Err(error) => Err(error),
         }
@@ -744,8 +754,7 @@ async fn try_open(app: &AppHandle, turn: u64) -> Result<Open, Problem> {
 
     let cancel = CancellationToken::new();
     let speech = Speech {
-        client,
-        choice,
+        listener,
         cancel: cancel.clone(),
     };
     tauri::async_runtime::spawn(hear(app.clone(), turn, heard, speech));
@@ -850,6 +859,7 @@ async fn understand_all(
     mut queue: mpsc::UnboundedReceiver<Said>,
     speech: Speech,
 ) {
+    speech.listener.prepare().await;
     let mut sent = VecDeque::new();
     while let Some(said) = queue.recv().await {
         if !with(&app, |inner| inner.turn == turn) {
@@ -927,12 +937,11 @@ async fn understand(
         speech_ms = utterance.duration().as_millis() as u64,
         waited_ms = ended.elapsed().as_millis() as u64,
         held,
-        "sending speech"
+        listener = speech.listener.name(),
+        "turning speech into text"
     );
     let wav = utterance.wav();
-    let request = speech
-        .client
-        .transcribe(&speech.choice.model.id, &wav, &speech.cancel);
+    let request = speech.listener.listen(&wav, &speech.cancel);
     let transcript = if agent::situation(app) == Situation::Idle {
         request.await
     } else {
@@ -946,8 +955,8 @@ async fn understand(
         Err(ProviderError::Cancelled) => return Outcome::Done,
         Err(error) => {
             // The reason inside may quote the request, so it stays out.
-            tracing::warn!(provider = speech.choice.provider.name(), %error, "provider error");
-            return Outcome::Failed(Problem::provider(&error, &speech.choice));
+            tracing::warn!(listener = speech.listener.name(), %error, "speech was not understood");
+            return Outcome::Failed(Problem::not_understood(&error, &speech.listener));
         }
     };
 
@@ -1070,9 +1079,9 @@ pub fn told(app: &AppHandle, heard: &str, note: String) {
 }
 
 async fn record(app: &AppHandle, speech: &Speech, usage: Usage, timing: Timing) {
-    models::log_speed("speech", &speech.choice, timing);
-    let choice = speech.choice.clone();
-    let recorded = blocking(app, move |models| models.record(TASK, &choice, usage)).await;
+    speech.listener.log_speed("speech", timing);
+    let used = speech.listener.used(TASK, usage);
+    let recorded = blocking(app, move |models| Ok(models.database.add_usage(&used)?)).await;
     if let Err(error) = recorded {
         tracing::error!(%error, "could not record what speech-to-text used");
     }
@@ -1279,7 +1288,7 @@ mod tests {
                 "heard": "Hello",
                 "note": null,
                 "problem": {
-                    "text": "Choose a Transcriber model first: open Settings, then Models.",
+                    "text": "To talk to Sky-Dev, open Settings, then Models. Download a speech model there, or choose a Transcriber.",
                     "help": "settings",
                 },
             })

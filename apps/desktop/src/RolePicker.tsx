@@ -17,13 +17,15 @@ interface Props {
   job: Role;
   title: string;
   description: string;
+  /** Something about the choice that the user should know. */
+  note?: string | undefined;
   choice: Choice | undefined;
   /** The ones that are connected. */
   providers: ModelsStatus["providers"];
   refresh: () => Promise<null>;
 }
 
-export function RolePicker({ job, title, description, choice, providers, refresh }: Props) {
+export function RolePicker({ job, title, description, note, choice, providers, refresh }: Props) {
   const heading = useId();
   const { busy, outcome, run } = useAction();
   const [choosing, setChoosing] = useState(false);
@@ -64,6 +66,7 @@ export function RolePicker({ job, title, description, choice, providers, refresh
               {job !== "transcriber" && ` · ${abilities(choice.model)}`}
               {choice.model.price && ` · ${price(choice.model)}`}
             </p>
+            {note && <p>{note}</p>}
           </div>
           <button
             type="button"
