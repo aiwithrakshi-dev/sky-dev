@@ -2,6 +2,7 @@
 
 use std::{
     hash::{Hash, Hasher},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -26,7 +27,7 @@ use windows::{
             },
         },
     },
-    core::{BSTR, HSTRING, Interface},
+    core::{BSTR, HRESULT, HSTRING, Interface},
 };
 
 use crate::{
@@ -39,6 +40,12 @@ use crate::{
 const ACTION: &str = "Reading the window";
 const TIME_LIMIT: Duration = Duration::from_secs(2);
 const MOST_ELEMENTS: i32 = 2000;
+/// Something in the window went away while it was read. A window that is just
+/// opening does that.
+const CHANGED: HRESULT = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
+/// How long a window may go on changing.
+const TIME_TO_SETTLE: Duration = Duration::from_millis(1500);
+const READ_AGAIN: Duration = Duration::from_millis(100);
 
 pub struct WindowReader {
     worker: Worker<Reader>,
@@ -177,6 +184,24 @@ impl Reader {
     }
 
     fn read(&mut self, which: Which, extent: Extent) -> Result<WindowContents> {
+        let deadline = Instant::now() + TIME_TO_SETTLE;
+        loop {
+            match self.read_once(which, extent)? {
+                Ok(contents) => return Ok(contents),
+                Err(changed) if Instant::now() >= deadline => {
+                    return Err(failed(ACTION)(changed));
+                }
+                Err(_) => thread::sleep(READ_AGAIN),
+            }
+        }
+    }
+
+    /// The inner error is [`CHANGED`]: reading the window again may work.
+    fn read_once(
+        &mut self,
+        which: Which,
+        extent: Extent,
+    ) -> Result<windows::core::Result<WindowContents>> {
         // SAFETY: takes no arguments.
         let front = unsafe { GetForegroundWindow() };
         let window = match which {
@@ -193,26 +218,27 @@ impl Reader {
         }
         let app = process::name(process::id_of(window)).unwrap_or_default();
         if is_password_manager(&app) {
-            return Ok(WindowContents::withheld(open_windows::id(window), app));
+            return Ok(Ok(WindowContents::withheld(open_windows::id(window), app)));
         }
         let automation = self.automation()?;
         let (found, token_budget) = match extent {
-            Extent::Controls(token_budget) => (
-                controls(automation, window).map_err(failed(ACTION))?,
-                token_budget,
-            ),
+            Extent::Controls(token_budget) => match controls(automation, window) {
+                Ok(found) => (found, token_budget),
+                Err(error) if error.code() == CHANGED => return Ok(Err(error)),
+                Err(error) => return Err(failed(ACTION)(error)),
+            },
             // The keyboard is in the window in front, and nowhere else.
             Extent::Focus if window == front => (focused(automation), usize::MAX),
             Extent::Focus => (Vec::new(), usize::MAX),
         };
         let (elements, truncated) = self.ids.snapshot(found, token_budget);
-        Ok(WindowContents {
+        Ok(Ok(WindowContents {
             window: open_windows::id(window),
             app,
             title: title(window),
             elements,
             truncated,
-        })
+        }))
     }
 }
 

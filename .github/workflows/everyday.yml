@@ -54,36 +54,37 @@ jobs:
         run: |
           defaults write -g NSDocumentSaveNewDocumentsToCloud -bool false
           defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledFile -bool false
-      # Shows whether this machine can save from TextEdit at all, without
-      # Sky-Dev pressing anything.
-      - name: Does saving work here without us?
-        if: runner.os == 'macOS'
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          mkdir -p everyday
-          ask() { osascript -e 'with timeout of 5 seconds' -e "tell application \"System Events\" to tell process \"TextEdit\" to $1" -e 'end timeout' 2>&1; }
-          open -a TextEdit; sleep 8
-          echo "windows before: $(ask 'get name of windows')"
-          osascript -e 'tell application "TextEdit" to set text of front document to "hello"'; sleep 1
-          # The menu, so that no key is pressed at all.
-          echo "Save: $(ask 'click (first menu item of menu 1 of menu bar item "File" of menu bar 1 whose name begins with "Save")')"
-          for look in 1 2 3 4 5; do
-            sleep 3
-            echo "windows after: $(ask 'get {name of windows, count of sheets of window 1}')"
-          done
-          screencapture -x everyday/save-without-us.jpg
-          echo "--- what TextEdit complains about"
-          log show --last 40s --style compact --predicate 'process == "TextEdit" OR process CONTAINS "avePanelService"' 2>/dev/null |
-            grep -iE 'exception|error|fault|fail|denied|save' | cut -c1-400 | tail -40 || true
-          pkill -9 -x TextEdit || true
-          sleep 2
       - name: Do the tasks
         run: target/debug/sky-real-desktop everyday
         timeout-minutes: 12
       - name: What is TextEdit doing?
         if: always() && runner.os == 'macOS'
         run: sample TextEdit 1 -mayDie -file sample.txt >/dev/null; sed -n '/Call graph/,/Total number/p' sample.txt | cut -c1-200 | head -120
+      # Shows whether this machine can save from TextEdit at all, without
+      # Sky-Dev. It comes last, so that it cannot get in the way of the tasks.
+      # Only System Events is asked: anything else makes the system ask for a
+      # permission, and nobody is there to give it.
+      - name: Does saving work here without us?
+        if: always() && runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          mkdir -p everyday
+          ask() { osascript -e 'with timeout of 5 seconds' -e "tell application \"System Events\" to tell process \"TextEdit\" to $1" -e 'end timeout' 2>&1 || true; }
+          pkill -9 -x TextEdit || true; sleep 2
+          open -a TextEdit; sleep 8
+          echo "windows before: $(ask 'get name of windows')"
+          osascript -e 'tell application "System Events" to keystroke "hello"'; sleep 1
+          osascript -e 'tell application "System Events" to keystroke "s" using command down'
+          for look in 1 2 3 4; do
+            sleep 3
+            echo "windows after: $(ask 'get {name of windows, count of sheets of window 1}')"
+          done
+          screencapture -x everyday/save-without-us.jpg
+          echo "--- what TextEdit complains about"
+          log show --last 40s --style compact --predicate 'process == "TextEdit" OR process CONTAINS "avePanelService"' 2>/dev/null |
+            grep -iE 'exception|error|fault|fail|denied' | cut -c1-400 | tail -40 || true
+          pkill -9 -x TextEdit || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
