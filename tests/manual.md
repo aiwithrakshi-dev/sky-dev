@@ -5,7 +5,9 @@ Two ways to test Control and Background mode, and after them the list for voice:
 - **Without a model.** The workflow *Everyday tasks* runs `tests/real-desktop` on
   Windows and on a Mac. It uses the real mouse, keyboard, screen and safety gate
   in real apps. Only the model follows a script. This shows that Sky-Dev can do
-  what a model asks for, not that a model asks for the right things.
+  what a model asks for, not that a model asks for the right things. On GitHub's
+  Macs, TextEdit does not show where to save, with or without Sky-Dev. The workflow
+  tries that first, and then skips the task. **Do it by hand on a Mac.**
 - **With a model.** That needs your own key, so it is done by hand, with the list
   below. Do it before each release, on a real PC and a real Mac.
 
