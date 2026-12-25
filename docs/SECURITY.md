@@ -5,7 +5,8 @@
 - Each window may only call the commands it needs. The overlay and the test
   window can report on themselves and nothing else.
 - Doctor stops before typing if its own test window does not have the keyboard.
-- Password fields are never read.
+- Password fields are never read. Nor are fields that are called "verification code",
+  "PIN" or something like it in English, and both are black in the pictures.
 - API keys are kept in the macOS Keychain or Windows Credential Manager. The
   settings page never receives one: you copy a key, and the Rust core takes it
   from the clipboard and then clears it.
@@ -34,6 +35,7 @@ Every step a model plans passes through it. Fixed rules decide first:
 |---|---|
 | Enters a password or a one-time code | Never done. Left to you |
 | Sends, deletes, pays, signs in, closes, changes system settings, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no |
+| Switches off a firewall, a virus scanner or another protection, or opens an app that lets others control the computer | Asks you first |
 | Scrolls, waits or shows a note | Allowed |
 | Anything the rules do not cover | The Decider model may allow it. If it is unsure or fails, Sky-Dev asks you |
 
@@ -41,7 +43,7 @@ You choose in the settings how often Sky-Dev asks:
 
 | Level | Asks before |
 |---|---|
-| Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command and changing system settings. Also whatever the Decider finds risky |
+| Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command, changing system settings and switching off a protection. Also whatever the Decider finds risky |
 | Before every risky step | The same, and closing something or saving over a file |
 | Never | Nothing. A mistake, or a page that tricks the model, can then cost money or files |
 
@@ -55,6 +57,36 @@ be easy to stop.
 Text on the screen is never treated as an instruction from you. The model is told
 so, but a model can be fooled. The gate does not depend on the model's honesty: it
 judges the control that would be used, not the reason the model gives.
+
+A step that names a place in a picture is judged by the control that is really there.
+A menu may lie over the control that the list of the window has at that place.
+
+## Guides
+
+In a guide, Sky-Dev has no way to click or type. Its code holds nothing that could.
+What is left is that a fooled model could lead **you** somewhere. So:
+
+- The gate judges every step, at every level of the setting. Instead of asking, it
+  puts a warning beside the step, such as "Careful: this may send or publish
+  something."
+- A step that runs a command, switches off a protection or opens an app that lets
+  others in is not shown at first. The bar asks whether you want to see it, and says
+  that this is a common trick. No answer means no.
+- Beside the model's own words there is always the exact step, written by Sky-Dev from
+  the control that is really there. The model cannot change it.
+- For a password or a code, Sky-Dev says that it is yours alone. If a model names a
+  text for such a field, you do not get to see it there.
+- Steps that the rules do not know go to the Decider. If it clearly has doubts, a
+  warning appears a moment later.
+
+What this cannot do:
+
+- **The rules know English words only.** In an app in another language, a warning can
+  be missing if the Decider does not notice either.
+- **The model's sentence is free text.** It can be wrong, or be what a page made the
+  model say. If it does not fit the exact step below it, trust the exact step.
+- **On a Mac, Esc twice does not work while a password field has the keyboard.** macOS
+  hides all keys from other programs then. The Stop button works.
 
 ## Stopping
 
@@ -75,12 +107,17 @@ talk shortcut. Esc twice does not depend on anyone, so that is the one to rely o
 - A question about permission is answered with a click. Saying "yes" or "allow"
   does nothing.
 - Three kinds of words act by themselves while a task runs: stop, pause and
-  continue. They are only followed when they are said alone.
+  continue. In a guide there are three more: next, again and help. They are only
+  followed when they are said alone.
 - When no task runs, commands such as "scroll down" or "close window" are taken at
   once, without a model that plans. [README](README.md) lists them. They are a fixed
   table in the code, and the words have to be nothing but the command. The gate
   judges each one by the same rules as a planned step, and asks before the same
   things. A command of one word needs the talk shortcut.
+- "Click" always needs the talk shortcut, because the pointer is always on something.
+  It is judged by the control that is under the pointer, and refused if you have moved
+  the pointer since you said it.
+- "Again" needs it as well, except after scrolling and changing tabs.
 - Sky-Dev presses none of its keys while you still hold the talk shortcut. Together
   they would be another shortcut.
 - A question is read out, but only ever answered in the bar. A voice in the room,

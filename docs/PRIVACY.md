@@ -12,7 +12,9 @@ Then, for each step of a task, it sends the provider of your Planner model:
 - what you typed or said, as text
 - a picture of every display that changed, made smaller
 - the name of the front window and its app, and the names and contents of its
-  controls
+  controls, also of menus that are open
+- where your pointer is and what it is on, when you ask for something. So Sky-Dev
+  knows what you mean by "this"
 
 In Background mode it sends the picture and the controls of the one window it
 works in, and nothing of the rest of your screen.
@@ -29,6 +31,8 @@ depends on your agreement with it.
 Left out are:
 
 - password fields, whose contents are never read
+- fields in the front window that are called "verification code", "PIN" or something
+  like it in English. Their contents are not read, and they are black in the pictures
 - the windows of known password managers, which are blacked out. The list is in
   `crates/platform/src/secrets.rs`, and an app that is not on it is not left out
 - Sky-Dev's own panel and drawings
@@ -38,6 +42,24 @@ want to share. Your own list of apps to leave out comes in Phase 7.
 
 While a task runs, Sky-Dev also notices that you use the mouse or keyboard, so
 that it can pause or stop. It does not know or record which keys, other than Esc.
+
+## In a guide
+
+You do the steps yourself, so Sky-Dev has to notice when one is done. For that it
+uses where you click, that you press some key, and what becomes of the control it has
+marked. It does not learn which keys you press.
+
+It takes and sends pictures after each step, as in the other modes, and when you have
+done something else in the same app. It does not take any while you are in another
+app, or while the guide is paused. Press **Pause** before you do something that is
+none of its business in the same app.
+
+What you type into a field is on the screen afterwards, and so in the next picture,
+unless it is one of the fields above.
+
+After an answer, the drawings stay until your next click or key, for two minutes at
+most. Until then Sky-Dev notices clicks and keys, and asks where the marked controls
+are. It takes no pictures.
 
 Pictures are kept in memory until the task ends and are never saved. The start of
 what you typed is saved on this computer as the task's name on the Usage page.
@@ -51,7 +73,8 @@ that the microphone is open:
 
 - when the bar opens or you press its microphone button, until you have made a
   request or nobody has spoken for 20 seconds
-- while a task runs, to hear "stop", "pause" and "continue"
+- while a task runs, to hear "stop", "pause" and "continue", and in a guide also
+  "next", "again" and "help"
 - while you hold the talk shortcut
 
 The bar shows when Sky-Dev listens, and its microphone button turns listening
