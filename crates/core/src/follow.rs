@@ -319,7 +319,8 @@ impl Follow {
             let still_typing = self.sign == Sign::Text
                 && !input.iter().skip(done).any(|event| self.ends_typing(event));
             let wait = if still_typing { THINKING } else { SETTLED };
-            let used = done.max(self.before_they_were_back(input));
+            // Nothing from the other app is left for the next step.
+            let used = done.max(self.before_they_were_back(input, Duration::ZERO));
             return quiet
                 .is_none_or(|quiet| quiet >= wait)
                 .then_some(Followed::Did(used));
@@ -377,34 +378,54 @@ impl Follow {
         })
     }
 
-    /// How many of the events are about what the user did in another app.
-    fn before_they_were_back(&self, input: &[UserEvent]) -> usize {
-        let Some(back) = self.back else {
-            return 0;
+    /// How many of the events are about what the user did in another app, if
+    /// what they did this long before they were back was about this one.
+    fn before_they_were_back(&self, input: &[UserEvent], early: Duration) -> usize {
+        self.back.map_or(0, |back| {
+            input
+                .iter()
+                .take_while(|event| event.at + early < back)
+                .count()
+        })
+    }
+
+    /// Which of the events can be clicks on what was pointed out. Whether
+    /// another app lies over a control can be told, but not over a spot without
+    /// one: there, only a click in the right app counts.
+    fn in_this_app(&self, input: &[UserEvent]) -> (usize, usize) {
+        if self.control.is_some() {
+            return (0, input.len());
+        }
+        let end = match self.left {
+            Some(left) if self.is_away() => {
+                input.iter().take_while(|event| event.at <= left).count()
+            }
+            _ => input.len(),
         };
+        let start = self.before_they_were_back(input, COMING_BACK);
+        (start.min(end), end)
+    }
+
+    /// How many of the events belong to the step, if they complete it.
+    fn completed_by(&mut self, input: &[UserEvent]) -> Option<usize> {
+        if let Sign::Click { button, count } = self.sign {
+            let (start, end) = self.in_this_app(input);
+            // It may be the click that brings the app back to the front.
+            self.clicked = input
+                .get(start..end)
+                .and_then(|input| self.clicked_by(input, button, count))
+                .map(|clicked| start + clicked)
+                .or(self.clicked)
+                .filter(|clicked| *clicked <= input.len());
+            return self.clicked.or_else(|| self.pressed_a_key(input));
+        }
         // Taking hold of something brings its window to the front.
         let early = if matches!(self.sign, Sign::Drag(_)) {
             COMING_BACK
         } else {
             Duration::ZERO
         };
-        input
-            .iter()
-            .take_while(|event| event.at + early < back)
-            .count()
-    }
-
-    /// How many of the events belong to the step, if they complete it.
-    fn completed_by(&mut self, input: &[UserEvent]) -> Option<usize> {
-        if let Sign::Click { button, count } = self.sign {
-            // It may be the click that brings the app back to the front.
-            self.clicked = self
-                .clicked_by(input, button, count)
-                .or(self.clicked)
-                .filter(|clicked| *clicked <= input.len());
-            return self.clicked.or_else(|| self.pressed_a_key(input));
-        }
-        let elsewhere = self.before_they_were_back(input);
+        let elsewhere = self.before_they_were_back(input, early);
         let input = input.get(elsewhere..)?;
         let turns_or_presses = |event: &UserEvent| event.input == UserInput::Wheel || is_key(event);
         let done = match self.sign {
@@ -626,6 +647,12 @@ fn is_called(window: &OpenWindow, title: &str) -> bool {
 /// them by other names than people do, but they put their own at the end of
 /// the title: "WINWORD" shows "Letter - Word".
 fn is_app(window: &OpenWindow, name: &str) -> bool {
+    // The desktop and the taskbar belong to the file manager. It is always
+    // there, and nothing of it is open.
+    let is_file_manager = ["explorer", "Finder"].contains(&window.app.as_str());
+    if is_file_manager && ["", "Program Manager"].contains(&window.title.as_str()) {
+        return false;
+    }
     let title = window.title.replace(['–', '—'], "-");
     let end = title.rsplit(" - ").next().unwrap_or_default();
     [window.app.as_str(), end]
@@ -1099,6 +1126,26 @@ mod tests {
             &window(1, "Word", "A"),
             &window(2, "Chat", "A")
         ));
+    }
+
+    #[test]
+    fn a_spot_is_only_clicked_in_its_own_app() {
+        use Followed::Did;
+        let step = click(MouseButton::Left, 1);
+        let at = |ms| vec![(ms, Input(down(LEFT, IN))), (ms + 50, Input(up(LEFT, IN)))];
+        // The chat lies over the spot, and nothing tells.
+        let chat = one_after_the_other(vec![to_the_chat(100), at(1000)]);
+        assert_eq!(follow_from(&step, None, 1, chat), None);
+        let and_back = one_after_the_other(vec![to_the_chat(100), at(1000), back_again(9000)]);
+        assert_eq!(follow_from(&step, None, 1, and_back), None);
+        // The click that brings the app back is one in it.
+        let mut returns = one_after_the_other(vec![to_the_chat(100), at(9000)]);
+        returns.push((9200, Front(window(1, "Word", "Letter"))));
+        let verdict = follow_from(&step, None, 1, returns);
+        assert_eq!(verdict, Some((9750, Did(6))));
+        // Clicked, and then away at once: that counts once they are back.
+        let done = one_after_the_other(vec![at(100), to_the_chat(400), back_again(9000)]);
+        assert_eq!(follow_from(&step, None, 1, done), Some((9850, Did(10))));
     }
 
     #[test]
@@ -1697,6 +1744,12 @@ mod tests {
             ("Safari", "", "safari", true),
             ("ApplicationFrameHost", "Settings", "Settings", true),
             ("explorer", "Documents", "Word", false),
+            ("explorer", "Documents", "File Explorer", true),
+            // Nothing of it is open but the desktop and the taskbar.
+            ("explorer", "Program Manager", "File Explorer", false),
+            ("explorer", "", "Explorer", false),
+            ("Finder", "", "Finder", false),
+            ("Finder", "Downloads", "Finder", true),
             // A page about it, and a word that only contains it.
             (
                 "chrome",

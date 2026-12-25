@@ -200,15 +200,27 @@ impl Stand {
             || differs(old.y, new.y)
             || cfg!(target_os = "macos") && is_resized;
         if cfg!(target_os = "macos") {
-            if is_resized {
-                self.window
-                    .set_size(LogicalSize::new(new.width, new.height))?;
-            }
-            if is_moved {
-                self.window
-                    .set_position(LogicalPosition::new(new.x, new.y))?;
-            }
-            return Ok(());
+            // At once, so that nobody sees the pill anywhere in between.
+            let window = self.window.clone();
+            return self.window.run_on_main_thread(move || {
+                let size = LogicalSize::new(new.width, new.height);
+                let corner = LogicalPosition::new(new.x, new.y);
+                let resized = if is_resized {
+                    window.set_size(size)
+                } else {
+                    Ok(())
+                };
+                let moved = resized.and_then(|()| {
+                    if is_moved {
+                        window.set_position(corner)
+                    } else {
+                        Ok(())
+                    }
+                });
+                if let Err(error) = moved {
+                    tracing::warn!(%error, "could not move the bar");
+                }
+            });
         }
         let Rect {
             x,

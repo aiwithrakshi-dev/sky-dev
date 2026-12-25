@@ -316,6 +316,8 @@ pub fn need_help(app: &AppHandle) {
 /// in Control.
 pub async fn do_it(app: &AppHandle) -> Result<(), ModelsError> {
     let wish = view::read(app, |view| view.wish().to_owned());
+    // Checked before anything ends.
+    let text = commands::checked(&format!("{} {wish}", voice::DO_IT))?;
     let spoken = app
         .state::<Current>()
         .task()
@@ -326,7 +328,7 @@ pub async fn do_it(app: &AppHandle) -> Result<(), ModelsError> {
         sleep(LOOK_AGAIN).await;
     }
     let told = Told {
-        text: commands::checked(&format!("{} {wish}", voice::DO_IT))?,
+        text,
         spoken,
         pointer: None,
     };
