@@ -165,12 +165,13 @@ export function Panel() {
   // At the bottom of a display the cards are above the pill, which stays where
   // it is. For the keyboard and for screen readers it still comes first.
   return (
-    <main
-      className={`flex h-screen flex-col overflow-hidden text-sm ${task.below ? "justify-end" : ""}`}
-    >
+    // With very large text, a small display may be too low for all of it. The
+    // window is as high as the page otherwise, so a scroll bar would only
+    // flicker.
+    <main className="flex h-screen flex-col overflow-y-auto text-sm [scrollbar-width:none]">
       <div
         ref={measure}
-        className={`flex shrink-0 px-3 pt-1 pb-3 ${task.below ? "flex-col-reverse" : "flex-col"}`}
+        className={`flex shrink-0 px-3 pt-1 pb-3 ${task.below ? "mt-auto flex-col-reverse" : "flex-col"}`}
       >
         <h1 className="sr-only">Ask Sky-Dev</h1>
         <Bar

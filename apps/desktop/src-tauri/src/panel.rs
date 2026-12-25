@@ -1,14 +1,17 @@
 //! The pill where the user gives tasks: type, play, pause and stop. It stays
 //! above other windows and is left out of what the agent sees.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+    time::{Duration, Instant},
+};
 
 use sky_platform::{PANEL_TITLE, Point, Rect};
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
 };
-use tokio::sync::Mutex;
+use tokio::{sync::Mutex, time::sleep};
 
 use crate::{
     agent::{self, give_keyboard_back, marks, view},
@@ -28,8 +31,14 @@ const PILL: Pill = Pill {
 };
 const HIGHEST: f64 = 600.0;
 
+/// How long the system may take to give the bar the keyboard.
+const TIME_TO_GET_IT: Duration = Duration::from_millis(500);
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+
 /// The bar is near the bottom of its display, so its cards are above the pill.
 static IS_LOW: AtomicBool = AtomicBool::new(false);
+/// How often the user has asked for the bar, and for the keyboard in it.
+static ASKED_FOR: AtomicU32 = AtomicU32::new(0);
 /// Held while the bar is moved. Where it goes depends on where it is.
 static MOVING: Mutex<()> = Mutex::const_new(());
 
@@ -71,9 +80,35 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn show(app: &AppHandle) {
+    ASKED_FOR.fetch_add(1, Ordering::Relaxed);
+    appear(app);
+}
+
+fn appear(app: &AppHandle) {
+    if place(app).is_none() {
+        bring_back(app);
+    }
     settings_window::show_window(app, LABEL);
     voice::pill_opened(app);
     has_changed(app);
+}
+
+/// A display may have been unplugged while the bar was put away. Windows only
+/// moves the windows that can be seen.
+fn bring_back(app: &AppHandle) {
+    // Whoever is moving it right now puts it on a display.
+    let Ok(_turn) = MOVING.try_lock() else {
+        return;
+    };
+    let back = Stand::of(app).and_then(|stand| {
+        let there = stand
+            .as_ref()
+            .and_then(|stand| Some((stand, stand.bar.brought_back(PILL, stand.display)?)));
+        there.map_or(Ok(()), |(stand, there)| stand.move_to(app, there))
+    });
+    if let Err(error) = back {
+        tracing::warn!(%error, "could not bring the bar back to a display");
+    }
 }
 
 /// Shows the bar to someone who talks to it. If it is there already, the
@@ -88,18 +123,29 @@ pub fn show_for_talking(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Ok(Point { x, y }) = System::run(&app, |platform| platform.input.pointer()).await {
-            stay_clear_of(&app, Rect::new(x, y, 1.0, 1.0)).await;
+            stay_clear_of(&app, &[Rect::new(x, y, 1.0, 1.0)]).await;
         }
-        show(&app);
+        show_beside(&app).await;
     });
 }
 
 /// Shows the bar to someone who may be typing in their app. What they type goes
 /// on to that app.
 pub async fn show_beside(app: &AppHandle) {
-    if place(app).is_none() {
-        show(app);
-        give_keyboard_back(app).await;
+    if place(app).is_some() {
+        return;
+    }
+    let asked = ASKED_FOR.load(Ordering::Relaxed);
+    appear(app);
+    // It has only been asked to appear. It is there, and has the keyboard, a
+    // moment later, and before that there is nothing to give back.
+    let start = Instant::now();
+    while !give_keyboard_back(app).await && start.elapsed() < TIME_TO_GET_IT {
+        sleep(LOOK_AGAIN).await;
+        // By now the user wants to type into it.
+        if ASKED_FOR.load(Ordering::Relaxed) != asked {
+            return;
+        }
     }
 }
 
@@ -228,6 +274,15 @@ impl Stand {
             width,
             height,
         } = scaled(new, 1.0 / self.units);
+        // The end where the pill is stays where it is, to the pixel. Otherwise a
+        // low bar would creep down each time it opens.
+        let rounded = height.round();
+        let y = if bar.is_low {
+            (y + height).round() - rounded
+        } else {
+            y
+        };
+        let height = rounded;
         if is_resized {
             self.window.set_size(PhysicalSize::new(width, height))?;
         }
@@ -260,9 +315,10 @@ pub async fn fit_panel(app: AppHandle, height: f64) {
 }
 
 /// Goes to the other end of the display if the bar covers what the user has to
-/// see, which is in screen units. Stays while the pointer is on it: then it is
-/// about to be used. Returns whether it has moved.
-pub async fn make_way(app: &AppHandle, seen: Rect) -> bool {
+/// see, which is in screen units. The last of it is what they are to use. Stays
+/// while the pointer is on it: then it is about to be used. Returns whether it
+/// has moved.
+pub async fn make_way(app: &AppHandle, seen: &[Rect]) -> bool {
     let Some(bar) = place(app) else {
         return false;
     };
@@ -274,14 +330,14 @@ pub async fn make_way(app: &AppHandle, seen: Rect) -> bool {
 }
 
 /// The same, whether the bar can be seen or not, and wherever the pointer is.
-async fn stay_clear_of(app: &AppHandle, seen: Rect) -> bool {
+async fn stay_clear_of(app: &AppHandle, seen: &[Rect]) -> bool {
     let _turn = MOVING.lock().await;
     let moved = Stand::of(app).and_then(|stand| {
         let Some(stand) = stand else {
             return Ok(false);
         };
-        let seen = scaled(seen, stand.units);
-        match stand.settled().clear_of(seen, PILL, stand.display) {
+        let seen: Vec<_> = seen.iter().map(|seen| scaled(*seen, stand.units)).collect();
+        match stand.settled().clear_of(&seen, PILL, stand.display) {
             Some(there) => stand.move_to(app, there).map(|()| true),
             None => Ok(false),
         }

@@ -146,17 +146,20 @@ async fn open(app: AppHandle, turn: u64) {
             return;
         }
     };
-    let unused = {
+    let (unused, button) = {
         let mut inner = lock(&app);
         if inner.turn == turn {
             inner.displays = displays;
-            mem::replace(&mut inner.canvases, canvases)
+            // It was made for the displays as they were before.
+            let button = inner.button.take();
+            (mem::replace(&mut inner.canvases, canvases), button)
         } else {
             // The task was over before they were open.
-            canvases
+            (canvases, None)
         }
     };
     close(unused);
+    overlay::close(button.into_iter().map(|(button, _)| button).collect());
     draw(&app);
     lift(&app).await;
     // The answer may have come sooner, and then there was no display for it.
@@ -182,12 +185,12 @@ fn page(window: &WebviewWindow) -> tauri::Result<Page> {
 /// of the way for it. Call [`add`] first.
 pub async fn show(app: &AppHandle, moves_bar: bool) {
     let pointer = pointer(app).await;
-    let (controls, focus, in_background) = {
+    let (controls, seen, in_background) = {
         let mut inner = lock(app);
         inner.pointer = pointer;
         (
             inner.is_followed.then(|| inner.drawings.controls()),
-            inner.drawings.focus(),
+            inner.drawings.areas(),
             inner.mode == ModeName::Background,
         )
     };
@@ -198,14 +201,18 @@ pub async fn show(app: &AppHandle, moves_bar: bool) {
     if in_background {
         keep_up(app, false, false).await;
     }
-    if moves_bar && let Some(focus) = focus {
-        panel::make_way(app, focus).await;
+    if moves_bar && !seen.is_empty() {
+        panel::make_way(app, &seen).await;
     }
     move_button(app);
     draw(app);
-    // Nobody waits for this: it only matters if a menu has just been opened.
+    // Nobody waits for this: it only matters if a menu has just been opened, or
+    // if the bar is put away.
     let app = app.clone();
-    tauri::async_runtime::spawn(async move { lift(&app).await });
+    tauri::async_runtime::spawn(async move {
+        lift(&app).await;
+        settle_button(&app).await;
+    });
 }
 
 /// Takes in what is to be drawn next. A step that is shown again stays where it
@@ -351,21 +358,18 @@ pub async fn keep_up(app: &AppHandle, moves_bar: bool, is_away: bool) -> Glance 
             control.bounds = Rect::new(x, y, 0.0, 0.0);
         }
     }
-    let focus = {
+    let seen = {
         let mut inner = lock(app);
         if inner.turn == turn {
             inner.covered = covered;
             inner.drawings.follow(&controls, is_away);
         }
-        inner.drawings.focus()
+        inner.drawings.areas()
     };
     // It may have grown since, or the pointer has left it, or the control has
     // come under it.
-    if closely
-        && moves_bar
-        && let Some(focus) = focus
-    {
-        panel::make_way(app, focus).await;
+    if closely && moves_bar && !seen.is_empty() {
+        panel::make_way(app, &seen).await;
         move_button(app);
     }
     draw(app);
@@ -400,6 +404,9 @@ pub fn clear(app: &AppHandle) {
         take_down(app);
     }
     draw(app);
+    // There is nothing left that it could clear.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { settle_button(&app).await });
 }
 
 /// The task is over. What was explained stays until the user works on, and so
@@ -518,13 +525,15 @@ fn take_down(app: &AppHandle) -> u64 {
 }
 
 /// Shows the button that clears the screen where there is no other: after a
-/// task, and in a guide while the bar is put away.
+/// task, and in a guide while the bar is put away. Takes it away when there is
+/// nothing to clear.
 pub async fn settle_button(app: &AppHandle) {
     let bar_is_there = panel::place(app).is_some();
     let (over, unwanted, turn) = {
         let mut inner = lock(app);
         let guides = inner.mode == ModeName::Guide && !inner.canvases.is_empty();
-        let wanted = inner.left.is_some() || (guides && !bar_is_there);
+        let has_marks = inner.drawings.can_be_cleared(inner.mode);
+        let wanted = inner.left.is_some() || guides && !bar_is_there && has_marks;
         if !wanted {
             (None, inner.button.take(), inner.turn)
         } else if inner.button.is_some() {

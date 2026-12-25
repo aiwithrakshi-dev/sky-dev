@@ -59,7 +59,8 @@ pub enum Kind {
 pub struct Area {
     pub corner: PhysicalPosition<i32>,
     pub size: PhysicalSize<u32>,
-    /// How that display is scaled: 1.5 for 150 percent.
+    /// How a page on that display is scaled: 1.5 for 150 percent. On Windows,
+    /// larger text makes it more.
     pub scale: f64,
 }
 
@@ -73,7 +74,7 @@ pub fn displays(app: &AppHandle) -> tauri::Result<Displays> {
         .map(|monitor| Area {
             corner: *monitor.position(),
             size: *monitor.size(),
-            scale: monitor.scale_factor(),
+            scale: System::page_scale(monitor.scale_factor()),
         })
         .collect())
 }

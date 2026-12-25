@@ -275,20 +275,6 @@ impl Drawings {
         self.known().iter().map(|control| control.id).collect()
     }
 
-    /// Where the user has to look: the place of the step, or of whatever was
-    /// explained last.
-    pub fn focus(&self) -> Option<Rect> {
-        let place = self.marks.last()?.place.as_ref()?;
-        Some(
-            place
-                .control
-                .as_ref()
-                .map_or(Rect::new(place.at.x, place.at.y, 1.0, 1.0), |control| {
-                    control.bounds
-                }),
-        )
-    }
-
     /// Moves the marks to where their controls are now. Those that are missing
     /// are gone. One without a size is there and cannot be seen. `is_away` says
     /// that the user is in another app, where nothing is to be said about it.
@@ -316,17 +302,19 @@ impl Drawings {
         });
     }
 
-    /// Where everything is that can be seen and has a place.
+    /// Everything that the user has to see, also after they have cleared the
+    /// marks: the step goes on. What they are to use comes last.
     pub fn areas(&self) -> Vec<Rect> {
+        let spot = |at: Point| Rect::new(at.x, at.y, 1.0, 1.0);
         let places = self.marks.iter().filter_map(|mark| mark.place.as_ref());
         places
-            .filter(|place| !self.wiped && !place.hidden)
-            .map(|place| {
-                let spot = Rect::new(place.at.x, place.at.y, 1.0, 1.0);
-                place
-                    .control
-                    .as_ref()
-                    .map_or(spot, |control| control.bounds)
+            .filter(|place| !place.hidden)
+            .flat_map(|place| {
+                let bounds = place.control.as_ref().map(|control| control.bounds);
+                // Something is taken hold of there first.
+                let from = place.from.map(spot);
+                from.into_iter()
+                    .chain([bounds.unwrap_or_else(|| spot(place.at))])
             })
             .collect()
     }
@@ -550,7 +538,7 @@ mod tests {
         // They stay beside the step that they were given with.
         assert!(!drawings.add(&step(1, Some(button(3, 400.0))), ModeName::Guide));
         assert_eq!(ids(&drawings), [1, 2, 3]);
-        assert_eq!(drawings.focus().unwrap().x, 400.0);
+        assert_eq!(drawings.areas().last().unwrap().x, 400.0);
         // The same step with a warning is the same mark.
         let warns = StepReport {
             would_ask: Some("this may send something"),
@@ -731,7 +719,8 @@ mod tests {
         assert!(drawings.can_be_cleared(ModeName::Guide));
         assert_eq!(drawings.areas().len(), 1);
         drawings.wipe();
-        assert!(drawings.areas().is_empty());
+        // The step goes on, so nothing of ours may lie over its control.
+        assert_eq!(drawings.areas().len(), 1);
         let nothing = drawings.on(&page(), Some(BAR), None, true);
         assert_eq!(nothing, Drawing::default());
         assert!(!drawings.can_be_cleared(ModeName::Guide));
@@ -826,5 +815,8 @@ mod tests {
         drawings.add(&drag, ModeName::Guide);
         let mark = &drawings.on(&page(), None, None, true).marks[0];
         assert_eq!((mark.shape, mark.from.is_some()), (Shape::Arrow, true));
+        // Both ends have to be seen, and it is let go at the last.
+        let ends: Vec<_> = drawings.areas().iter().map(|area| area.x).collect();
+        assert_eq!(ends, [10.0, 600.0]);
     }
 }

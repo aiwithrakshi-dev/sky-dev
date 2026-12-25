@@ -32,7 +32,7 @@ export function QuestionCard({ question, held }: Props) {
           <p className="mt-1">Allow this? Sky-Dev asks because {reason}.</p>
         )}
         <Countdown seconds={seconds} held={held} />
-        <div className="mt-3 flex gap-2">
+        <div className={buttons}>
           <button type="button" className={quietButton} onClick={() => void reply(null)}>
             {onlyShows ? "Leave it out" : "Do not allow"}
           </button>
@@ -55,7 +55,7 @@ export function QuestionCard({ question, held }: Props) {
           ? "Do it in the app itself. Sky-Dev does not take passwords or codes."
           : "Type your answer in the bar."}
       </p>
-      <div className="mt-3 flex gap-2">
+      <div className={buttons}>
         <button type="button" className={quietButton} onClick={() => void reply(null)}>
           {theirs === "perhaps" ? "No" : "Skip"}
         </button>
@@ -74,6 +74,8 @@ export function QuestionCard({ question, held }: Props) {
   );
 }
 
+/** In sight as well if the display is too low for the whole card. */
+const buttons = "sticky bottom-0 mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900";
 /** It may name a whole letter, and the buttons have to stay in sight. */
 const title = "max-h-40 overflow-y-auto font-medium wrap-break-word whitespace-pre-wrap";
 

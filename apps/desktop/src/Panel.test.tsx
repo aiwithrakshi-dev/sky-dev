@@ -810,7 +810,7 @@ test("the caption stands under the bar when the bottom is needed", async () => {
   const place = () => screen.getByText("Open it").closest<HTMLElement>(".absolute")?.style.top;
   const avoid = [{ x: 300, y: 24, width: 644, height: 84 }];
   await act(() => emit("drawing", { ...NOTHING_DRAWN, caption, avoid }));
-  expect(place()).toBe("");
+  expect(place()).toBe(`${(window.innerHeight - 144).toString()}px`);
   await act(() => emit("drawing", { ...NOTHING_DRAWN, caption, captionOnTop: true, avoid }));
   expect(place()).toBe("120px");
 });

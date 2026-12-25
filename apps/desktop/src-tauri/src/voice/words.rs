@@ -307,7 +307,7 @@ impl Action {
     /// The same while Sky-Dev waits for an answer from someone who holds the talk
     /// key down. "Okay" and "go ahead" mean nothing at other times.
     #[must_use]
-    pub fn as_an_answer(self, text: &str) -> Self {
+    pub fn answering(self, text: &str) -> Self {
         let has_words = text.chars().any(char::is_alphanumeric);
         match self {
             Self::Stop | Self::Pause => self,
@@ -1411,7 +1411,7 @@ mod tests {
             for situation in [Situation::Working, Situation::Paused] {
                 let action = decide(situation, understand(text, &on(false)), true);
                 let answer = Action::Tell(text.to_owned());
-                assert_eq!(action.as_an_answer(text), answer, "{text}");
+                assert_eq!(action.answering(text), answer, "{text}");
             }
         }
         for (text, action) in [
@@ -1420,7 +1420,7 @@ mod tests {
             ("…", Action::Ignore(Why::Nothing)),
         ] {
             let decided = decide(Situation::Working, understand(text, &on(false)), true);
-            assert_eq!(decided.as_an_answer(text), action, "{text}");
+            assert_eq!(decided.answering(text), action, "{text}");
         }
     }
 

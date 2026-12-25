@@ -62,20 +62,11 @@ impl Bar {
         }
     }
 
-    /// Where the bar has to go so that `seen` is free. `None` if it can stay:
-    /// it covers nothing, or it would cover it there as well.
+    /// Where the bar has to go so that the user can see all of these. The last
+    /// one is what they are to use, and matters more than the others together.
+    /// `None` if it can stay: it covers nothing, or no less at the other end.
     #[must_use]
-    pub fn clear_of(self, seen: Rect, pill: Pill, display: Rect) -> Option<Self> {
-        let is_large = seen.width * seen.height > display.width * display.height * LARGE;
-        let seen = Rect::new(
-            seen.x - ROOM,
-            seen.y - ROOM,
-            seen.width + 2.0 * ROOM,
-            seen.height + 2.0 * ROOM,
-        );
-        if is_large || !overlap(self.area, seen) {
-            return None;
-        }
+    pub fn clear_of(self, seen: &[Rect], pill: Pill, display: Rect) -> Option<Self> {
         let is_low = !self.is_low;
         let y = if is_low {
             display.y + display.height - pill.margin - self.area.height
@@ -86,7 +77,39 @@ impl Bar {
             area: Rect { y, ..self.area },
             is_low,
         };
-        (!overlap(there.area, seen)).then_some(there)
+        let covers = |bar: Self, seen: &Rect| {
+            let is_large = seen.width * seen.height > display.width * display.height * LARGE;
+            let around = Rect::new(
+                seen.x - ROOM,
+                seen.y - ROOM,
+                seen.width + 2.0 * ROOM,
+                seen.height + 2.0 * ROOM,
+            );
+            !is_large && overlap(bar.area, around)
+        };
+        let harm = |bar: Self| {
+            let last = seen.last().is_some_and(|last| covers(bar, last));
+            let all = seen.iter().filter(|seen| covers(bar, seen)).count();
+            (last, all)
+        };
+        (harm(there) < harm(self)).then_some(there)
+    }
+
+    /// Where the bar has to go if nobody can see it any more, because the
+    /// display that it was on is gone.
+    #[must_use]
+    pub fn brought_back(self, pill: Pill, display: Rect) -> Option<Self> {
+        let Rect { width, height, .. } = self.area;
+        let there = Self {
+            area: Rect::new(
+                display.x + (display.width - width) / 2.0,
+                display.y + pill.margin,
+                width,
+                height,
+            ),
+            is_low: false,
+        };
+        (!overlap(self.area, display)).then_some(there)
     }
 }
 
@@ -226,7 +249,25 @@ mod tests {
                 None,
             ),
         ] {
-            assert_eq!(before.clear_of(seen, PILL, DISPLAY), after, "{name}");
+            assert_eq!(before.clear_of(&[seen], PILL, DISPLAY), after, "{name}");
+        }
+        // What was explained has to be seen as well, or where something is
+        // dragged from.
+        let (covered, beside) = (at(900.0, 60.0), at(100.0, 60.0));
+        assert_eq!(
+            top.clear_of(&[covered, beside], PILL, DISPLAY),
+            Some(bottom)
+        );
+        // What they are to use comes first, and then how many there are.
+        let (above, below) = (at(700.0, 60.0), at(900.0, 950.0));
+        for (seen, after) in [
+            (vec![covered, below], None),
+            (vec![below, covered], Some(bottom)),
+            (vec![covered, above, below, beside], Some(bottom)),
+            (vec![covered, below, beside], None),
+            (vec![], None),
+        ] {
+            assert_eq!(top.clear_of(&seen, PILL, DISPLAY), after, "{seen:?}");
         }
         // On a display to the left and above.
         let there = Rect::new(-1920.0, -1080.0, 1920.0, 1080.0);
@@ -234,9 +275,22 @@ mod tests {
             area: Rect::new(-1200.0, -1056.0, 644.0, 200.0),
             is_low: false,
         }
-        .clear_of(at(-1000.0, -1000.0), PILL, there)
+        .clear_of(&[at(-1000.0, -1000.0)], PILL, there)
         .unwrap();
         assert_eq!(moved.area.y, -224.0);
         assert!(moved.is_low);
+    }
+
+    #[test]
+    fn the_bar_comes_back_from_a_display_that_is_gone() {
+        let on = |x, y| Bar {
+            area: Rect::new(x, y, 644.0, 84.0),
+            is_low: true,
+        };
+        let middle = Some(bar(24.0, 84.0, false));
+        assert_eq!(on(2558.0, 24.0).brought_back(PILL, DISPLAY), middle);
+        assert_eq!(on(638.0, 1284.0).brought_back(PILL, DISPLAY), middle);
+        // Dragged half off the display, it is where the user wants it.
+        assert_eq!(on(1800.0, 24.0).brought_back(PILL, DISPLAY), None);
     }
 }

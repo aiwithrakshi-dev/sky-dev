@@ -9,6 +9,7 @@ import {
   distance,
   edgeTowards,
   grown,
+  placeCaption,
   placeNotes,
 } from "./placing";
 
@@ -80,6 +81,27 @@ test("a note about the whole display is still on it", () => {
     [],
   );
   expect(large).toMatchObject({ x: 12, y: 12 });
+});
+
+test("words about no place in particular lie on nothing that is marked", () => {
+  const size = { width: 660, height: 74 };
+  const at = (onTop: boolean, seen: Rect[]) => placeCaption(size, PAGE, 24, onTop, seen);
+  const [top, bottom] = [rect(310, 24, 660, 74), rect(310, 502, 660, 74)];
+  expect(at(false, [])).toEqual(bottom);
+  expect(at(true, [])).toEqual(top);
+  // The tab of a ribbon, and a button in a dialog.
+  const [tab, save] = [rect(600, 40, 60, 30), rect(770, 520, 80, 30)];
+  expect(at(true, [tab])).toEqual(bottom);
+  expect(at(false, [save])).toEqual(top);
+  // Something in the middle at both ends.
+  expect(at(true, [tab, save])).toEqual({ ...bottom, x: 12 });
+  // Nothing is ever outside of the display.
+  for (const page of [PAGE, { width: 640, height: 300 }]) {
+    for (const onTop of [true, false]) {
+      const small = { width: Math.min(size.width, page.width - 32), height: 74 };
+      expect(isInside(placeCaption(small, page, 24, onTop, [tab, save]), page)).toBe(true);
+    }
+  }
 });
 
 test("notes keep off each other and off everything that is marked", () => {

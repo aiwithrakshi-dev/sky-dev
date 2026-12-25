@@ -208,8 +208,15 @@ impl Reader {
                 .is_ok_and(windows::core::BOOL::as_bool);
             (found, hidden)
         };
-        // Whatever the reason, it cannot be used like this.
-        let mut found = found.map_err(|_| PlatformError::ControlGone)?;
+        let mut found = found.map_err(|error| {
+            if error.code().0 as u32 == UIA_E_TIMEOUT {
+                // The app is busy, and the control is most likely still there.
+                PlatformError::TimedOut(ACTION)
+            } else {
+                // Whatever the reason, it cannot be used like this.
+                PlatformError::ControlGone
+            }
+        })?;
         if hidden {
             found.bounds = Rect::new(found.bounds.x, found.bounds.y, 0.0, 0.0);
         } else {

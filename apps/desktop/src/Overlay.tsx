@@ -11,6 +11,7 @@ import {
   distance,
   edgeTowards,
   grown,
+  placeCaption,
   placeNotes,
 } from "./placing";
 
@@ -38,7 +39,9 @@ const POINTER = { width: 26, height: 30 };
 export function Overlay() {
   const [drawing, setDrawing] = useState(NOTHING);
   const [places, setPlaces] = useState<ReadonlyMap<number, Rect>>(new Map());
+  const [captionAt, setCaptionAt] = useState<Rect | null>(null);
   const cards = useRef(new Map<number, HTMLElement>());
+  const captionCard = useRef<HTMLDivElement>(null);
   const { pointer, marks, caption, captionOnTop, avoid } = drawing;
 
   useEffect(() => {
@@ -78,9 +81,20 @@ export function Overlay() {
       note?.deed === "type" ? [{ x, y: y + height, width, height: SUGGESTIONS }] : [],
     );
     const seen = [...avoid, ...ways, ...suggestions, ...(arrow ? [arrow] : [])];
+    // Words about no place in particular have the most room to choose from, and
+    // nothing of the step may be under them.
+    const words = captionCard.current;
+    if (caption && words) {
+      const size = { width: words.offsetWidth, height: words.offsetHeight };
+      const marked = marks.map(({ area }) => grown(area, 2 * ROOM));
+      const top = below(avoid);
+      const place = placeCaption(size, page, top, captionOnTop, [...marked, ...seen]);
+      setCaptionAt(place);
+      seen.push(place);
+    }
     const found = placeNotes(noted, page, seen);
     setPlaces(new Map(found.map((place, index) => [noted[index]?.id ?? 0, place])));
-  }, [marks, pointer, avoid]);
+  }, [marks, pointer, avoid, caption, captionOnTop]);
 
   return (
     <main
@@ -125,16 +139,15 @@ export function Overlay() {
       )}
       {caption && (
         <div
-          className={`absolute inset-x-4 flex justify-center ${captionOnTop ? "" : "bottom-36"}`}
-          style={captionOnTop ? { top: below(avoid) } : undefined}
+          ref={captionCard}
+          className={`${sheet} absolute flex w-max max-w-[min(42rem,calc(100vw-2rem))] gap-3 rounded-2xl px-4 py-3 text-base ${captionAt ? "" : "invisible"}`}
+          style={{ left: captionAt?.x ?? 0, top: captionAt?.y ?? 0 }}
         >
-          <div className={`${sheet} flex max-w-2xl gap-3 rounded-2xl px-4 py-3 text-base`}>
-            <span className="mt-0.5 text-teal-700 dark:text-teal-400">
-              <MarkIcon />
-            </span>
-            <div className="min-w-0">
-              <Words note={caption} />
-            </div>
+          <span className="mt-0.5 text-teal-700 dark:text-teal-400">
+            <MarkIcon />
+          </span>
+          <div className="min-w-0">
+            <Words note={caption} />
           </div>
         </div>
       )}
