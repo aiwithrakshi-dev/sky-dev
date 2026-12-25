@@ -79,6 +79,10 @@ A task ends when the model says so, after 40 steps or 80 replies, after 10 minut
 when the same step comes three times in a row and changes nothing, or when it is
 stopped.
 
+A question to the user ends as soon as they say or type something. An answer in the bar
+goes to the question that is open (`View::takes_words_as`). If the question is about a
+password or a code, `Person::hand_over` asks it, and nothing that is typed gets through.
+
 `Session` controls a task from outside. Stopping cancels one token that every part
 of the task waits on, which also closes the connection to the provider. The
 platform's `Watch` reports what the user does, without the names of keys other
@@ -142,23 +146,31 @@ such as an item of a menu, and is only found by exactly those words.
 
 **Noticing.** `Follow` in `follow.rs` decides whether a step was done. It is plain
 arithmetic with times, and tested as a table. It gets what the `Watch` reports, which
-is where the mouse was pressed and that some key went down, but never which one. And
-it gets the control itself, several times a second: whether it is ticked now, has the
-keyboard, has other contents, has moved or is gone.
+is where the mouse was pressed and that some key went down, but never which one: only
+whether it was Escape, or one of those that go to another app. And it gets the control
+itself, several times a second: whether it is ticked now, has the keyboard, has other
+contents, has moved or is gone.
 
 - A click counts when it is let go inside the control, and typing when the keyboard
   has been quiet for 2.5 seconds.
 - After anything else it waits 8 seconds, or 2.5 if the control is gone. Then the agent
   looks by itself, and asks the model only if something changed. Each time the same
   step comes again, it waits longer.
-- While another app is in front, it waits without looking. What the user does there
-  is not part of the task.
+- While another app is in front, it waits without looking, and nothing that is done
+  there counts. The one exception is a step that has led there by itself, such as a
+  click on the taskbar or Enter in the Start menu (`led_there`). The same goes for the
+  time between two replies (`until_they_are_back`) and after a pause.
 - What was done before the step was shown counts if it was a click, because a user
   can be faster than a model. A field that was filled in meanwhile is not shown at all.
+- A control that the page builds anew is found again by its name and place.
+- `x` and `y` are only used while the picture is right: if the user did anything since,
+  the agent looks once more before it shows the step.
 
 **Drawing.** `agent/drawing.rs` holds what is drawn, in screen units, and works out
 what each display shows, in the units of its page. That is the only place where
-scaling matters, and it is tested at 100 to 200 percent in both kinds of units.
+scaling matters, and it is tested at 100 to 200 percent in both kinds of units. The
+scale of a page is more than that of its display: Windows multiplies it by the size of
+text that the user has set (`System::page_scale`).
 `agent/marks.rs` owns the windows. It sends a whole drawing, and only if it has
 changed. The page finds room for the notes (`placing.ts`), because only the page
 knows how large a text is.
@@ -168,10 +180,13 @@ knows how large a text is.
 - Marks follow their controls, and hide while one is scrolled away or something lies
   over it (`Accessibility::in_sight`).
 - After each new drawing the overlay is lifted above open menus.
+- What is explained stays beside the step that comes with it, until the next step.
 - After the task, explanations stay until the next click or key in another app, or for
-  two minutes. Only for that the input watch goes on.
+  two minutes. Only for that the input watch goes on, and while an answer is read out,
+  so that Esc twice ends it.
 - The bar goes to the other end of the display when it covers what is marked
-  (`bar_place.rs`).
+  (`bar_place.rs`). That is looked at again while the mark is there, because the bar
+  grows and the page scrolls.
 
 The gate judges the steps of a guide as well, but only the user acts, so it warns
 instead of asking. A command, or switching off a protection, is shown only after a yes.
@@ -321,6 +336,9 @@ Every line passes through a redactor before it is written.
 
 ## Choices worth knowing
 
+- **The window behind the bar** is the one that was in front before it
+  (`last_front.rs`). The first window in Windows' own list may be one that another
+  program keeps above everything, and which nobody can see.
 - **The overlay and the bar have no redirection bitmap** (`no_redirection_bitmap`).
   Some versions of Windows paint a see-through window white otherwise.
 - **Windows over the screen are closed, not hidden.** Showing one again would give it

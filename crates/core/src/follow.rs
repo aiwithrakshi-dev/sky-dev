@@ -237,21 +237,15 @@ impl Follow {
         };
         self.gone = None;
         let in_sight = control.bounds.width >= 1.0 && control.bounds.height >= 1.0;
-        let area = in_sight.then_some(control.bounds);
+        self.area = in_sight.then_some(control.bounds);
         self.focused = control.focused.then(|| self.focused.unwrap_or(now));
+        // Whether the user has done something to it shows once they are back.
         if self.is_away() {
-            // The other app lies over it, or has changed what it says. Whether
-            // the user has done something to it shows once they are back.
-            if self.sign != Sign::Scroll {
-                self.area = area;
-            }
             return;
         }
-        let was_scrolled = self.sign == Sign::Scroll && area != self.area;
-        if was_scrolled || self.shows_that_it_was_done(before, control) {
+        if self.shows_that_it_was_done(before, control) {
             self.seen = Some(now);
         }
-        self.area = area;
         self.control = Some(control.clone());
     }
 
@@ -271,7 +265,7 @@ impl Follow {
         let is_new = has_come.is_some() && !self.open.contains(&front.id);
         let place = if has_come == Some(true) || is_one(|window, front| window.id == front.id) {
             Whereabouts::Here
-        } else if is_one(|window, front| window.app == front.app) || is_new {
+        } else if is_one(are_of_one_app) || is_new {
             Whereabouts::OtherWindow
         } else {
             Whereabouts::Away
@@ -299,6 +293,8 @@ impl Follow {
                 count: 1,
             } => before.on != now.on || takes_text(now) && now.focused && !before.focused,
             Sign::Text => before.value != now.value,
+            // Something that is only covered stays where it is.
+            Sign::Scroll => (before.bounds.x, before.bounds.y) != (now.bounds.x, now.bounds.y),
             _ => false,
         }
     }
@@ -320,8 +316,8 @@ impl Follow {
 
         if let Some(done) = done {
             // Whoever clicks on has finished typing.
-            let still_typing =
-                self.sign == Sign::Text && !input.iter().skip(done).any(is_button_down);
+            let still_typing = self.sign == Sign::Text
+                && !input.iter().skip(done).any(|event| self.ends_typing(event));
             let wait = if still_typing { THINKING } else { SETTLED };
             let used = done.max(self.before_they_were_back(input));
             return quiet
@@ -410,19 +406,22 @@ impl Follow {
         }
         let elsewhere = self.before_they_were_back(input);
         let input = input.get(elsewhere..)?;
+        let turns_or_presses = |event: &UserEvent| event.input == UserInput::Wheel || is_key(event);
         let done = match self.sign {
-            Sign::Drag(from) => dragged(input, from),
-            Sign::Scroll => run(input, |event| {
-                event.input == UserInput::Wheel || is_key(event)
-            }),
-            Sign::Keys { switches: wanted } => run(input, |event| {
-                !event.in_our_window
-                    && matches!(
-                        event.input,
-                        UserInput::KeyDown { switches, .. } if switches == wanted
-                    )
-            }),
-            Sign::Text => run(input, is_key),
+            Sign::Drag(from) => dragged(input, from, self.area),
+            Sign::Scroll => run(input, turns_or_presses, is_button_down),
+            Sign::Keys { switches: wanted } => run(
+                input,
+                |event| {
+                    !event.in_our_window
+                        && matches!(
+                            event.input,
+                            UserInput::KeyDown { switches, .. } if switches == wanted
+                        )
+                },
+                is_button_down,
+            ),
+            Sign::Text => run(input, is_key, |event| self.ends_typing(event)),
             Sign::Click { .. } | Sign::App(_) | Sign::Window(_) => None,
         };
         done.map(|done| elsewhere + done)
@@ -452,6 +451,15 @@ impl Follow {
             }
         }
         None
+    }
+
+    /// A click into the field itself is for correcting something in it.
+    fn ends_typing(&self, event: &UserEvent) -> bool {
+        matches!(
+            event.input,
+            UserInput::ButtonDown { at, .. }
+                if !self.area.is_some_and(|area| area.contains(at))
+        )
     }
 
     /// What Enter or the space bar do for people who use no mouse.
@@ -484,7 +492,7 @@ impl Follow {
 /// shown. They must not count for the step after it.
 pub(crate) fn used_by(step: &Move, control: &Element, input: &[UserEvent]) -> usize {
     match step {
-        Move::TypeText(_) => run(input, is_key).unwrap_or(0),
+        Move::TypeText(_) => run(input, is_key, is_button_down).unwrap_or(0),
         Move::Click { .. } => input
             .iter()
             .position(|event| {
@@ -554,29 +562,32 @@ fn switches_apps(keys: &[Key]) -> bool {
     }
 }
 
-/// Everything up to the last of these before the next click.
-fn run(input: &[UserEvent], counts: impl Fn(&UserEvent) -> bool) -> Option<usize> {
+/// Everything up to the last of these before something ends it.
+fn run(
+    input: &[UserEvent],
+    counts: impl Fn(&UserEvent) -> bool,
+    ends: impl Fn(&UserEvent) -> bool,
+) -> Option<usize> {
     let first = input.iter().position(&counts)?;
     let end = input
         .iter()
         .skip(first)
-        .position(is_button_down)
+        .position(ends)
         .map_or(input.len(), |next| first + next);
     let last = input.iter().take(end).rposition(counts)?;
     Some(last + 1)
 }
 
-/// Something has to be taken hold of where the step begins. People also drag
-/// windows around, and mark words.
-fn dragged(input: &[UserEvent], from: Rect) -> Option<usize> {
+/// Something has to be taken hold of where the step begins, or be let go where
+/// it ends. People also drag windows around, and mark words.
+fn dragged(input: &[UserEvent], from: Rect, to: Option<Rect>) -> Option<usize> {
     let mut start: Option<Point> = None;
     for (index, event) in input.iter().enumerate() {
         match (event.input, start) {
-            (UserInput::ButtonDown { at, .. }, _) => {
-                start = Some(at).filter(|at| from.contains(*at))
-            }
-            (UserInput::ButtonUp { at, .. }, Some(from)) => {
-                if (at.x - from.x).hypot(at.y - from.y) > REACH {
+            (UserInput::ButtonDown { at, .. }, _) => start = Some(at),
+            (UserInput::ButtonUp { at, .. }, Some(begun)) => {
+                let is_it = from.contains(begun) || to.is_some_and(|to| to.contains(at));
+                if is_it && (at.x - begun.x).hypot(at.y - begun.y) > REACH {
                     return Some(index + 1);
                 }
                 start = None;
@@ -585,6 +596,13 @@ fn dragged(input: &[UserEvent], from: Rect) -> Option<usize> {
         }
     }
     None
+}
+
+/// Whether two windows are of the same app. Many of Windows' own modern apps
+/// are shown by one program, and have nothing to do with each other.
+pub(crate) fn are_of_one_app(one: &OpenWindow, other: &OpenWindow) -> bool {
+    const HOST: &str = "ApplicationFrameHost";
+    one.id == other.id || one.app == other.app && !one.app.eq_ignore_ascii_case(HOST)
 }
 
 /// Whether the first text has all the words of the second, one after the other.
@@ -1068,6 +1086,22 @@ mod tests {
     }
 
     #[test]
+    fn two_apps_in_one_program_are_two_apps() {
+        let hosted = |id, title| window(id, "ApplicationFrameHost", title);
+        let (settings, tasks) = (hosted(1, "Settings"), hosted(5, "To Do"));
+        assert!(are_of_one_app(&settings, &hosted(1, "Settings > Sound")));
+        assert!(!are_of_one_app(&settings, &tasks));
+        assert!(are_of_one_app(
+            &window(1, "Word", "A"),
+            &window(2, "Word", "B")
+        ));
+        assert!(!are_of_one_app(
+            &window(1, "Word", "A"),
+            &window(2, "Chat", "A")
+        ));
+    }
+
+    #[test]
     fn a_step_can_be_done_after_coming_back() {
         use Followed::Did;
         let single = click(MouseButton::Left, 1);
@@ -1329,6 +1363,21 @@ mod tests {
                 Some((1650, Did(5))),
             ),
             (
+                "a word that is corrected with a click into the field",
+                &text,
+                {
+                    let mut events = typing(3, 200);
+                    events.extend([
+                        (900, Input(down(LEFT, IN))),
+                        (950, Input(up(LEFT, IN))),
+                        (1500, Input(KEY)),
+                        (1550, Input(KEY_UP)),
+                    ]);
+                    events
+                },
+                Some((4050, Did(9))),
+            ),
+            (
                 "typing into our own bar",
                 &text,
                 vec![(100, Ours(KEY)), (200, Ours(KEY))],
@@ -1364,7 +1413,8 @@ mod tests {
                 Some((8100, Else)),
             ),
         ] {
-            assert_eq!(follow_from(step, None, 1, events), verdict, "{name}");
+            let field = (step == &text).then(|| button(1));
+            assert_eq!(follow_from(step, field, 1, events), verdict, "{name}");
         }
     }
 
@@ -1396,6 +1446,15 @@ mod tests {
                 Some((2200, Did(2))),
             ),
             (
+                "something else that is let go where it belongs",
+                &drag,
+                vec![
+                    (100, Input(down(LEFT, BESIDE))),
+                    (1500, Input(up(LEFT, IN))),
+                ],
+                Some((2200, Did(2))),
+            ),
+            (
                 "a window that is moved out of the way",
                 &drag,
                 vec![
@@ -1419,6 +1478,18 @@ mod tests {
                     (900, Input(WHEEL)),
                 ],
                 Some((1600, Did(3))),
+            ),
+            (
+                "something of the same app that lies over it",
+                &scroll,
+                vec![(
+                    500,
+                    Control(Some(Element {
+                        bounds: Rect::new(100.0, 100.0, 0.0, 0.0),
+                        ..button(1)
+                    })),
+                )],
+                None,
             ),
             (
                 "a touchpad that tells nobody",

@@ -32,7 +32,9 @@ Left out are:
 
 - password fields, whose contents are never read
 - fields in the front window that are called "verification code", "PIN" or something
-  like it in English. Their contents are not read, and they are black in the pictures
+  like it, in English and in the common words of about thirty other languages. Their
+  contents are not read, and they are black in the pictures. A field that was for a
+  password stays one when the page shows what you typed
 - the windows of known password managers, which are blacked out. The list is in
   `crates/platform/src/secrets.rs`, and an app that is not on it is not left out
 - Sky-Dev's own panel and drawings
@@ -50,9 +52,18 @@ uses where you click, that you press some key, and what becomes of the control i
 marked. It does not learn which keys you press.
 
 It takes and sends pictures after each step, as in the other modes, and when you have
-done something else in the same app. It does not take any while you are in another
-app, or while the guide is paused. Press **Pause** before you do something that is
-none of its business in the same app.
+done something else in the same app. It does not take any while the guide is paused, or
+while you are in another app, unless the step itself has led you there. A click on the
+taskbar does that, for example. What you click and type in the other app never counts
+as the step. If you press **I did it**, **I need help** or ask something while you are
+there, Sky-Dev looks at that app.
+
+Press **Pause** before you do something that is none of its business in the same app.
+It then also stops speaking and closes the microphone. **Play** or the talk shortcut
+go on.
+
+If Sky-Dev asks for a password or a code, there is no place in the bar to type it. You
+enter it in the app, and the model only hears that you have.
 
 What you type into a field is on the screen afterwards, and so in the next picture,
 unless it is one of the fields above.
@@ -74,7 +85,8 @@ that the microphone is open:
 - when the bar opens or you press its microphone button, until you have made a
   request or nobody has spoken for 20 seconds
 - while a task runs, to hear "stop", "pause" and "continue", and in a guide also
-  "next", "again" and "help"
+  "next", "again" and "help". Not after you have pressed **Pause**, until you press
+  **Play**. After you have said "pause", it stays open to hear "continue"
 - while you hold the talk shortcut
 
 The bar shows when Sky-Dev listens, and its microphone button turns listening
@@ -152,9 +164,9 @@ its button, and says how loud it was. It keeps and sends nothing.
 
 It writes a local log with its version, your operating system, the result of each
 check, how long each step took and any errors. For speech it notes how long it
-was and what kind of thing Sky-Dev did about it. It holds neither your screen
-nor what you typed or said, nor the name of your microphone. Logs are deleted
-after seven days.
+was and what kind of thing Sky-Dev did about it, and for a guide, that you went to
+another app and came back. It holds neither your screen nor what you typed or said, nor
+the names of windows, of apps or of your microphone. Logs are deleted after seven days.
 
 There is no telemetry.
 

@@ -36,15 +36,15 @@ next click or key in an app, or after two minutes.
 2. You do it. Sky-Dev notices, and shows the next step. You can also press
    **I did it**, or say "next".
 3. If you do something else, it waits a few seconds, looks again and goes on from
-   there. If you switch to another app, it waits until you come back.
+   there. If you switch to another app, it waits until you come back, without looking.
 
 | In the bar | What it does |
 |---|---|
 | **I did it** | Goes on, if Sky-Dev did not notice |
-| **Pause** and **Play** | While it is paused, Sky-Dev draws, notices and looks at nothing |
+| **Pause** and **Play** | While it is paused, Sky-Dev draws, notices and looks at nothing. It is quiet, and does not listen |
 | **Show again** | Draws the step anew and reads it out |
 | **I need help** | Has the step explained in another way |
-| **Do it for me** | Starts the same request in Control |
+| **Do it for me** | Starts the same request in Control, with everything you have said about it since |
 | **Clear marks** | Takes the drawings off the screen. The guide goes on |
 
 Click the bar to see all of them: while you work in your app, it is only one line.
@@ -126,8 +126,9 @@ They are in English, and have to be said by themselves:
 ### Answers
 
 If you ask aloud, Sky-Dev answers aloud, with the voice of your system. It reads out
-the result of a task, and questions. You always answer a question in the bar, never
-by voice. What you type is answered on the screen only.
+the result of a task, and questions. Whether something is allowed, you always answer
+with a button in the bar. Any other question you can answer in the bar's own line, or
+with the talk shortcut held down. What you type is answered on the screen only.
 
 To make it quiet, press **Stop speaking** in the bar, press the talk shortcut, or
 hide the bar. To keep it quiet, turn answers off in the settings.

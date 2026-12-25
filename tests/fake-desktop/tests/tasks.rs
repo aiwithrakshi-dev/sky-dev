@@ -1101,6 +1101,17 @@ async fn the_same_step_again_is_only_hopeless_if_it_changed_nothing() {
     assert_eq!(test.mail.moves().len(), 6);
     let test = at_once("click", json!({ "element_id": "$Sync" }));
     assert_eq!(test.run().await, Outcome::Stuck);
+
+    // An explanation before it each time makes it no other step.
+    let again = (0..10).map(|_| {
+        together(vec![
+            ("annotate", json!({ "element_id": "$Sync", "text": "Here" })),
+            ("click", json!({ "element_id": "$Password" })),
+        ])
+    });
+    let test = Test::new(Answers::Yes, again);
+    assert_eq!(test.run().await, Outcome::Stuck);
+    assert_eq!(test.planner.requests().len(), 3);
 }
 
 #[tokio::test]

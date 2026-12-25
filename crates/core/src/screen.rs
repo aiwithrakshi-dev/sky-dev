@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use sky_platform::{Element, Frame, FrameMap, Point, Result, WindowContents};
+use sky_platform::{Element, Frame, FrameMap, OpenWindow, Point, Result, WindowContents};
 
 use crate::{action::Place, gate::Target};
 
@@ -88,6 +88,15 @@ impl Observation {
             earlier
                 .and_then(|earlier| earlier.shot(shot.number))
                 .is_none_or(|old| shot.differs_from(old))
+        })
+    }
+
+    /// The window that was read, which is the one the user works in.
+    pub(crate) fn in_front(&self) -> Option<OpenWindow> {
+        self.window.as_ref().map(|window| OpenWindow {
+            id: window.window,
+            app: window.app.clone(),
+            title: window.title.clone(),
         })
     }
 

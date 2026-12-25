@@ -287,6 +287,15 @@ async fn several_steps_of_one_reply_need_no_model_in_between() {
     );
     let (news, _) = guide.planner.news(1);
     assert!(news.contains("has already done this step"), "{news}");
+    // Nobody looks for a second step that was never there.
+    let numbers: Vec<_> = guide
+        .user
+        .mail
+        .shown()
+        .iter()
+        .map(|step| step.number)
+        .collect();
+    assert_eq!(numbers, [1, 2]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -364,7 +373,9 @@ async fn the_model_is_only_asked_when_something_else_has_happened() {
 
 #[tokio::test(start_paused = true)]
 async fn other_apps_are_nobodys_business() {
-    let steps: Vec<(&str, Script, fn(&User))> = vec![
+    /// Its name, the model's reply, and what the user does to complete it.
+    type Case = (&'static str, Script, fn(&User));
+    let steps: Vec<Case> = vec![
         ("a click", click("More"), |user| user.clicks("More")),
         (
             "typing",
@@ -537,8 +548,8 @@ async fn a_spot_is_only_named_by_what_is_there() {
     assert_eq!(guide.run().await, finished());
     assert_eq!(guide.shown(), ["Click a spot that has no name"]);
     // So the Decider is asked.
-    let questions = guide.decider.questions();
-    assert!(questions[0].facts.contains("a spot that has no name"));
+    let asked = guide.decider.questions()[0].facts.clone();
+    assert!(asked.contains("a spot that has no name"), "{asked}");
 
     // The user has moved on in the picture that the model has seen.
     let guide = Guide::new(Answers::Never, []);

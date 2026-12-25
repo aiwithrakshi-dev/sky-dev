@@ -6,7 +6,11 @@
   window can report on themselves and nothing else.
 - Doctor stops before typing if its own test window does not have the keyboard.
 - Password fields are never read. Nor are fields that are called "verification code",
-  "PIN" or something like it in English, and both are black in the pictures.
+  "PIN" or something like it, in English and in the common words of about thirty other
+  languages. All of them are black in the pictures. A field that was for a password
+  stays one when the page turns it into an ordinary field to show what was typed.
+- Nobody is asked to tell Sky-Dev a password or a code. When a task needs one, the bar
+  asks you to enter it in the app. It takes no text while that question is open.
 - API keys are kept in the macOS Keychain or Windows Credential Manager. The
   settings page never receives one: you copy a key, and the Rust core takes it
   from the clipboard and then clears it.
@@ -59,7 +63,13 @@ so, but a model can be fooled. The gate does not depend on the model's honesty: 
 judges the control that would be used, not the reason the model gives.
 
 A step that names a place in a picture is judged by the control that is really there.
-A menu may lie over the control that the list of the window has at that place.
+A menu may lie over the control that the list of the window has at that place. If
+nothing there has a name of its own, the Decider is asked.
+
+**Commands do not only go into a terminal.** The Start menu of Windows, the line with
+the folder's name in File Explorer and the terminal inside an editor run what is typed
+there. Sky-Dev asks before it types a command into one of them, and before it presses
+Enter if the field holds one. A name, a folder or a document is no command.
 
 ## Guides
 
@@ -71,13 +81,14 @@ What is left is that a fooled model could lead **you** somewhere. So:
   something."
 - A step that runs a command, switches off a protection or opens an app that lets
   others in is not shown at first. The bar asks whether you want to see it, and says
-  that this is a common trick. No answer means no.
+  that this is a common trick. No answer means no. If such a control is only pointed
+  out, the warning stands beside it.
 - Beside the model's own words there is always the exact step, written by Sky-Dev from
   the control that is really there. The model cannot change it.
 - For a password or a code, Sky-Dev says that it is yours alone. If a model names a
   text for such a field, you do not get to see it there.
-- Steps that the rules do not know go to the Decider. If it clearly has doubts, a
-  warning appears a moment later.
+- Steps that the rules do not know go to the Decider, and so do buttons such as "Yes"
+  and "Allow". If it clearly has doubts, a warning appears a moment later.
 
 What this cannot do:
 
@@ -108,7 +119,10 @@ talk shortcut. Esc twice does not depend on anyone, so that is the one to rely o
   does nothing.
 - Three kinds of words act by themselves while a task runs: stop, pause and
   continue. In a guide there are three more: next, again and help. They are only
-  followed when they are said alone.
+  followed when they are said alone. While you are in another app than the step,
+  "next" and "help" need the talk shortcut, because Sky-Dev would look at that app.
+- After you have pressed Pause, nothing that is said in the room is heard until you
+  press Play. The talk shortcut works all the same.
 - When no task runs, commands such as "scroll down" or "close window" are taken at
   once, without a model that plans. [README](README.md) lists them. They are a fixed
   table in the code, and the words have to be nothing but the command. The gate
@@ -120,8 +134,9 @@ talk shortcut. Esc twice does not depend on anyone, so that is the one to rely o
 - "Again" needs it as well, except after scrolling and changing tabs.
 - Sky-Dev presses none of its keys while you still hold the talk shortcut. Together
   they would be another shortcut.
-- A question is read out, but only ever answered in the bar. A voice in the room,
-  or Sky-Dev's own, cannot allow anything.
+- A question about permission is read out, but only ever answered in the bar. A voice
+  in the room, or Sky-Dev's own, cannot allow anything. Other questions can also be
+  answered with the talk shortcut held down.
 - What the microphone hears while Sky-Dev speaks is dropped, so it does not follow
   its own words. Holding the talk shortcut makes it quiet and listens to you.
 - Anything else is a request. It needs two words or more, and starts a task only

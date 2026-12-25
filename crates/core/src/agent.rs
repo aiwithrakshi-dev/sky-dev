@@ -351,8 +351,10 @@ struct Reach<'a> {
     control: Option<&'a Arc<dyn Hands>>,
     /// What a guide has told the user to be careful about.
     warned: Vec<Risk>,
-    /// The controls that the earlier steps of the same reply were about.
-    used: Vec<u32>,
+    /// What the earlier steps of the same reply have done to which control.
+    used: Vec<(u32, Deed)>,
+    /// How many things the user was shown that are done. They count along.
+    deeds: u32,
     /// The user has just done or said something about the task, so they are
     /// where it goes on.
     in_touch: bool,
@@ -373,7 +375,6 @@ enum Permission {
 
 /// What a step is checked against.
 struct Check<'a> {
-    number: u32,
     screen: &'a Observation,
     /// What the model saw when it planned the step.
     planned: &'a Observation,
@@ -435,6 +436,14 @@ struct Spot {
     element: Option<Element>,
     /// The window there, if it had to be asked for.
     inside: Option<OpenWindow>,
+}
+
+impl Reach<'_> {
+    /// The number of a step if it is shown next. An explanation has the number
+    /// of the step before it.
+    fn number_of(&self, action: &Action) -> u32 {
+        self.deeds + u32::from(action.is_a_deed())
+    }
 }
 
 impl Aim {
@@ -558,7 +567,6 @@ impl Agent {
             Observation::default()
         };
         let check = Check {
-            number: 1,
             screen: &screen,
             planned: &screen,
             follows: false,
@@ -582,6 +590,7 @@ impl Agent {
             control,
             warned: Vec::new(),
             used: Vec::new(),
+            deeds: 0,
             in_touch: true,
             handed_over: false,
         }
@@ -604,11 +613,10 @@ impl Agent {
         let mut results: Vec<ToolResult> = Vec::new();
         let mut seen: Option<Observation> = None;
         let mut steps = 0;
-        // Those that the user counts along with.
-        let mut deeds = 0;
         let mut replies = 0;
         let mut mistakes = 0;
         let mut last_step: Option<(Action, u32)> = None;
+        let mut last_explanation: Option<(Action, u32)> = None;
         // The user has said something that the model does not know yet.
         let mut is_new = true;
 
@@ -758,8 +766,15 @@ impl Agent {
                     now = Some(fresh);
                 }
                 // In a guide, saying it again is right while the user is not
-                // there yet.
-                let times = repeats(&mut last_step, &step.action);
+                // there yet. An explanation before each step does not make it
+                // another step.
+                let explains = matches!(step.action, Action::Annotate { .. });
+                let last = if explains {
+                    &mut last_explanation
+                } else {
+                    &mut last_step
+                };
+                let times = repeats(last, &step.action);
                 if times >= MOST_REPEATS && !guides {
                     return Outcome::Stuck;
                 }
@@ -770,14 +785,11 @@ impl Agent {
                     }
                     steps += 1;
                 }
-                deeds += u32::from(step.action.is_a_deed());
                 mistakes = 0;
-                let explains = matches!(step.action, Action::Annotate { .. });
                 let after = if session.has_instructions() {
                     After::failed(NEW_WISH)
                 } else {
                     let check = Check {
-                        number: deeds,
                         screen: now.as_ref().unwrap_or(model_saw),
                         planned: model_saw,
                         follows: unseen,
@@ -828,14 +840,14 @@ impl Agent {
     /// not look at it. Waits until they are back in the app that was looked at
     /// last, or have something to say.
     async fn until_they_are_back(&self, screen: Option<&Observation>, session: &Session) {
-        let Some(window) = screen.and_then(|screen| screen.window.as_ref()) else {
+        let Some(before) = screen.and_then(Observation::in_front) else {
             return;
         };
         let mut told = false;
         loop {
             session.until_running().await;
             let front = self.desktop.glance().await.front;
-            let is_back = front.is_none_or(|front| front.app == window.app);
+            let is_back = front.is_none_or(|front| follow::are_of_one_app(&front, &before));
             session.set_elsewhere(!is_back);
             if is_back
                 || session.has_instructions()
@@ -1055,25 +1067,24 @@ impl Agent {
         if screen.one_window || !matches!(place, Place::Pixel { .. }) {
             return Ok(listed);
         }
+        // A page or a window is around everything that is in it, and says
+        // nothing about this spot.
+        let is_around_it = |element: &Element, roles: &[&str]| roles.contains(&element.role);
+        let tells = |element: &Element| !is_around_it(element, &["window", "document"]);
         let Ok(there) = self.desktop.what_is_at(at).await else {
-            return Ok(listed);
+            return Ok(Spot {
+                element: listed.element.filter(tells),
+                ..listed
+            });
         };
         let same_window = screen
             .window
             .as_ref()
             .is_some_and(|window| window.window == there.window);
-        let is_around_it = |element: &Element, roles: &[&str]| roles.contains(&element.role);
         let listed = listed
             .element
             .filter(|element| same_window && !is_around_it(element, &["group", "status bar"]));
-        // A page or a window is around everything that is in it, and says
-        // nothing about this spot.
-        let element = there
-            .elements
-            .into_iter()
-            .next()
-            .or(listed)
-            .filter(|element| !is_around_it(element, &["window", "document"]));
+        let element = there.elements.into_iter().next().or(listed).filter(tells);
         Ok(Spot {
             at,
             element,
@@ -1088,7 +1099,6 @@ impl Agent {
     /// Checks a step, then shows it or carries it out.
     async fn attempt(&self, step: &Step, check: Check<'_>, reach: &mut Reach<'_>) -> Taken {
         let Check {
-            number,
             screen,
             wishes,
             session,
@@ -1101,6 +1111,7 @@ impl Agent {
             Err(problem) => return Taken::NotDone(Refusal::NoPlace(problem)),
         };
         let target = aim.target();
+        let number = reach.number_of(&step.action);
         let description = describe(&step.action, &aim, target.app);
         let mut report = aim.report(number, step, description.clone());
 
@@ -1126,6 +1137,7 @@ impl Agent {
                 _ => None,
             };
             report.for_the_user = verdict == Verdict::HandOver;
+            reach.deeds = number;
             self.show(&report).await;
             return Taken::Shown(Box::new(report));
         };
@@ -1151,6 +1163,7 @@ impl Agent {
             Verdict::Unsure => return Taken::NotDone(Refusal::Unclear),
         }
 
+        reach.deeds = number;
         self.show(&report).await;
         // Showing takes time, and so does asking a model.
         if session.pauses() != looked {
@@ -1207,14 +1220,15 @@ impl Agent {
     /// Shows the user a step of a guide, and waits until they have done it.
     async fn lead(&self, step: &Step, check: Check<'_>, reach: &mut Reach<'_>) -> After {
         let session = check.session;
-        let fresh = self.look_for(&step.action, check.screen).await;
+        let fresh = self.look_for(&step.action, check.screen, session).await;
         let screen = fresh.as_ref().unwrap_or(check.screen);
         let aim = match self.aim(&step.action, screen).await {
             Ok(aim) => aim,
             Err(problem) => return After::failed(Refusal::NoPlace(problem).for_model()),
         };
         // Which app it is can be seen: that is where the step is drawn.
-        let mut report = aim.report(check.number, step, describe(&step.action, &aim, ""));
+        let number = reach.number_of(&step.action);
+        let mut report = aim.report(number, step, describe(&step.action, &aim, ""));
         let Some(movement) = aim.movement.clone() else {
             // Whoever is told where a switch is will use it.
             report.would_ask = trick_at(&aim.target()).map(Risk::reason);
@@ -1224,20 +1238,21 @@ impl Agent {
         if let Some(now) = &aim.element {
             // An earlier step of this reply may have been about it. What the
             // model saw was before that one.
+            let use_of_it = (now.id, movement.deed());
             let planned = check
                 .planned
                 .element(now.id)
-                .filter(|_| !reach.used.contains(&now.id));
+                .filter(|_| !reach.used.contains(&use_of_it));
             if follow::is_done(&movement, planned, now) {
                 session.with_input(|input| ((), follow::used_by(&movement, now, input)));
                 return After::worked("The person has already done this step.");
             }
-            reach.used.push(now.id);
+            reach.used.push(use_of_it);
         }
 
         let target = aim.target();
         let verdict = judge(&step.action, &target);
-        tracing::info!(number = check.number, ?verdict, "step checked");
+        tracing::info!(number, ?verdict, "step checked");
         report.for_the_user = verdict == Verdict::HandOver;
         if let Verdict::Ask(risk) = verdict {
             if risk.is_a_common_trick() {
@@ -1269,17 +1284,17 @@ impl Agent {
         if !check.follows {
             session.forget_keys();
         }
-        let in_front = screen.window.as_ref().map(|window| OpenWindow {
-            id: window.window,
-            app: window.app.clone(),
-            title: window.title.clone(),
-        });
+        reach.deeds = number;
         let spots = Surroundings {
             from: aim
                 .from
                 .as_ref()
                 .and_then(|(_, control)| Some(control.as_ref()?.bounds)),
-            windows: in_front.into_iter().chain(aim.inside.clone()).collect(),
+            windows: screen
+                .in_front()
+                .into_iter()
+                .chain(aim.inside.clone())
+                .collect(),
             open: Vec::new(),
         };
         let led = Led {
@@ -1299,7 +1314,12 @@ impl Agent {
 
     /// Waits for a control that the step before brings up, such as an item of
     /// a menu. `None` if the last look at the screen already has it.
-    async fn look_for(&self, action: &Action, screen: &Observation) -> Option<Observation> {
+    async fn look_for(
+        &self,
+        action: &Action,
+        screen: &Observation,
+        session: &Session,
+    ) -> Option<Observation> {
         let place = action
             .place()
             .filter(|place| matches!(place, Place::Named(_)))?;
@@ -1312,6 +1332,7 @@ impl Agent {
         let mut fresh = None;
         while !is_there(fresh.as_ref().unwrap_or(screen)) && start.elapsed() < TIME_TO_APPEAR {
             sleep(LOOK_AGAIN).await;
+            session.until_running().await;
             match self.desktop.observe().await {
                 Ok(now) => fresh = Some(now),
                 Err(error) => {
@@ -1388,8 +1409,6 @@ impl Agent {
                 return After::failed(NEW_WISH);
             }
             if session.takes_did_it(shown) {
-                // Whatever they did was this step, and not the next one.
-                session.forget_input();
                 return After::worked("The person says that this step is done. Check the effect.");
             }
             let followed = session.with_input(|input| match follow.look(input, now()) {
@@ -1424,8 +1443,13 @@ impl Agent {
                 let is_lost = follow.is_lost();
                 follow.wait_on(now());
                 if let Some(control) = report.element.as_ref().filter(|_| is_lost) {
-                    // The app has built it anew, and it looks the same.
-                    let again = fresh.same_as(control).cloned();
+                    // The app has built it anew, and it looks the same. One
+                    // that only does not answer would be shown again and
+                    // again.
+                    let again = fresh
+                        .same_as(control)
+                        .filter(|again| again.id != control.id)
+                        .cloned();
                     report.at = again
                         .as_ref()
                         .map(|control| control.bounds.center())

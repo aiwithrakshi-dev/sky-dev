@@ -230,7 +230,7 @@ impl Action {
     /// down. A guide would look at that app to go on, and the word may have
     /// come from a video.
     #[must_use]
-    pub fn from_elsewhere(self) -> Self {
+    pub fn heard_elsewhere(self) -> Self {
         match self {
             Self::Next | Self::Help => Self::Ignore(Why::Elsewhere),
             action => action,
@@ -1265,10 +1265,10 @@ mod tests {
     #[test]
     fn a_word_from_another_app_leads_to_no_look_at_it() {
         for action in [Action::Next, Action::Help] {
-            assert_eq!(action.from_elsewhere(), Action::Ignore(Why::Elsewhere));
+            assert_eq!(action.heard_elsewhere(), Action::Ignore(Why::Elsewhere));
         }
         for action in [Action::Stop, Action::Pause, Action::Repeat, Action::Clear] {
-            assert_eq!(action.clone().from_elsewhere(), action);
+            assert_eq!(action.clone().heard_elsewhere(), action);
         }
     }
 

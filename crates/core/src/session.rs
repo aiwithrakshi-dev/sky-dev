@@ -271,10 +271,17 @@ impl Session {
     /// Whether they have said that this step is done. What they said before
     /// it was shown was about another one.
     pub(crate) fn takes_did_it(&self, shown: Instant) -> bool {
-        self.guided()
+        let mut guided = self.guided();
+        let said = guided
             .did_it
             .take()
-            .is_some_and(|at| at >= shown + TIME_TO_SEE_IT)
+            .filter(|at| *at >= shown + TIME_TO_SEE_IT);
+        if let Some(at) = said {
+            // Whatever they did before was this step. It takes a moment to
+            // understand a word, and by now they may be at the next one.
+            guided.input.retain(|event| event.at > at);
+        }
+        said.is_some()
     }
 
     /// How long there has been no sign of the user.
@@ -456,5 +463,25 @@ mod tests {
         assert!(session.takes_did_it(shown));
         // Once is once.
         assert!(!session.takes_did_it(shown));
+    }
+
+    #[test]
+    fn what_came_before_did_it_belongs_to_that_step() {
+        let session = Session::default();
+        let shown = Instant::now();
+        let after = |ms| shown + Duration::from_millis(ms);
+        for (input, ms) in [(KEY, 500), (KEY, 900), (CLICK, 1500)] {
+            session.notice(UserEvent {
+                input,
+                in_our_window: false,
+                at: after(ms),
+            });
+        }
+        // Said at 1000, and understood once the next control was clicked.
+        session.did_it(after(1000));
+        assert!(session.takes_did_it(shown));
+        let left = session.with_input(|input| (input.to_vec(), 0));
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].input, CLICK);
     }
 }
