@@ -5,10 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_platform::{Apps, OpenWindow, PlatformError, Result, WindowId};
+use sky_platform::{Apps, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId};
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, POINT},
         System::Com::CoTaskMemFree,
         UI::{
             Shell::{
@@ -19,7 +19,7 @@ use windows::{
             WindowsAndMessaging::{
                 GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
                 GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-                SetForegroundWindow, ShowWindow,
+                SetForegroundWindow, ShowWindow, WindowFromPoint,
             },
         },
     },
@@ -65,6 +65,22 @@ impl Apps for SystemApps {
 
     fn ours_in_front(&self) -> Result<bool> {
         Ok(process::id_of(front()) == std::process::id())
+    }
+
+    fn ours_at(&self, point: Point) -> Result<Option<bool>> {
+        let point = POINT {
+            x: point.x.round() as i32,
+            y: point.y.round() as i32,
+        };
+        // SAFETY: neither takes a pointer, and an invalid window gives an
+        // invalid result.
+        let window = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
+        // The overlay lies over everything and lets clicks through. It says
+        // nothing about what is below it.
+        if window.is_invalid() || open_windows::title(window) == OVERLAY_TITLE {
+            return Ok(None);
+        }
+        Ok(Some(process::id_of(window) == std::process::id()))
     }
 
     fn bring_to_front(&self, window: WindowId) -> Result<()> {

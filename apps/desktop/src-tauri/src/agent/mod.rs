@@ -621,6 +621,9 @@ fn explain(taken: Taken, mode: ModeName) -> (String, bool) {
         Refusal::Failed(PlatformError::Interrupted) => {
             "you used the computer in the middle of it. Say it again."
         }
+        Refusal::Failed(PlatformError::OwnWindow) => {
+            "the pointer is on a window of Sky-Dev, which it leaves alone. Move it to the window you mean, then say it again."
+        }
         Refusal::Failed(error) => return (error.to_string(), true),
         // A single step names no place and asks for no other way of working,
         // so these do not come up. Saying more is the way out of all of them.

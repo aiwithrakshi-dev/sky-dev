@@ -104,7 +104,9 @@ less, but never lets it type a password.
   is dropped and the agent looks again.
 - **Our own windows.** The panel lets clicks through while the agent clicks where
   the panel is. Clicking any other window of Sky-Dev is refused. Otherwise it
-  could press its own buttons.
+  could press its own buttons. Windows says which window is in front at a place, so
+  there the settings may be open behind the window that is meant. On a Mac they must
+  not be there at all.
 
 `ControlHands` uses the mouse and keyboard. `BackgroundHands` asks the app itself,
 through UI Automation or the macOS accessibility API, and looks at one window

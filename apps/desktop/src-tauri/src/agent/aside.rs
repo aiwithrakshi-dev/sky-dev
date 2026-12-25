@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use sky_core::{Hands, Move};
-use sky_platform::{PlatformError, Rect, Result};
+use sky_platform::{PlatformError, Point, Rect, Result};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::{panel, platform::System};
@@ -12,6 +12,22 @@ use crate::{panel, platform::System};
 pub struct KeepsAside {
     pub app: AppHandle,
     pub hands: Arc<dyn Hands>,
+}
+
+impl KeepsAside {
+    /// Whether the window of another app is in front at all of these points.
+    /// If the system does not say, the answer is no.
+    async fn others_in_front(&self, points: Vec<Point>) -> Result<bool> {
+        System::run(&self.app, move |platform| {
+            for point in points {
+                if platform.apps.ours_at(point)? != Some(false) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })
+        .await
+    }
 }
 
 #[async_trait::async_trait]
@@ -27,6 +43,7 @@ impl Hands for KeepsAside {
             _ => Vec::new(),
         };
         let mut see_through = None;
+        let mut near_ours = false;
         for (label, window) in self.app.webview_windows() {
             // The overlay always lets clicks through.
             if label.starts_with("overlay-") || !window.is_visible().unwrap_or(false) {
@@ -35,11 +52,16 @@ impl Hands for KeepsAside {
             let area = area(&window)
                 .map_err(|error| PlatformError::system("Finding our own windows", error))?;
             if points.iter().any(|point| area.contains(*point)) {
-                if label != panel::LABEL {
-                    return Err(PlatformError::OwnWindow);
+                if label == panel::LABEL {
+                    see_through = Some(SeeThrough::new(window)?);
+                } else {
+                    near_ours = true;
                 }
-                see_through = Some(SeeThrough::new(window)?);
             }
+        }
+        // The settings may be open behind the window that is meant.
+        if near_ours && !self.others_in_front(points).await? {
+            return Err(PlatformError::OwnWindow);
         }
         let result = self.hands.act(step).await;
         drop(see_through);
@@ -55,6 +77,8 @@ impl SeeThrough {
     fn new(window: WebviewWindow) -> Result<Self> {
         window
             .set_ignore_cursor_events(true)
+            // The window answers this once it has made the change.
+            .and_then(|()| window.is_visible())
             .map_err(|error| PlatformError::system("Moving the panel aside", error))?;
         Ok(Self(window))
     }
