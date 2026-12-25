@@ -186,15 +186,30 @@ async fn nobody_is_asked_to_tell_their_password() {
     let asks = |question: &str| call("ask_user", json!({ "question": question }));
     let done = || call("done", json!({ "summary": "x" }));
     let password = || call("click", json!({ "element_id": "$Password" }));
-    for (answers, says) in [
-        (Answers::Yes, "they have done it"),
-        (Answers::No, "did not want to do it"),
+    let private = || {
+        let question = "Lūdzu, ievadi to pats.";
+        call("ask_user", json!({ "question": question, "private": true }))
+    };
+    for (answers, says_surely, says_perhaps) in [
+        (Answers::Yes, "they have done it", "they have done it"),
+        // It may only have been a question about a password.
+        (Answers::No, "did not want to do it", "The person says: No."),
     ] {
-        for (request, script) in [
-            (1, vec![asks("Please enter your password."), done()]),
+        for (request, script, says) in [
+            (
+                1,
+                vec![asks("Please enter your password."), done()],
+                says_perhaps,
+            ),
+            // In a language that the rules do not know, the model says so.
+            (1, vec![private(), done()], says_surely),
             // Sky-Dev was just told that this is the user's. Whatever the model
             // says then, in whatever language, is about that.
-            (2, vec![password(), asks("Ta, laipni lūdzu."), done()]),
+            (
+                2,
+                vec![password(), asks("Ta, laipni lūdzu."), done()],
+                says_surely,
+            ),
         ] {
             let test = Test::new(answers, script);
             assert_eq!(test.run().await, finished("x"));
@@ -1101,6 +1116,27 @@ async fn the_same_step_again_is_only_hopeless_if_it_changed_nothing() {
     assert_eq!(test.mail.moves().len(), 6);
     let test = at_once("click", json!({ "element_id": "$Sync" }));
     assert_eq!(test.run().await, Outcome::Stuck);
+
+    // The same words beside steps that work do no harm.
+    let again = (0..5).map(|_| {
+        together(vec![
+            (
+                "annotate",
+                json!({ "element_id": "$To", "text": "One more" }),
+            ),
+            ("type_text", json!({ "text": "ab" })),
+        ])
+    });
+    let test = Test::new(
+        Answers::Yes,
+        ["$New message", "$To"]
+            .map(|it| call("click", json!({ "element_id": it })))
+            .into_iter()
+            .chain(again)
+            .chain([call("done", json!({ "summary": "x" }))]),
+    );
+    assert_eq!(test.run().await, finished("x"));
+    assert_eq!(test.mail.moves().len(), 7);
 
     // An explanation before it each time makes it no other step.
     let again = (0..10).map(|_| {

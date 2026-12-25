@@ -77,6 +77,10 @@ impl Apps for SystemApps {
         Ok(theirs.then(|| describe(window)))
     }
 
+    fn behind_ours(&self) -> Result<Option<OpenWindow>> {
+        open_windows::behind_ours().map(|window| Some(describe(window)))
+    }
+
     fn ours_at(&self, point: Point) -> Result<Option<bool>> {
         // The overlay lies over everything and lets clicks through. Should
         // Windows name it all the same, that says nothing about what is below.

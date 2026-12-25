@@ -22,6 +22,20 @@ const SECRET_FIELDS: &[&str] = &[
     "sign in code",
     "2fa",
     "two factor",
+    "mfa",
+    "totp",
+    "auth code",
+    "authenticator code",
+    "digit code",
+    "enter code",
+    "enter the code",
+    "enter your code",
+    "sms code",
+    "access token",
+    "security token",
+    "ipin",
+    "mpin",
+    "tpin",
     "recovery code",
     "backup code",
     "recovery key",
@@ -33,8 +47,19 @@ const SECRET_FIELDS: &[&str] = &[
     "cvc",
     "cvv2",
     "card code",
+    // German. In India, a TAN is the number of a tax account.
+    "code eingeben",
+    "mtan",
+    "sms tan",
+    "tan eingeben",
+    "tan nummer",
     // French, Spanish, Portuguese and Italian.
     "mot de passe",
+    "code reçu",
+    "code sms",
+    "entrez le code",
+    "saisir le code",
+    "saisissez le code",
     "code de vérification",
     "code de sécurité",
     "code de confirmation",
@@ -47,35 +72,54 @@ const SECRET_FIELDS: &[&str] = &[
     "código de verificación",
     "código de seguridad",
     "código de confirmación",
+    "código sms",
+    "ingresa el código",
+    "ingrese el código",
+    "introduce el código",
+    "introduzca el código",
     "senha",
     "palavra passe",
     "código de verificação",
     "código de segurança",
     "código de confirmação",
+    "digite o código",
+    "insira o código",
     "codice di verifica",
     "codice di sicurezza",
     "codice di conferma",
+    "inserisci il codice",
     // Polish, Czech, Turkish, Russian and Ukrainian.
     "hasło",
     "kod weryfikacyjny",
     "kod zabezpieczający",
+    "kod sms",
+    "wpisz kod",
     "heslo",
     "ověřovací kód",
+    "zadejte kód",
     "şifre",
     "doğrulama kodu",
     "güvenlik kodu",
+    "kodu girin",
+    "onay kodu",
     "пароль",
     "код подтверждения",
     "проверочный код",
     "код безопасности",
+    "код из смс",
+    "введите код",
+    "введіть код",
     "код підтвердження",
     // Indonesian, Malay and Vietnamese.
     "kata sandi",
     "kata laluan",
     "kode verifikasi",
+    "masukkan kod",
+    "masukkan kode",
     "mật khẩu",
     "mã xác minh",
     "mã xác nhận",
+    "nhập mã",
 ];
 
 /// The same in languages that put words together or write them without spaces.
@@ -89,6 +133,11 @@ const SECRET_PARTS: &[&str] = &[
     "bestätigungscode",
     "sicherheitscode",
     "einmalcode",
+    "zugangscode",
+    "chiptan",
+    "mobiletan",
+    "phototan",
+    "pushtan",
     "wachtwoord",
     "verificatiecode",
     "beveiligingscode",
@@ -107,10 +156,17 @@ const SECRET_PARTS: &[&str] = &[
     "पासवर्ड",
     "ओटीपी",
     "सत्यापन कोड",
+    "कोड डालें",
+    "कोड दर्ज",
+    "एटीएम पिन",
+    "यूपीआई पिन",
     "ಪಾಸ್ವರ್ಡ್",
     "ಗುಪ್ತಪದ",
     "ಒಟಿಪಿ",
     "ಪರಿಶೀಲನಾ ಕೋಡ್",
+    "ಕೋಡ್ ನಮೂದಿಸಿ",
+    "ಎಟಿಎಂ ಪಿನ್",
+    "ಯುಪಿಐ ಪಿನ್",
     "கடவுச்சொல்",
     "పాస్వర్డ్",
     "പാസ്വേഡ്",
@@ -127,10 +183,12 @@ const SECRET_PARTS: &[&str] = &[
     "確認コード",
     "認証コード",
     "セキュリティコード",
+    "コードを入力",
     "비밀번호",
     "인증번호",
     "인증 코드",
     "확인 코드",
+    "코드 입력",
     // Arabic, Persian, Hebrew, Greek and Thai.
     "كلمة المرور",
     "كلمة السر",
@@ -228,6 +286,12 @@ mod tests {
             "2FA code",
             "CVV",
             "Recovery key",
+            "MFA code",
+            "SMS code",
+            "6-digit code",
+            "Authenticator code",
+            "Enter the code",
+            "MPIN",
         ] {
             for role in ["text field", "combo box", "spinner"] {
                 assert!(is_secret_field(role, label), "{role} {label}");
@@ -235,7 +299,18 @@ mod tests {
             // A link or a button of that name leads somewhere.
             assert!(!is_secret_field("link", label), "{label}");
         }
-        for label in ["Message", "Shipping", "Opinion", "Code", ""] {
+        for label in [
+            "Message",
+            "Shipping",
+            "Opinion",
+            "Code",
+            "Promo code",
+            "Zip code",
+            "Country code",
+            "TAN of the deductor",
+            "Tangerine",
+            "",
+        ] {
             assert!(!is_secret_field("text field", label), "{label}");
         }
     }
@@ -245,6 +320,12 @@ mod tests {
         for label in [
             "Passwort eingeben",
             "Neues Passwort",
+            "TAN eingeben",
+            "pushTAN",
+            "Code reçu par SMS",
+            "Onay kodu",
+            "यूपीआई पिन",
+            "ಕೋಡ್ ನಮೂದಿಸಿ",
             "Ihr Bestätigungscode",
             "Mot de passe",
             "Contraseña",
@@ -262,7 +343,14 @@ mod tests {
         ] {
             assert!(names_a_secret(label), "{label}");
         }
-        for label in ["Desenhar", "Nachricht", "Nom", "标题", "संदेश"] {
+        for label in [
+            "Desenhar",
+            "Gesamtanzahl",
+            "Nachricht",
+            "Nom",
+            "标题",
+            "संदेश",
+        ] {
             assert!(!names_a_secret(label), "{label}");
         }
     }

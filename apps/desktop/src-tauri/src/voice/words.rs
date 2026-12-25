@@ -304,6 +304,18 @@ impl Action {
         }
     }
 
+    /// The same while Sky-Dev waits for an answer from someone who holds the talk
+    /// key down. "Okay" and "go ahead" mean nothing at other times.
+    #[must_use]
+    pub fn as_an_answer(self, text: &str) -> Self {
+        let has_words = text.chars().any(char::is_alphanumeric);
+        match self {
+            Self::Stop | Self::Pause => self,
+            _ if has_words => Self::Tell(text.trim().to_owned()),
+            action => action,
+        }
+    }
+
     /// For the log, where the words themselves do not belong.
     pub const fn name(&self) -> &'static str {
         match self {
@@ -1383,6 +1395,32 @@ mod tests {
         }
         for action in [Action::Stop, Action::Pause, Action::Repeat, Action::Clear] {
             assert_eq!(action.clone().heard_elsewhere(), action);
+        }
+    }
+
+    #[test]
+    fn whatever_is_said_to_a_question_is_the_answer() {
+        for text in [
+            "Okay.",
+            "Go ahead.",
+            "Continue.",
+            "The resume.",
+            "Next.",
+            "Now.",
+        ] {
+            for situation in [Situation::Working, Situation::Paused] {
+                let action = decide(situation, understand(text, &on(false)), true);
+                let answer = Action::Tell(text.to_owned());
+                assert_eq!(action.as_an_answer(text), answer, "{text}");
+            }
+        }
+        for (text, action) in [
+            ("Stop.", Action::Stop),
+            ("Wait.", Action::Pause),
+            ("…", Action::Ignore(Why::Nothing)),
+        ] {
+            let decided = decide(Situation::Working, understand(text, &on(false)), true);
+            assert_eq!(decided.as_an_answer(text), action, "{text}");
         }
     }
 

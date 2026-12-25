@@ -184,19 +184,11 @@ impl Observation {
         }
     }
 
-    /// Where a place is on the screen, and the control there. The error is
-    /// written for the model.
+    /// Where a place is on the screen, and the control there. `before` is what
+    /// the model saw when it planned the step, if others were taken since: what
+    /// it calls by its name was brought up by them, such as an item of a menu.
+    /// The error is written for the model.
     pub(crate) fn locate(
-        &self,
-        place: &Place,
-    ) -> std::result::Result<(Point, Option<&Element>), String> {
-        self.locate_since(place, None)
-    }
-
-    /// The same for a step of which the model saw `before` when it planned it.
-    /// What it calls by its name was brought up by the steps in between, such as
-    /// an item of a menu.
-    pub(crate) fn locate_since(
         &self,
         place: &Place,
         before: Option<&Self>,
@@ -481,16 +473,16 @@ mod tests {
     #[test]
     fn places_are_found_and_mistakes_explained() {
         let observation = observation();
-        let (position, found) = observation.locate(&Place::Element(2)).unwrap();
+        let (position, found) = observation.locate(&Place::Element(2), None).unwrap();
         assert_eq!(position, Point::new(220.0, 110.0));
         assert_eq!(found.unwrap().label, "Send");
 
         // The picture is half the size of the display. The smallest control
         // at that position counts, not the window around it.
         let pixel = |display, x, y| Place::Pixel { display, x, y };
-        let (_, found) = observation.locate(&pixel(1, 110.0, 55.0)).unwrap();
+        let (_, found) = observation.locate(&pixel(1, 110.0, 55.0), None).unwrap();
         assert_eq!(found.unwrap().label, "Send");
-        let (position, found) = observation.locate(&pixel(2, 0.0, 0.0)).unwrap();
+        let (position, found) = observation.locate(&pixel(2, 0.0, 0.0), None).unwrap();
         assert_eq!(position, Point::new(2560.5, 0.5));
         assert!(found.is_none());
 
@@ -500,7 +492,7 @@ mod tests {
             (pixel(3, 0.0, 0.0), "no display 3"),
             (pixel(1, 1280.0, 0.0), "outside"),
         ] {
-            let error = observation.locate(&place).unwrap_err();
+            let error = observation.locate(&place, None).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
     }
@@ -543,22 +535,22 @@ mod tests {
         let named = Place::Named("Save".into());
         // The words on a button are often a control of their own.
         let screen = there(&[("text", "Save"), ("button", "Save"), ("group", "Save")]);
-        assert_eq!(screen.locate(&named).unwrap().1.unwrap().id, 2);
+        assert_eq!(screen.locate(&named, None).unwrap().1.unwrap().id, 2);
         let screen = there(&[("text", "Save")]);
-        assert_eq!(screen.locate(&named).unwrap().1.unwrap().id, 1);
+        assert_eq!(screen.locate(&named, None).unwrap().1.unwrap().id, 1);
         // Nobody knows which of the two is meant.
         let screen = there(&[("button", "Save"), ("menu item", "Save")]);
-        let error = screen.locate(&named).unwrap_err();
+        let error = screen.locate(&named, None).unwrap_err();
         assert!(error.contains("several"), "{error}");
         // Unless a step has just brought up one of them.
         let before = there(&[("button", "Save")]);
-        let found = screen.locate_since(&named, Some(&before)).unwrap();
+        let found = screen.locate(&named, Some(&before)).unwrap();
         assert_eq!(found.1.unwrap().id, 2);
-        let found = screen.locate_since(&named, Some(&screen));
+        let found = screen.locate(&named, Some(&screen));
         assert!(found.unwrap_err().contains("several"));
         assert_eq!(
-            before.locate_since(&named, Some(&before)),
-            before.locate(&named)
+            before.locate(&named, Some(&before)),
+            before.locate(&named, None)
         );
     }
 
@@ -579,7 +571,7 @@ mod tests {
         // About four characters to a token.
         assert!(list.len() / 4 < LIST_TOKENS, "{}", list.len());
         assert!(list.contains("[100] ") && !list.contains("Print"), "{list}");
-        let print = screen.locate(&Place::Named("Print".into())).unwrap();
+        let print = screen.locate(&Place::Named("Print".into()), None).unwrap();
         assert_eq!(print.1.unwrap().id, 501);
     }
 
@@ -641,19 +633,22 @@ mod tests {
         };
         let send = element(2, "Send", Rect::new(200.0, 100.0, 40.0, 20.0));
         let (position, found) = look(vec![send.clone()])
-            .locate(&Place::Pointer)
+            .locate(&Place::Pointer, None)
             .map(|(position, found)| (position, found.map(|found| found.label.clone())))
             .unwrap();
         assert_eq!((position, found.as_deref()), (at, Some("Send")));
 
         // Nothing there has a name: the gate has to know that.
-        assert_eq!(look(Vec::new()).locate(&Place::Pointer), Ok((at, None)));
+        assert_eq!(
+            look(Vec::new()).locate(&Place::Pointer, None),
+            Ok((at, None))
+        );
         let off = Element {
             enabled: false,
             ..send
         };
         assert!(usable(&off).unwrap_err().contains("disabled"));
-        assert!(observation().locate(&Place::Pointer).is_err());
+        assert!(observation().locate(&Place::Pointer, None).is_err());
     }
 
     #[test]

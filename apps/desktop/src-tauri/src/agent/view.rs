@@ -17,6 +17,8 @@ pub struct View {
     phase: Phase,
     /// A pause that ends when the user stops using the computer.
     continues_alone: bool,
+    /// The user has pressed Pause, and nothing waits for them until they go on.
+    held: bool,
     mode: ModeName,
     /// What the user asked for.
     request: String,
@@ -69,7 +71,17 @@ pub struct Question {
     pub permission: Option<Permission>,
     /// It is about a password or a code. The user enters it in the app that
     /// wants it, and only says that they have.
-    pub theirs: bool,
+    pub theirs: Option<Theirs>,
+}
+
+/// How sure Sky-Dev is that something is the user's alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theirs {
+    Surely,
+    /// "Shall Chrome save the password?" only mentions one, so a yes or a no is
+    /// an answer as well.
+    Perhaps,
 }
 
 /// What becomes of something that the user says while a task runs.
@@ -81,6 +93,9 @@ pub enum Words {
     Answer(u64),
     /// They may be a password or a code, so nobody gets them.
     Refused,
+    /// Sky-Dev waits for a yes or a no, and nobody can allow something by
+    /// saying or typing it.
+    NoPermission,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,13 +137,33 @@ impl View {
         self.wish.push_str(wish);
     }
 
+    /// An answer says what they want as well.
+    pub fn add_answer(&mut self, answer: &str) {
+        if let Some(question) = &self.question {
+            let text = format!("\n(Asked: {}) {answer}", question.text);
+            self.wish.push_str(&text);
+        }
+    }
+
     /// What words are for right now.
-    pub fn takes_words_as(&self) -> Words {
+    pub fn takes_words_as(&self, words: &str) -> Words {
+        /// A "yes" is no longer than this in any language. More words are
+        /// something new.
+        const LONGEST_YES: (usize, usize) = (2, 16);
+        let is_short = words.split_whitespace().count() <= LONGEST_YES.0
+            && words.chars().count() <= LONGEST_YES.1;
         match &self.question {
-            Some(question) if question.theirs => Words::Refused,
+            Some(question) if question.theirs.is_some() => Words::Refused,
             Some(question) if question.permission.is_none() => Words::Answer(question.id),
+            Some(_) if is_short => Words::NoPermission,
             _ => Words::Change,
         }
+    }
+
+    /// Whether the user is asked something that they can answer in words.
+    pub fn is_asking(&self) -> bool {
+        let question = self.question.as_ref();
+        question.is_some_and(|open| open.theirs.is_none() && open.permission.is_none())
     }
 
     pub fn end(&mut self, worked: bool, text: String) {
@@ -205,7 +240,14 @@ impl View {
         }
     }
 
+    /// The same because the user has asked for it.
+    pub fn hold(&mut self) {
+        self.held = true;
+        self.pause(false);
+    }
+
     pub fn resume(&mut self) {
+        self.held = false;
         if self.phase == Phase::Paused {
             self.phase = Phase::Working;
         }
@@ -348,7 +390,7 @@ mod tests {
             id: 3,
             text: "Which Ana?".to_owned(),
             permission: None,
-            theirs: false,
+            theirs: None,
         });
         assert!(!view.guides());
         view.answered(3);
@@ -409,6 +451,14 @@ mod tests {
         view.start("Share it with Ana", ModeName::Guide);
         view.change("Not Ana, Bob");
         assert_eq!(view.wish(), "Share it with Ana\nThen: Not Ana, Bob");
+        view.ask(Question {
+            id: 7,
+            text: "Which Bob?".to_owned(),
+            permission: None,
+            theirs: None,
+        });
+        view.add_answer("From work");
+        assert!(view.wish().ends_with("Bob\n(Asked: Which Bob?) From work"));
         view.start("Something else", ModeName::Guide);
         assert_eq!(view.wish(), "Something else");
     }
@@ -417,21 +467,26 @@ mod tests {
     fn words_go_where_they_belong() {
         let mut view = View::default();
         view.start("Sign in", ModeName::Control);
-        assert_eq!(view.takes_words_as(), Words::Change);
+        assert_eq!(view.takes_words_as("yes"), Words::Change);
+        assert!(!view.is_asking());
         let question = Question {
             id: 7,
             text: "Which Ana?".to_owned(),
             permission: None,
-            theirs: false,
+            theirs: None,
         };
         view.ask(question.clone());
-        assert_eq!(view.takes_words_as(), Words::Answer(7));
+        assert_eq!(view.takes_words_as("Yes"), Words::Answer(7));
+        assert!(view.is_asking());
         // What is typed now may be the password.
-        view.ask(Question {
-            theirs: true,
-            ..question.clone()
-        });
-        assert_eq!(view.takes_words_as(), Words::Refused);
+        for theirs in [Theirs::Surely, Theirs::Perhaps] {
+            view.ask(Question {
+                theirs: Some(theirs),
+                ..question.clone()
+            });
+            assert_eq!(view.takes_words_as("yes"), Words::Refused);
+            assert!(!view.is_asking());
+        }
         // Nobody can allow something by saying anything.
         view.ask(Question {
             permission: Some(Permission {
@@ -441,9 +496,19 @@ mod tests {
             }),
             ..question
         });
-        assert_eq!(view.takes_words_as(), Words::Change);
+        assert!(!view.is_asking());
+        for short in ["Yes", "Okay, allow!", "हाँ", "はい"] {
+            assert_eq!(view.takes_words_as(short), Words::NoPermission, "{short}");
+        }
+        // They want something else now, and the question goes away.
+        for wish in [
+            "No, send it to Bob",
+            "先不要发送，改成给鲍勃发送那封邮件吧，谢谢",
+        ] {
+            assert_eq!(view.takes_words_as(wish), Words::Change, "{wish}");
+        }
         view.answered(7);
-        assert_eq!(view.takes_words_as(), Words::Change);
+        assert_eq!(view.takes_words_as("yes"), Words::Change);
     }
 
     #[test]

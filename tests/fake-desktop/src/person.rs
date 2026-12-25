@@ -3,7 +3,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-use sky_core::{Confirmation, Event, Person};
+use sky_core::{Confirmation, Event, HandedBack, Person};
 use tokio::sync::Notify;
 
 /// How the pretend user reacts.
@@ -100,7 +100,7 @@ impl Person for FakePerson {
         }
     }
 
-    async fn hand_over(&self, request: &str) -> bool {
+    async fn hand_over(&self, request: &str, _perhaps: bool) -> HandedBack {
         self.handed_over.lock().unwrap().push(request.to_owned());
         self.noticed.notify_one();
         let action = self.when_asked.lock().unwrap().take();
@@ -108,8 +108,8 @@ impl Person for FakePerson {
             action();
         }
         match self.answers {
-            Answers::Yes => true,
-            Answers::No => false,
+            Answers::Yes => HandedBack::Done,
+            Answers::No => HandedBack::No,
             Answers::Never => pending().await,
         }
     }

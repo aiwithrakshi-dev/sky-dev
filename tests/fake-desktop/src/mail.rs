@@ -1,4 +1,7 @@
-use std::sync::{Mutex, MutexGuard};
+use std::{
+    sync::{Mutex, MutexGuard},
+    time::Instant,
+};
 
 use sky_core::{Desktop, Glance, Hands, Move, Observation, Shot, StepReport};
 use sky_platform::{
@@ -28,9 +31,27 @@ const SWITCH: UserInput = UserInput::KeyDown {
     switches: true,
 };
 
+/// These are open all the time, behind the mail app.
+const OPEN: [&str; 2] = ["Bank", "Chat"];
+
+/// Another one for each app.
+fn window_of(app: &str) -> WindowId {
+    WindowId(app.bytes().map(u64::from).sum())
+}
+
+/// The boxes for choosing mails. "All" ticks the others as well.
+const ALL: &str = "All";
+const MAILS: [&str; 2] = ["Ana", "Bob"];
+
+type Happening = Box<dyn FnOnce() + Send>;
+
 /// A mail app that fills the only display.
 #[derive(Default)]
-pub struct MailApp(Mutex<State>);
+pub struct MailApp {
+    state: Mutex<State>,
+    /// Happens while the screen is looked at for the nth time.
+    when_looked: Mutex<Option<(u32, Happening)>>,
+}
 
 #[derive(Default)]
 struct State {
@@ -59,17 +80,25 @@ struct State {
     printed: bool,
     /// Another app that the user has switched to.
     elsewhere: Option<OpenWindow>,
+    /// The user has clicked into the bar, so nobody can tell what is in front.
+    bar_has_keyboard: bool,
+    /// When the user last did something, as far as the system knows.
+    touched: Option<Instant>,
     /// Lies over everything, and is in no list: its role and its name.
     on_top: Option<(&'static str, &'static str)>,
     /// How many looks fail, because the system hides the screen.
     hidden: u32,
     /// It is grey, and cannot be used.
     disabled: Option<&'static str>,
+    /// The mails can be chosen, and those that are.
+    can_choose: bool,
+    chosen: Vec<&'static str>,
+    deleted: Vec<&'static str>,
 }
 
 impl MailApp {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap()
+        self.state.lock().unwrap()
     }
 
     /// Messages that were sent, as recipient and text.
@@ -153,11 +182,37 @@ impl MailApp {
     /// Returns what the system tells about it.
     pub fn is_left_for(&self, app: Option<&str>) -> Vec<UserInput> {
         self.state().elsewhere = app.map(|app| OpenWindow {
-            id: WindowId(2),
+            id: window_of(app),
             app: app.to_owned(),
             title: app.to_owned(),
         });
         vec![SWITCH, SWITCH, KEY_UP, KEY_UP]
+    }
+
+    /// Something happens while the screen is looked at for the nth time.
+    pub fn when_looked(&self, nth: u32, action: impl FnOnce() + Send + 'static) {
+        *self.when_looked.lock().unwrap() = Some((nth, Box::new(action)));
+    }
+
+    /// Every mail gets a box to tick, and one box ticks them all.
+    pub fn lets_choose(&self) {
+        self.state().can_choose = true;
+    }
+
+    /// The mails that were deleted.
+    pub fn deleted(&self) -> Vec<&'static str> {
+        self.state().deleted.clone()
+    }
+
+    /// The user uses the bar, or goes on in the app behind it.
+    pub fn bar_has_keyboard(&self, has: bool) {
+        self.state().bar_has_keyboard = has;
+    }
+
+    /// The user taps on another app with a finger. No event tells of it.
+    pub fn is_left_with_a_finger(&self, app: &str, now: Instant) {
+        self.is_left_for(Some(app));
+        self.state().touched = Some(now);
     }
 
     /// The page loads anew, and builds all of its controls anew.
@@ -221,6 +276,10 @@ impl State {
             ]);
         }
         controls.push((MORE, "button", 8, None));
+        if self.can_choose {
+            let rows = [ALL, MAILS[0], MAILS[1]].into_iter().zip(5..);
+            controls.extend(rows.map(|(name, row)| (name, "checkbox", row, None)));
+        }
         if self.menu.is_some_and(|appears| self.looks >= appears) {
             controls.push((PRINT, "menu item", 9, None));
         }
@@ -245,7 +304,7 @@ impl State {
             view: None,
             enabled: self.disabled != Some(name),
             focused: self.focused == Some(name),
-            on: None,
+            on: (role == "checkbox").then(|| self.chosen.contains(&name)),
             secure: name == PASSWORD,
         }
     }
@@ -270,7 +329,22 @@ impl State {
         self.focused = (role == "text field").then_some(name);
         match name {
             "New message" => self.composing = true,
+            "Delete all mail" if self.can_choose => self.deleted = self.chosen.clone(),
             "Delete all mail" => self.emptied = true,
+            // The field shows how many there are, as a box for the size of
+            // letters shows the one of what is chosen.
+            "Sync" if self.composing => self.to = "14".to_owned(),
+            ALL => {
+                let has_all = self.chosen.len() == MAILS.len();
+                self.chosen = if has_all { Vec::new() } else { MAILS.to_vec() };
+            }
+            mail if MAILS.contains(&mail) => {
+                if self.chosen.contains(&mail) {
+                    self.chosen.retain(|chosen| *chosen != mail);
+                } else {
+                    self.chosen.push(mail);
+                }
+            }
             MORE => {
                 self.menu = match self.menu {
                     Some(_) => None,
@@ -303,8 +377,17 @@ impl State {
 #[async_trait::async_trait]
 impl Desktop for MailApp {
     async fn observe(&self) -> Result<Observation, PlatformError> {
+        let look = self.state().looks + 1;
+        let happening = self
+            .when_looked
+            .lock()
+            .unwrap()
+            .take_if(|(nth, _)| *nth == look);
+        if let Some((_, happens)) = happening {
+            happens();
+        }
         let mut state = self.state();
-        state.looks += 1;
+        state.looks = look;
         if state.hidden > 0 {
             state.hidden -= 1;
             return Err(PlatformError::system(
@@ -418,12 +501,20 @@ impl Desktop for MailApp {
         });
         Glance {
             controls: control.into_iter().collect(),
-            front: Some(state.window()),
+            front: (!state.bar_has_keyboard).then(|| state.window()),
+            last_input: state.touched,
         }
     }
 
+    async fn behind_the_bar(&self) -> Option<OpenWindow> {
+        Some(self.state().window())
+    }
+
     async fn open_windows(&self) -> Vec<WindowId> {
-        vec![WindowId(1), WindowId(2)]
+        [WindowId(1)]
+            .into_iter()
+            .chain(OPEN.map(window_of))
+            .collect()
     }
 
     async fn wipe(&self) {

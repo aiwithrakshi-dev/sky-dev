@@ -1036,7 +1036,9 @@ async fn understand(
     };
     let meant = words::understand(&transcript.text, &now);
     let mut action = words::decide(agent::situation(app), meant, held);
-    if !held && agent::is_elsewhere(app) {
+    if held && agent::is_asking(app) {
+        action = action.as_an_answer(&transcript.text);
+    } else if !held && agent::is_elsewhere(app) {
         action = action.heard_elsewhere();
     }
     let name = action.name();

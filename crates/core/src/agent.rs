@@ -21,8 +21,8 @@ use tokio::time::{self, sleep, timeout};
 use crate::{
     Caution, Glance, Observation, Risk, Session, Target, Verdict,
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
-    follow::{self, Follow, Followed, Surroundings},
-    gate::{asks_for_a_secret, judge, trick_at},
+    follow::{self, Follow, Followed, Surroundings, may_have_done},
+    gate::{asks_for_a_secret, judge, starts_things, trick_at},
     prompt, screen,
     session::now,
 };
@@ -33,6 +33,7 @@ const REPLY_TOKENS: u32 = 16_000;
 const MOST_MISTAKES: u32 = 5;
 /// The same step again and again gets nowhere.
 const MOST_REPEATS: u32 = 3;
+const MOST_REPEATS_IN_A_PREVIEW: u32 = 10;
 /// Steps from one reply. More would be a model that does not look where it
 /// is going.
 const MOST_AT_ONCE: usize = 5;
@@ -45,6 +46,9 @@ const TICK: Duration = Duration::from_millis(150);
 /// How long a control may take to appear that a step before it brings up.
 const TIME_TO_APPEAR: Duration = Duration::from_secs(3);
 const LOOK_AGAIN: Duration = Duration::from_millis(300);
+/// How long an app may take to open after the step that opens it. What comes up
+/// later has nothing to do with it.
+const TIME_TO_OPEN: Duration = Duration::from_secs(20);
 /// How often Sky-Dev looks whether the user is back from another app.
 const LOOK_FOR_THEM: Duration = Duration::from_millis(500);
 /// While the system asks for a password, it hides the screen. The user needs a
@@ -76,6 +80,12 @@ pub trait Desktop: Send + Sync {
         Glance::default()
     }
 
+    /// The window that the user worked in before they used one of Sky-Dev's
+    /// own. `None` if nobody knows.
+    async fn behind_the_bar(&self) -> Option<OpenWindow> {
+        None
+    }
+
     /// Every window that is open, so that a new one can be told from them.
     async fn open_windows(&self) -> Vec<WindowId> {
         Vec::new()
@@ -101,11 +111,21 @@ pub trait Person: Send + Sync {
     async fn answer(&self, question: &str) -> Option<String>;
 
     /// Asks the user to do something that only they may do, such as entering a
-    /// password, and tells whether they have. There is nowhere to type it but
-    /// in the app that wants it.
-    async fn hand_over(&self, request: &str) -> bool;
+    /// password. There is nowhere to type it but in the app that wants it.
+    /// `perhaps` says that it may be no such thing, only a question about a
+    /// password.
+    async fn hand_over(&self, request: &str, perhaps: bool) -> HandedBack;
 
     fn tell(&self, event: Event);
+}
+
+/// What the user says when something was left to them. They choose one of these,
+/// so that nobody types a password here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandedBack {
+    Done,
+    Yes,
+    No,
 }
 
 /// A step with its places worked out, in screen units.
@@ -356,11 +376,53 @@ struct Reach<'a> {
     /// How many things the user was shown that are done. They count along.
     deeds: u32,
     /// The user has just done or said something about the task, so they are
-    /// where it goes on.
+    /// where it goes on. True for the next look, and for no other.
     in_touch: bool,
+    here: Here,
+    /// When the last step of a guide was over.
+    done_at: Option<Instant>,
+    /// An earlier step of the same reply was for typing.
+    typed: bool,
     /// The last step was left to the user, because it is about a password or a
     /// code.
     handed_over: bool,
+    /// What the user has just answered, with the question. It belongs to what
+    /// they want.
+    said: Option<String>,
+}
+
+/// Where a guide goes on: in the window that was looked at last, and in every
+/// one that has come up since then by itself. The step before has brought that
+/// one, and some apps take their time.
+#[derive(Debug, Default)]
+struct Here {
+    windows: Vec<OpenWindow>,
+    /// How often the task had been paused at the last look. Nobody knows what
+    /// the user did during a pause.
+    pauses: u64,
+}
+
+impl Here {
+    fn is_on(&mut self, screen: &Observation, pauses: u64) {
+        if let Some(front) = screen.in_front() {
+            self.windows = vec![front];
+        }
+        self.pauses = pauses;
+    }
+
+    /// Whether the user is there, with this window in front.
+    fn has(&mut self, front: &OpenWindow, session: &Session) -> bool {
+        let is_known = |known: &OpenWindow| follow::are_of_one_app(known, front);
+        if self.windows.is_empty() || self.windows.iter().any(is_known) {
+            return true;
+        }
+        let by_itself = session.pauses() == self.pauses && !session.has_begun();
+        if by_itself {
+            tracing::info!("a step has brought up another app");
+            self.windows.push(front.clone());
+        }
+        by_itself
+    }
 }
 
 /// What came of asking for permission.
@@ -409,6 +471,9 @@ struct Led<'a> {
     screen: &'a Observation,
     times: u32,
     session: &'a Session,
+    here: &'a mut Here,
+    /// When the step before was over.
+    done_at: Option<Instant>,
 }
 
 /// A question to the Decider that is not answered yet.
@@ -592,7 +657,11 @@ impl Agent {
             used: Vec::new(),
             deeds: 0,
             in_touch: true,
+            here: Here::default(),
+            done_at: None,
+            typed: false,
             handed_over: false,
+            said: None,
         }
     }
 
@@ -630,8 +699,8 @@ impl Agent {
                 wishes.push(wish);
                 is_new = true;
             }
-            if guides && !is_new && !reach.in_touch {
-                self.until_they_are_back(seen.as_ref(), session).await;
+            if guides && !mem::take(&mut reach.in_touch) && !is_new {
+                self.until_they_are_back(&mut reach.here, session).await;
                 if session.alone_for() >= self.settings.patience {
                     return Outcome::NobodyThere(self.settings.patience);
                 }
@@ -655,7 +724,9 @@ impl Agent {
             let moved = seen.as_ref().is_some_and(|before| now.differs_from(before));
             if moved && !guides {
                 last_step = None;
+                last_explanation = None;
             }
+            reach.here.is_on(&now, pauses);
             add_turn(&mut request.turns, &mut results, &mut news);
             let current = seen.insert(now);
 
@@ -669,6 +740,8 @@ impl Agent {
                 // The new wish makes this plan pointless.
                 () = session.until_instructed() => continue,
                 reply = self.plan(&request, session) => reply,
+                // Never comes to an end.
+                () = self.keep_track(&mut reach.here, session) => continue,
             };
             let reply = match reply {
                 Ok(reply) => reply,
@@ -703,8 +776,7 @@ impl Agent {
             // Whether the model has not seen yet what its steps did.
             let mut unseen = false;
             reach.used.clear();
-            // While the model was planning, the user may have gone away.
-            reach.in_touch = false;
+            reach.typed = false;
             for (index, call) in calls.iter().enumerate() {
                 if index == MOST_AT_ONCE {
                     skip = Some("Not done: at most five tools in one reply.");
@@ -725,7 +797,7 @@ impl Agent {
                         continue;
                     }
                 };
-                let alone = matches!(step.action, Action::Done(_) | Action::AskUser(_));
+                let alone = matches!(step.action, Action::Done(_) | Action::AskUser { .. });
                 if unseen && alone {
                     let reason =
                         "Not done: call this tool alone, once you have seen what your steps did.";
@@ -742,10 +814,11 @@ impl Agent {
                 // The steps before may have changed what is there, so this
                 // one is judged by a fresh look. A preview changes nothing.
                 if unseen && (reach.hands.is_some() || guides) || may_be_wrong {
-                    if guides && !reach.in_touch {
-                        let known = now.as_ref().unwrap_or(model_saw);
-                        self.until_they_are_back(Some(known), session).await;
+                    if guides && !mem::take(&mut reach.in_touch) {
+                        self.until_they_are_back(&mut reach.here, session).await;
                     }
+                    let paused = session.pauses();
+                    session.looks_again();
                     if guides {
                         self.person.tell(Event::Looking);
                     }
@@ -753,6 +826,7 @@ impl Agent {
                         Ok(fresh) => fresh,
                         Err(error) => return Outcome::ScreenFailed(error),
                     };
+                    reach.here.is_on(&fresh, paused);
                     let moved = fresh.changed_since(Some(model_saw)).next().is_some();
                     if moved && step.action.uses_pixels() {
                         let reason = "Not done: the screen has changed since your picture, so the place may be wrong. Look at the new picture.";
@@ -762,6 +836,7 @@ impl Agent {
                     }
                     if !guides && fresh.differs_from(now.as_ref().unwrap_or(model_saw)) {
                         last_step = None;
+                        last_explanation = None;
                     }
                     now = Some(fresh);
                 }
@@ -775,7 +850,14 @@ impl Agent {
                     &mut last_step
                 };
                 let times = repeats(last, &step.action);
-                if times >= MOST_REPEATS && !guides {
+                // In a preview nothing ever changes, and some pages have to be
+                // turned more than once.
+                let most = if reach.hands.is_some() {
+                    MOST_REPEATS
+                } else {
+                    MOST_REPEATS_IN_A_PREVIEW
+                };
+                if times >= most && !guides {
                     return Outcome::Stuck;
                 }
                 // Finishing is always possible.
@@ -801,6 +883,7 @@ impl Agent {
                     };
                     self.take_step(step, check, &mut reach).await
                 };
+                wishes.extend(reach.said.take());
                 match after {
                     After::End(outcome) => return outcome,
                     After::Result { text, failed } => {
@@ -828,7 +911,14 @@ impl Agent {
                 looked,
                 Err(PlatformError::System { .. } | PlatformError::TimedOut(_))
             );
-            if !(again && may_pass) || start.elapsed() >= TIME_TO_SEE_AGAIN {
+            // In a guide it is the user who enters the password, and they may
+            // have to find it first.
+            let most = if matches!(self.mode, Mode::Guide) {
+                self.settings.patience
+            } else {
+                TIME_TO_SEE_AGAIN
+            };
+            if !(again && may_pass) || start.elapsed() >= most {
                 return looked;
             }
             tracing::info!("could not look at the screen, trying again");
@@ -837,17 +927,13 @@ impl Agent {
     }
 
     /// What the user does in another app is their own business, so a guide does
-    /// not look at it. Waits until they are back in the app that was looked at
-    /// last, or have something to say.
-    async fn until_they_are_back(&self, screen: Option<&Observation>, session: &Session) {
-        let Some(before) = screen.and_then(Observation::in_front) else {
-            return;
-        };
+    /// not look at it. Waits until they are back where it goes on, or have
+    /// something to say.
+    async fn until_they_are_back(&self, here: &mut Here, session: &Session) {
         let mut told = false;
         loop {
             session.until_running().await;
-            let front = self.desktop.glance().await.front;
-            let is_back = front.is_none_or(|front| follow::are_of_one_app(&front, &before));
+            let is_back = here.windows.is_empty() || self.is_here(here, session).await;
             session.set_elsewhere(!is_back);
             if is_back
                 || session.has_instructions()
@@ -860,6 +946,33 @@ impl Agent {
                 self.person.tell(Event::Away);
             }
             sleep(LOOK_FOR_THEM).await;
+        }
+    }
+
+    /// Whether the user is where the guide goes on. As long as nobody can tell,
+    /// they are not.
+    async fn is_here(&self, here: &mut Here, session: &Session) -> bool {
+        let glance = self.desktop.glance().await;
+        session.last_used(glance.last_input);
+        // While the bar has the keyboard, the window behind it counts.
+        let front = match glance.front {
+            Some(front) => Some(front),
+            None => self.desktop.behind_the_bar().await,
+        };
+        front.is_some_and(|front| here.has(&front, session))
+    }
+
+    /// Notes what comes up by itself while the model plans a guide. By the time
+    /// that it has a plan, the user may have clicked there. Never returns.
+    async fn keep_track(&self, here: &mut Here, session: &Session) {
+        if !matches!(self.mode, Mode::Guide) {
+            pending::<()>().await;
+        }
+        loop {
+            sleep(LOOK_FOR_THEM).await;
+            if !session.is_paused() {
+                self.is_here(here, session).await;
+            }
         }
     }
 
@@ -901,24 +1014,30 @@ impl Agent {
     async fn take_step(&self, step: Step, check: Check<'_>, reach: &mut Reach<'_>) -> After {
         match &step.action {
             Action::Done(summary) => return After::End(Outcome::Finished(summary.clone())),
-            Action::AskUser(question) => {
+            Action::AskUser { question, private } => {
                 reach.in_touch = true;
-                let is_secret = mem::take(&mut reach.handed_over) || asks_for_a_secret(question);
+                let is_theirs = mem::take(&mut reach.handed_over) || *private;
                 let session = check.session;
-                return tokio::select! {
+                let answer = tokio::select! {
                     biased;
                     // Whoever types where the cursor is has answered as well.
-                    () = session.until_instructed() => After::failed(NEW_WISH),
+                    () = session.until_instructed() => return After::failed(NEW_WISH),
                     () = self.until_nobody_is_there(session) => {
-                        After::End(Outcome::NobodyThere(self.settings.patience))
+                        return After::End(Outcome::NobodyThere(self.settings.patience));
                     },
-                    after = self.ask(question, is_secret) => after,
+                    answer = self.ask(question, is_theirs) => answer,
+                };
+                return match answer {
+                    Ok(answer) => {
+                        let after = After::worked(prompt::said(&answer));
+                        reach.said = Some(prompt::answered(question, &answer));
+                        after
+                    }
+                    Err(after) => after,
                 };
             }
             Action::Wait(time) => {
                 sleep(*time).await;
-                // It is for something that comes up by itself, wherever that is.
-                reach.in_touch = true;
                 return After::worked("Waited.");
             }
             _ => {}
@@ -946,20 +1065,21 @@ impl Agent {
         }
     }
 
-    /// Asks the user something. `is_secret` if the answer is a password or a
-    /// code: then they enter it themselves, and Sky-Dev only hears that they
-    /// have.
-    async fn ask(&self, question: &str, is_secret: bool) -> After {
-        if is_secret {
-            return if self.person.hand_over(question).await {
-                After::worked("The person says that they have done it. Check the screen.")
-            } else {
-                After::failed("The person did not want to do it.")
-            };
+    /// Asks the user something, and returns what they say. `is_theirs` if it is
+    /// about a password or a code: then they enter it themselves, and Sky-Dev
+    /// only hears that they have. The error is what the model hears otherwise.
+    async fn ask(&self, question: &str, is_theirs: bool) -> Result<String, After> {
+        if !is_theirs && !asks_for_a_secret(question) {
+            let answer = self.person.answer(question).await;
+            return answer.ok_or_else(|| After::failed("The person did not want to answer."));
         }
-        match self.person.answer(question).await {
-            Some(answer) => After::worked(prompt::said(&answer)),
-            None => After::failed("The person did not want to answer."),
+        match self.person.hand_over(question, !is_theirs).await {
+            HandedBack::Done => Err(After::worked(
+                "The person says that they have done it. Check the screen.",
+            )),
+            HandedBack::No if is_theirs => Err(After::failed("The person did not want to do it.")),
+            HandedBack::No => Ok("No.".to_owned()),
+            HandedBack::Yes => Ok("Yes.".to_owned()),
         }
     }
 
@@ -997,7 +1117,7 @@ impl Agent {
             Action::FocusWindow(title) => {
                 return nothing(Some(Move::FocusWindow(title.clone())));
             }
-            Action::Wait(_) | Action::AskUser(_) | Action::Done(_) => return nothing(None),
+            Action::Wait(_) | Action::AskUser { .. } | Action::Done(_) => return nothing(None),
             Action::Click { .. }
             | Action::Scroll { .. }
             | Action::Fill { .. }
@@ -1068,7 +1188,7 @@ impl Agent {
         screen: &Observation,
         planned: Option<&Observation>,
     ) -> Result<Spot, String> {
-        let (at, element) = screen.locate_since(place, planned)?;
+        let (at, element) = screen.locate(place, planned)?;
         let listed = Spot {
             at,
             element: element.cloned(),
@@ -1231,7 +1351,7 @@ impl Agent {
     /// Shows the user a step of a guide, and waits until they have done it.
     async fn lead(&self, step: &Step, check: Check<'_>, reach: &mut Reach<'_>) -> After {
         let session = check.session;
-        let fresh = self.look_for(&step.action, &check).await;
+        let fresh = self.look_for(&step.action, &check, &mut reach.here).await;
         let screen = fresh.as_ref().unwrap_or(check.screen);
         let aim = match self.aim(&step.action, screen, Some(check.planned)).await {
             Ok(aim) => aim,
@@ -1250,10 +1370,17 @@ impl Agent {
             // An earlier step of this reply may have been about it. What the
             // model saw was before that one.
             let use_of_it = (now.id, movement.deed());
+            // A step before it may have changed this control as well. Only what
+            // the user has done themselves is done.
+            let may_be_theirs = || {
+                !check.follows
+                    || reach.typed && matches!(movement, Move::TypeText(_))
+                    || session.with_input(|input| (may_have_done(&movement, now, input), 0))
+            };
             let planned = check
                 .planned
                 .element(now.id)
-                .filter(|_| !reach.used.contains(&use_of_it));
+                .filter(|_| !reach.used.contains(&use_of_it) && may_be_theirs());
             if follow::is_done(&movement, planned, now) {
                 session.with_input(|input| ((), follow::used_by(&movement, now, input)));
                 return After::worked("The person has already done this step.");
@@ -1267,12 +1394,11 @@ impl Agent {
         report.for_the_user = verdict == Verdict::HandOver;
         if let Verdict::Ask(risk) = verdict {
             if risk.is_a_common_trick() {
-                reach.in_touch = true;
                 match self
                     .may(session, report.description.clone(), risk.reason(), true)
                     .await
                 {
-                    Permission::Yes => {}
+                    Permission::Yes => reach.in_touch = true,
                     Permission::No => return After::failed(Refusal::NotAllowed.for_model()),
                     Permission::NewWish => return After::failed(NEW_WISH),
                 }
@@ -1305,6 +1431,7 @@ impl Agent {
                 .in_front()
                 .into_iter()
                 .chain(aim.inside.clone())
+                .chain(reach.here.windows.iter().cloned())
                 .collect(),
             open: Vec::new(),
         };
@@ -1315,8 +1442,12 @@ impl Agent {
             screen,
             times: check.times,
             session,
+            here: &mut reach.here,
+            done_at: reach.done_at,
         };
         let after = self.until_done(led, doubt).await;
+        reach.done_at = Some(now());
+        reach.typed |= matches!(step.action, Action::Fill { .. });
         reach.in_touch = true;
         session.set_elsewhere(false);
         self.desktop.wipe().await;
@@ -1325,13 +1456,18 @@ impl Agent {
 
     /// Waits for a control that the step before brings up, such as an item of
     /// a menu. `None` if the last look at the screen already has it.
-    async fn look_for(&self, action: &Action, check: &Check<'_>) -> Option<Observation> {
+    async fn look_for(
+        &self,
+        action: &Action,
+        check: &Check<'_>,
+        here: &mut Here,
+    ) -> Option<Observation> {
         let place = action
             .place()
             .filter(|place| matches!(place, Place::Named(_)))?;
         let is_there = |screen: &Observation| {
             screen
-                .locate_since(place, Some(check.planned))
+                .locate(place, Some(check.planned))
                 .is_ok_and(|(_, control)| control.is_none_or(|control| control.enabled))
         };
         let start = time::Instant::now();
@@ -1339,7 +1475,7 @@ impl Agent {
         while !is_there(fresh.as_ref().unwrap_or(check.screen)) && start.elapsed() < TIME_TO_APPEAR
         {
             sleep(LOOK_AGAIN).await;
-            check.session.until_running().await;
+            self.until_they_are_back(here, check.session).await;
             match self.desktop.observe().await {
                 Ok(now) => fresh = Some(now),
                 Err(error) => {
@@ -1359,10 +1495,15 @@ impl Agent {
             screen,
             times,
             session,
+            here,
+            done_at,
         } = led;
         let mut pauses = session.pauses();
-        self.show(&report).await;
-        self.person.tell(Event::YourTurn);
+        // Otherwise it is shown once they go on.
+        if !session.is_paused() {
+            self.show(&report).await;
+            self.person.tell(Event::YourTurn);
+        }
         let mut shown = now();
         if matches!(movement, Move::OpenApp(_) | Move::FocusWindow(_)) {
             spots.open = self.desktop.open_windows().await;
@@ -1378,7 +1519,18 @@ impl Agent {
             )
         };
         let mut follow = begin(&report, shown);
-        follow.keep_up(&self.desktop.glance().await, shown);
+        // What comes up by itself soon after a step was brought by it.
+        let mut keep_up = |follow: &mut Follow, glance: &Glance, has_paused: bool| {
+            session.last_used(glance.last_input);
+            let is_soon = done_at.is_some_and(|done| now() < done + TIME_TO_OPEN);
+            if let Some(front) = glance.front.as_ref().filter(|_| is_soon && !has_paused)
+                && here.has(front, session)
+            {
+                follow.goes_on_in(front);
+            }
+            follow.keep_up(glance, now());
+        };
+        keep_up(&mut follow, &self.desktop.glance().await, false);
         if follow.is_away() && !session.with_input(|input| (follow.has_led_away(input), 0)) {
             // What they did there may look like this step.
             session.forget_input();
@@ -1400,8 +1552,9 @@ impl Agent {
                 None => sleep(TICK).await,
             }
 
-            // Also when it was over in a moment.
-            if session.pauses() != pauses {
+            // Also when it was over in a moment, or began before the step was
+            // shown.
+            if session.is_paused() || session.pauses() != pauses {
                 self.desktop.wipe().await;
                 session.until_running().await;
                 pauses = session.pauses();
@@ -1432,7 +1585,7 @@ impl Agent {
             }
 
             let glance = self.desktop.glance().await;
-            follow.keep_up(&glance, now());
+            keep_up(&mut follow, &glance, was_paused);
             session.set_elsewhere(follow.is_away());
             // While the bar has the keyboard, nobody knows what is behind it.
             let is_back = was_paused && glance.front.is_some();
@@ -1490,13 +1643,14 @@ impl Agent {
         tokio::select! {
             biased;
             () = session.until_instructed() => Permission::NewWish,
-            answer = timeout(confirmation.time, self.person.confirm(&confirmation)) => {
-                if answer == Ok(true) {
+            is_allowed = self.person.confirm(&confirmation) => {
+                if is_allowed {
                     Permission::Yes
                 } else {
                     Permission::No
                 }
             },
+            () = session.until_time_is_up(confirmation.time) => Permission::No,
         }
     }
 
@@ -1652,7 +1806,14 @@ fn describe(action: &Action, aim: &Aim, app: &str) -> String {
                 None => format!("Type{into}{place}"),
             }
         }
-        Action::PressKeys { written, .. } => format!("Press {written}{place}"),
+        Action::PressKeys { keys, written } => {
+            // What it starts says more than the key.
+            let starts = keys.as_slice() == [Key::Enter] && starts_things(&aim.target());
+            match aim.focused.as_ref().and_then(|field| field.value.as_ref()) {
+                Some(text) if starts => format!("Press {written} to open “{text}”{place}"),
+                _ => format!("Press {written}{place}"),
+            }
+        }
         Action::OpenApp(name) => format!("Open {name}"),
         Action::FocusWindow(title) => format!("Switch to the window “{title}”"),
         Action::Annotate {
@@ -1660,7 +1821,7 @@ fn describe(action: &Action, aim: &Aim, app: &str) -> String {
         } => format!("Note: {text}"),
         Action::Annotate { .. } => format!("Point out {what}{place}"),
         Action::Wait(time) => format!("Wait {:.1} seconds", time.as_secs_f64()),
-        Action::AskUser(question) => question.clone(),
+        Action::AskUser { question, .. } => question.clone(),
         Action::Done(summary) => summary.clone(),
     }
 }

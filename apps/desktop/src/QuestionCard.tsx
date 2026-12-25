@@ -3,14 +3,20 @@ import { useEffect, useState } from "react";
 import { answer, type Question } from "./ipc";
 import { muted, quietButton } from "./ui";
 
-export function QuestionCard({ question }: { question: Question }) {
+interface Props {
+  question: Question;
+  /** The user has pressed Pause. */
+  held: boolean;
+}
+
+export function QuestionCard({ question, held }: Props) {
   const reply = (text: string | null) => answer(question.id, text);
 
   if (question.permission) {
     const { reason, seconds, onlyShows } = question.permission;
     return (
       <section role="alertdialog" aria-labelledby="question">
-        <h2 id="question" className="font-medium wrap-break-word">
+        <h2 id="question" className={title}>
           {onlyShows && "The next step is: "}
           {question.text}
         </h2>
@@ -25,7 +31,7 @@ export function QuestionCard({ question }: { question: Question }) {
         ) : (
           <p className="mt-1">Allow this? Sky-Dev asks because {reason}.</p>
         )}
-        <Countdown seconds={seconds} />
+        <Countdown seconds={seconds} held={held} />
         <div className="mt-3 flex gap-2">
           <button type="button" className={quietButton} onClick={() => void reply(null)}>
             {onlyShows ? "Leave it out" : "Do not allow"}
@@ -38,22 +44,28 @@ export function QuestionCard({ question }: { question: Question }) {
     );
   }
   // An answer is typed in the bar, where the cursor is anyway.
+  const { theirs } = question;
   return (
     <section aria-labelledby="question">
-      <h2 id="question" className="font-medium wrap-break-word">
+      <h2 id="question" className={title}>
         {question.text}
       </h2>
       <p className="mt-1">
-        {question.theirs
+        {theirs
           ? "Do it in the app itself. Sky-Dev does not take passwords or codes."
           : "Type your answer in the bar."}
       </p>
       <div className="mt-3 flex gap-2">
         <button type="button" className={quietButton} onClick={() => void reply(null)}>
-          Skip
+          {theirs === "perhaps" ? "No" : "Skip"}
         </button>
-        {question.theirs && (
+        {theirs === "perhaps" && (
           <button type="button" className={quietButton} onClick={() => void reply("yes")}>
+            Yes
+          </button>
+        )}
+        {theirs && (
+          <button type="button" className={quietButton} onClick={() => void reply("done")}>
             I have done it
           </button>
         )}
@@ -62,16 +74,26 @@ export function QuestionCard({ question }: { question: Question }) {
   );
 }
 
+/** It may name a whole letter, and the buttons have to stay in sight. */
+const title = "max-h-40 overflow-y-auto font-medium wrap-break-word whitespace-pre-wrap";
+
 /** Only shows the time. Rust decides when it is over. */
-function Countdown({ seconds }: { seconds: number }) {
+function Countdown({ seconds, held }: { seconds: number; held: boolean }) {
   const [left, setLeft] = useState(seconds);
   useEffect(() => {
+    if (held) return;
     const timer = setInterval(() => {
       setLeft((left) => Math.max(0, left - 1));
     }, 1000);
     return () => {
       clearInterval(timer);
     };
-  }, []);
-  return <p className={`mt-1 tabular-nums ${muted}`}>No answer in {left} seconds means no.</p>;
+  }, [held]);
+  return (
+    <p className={`mt-1 tabular-nums ${muted}`}>
+      {held
+        ? "Take your time. The question waits until you go on."
+        : `No answer in ${left.toString()} seconds means no.`}
+    </p>
+  );
 }

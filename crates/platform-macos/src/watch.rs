@@ -22,6 +22,10 @@ use sky_platform::{
 const ACTION: &str = "Listening for the Esc key";
 const ESCAPE: i64 = 53;
 const TAB: i64 = 48;
+const SPACE: i64 = 49;
+const ARROWS: [i64; 4] = [123, 124, 125, 126];
+/// From 1 to 9, as they lie side by side.
+const DIGITS: [i64; 9] = [18, 19, 20, 21, 23, 22, 26, 28, 25];
 
 const LISTENED_TO: [CGEventType; 13] = [
     CGEventType::KeyDown,
@@ -140,6 +144,18 @@ impl Drop for Running {
     }
 }
 
+/// Whether a key is one of those that bring another app to the front: Tab with
+/// Command, the ones for Spotlight and programs like it, and those that go to
+/// another space.
+fn switches_apps(key: i64, flags: CGEventFlags) -> bool {
+    let command = flags.contains(CGEventFlags::MaskCommand);
+    let option = flags.contains(CGEventFlags::MaskAlternate);
+    let control = flags.contains(CGEventFlags::MaskControl);
+    command && [TAB, SPACE].contains(&key)
+        || option && key == SPACE
+        || control && (ARROWS.contains(&key) || DIGITS.contains(&key))
+}
+
 unsafe extern "C-unwind" fn on_event(
     _proxy: CGEventTapProxy,
     kind: CGEventType,
@@ -170,7 +186,7 @@ unsafe extern "C-unwind" fn on_event(
     let key = field(CGEventField::KeyboardEventKeycode);
     let flags = CGEvent::flags(current);
     let escape = key == ESCAPE;
-    let switches = key == TAB && flags.contains(CGEventFlags::MaskCommand);
+    let switches = switches_apps(key, flags);
     let position = CGEvent::location(current);
     let at = Point::new(position.x, position.y);
     // With Control held, the left button is the right one.
@@ -203,4 +219,33 @@ unsafe extern "C-unwind" fn on_event(
         at: Instant::now(),
     });
     event.as_ptr()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_that_lead_away_are_told_from_others() {
+        let (command, option, control) = (
+            CGEventFlags::MaskCommand,
+            CGEventFlags::MaskAlternate,
+            CGEventFlags::MaskControl,
+        );
+        const S: i64 = 1;
+        for (key, flags, leads_away) in [
+            (TAB, command, true),
+            (SPACE, command, true),
+            (SPACE, option, true),
+            (ARROWS[1], control, true),
+            (DIGITS[0], control, true),
+            (TAB, CGEventFlags::empty(), false),
+            (SPACE, CGEventFlags::empty(), false),
+            (ARROWS[1], command, false),
+            (S, command, false),
+            (S, control, false),
+        ] {
+            assert_eq!(switches_apps(key, flags), leads_away, "{key} {flags:?}");
+        }
+    }
 }

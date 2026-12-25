@@ -4,14 +4,17 @@ use std::{
     collections::VecDeque,
     sync::{
         Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use sky_platform::{Point, UserEvent, UserInput};
+use sky_platform::{KNOWS_WHERE_CLICKS_GO, Point, UserEvent, UserInput};
 use sky_providers::CancellationToken;
-use tokio::sync::{Notify, watch};
+use tokio::{
+    sync::{Notify, watch},
+    time::sleep,
+};
 
 /// Of what the user does. Only the end of it says whether a step is over, so
 /// the oldest is forgotten first.
@@ -19,6 +22,10 @@ const MOST_INPUT: usize = 256;
 /// Whoever presses "I did it" in the moment in which a step appears means the
 /// one before it.
 const TIME_TO_SEE_IT: Duration = Duration::from_millis(400);
+/// Events come this much later than the system knows of them, at most.
+const TIME_TO_TELL: Duration = Duration::from_millis(250);
+/// How often it is looked at whether the user holds the task.
+const TICK: Duration = Duration::from_millis(100);
 
 /// The same clock that events carry, as the task's timers see it: tests can
 /// make ten minutes pass at once.
@@ -31,6 +38,8 @@ pub(crate) fn now() -> Instant {
 pub struct Session {
     cancel: CancellationToken,
     paused: watch::Sender<bool>,
+    /// The user has paused it by themselves, and has something else to do.
+    held: AtomicBool,
     /// How often it was paused.
     pauses: AtomicU64,
     instructions: Mutex<VecDeque<String>>,
@@ -56,6 +65,9 @@ struct Guided {
     typed_to_us: bool,
     /// They are in another app than the one that the step is in.
     elsewhere: bool,
+    /// They clicked or pressed something in an app since the last look, or did
+    /// something that no event told of.
+    begun: bool,
 }
 
 impl Default for Guided {
@@ -67,6 +79,7 @@ impl Default for Guided {
             talking: false,
             typed_to_us: false,
             elsewhere: false,
+            begun: false,
         }
     }
 }
@@ -76,6 +89,7 @@ impl Default for Session {
         Self {
             cancel: CancellationToken::new(),
             paused: watch::Sender::new(false),
+            held: AtomicBool::new(false),
             pauses: AtomicU64::new(0),
             instructions: Mutex::default(),
             arrived: Notify::new(),
@@ -98,7 +112,15 @@ impl Session {
         self.paused.send_replace(true);
     }
 
+    /// The same because the user has asked for it. Until they go on, nothing
+    /// waits for an answer from them.
+    pub fn hold(&self) {
+        self.held.store(true, Ordering::Relaxed);
+        self.pause();
+    }
+
     pub fn resume(&self) {
+        self.held.store(false, Ordering::Relaxed);
         {
             let mut guided = self.guided();
             guided.last_sign = now();
@@ -156,13 +178,17 @@ impl Session {
         }
         match event.input {
             UserInput::PointerMoved(_) => return,
-            UserInput::KeyDown { .. } | UserInput::KeyUp { .. } => {
-                if guided.talking {
+            UserInput::KeyDown { .. } | UserInput::ButtonDown { .. } => {
+                let is_key = matches!(event.input, UserInput::KeyDown { .. });
+                if is_key && guided.talking {
                     return;
                 }
-                guided.typed_to_us |=
-                    event.in_our_window && matches!(event.input, UserInput::KeyDown { .. });
+                // Whoever goes on in their app has nothing more to say to us.
+                guided.typed_to_us = event.in_our_window && (is_key || guided.typed_to_us);
+                // Not every system knows at once whose window a click went to.
+                guided.begun |= !event.in_our_window || !is_key && !KNOWS_WHERE_CLICKS_GO;
             }
+            UserInput::KeyUp { .. } if guided.talking => return,
             // Two fingers on a touchpad turn it a hundred times.
             UserInput::Wheel => {
                 if let Some(last) = guided.input.last_mut()
@@ -238,12 +264,35 @@ impl Session {
         !self.guided().input.is_empty()
     }
 
+    /// Whether they did something in an app since the last look. What comes up
+    /// without that has come up by itself.
+    pub(crate) fn has_begun(&self) -> bool {
+        self.guided().begun
+    }
+
+    /// The screen is looked at once more, while what they did still counts for
+    /// the steps.
+    pub(crate) fn looks_again(&self) {
+        self.guided().begun = false;
+    }
+
+    /// The system knows that somebody did something at this moment. If no event
+    /// told of it, nobody knows what it was.
+    pub(crate) fn last_used(&self, at: Option<Instant>) {
+        let mut guided = self.guided();
+        if let Some(at) = at.filter(|at| *at > guided.last_sign + TIME_TO_TELL) {
+            guided.last_sign = at;
+            guided.begun = true;
+        }
+    }
+
     /// Everything they did so far is in the picture that is taken next, or
     /// belongs to a step that is over.
     pub(crate) fn forget_input(&self) {
         let mut guided = self.guided();
         guided.input.clear();
         guided.typed_to_us = false;
+        guided.begun = false;
     }
 
     /// A step is about to be shown. Whoever clicked the right thing before it
@@ -295,6 +344,18 @@ impl Session {
 
     pub(crate) fn cancel(&self) -> &CancellationToken {
         &self.cancel
+    }
+
+    /// Returns when the user has had so much time to answer. None of it passes
+    /// while they hold the task: somebody may have called.
+    pub(crate) async fn until_time_is_up(&self, mut left: Duration) {
+        while !left.is_zero() {
+            let piece = left.min(TICK);
+            sleep(piece).await;
+            if !self.held.load(Ordering::Relaxed) {
+                left -= piece;
+            }
+        }
     }
 
     pub(crate) async fn until_running(&self) {

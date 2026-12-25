@@ -62,6 +62,8 @@ const LOOK_AGAIN: Duration = Duration::from_millis(20);
 const LONGEST_NAME: usize = 60;
 const DOCTOR_IS_TESTING: &str = "Doctor is testing Sky-Dev right now. Try again when it is done.";
 const NOT_HERE: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself, then press “I have done it”.";
+const NOT_IN_WORDS: &str =
+    "Nothing is allowed by saying or typing it. Press one of the two buttons in the bar.";
 const NO_ESC: &str = "Sky-Dev cannot hear the Esc key, so it did not start in Control mode. Open Settings, then Doctor, and check the permissions.";
 /// The button "I need help" says this for the user. The model answers in the
 /// language it was asked in, and this is not it.
@@ -158,10 +160,10 @@ impl Task {
         tracing::info!("paused with the button");
         self.used_panel();
         self.takeover().held = true;
-        self.session.pause();
+        self.session.hold();
         // Somebody may have called.
         voice::hush(app);
-        view::update(app, |view| view.pause(false));
+        view::update(app, View::hold);
     }
 
     fn resume(&self, app: &AppHandle) {
@@ -254,14 +256,20 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
     if task.single {
         return Err(ModelsError::Told(task.is_busy().to_owned()));
     }
-    let words = view::read(app, View::takes_words_as);
-    if words == Words::Refused {
-        return Err(ModelsError::Told(NOT_HERE.to_owned()));
+    let words = view::read(app, |view| view.takes_words_as(&text));
+    let refusal = match words {
+        Words::Refused => Some(NOT_HERE),
+        Words::NoPermission => Some(NOT_IN_WORDS),
+        Words::Answer(_) | Words::Change => None,
+    };
+    if let Some(refusal) = refusal {
+        return Err(ModelsError::Told(refusal.to_owned()));
     }
     task.person.set_spoken(told.spoken);
     // Whatever was being read out is about how it was before.
     voice::hush(app);
     if let Words::Answer(question) = words {
+        view::update(app, |view| view.add_answer(&text));
         task.resume(app);
         task.person.receive(question, Some(text));
         return Ok(());
@@ -350,6 +358,11 @@ pub fn talks(app: &AppHandle, talking: bool) {
 /// What comes at the wrong moment does nothing.
 pub fn guides(app: &AppHandle) -> bool {
     view::read(app, View::guides)
+}
+
+/// Whether the user is asked something that they can answer in words.
+pub fn is_asking(app: &AppHandle) -> bool {
+    view::read(app, View::is_asking)
 }
 
 /// Whether a guide waits for the user to come back from another app.

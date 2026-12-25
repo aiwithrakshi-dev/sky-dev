@@ -17,7 +17,10 @@ use sky_platform::{
     UserInput, WindowId,
 };
 
-use crate::Move;
+use crate::{
+    Move,
+    gate::{START_MENUS, is_any},
+};
 
 /// After a click. By then the app has shown what came of it, and it was not the
 /// first half of a double click.
@@ -61,6 +64,9 @@ pub struct Glance {
     pub controls: Vec<Element>,
     /// The window in front that is not one of Sky-Dev's own.
     pub front: Option<OpenWindow>,
+    /// When anybody last used the computer, if the system knows of more than
+    /// the events tell: a finger on the screen makes no click in every app.
+    pub last_input: Option<Instant>,
 }
 
 /// What shows that a step was done.
@@ -119,9 +125,16 @@ pub(crate) struct Follow {
     /// When the user last went to another app, and when they were back.
     left: Option<Instant>,
     back: Option<Instant>,
+    /// Its own keys may look like those for going to another app.
+    holds_alt: bool,
+    /// Fewer keys than this are no text: one may be Tab, on the way to the
+    /// field.
+    least_keys: usize,
     /// How many events belong to a click that completes the step. Kept,
     /// because the control may move or go away with the click.
     clicked: Option<usize>,
+    /// Where that click was.
+    clicked_in: Option<Rect>,
     /// When something without an event showed that it is done.
     seen: Option<Instant>,
     /// Whether the system tells of clicks on our own windows. The bar may lie
@@ -181,9 +194,27 @@ impl Follow {
             open: spots.open,
             left: None,
             back: None,
+            holds_alt: matches!(
+                step,
+                Move::PressKeys(keys) if keys.contains(&Key::Alt) || keys.contains(&Key::Meta)
+            ),
+            least_keys: match step {
+                Move::TypeText(text) if text.chars().count() == 1 => 1,
+                _ => 2,
+            },
             clicked: None,
+            clicked_in: None,
             seen: None,
             knows_where_clicks_go: KNOWS_WHERE_CLICKS_GO,
+        }
+    }
+
+    /// This window has come up because of the step before, so the step can be
+    /// done there as well.
+    pub fn goes_on_in(&mut self, window: &OpenWindow) {
+        let is_known = self.windows.iter().any(|known| known.id == window.id);
+        if !self.windows.is_empty() && !is_known {
+            self.windows.push(window.clone());
         }
     }
 
@@ -291,7 +322,9 @@ impl Follow {
                 button: MouseButton::Left,
                 count: 1,
             } => before.on != now.on || takes_text(now) && now.focused && !before.focused,
-            Sign::Text => before.value != now.value,
+            // Whoever writes, pastes or dictates does it where the keyboard is.
+            // Other fields change by themselves.
+            Sign::Text => now.focused && before.value != now.value,
             // Something that is only covered stays where it is.
             Sign::Scroll => (before.bounds.x, before.bounds.y) != (now.bounds.x, now.bounds.y),
             _ => false,
@@ -314,10 +347,15 @@ impl Follow {
         }
 
         if let Some(done) = done {
-            // Whoever clicks on has finished typing.
-            let still_typing = self.sign == Sign::Text
-                && !input.iter().skip(done).any(|event| self.ends_typing(event));
-            let wait = if still_typing { THINKING } else { SETTLED };
+            // Whoever clicks on has finished typing, or has found what they
+            // were scrolling for.
+            let mut rest = input.iter().skip(done);
+            let still_at_it = match self.sign {
+                Sign::Text => !rest.any(|event| self.ends_typing(event)),
+                Sign::Scroll => !rest.any(is_button_down),
+                _ => false,
+            };
+            let wait = if still_at_it { THINKING } else { SETTLED };
             // Nothing from the other app is left for the next step.
             let used = done.max(self.before_they_were_back(input, Duration::ZERO));
             return quiet
@@ -327,13 +365,15 @@ impl Follow {
         if let Some(seen) = self.seen {
             let seen = self.back.map_or(seen, |back| seen.max(back));
             let quiet = quiet.unwrap_or(Duration::MAX);
-            let wait = if self.sign == Sign::Text {
+            let wait = if [Sign::Text, Sign::Scroll].contains(&self.sign) {
                 THINKING
             } else {
                 SETTLED
             };
             let over = now.saturating_duration_since(seen).min(quiet) >= wait;
-            return over.then_some(Followed::Did(input.len()));
+            // What came after it may already be the next step.
+            let used = input.iter().take_while(|event| event.at <= seen).count();
+            return over.then_some(Followed::Did(used));
         }
 
         let strays = || input.iter().filter(|event| self.is_something_else(event));
@@ -367,13 +407,34 @@ impl Follow {
     /// click on the taskbar does, or Enter in the Start menu. Then nothing else
     /// was begun between the two.
     fn led_there(&self, input: &[UserEvent], done: Option<usize>) -> bool {
+        let is_a_click = matches!(self.sign, Sign::Click { .. } | Sign::Drag(_));
+        let is_for_that = self.sign == Sign::Keys { switches: true };
+        let goes_on = |event: &UserEvent| match event.input {
+            // Many people click a link twice.
+            UserInput::ButtonDown { at, .. } => {
+                self.clicked_in.is_some_and(|area| area.contains(at))
+            }
+            // The first letters for the Start menu.
+            UserInput::KeyDown {
+                switches: false, ..
+            } => is_for_that,
+            _ => false,
+        };
+        // On a Mac, people go to another app by writing its name, and nothing
+        // else tells that they are not writing in this one.
+        let begins = self.before_they_were_back(input, Duration::ZERO);
+        let has_switched = |step: &[UserEvent]| {
+            let mut own = step.iter().skip(begins);
+            !is_a_click && !is_for_that && !self.holds_alt && own.any(switches)
+        };
         done.zip(self.left).is_some_and(|(done, left)| {
             let (step, after) = input.split_at(done.min(input.len()));
             step.last().is_none_or(|last| last.at <= left)
+                && !has_switched(step)
                 && !after
                     .iter()
                     .take_while(|event| event.at <= left)
-                    .any(begins_something)
+                    .any(|event| begins_something(event) && !goes_on(event))
         })
     }
 
@@ -388,32 +449,32 @@ impl Follow {
         })
     }
 
-    /// Which of the events can be clicks on what was pointed out. Whether
-    /// another app lies over a control can be told, but not over a spot without
-    /// one: there, only a click in the right app counts.
-    fn in_this_app(&self, input: &[UserEvent]) -> (usize, usize) {
-        if self.control.is_some() {
-            return (0, input.len());
-        }
+    /// Which of the events can be about the step: not those from while another
+    /// app was in front, wherever they were. `early` is how long before they
+    /// were back it may have begun.
+    fn in_this_app(&self, input: &[UserEvent], early: Duration) -> (usize, usize) {
         let end = match self.left {
             Some(left) if self.is_away() => {
                 input.iter().take_while(|event| event.at <= left).count()
             }
             _ => input.len(),
         };
-        let start = self.before_they_were_back(input, COMING_BACK);
-        (start.min(end), end)
+        (self.before_they_were_back(input, early).min(end), end)
     }
 
     /// How many of the events belong to the step, if they complete it.
     fn completed_by(&mut self, input: &[UserEvent]) -> Option<usize> {
         if let Sign::Click { button, count } = self.sign {
-            let (start, end) = self.in_this_app(input);
             // It may be the click that brings the app back to the front.
-            self.clicked = input
+            let (start, end) = self.in_this_app(input, COMING_BACK);
+            let clicked = input
                 .get(start..end)
                 .and_then(|input| self.clicked_by(input, button, count))
-                .map(|clicked| start + clicked)
+                .map(|clicked| start + clicked);
+            if clicked.is_some() {
+                self.clicked_in = self.area;
+            }
+            self.clicked = clicked
                 .or(self.clicked)
                 .filter(|clicked| *clicked <= input.len());
             return self.clicked.or_else(|| self.pressed_a_key(input));
@@ -424,8 +485,8 @@ impl Follow {
         } else {
             Duration::ZERO
         };
-        let elsewhere = self.before_they_were_back(input, early);
-        let input = input.get(elsewhere..)?;
+        let (elsewhere, end) = self.in_this_app(input, early);
+        let input = input.get(elsewhere..end)?;
         let turns_or_presses = |event: &UserEvent| event.input == UserInput::Wheel || is_key(event);
         let done = match self.sign {
             Sign::Drag(from) => dragged(input, from, self.area),
@@ -441,7 +502,10 @@ impl Follow {
                 },
                 is_button_down,
             ),
-            Sign::Text => run(input, is_key, |event| self.ends_typing(event)),
+            Sign::Text => run(input, is_key, |event| self.ends_typing(event)).filter(|done| {
+                let typed = input.iter().take(*done).filter(|event| is_key(event));
+                typed.count() >= self.least_keys
+            }),
             Sign::Click { .. } | Sign::App(_) | Sign::Window(_) => None,
         };
         done.map(|done| elsewhere + done)
@@ -508,6 +572,18 @@ impl Follow {
     }
 }
 
+/// Whether they may have done a step before it was shown: something fits it that
+/// no other step has used. Controls also change by themselves, as when a tick at
+/// "All" ticks the others.
+pub(crate) fn may_have_done(step: &Move, control: &Element, input: &[UserEvent]) -> bool {
+    input.iter().any(|event| match event.input {
+        UserInput::ButtonDown { at, .. } => {
+            !matches!(step, Move::Click { .. }) || control.bounds.contains(at)
+        }
+        _ => is_key(event),
+    })
+}
+
 /// How many of the events were a step that turned out to be done before it was
 /// shown. They must not count for the step after it.
 pub(crate) fn used_by(step: &Move, control: &Element, input: &[UserEvent]) -> usize {
@@ -567,6 +643,10 @@ fn begins_something(event: &UserEvent) -> bool {
     )
 }
 
+fn switches(event: &UserEvent) -> bool {
+    matches!(event.input, UserInput::KeyDown { switches: true, .. })
+}
+
 fn is_button_down(event: &UserEvent) -> bool {
     matches!(event.input, UserInput::ButtonDown { .. })
 }
@@ -576,7 +656,14 @@ fn is_button_down(event: &UserEvent) -> bool {
 fn switches_apps(keys: &[Key]) -> bool {
     let tab = keys.contains(&Key::Tab);
     if cfg!(target_os = "macos") {
-        tab && keys.contains(&Key::Meta)
+        // Also Spotlight, and another space.
+        let space = keys.contains(&Key::Space);
+        let arrow = [Key::Left, Key::Right, Key::Up, Key::Down]
+            .iter()
+            .any(|key| keys.contains(key));
+        (tab || space) && keys.contains(&Key::Meta)
+            || space && keys.contains(&Key::Alt)
+            || arrow && keys.contains(&Key::Control)
     } else {
         tab && keys.contains(&Key::Alt) || keys.contains(&Key::Meta) || keys == [Key::Alt]
     }
@@ -619,10 +706,14 @@ fn dragged(input: &[UserEvent], from: Rect, to: Option<Rect>) -> Option<usize> {
 }
 
 /// Whether two windows are of the same app. Many of Windows' own modern apps
-/// are shown by one program, and have nothing to do with each other.
+/// are shown by one program, and have nothing to do with each other. The Start
+/// menu is shown by one, and what is found in it by another.
 pub(crate) fn are_of_one_app(one: &OpenWindow, other: &OpenWindow) -> bool {
     const HOST: &str = "ApplicationFrameHost";
-    one.id == other.id || one.app == other.app && !one.app.eq_ignore_ascii_case(HOST)
+    let is_start = |window: &OpenWindow| is_any(&window.app, START_MENUS);
+    one.id == other.id
+        || one.app == other.app && !one.app.eq_ignore_ascii_case(HOST)
+        || is_start(one) && is_start(other)
 }
 
 /// Whether the first text has all the words of the second, one after the other.
@@ -766,6 +857,7 @@ mod tests {
         let mut glance = Glance {
             controls: control.into_iter().collect(),
             front: Some(word),
+            ..Glance::default()
         };
         let mut events = events.into_iter().peekable();
         let mut input = Vec::new();
@@ -1125,6 +1217,11 @@ mod tests {
             &window(1, "Word", "A"),
             &window(2, "Chat", "A")
         ));
+        // Two programs for one Start menu.
+        assert!(are_of_one_app(
+            &window(1, "StartMenuExperienceHost", "Start"),
+            &window(2, "SearchHost", "Search")
+        ));
     }
 
     #[test]
@@ -1171,10 +1268,11 @@ mod tests {
                 one_after_the_other(vec![
                     there(),
                     back_again(9000),
-                    vec![(10_000, Input(KEY)), (10_050, Input(KEY_UP))],
+                    vec![(9950, Input(KEY)), (10_000, Input(KEY))],
+                    vec![(10_050, Input(KEY_UP))],
                 ]),
                 // Nothing of what came before it is left for the next step.
-                Some((12_550, Did(11))),
+                Some((12_550, Did(12))),
             ),
             (
                 "typed before, and looked at once more",
@@ -1183,13 +1281,20 @@ mod tests {
                 one_after_the_other(vec![
                     vec![
                         (100, Input(KEY)),
-                        (150, Input(KEY_UP)),
-                        (200, Control(Some(field("A")))),
+                        (150, Input(KEY)),
+                        (200, Input(KEY_UP)),
+                        (
+                            250,
+                            Control(Some(Element {
+                                focused: true,
+                                ..field("An")
+                            })),
+                        ),
                     ],
                     to_the_chat(1000),
                     back_again(9000),
                 ]),
-                Some((11_700, Did(10))),
+                Some((11_700, Did(11))),
             ),
             (
                 "the click that brings the app back",
@@ -1241,6 +1346,7 @@ mod tests {
             let glance = Glance {
                 controls: vec![button(1)],
                 front: Some(front.clone()),
+                ..Glance::default()
             };
             follow.keep_up(&glance, at(ms));
             follow.is_away()
@@ -1320,6 +1426,108 @@ mod tests {
             ),
         ] {
             assert_eq!(follow(&step, 1, events), verdict, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_link_may_be_clicked_twice() {
+        use Followed::Did;
+        let step = click(MouseButton::Left, 1);
+        let events = vec![
+            (100, Input(down(LEFT, IN))),
+            (150, Input(up(LEFT, IN))),
+            (250, Input(down(LEFT, IN))),
+            (300, Input(up(LEFT, IN))),
+            (400, Front(window(7, "Chrome", "News"))),
+        ];
+        assert_eq!(follow(&step, 1, events), Some((1000, Did(2))));
+    }
+
+    #[test]
+    fn going_away_by_writing_a_name_is_no_step() {
+        // On a Mac: Command and Space, "mess" and Enter. No window tells of
+        // Spotlight, so it looks as if they were writing in this app.
+        let spotlight = || {
+            let mut events = vec![(100, Input(SWITCH)), (150, Input(KEY_UP))];
+            for at in [300, 400, 500, 600, 900] {
+                events.extend([(at, Input(KEY)), (at + 50, Input(KEY_UP))]);
+            }
+            events.push((1200, Front(window(7, "Messages", "Ana"))));
+            events
+        };
+        let scroll = Move::Scroll {
+            at: None,
+            element: None,
+            right: 0,
+            down: 5,
+        };
+        for step in [
+            Move::TypeText("Ana Ruiz".into()),
+            keys(&[Key::Control, Key::Char('s')]),
+            scroll,
+        ] {
+            assert_eq!(follow(&step, 1, spotlight()), None, "{step:?}");
+        }
+        // Closing an app leads to the one behind it, and Alt is a part of that.
+        let close = keys(&[Key::Alt, Key::F(4)]);
+        let events = vec![
+            (100, Input(SWITCH)),
+            (200, Input(KEY)),
+            (250, Input(KEY_UP)),
+            (300, Input(KEY_UP)),
+            (400, Front(window(7, "Messages", "Ana"))),
+        ];
+        let verdict = follow(&close, 1, events);
+        assert_eq!(verdict, Some((1000, Followed::Did(2))));
+    }
+
+    #[test]
+    fn a_single_key_is_no_text() {
+        use Followed::{Did, Else};
+        let tab = || {
+            vec![
+                (100, Input(KEY)),
+                (150, Input(KEY_UP)),
+                (
+                    200,
+                    Control(Some(Element {
+                        focused: true,
+                        ..button(1)
+                    })),
+                ),
+            ]
+        };
+        // Tab leads to the field, and then they think.
+        for text in ["Ana", ""] {
+            let text = Move::TypeText(text.into());
+            assert_eq!(follow(&text, 1, tab()), Some((8100, Else)));
+        }
+        let number = Move::TypeText("5".into());
+        assert_eq!(follow(&number, 1, tab()), Some((2650, Did(1))));
+    }
+
+    #[test]
+    fn only_what_fits_a_step_may_have_been_it() {
+        let events = |inputs: &[UserInput]| -> Vec<UserEvent> {
+            let event = |input: &UserInput| UserEvent {
+                input: *input,
+                in_our_window: false,
+                at: Instant::now(),
+            };
+            inputs.iter().map(event).collect()
+        };
+        let single = click(MouseButton::Left, 1);
+        let text = Move::TypeText("Hi".into());
+        for (step, inputs, may) in [
+            (&single, vec![down(LEFT, IN)], true),
+            (&single, vec![down(LEFT, BESIDE), WHEEL], false),
+            (&single, vec![KEY], true),
+            (&single, vec![SWITCH, KEY_UP], false),
+            (&text, vec![down(LEFT, BESIDE)], true),
+            (&text, vec![], false),
+        ] {
+            let found = may_have_done(step, &button(1), &events(&inputs));
+            assert_eq!(found, may, "{step:?} {inputs:?}");
         }
     }
 
@@ -1521,14 +1729,24 @@ mod tests {
                 Some((8100, Else)),
             ),
             (
-                "the wheel, until it stands still",
+                "the wheel, with stops to look",
                 &scroll,
                 vec![
                     (100, Input(WHEEL)),
-                    (600, Input(WHEEL)),
-                    (900, Input(WHEEL)),
+                    (1600, Input(WHEEL)),
+                    (3600, Input(WHEEL)),
                 ],
-                Some((1600, Did(3))),
+                Some((6100, Did(3))),
+            ),
+            (
+                "a click on what they were scrolling for",
+                &scroll,
+                vec![
+                    (100, Input(WHEEL)),
+                    (600, Input(down(LEFT, BESIDE))),
+                    (700, Input(up(LEFT, BESIDE))),
+                ],
+                Some((1400, Did(1))),
             ),
             (
                 "something of the same app that lies over it",
@@ -1546,7 +1764,7 @@ mod tests {
                 "a touchpad that tells nobody",
                 &scroll,
                 vec![(500, Control(lower))],
-                Some((1200, Did(0))),
+                Some((3000, Did(0))),
             ),
             (
                 "an app, however it was opened",

@@ -12,6 +12,7 @@ const IDLE: Task = {
   mode: "control",
   phase: "idle",
   continuesAlone: false,
+  held: false,
   request: "",
   wish: "",
   activity: "",
@@ -323,7 +324,7 @@ test("shows that it speaks, and stops speaking when told to", async () => {
   await hear({ speaking: true });
   await show({
     ...WORKING,
-    question: { id: 7, text: "Which Anna?", permission: null, theirs: false },
+    question: { id: 7, text: "Which Anna?", permission: null, theirs: null },
   });
   expect(screen.getByText("Needs you")).toBeTruthy();
   expect(screen.queryByText("Speaking")).toBeNull();
@@ -450,7 +451,7 @@ test("answers a question where the cursor is", async () => {
   const { calls } = core();
   render(<Panel />);
   await box();
-  const question = { id: 7, text: "Which Ana?", permission: null, theirs: false };
+  const question = { id: 7, text: "Which Ana?", permission: null, theirs: null };
   await show({ ...WORKING, question });
   expect(screen.getByText("Needs you")).toBeTruthy();
   type("Your answer", "Ana Ruiz");
@@ -468,7 +469,7 @@ test("there is nowhere to type a password", async () => {
   await show(WORKING);
   type("Change the task", "hunter");
   const text = "Please enter your password.";
-  await show({ ...WORKING, question: { id: 5, text, permission: null, theirs: true } });
+  await show({ ...WORKING, question: { id: 5, text, permission: null, theirs: "surely" } });
   expect(screen.getByText(text)).toBeTruthy();
   expect(line).toHaveProperty("disabled", true);
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
@@ -476,9 +477,41 @@ test("there is nowhere to type a password", async () => {
   fireEvent.submit(line);
   expect(called("tell_task")).toBe(false);
   press("I have done it");
-  expect(calls).toContainEqual(["answer", { id: 5, text: "yes" }]);
+  expect(calls).toContainEqual(["answer", { id: 5, text: "done" }]);
   press("Skip");
   expect(calls).toContainEqual(["answer", { id: 5, text: null }]);
+
+  // It may only be a question about one.
+  const about = "Should Chrome save the password for this site?";
+  await show({
+    ...WORKING,
+    question: { id: 6, text: about, permission: null, theirs: "perhaps" },
+  });
+  expect(line).toHaveProperty("disabled", true);
+  press("Yes");
+  expect(calls).toContainEqual(["answer", { id: 6, text: "yes" }]);
+  press("No");
+  expect(calls).toContainEqual(["answer", { id: 6, text: null }]);
+});
+
+test("words that did not get through can be sent again", async () => {
+  const ended = "That task has already ended.";
+  core(
+    {},
+    {
+      tell_task: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+        throw ended;
+      },
+    },
+  );
+  render(<Panel />);
+  const line = await box();
+  await show(WORKING);
+  type("Change the task", "Send it to Bob, and not to Ana");
+  press("Send");
+  expect(await screen.findByText(ended)).toBeTruthy();
+  expect(line).toHaveProperty("value", "Send it to Bob, and not to Ana");
 });
 
 test("asks about a single step that was said, while no task runs", async () => {
@@ -490,7 +523,7 @@ test("asks about a single step that was said, while no task runs", async () => {
   const permission = { reason: "this may close something", seconds: 30, onlyShows: false };
   await show({
     ...IDLE,
-    question: { id: 9, text: "Press alt+f4 in Notepad", permission, theirs: false },
+    question: { id: 9, text: "Press alt+f4 in Notepad", permission, theirs: null },
   });
   expect(screen.getByText("Needs you")).toBeTruthy();
   expect(screen.queryByText("Listening")).toBeNull();
@@ -519,12 +552,19 @@ test("asks for permission with a time limit, and nothing is allowed by accident"
   const permission = { reason: "this may cost money", seconds: 30, onlyShows: false };
   await show({
     ...WORKING,
-    question: { id: 8, text: "Click “Buy now”", permission, theirs: false },
+    question: { id: 8, text: "Click “Buy now”", permission, theirs: null },
   });
   expect(screen.getByRole("alertdialog").textContent).toContain("because this may cost money");
   // The card must not take the keyboard: Enter would then answer it.
   expect(document.activeElement).toBe(line);
   await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByText("No answer in 25 seconds means no.")).toBeTruthy();
+  // The phone rings, and they press Pause.
+  const question = { id: 8, text: "Click “Buy now”", permission, theirs: null };
+  await show({ ...WORKING, phase: "paused", held: true, question });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.getByText(/The question waits/)).toBeTruthy();
+  await show({ ...WORKING, question });
   expect(screen.getByText("No answer in 25 seconds means no.")).toBeTruthy();
 
   press("Do not allow");
@@ -648,7 +688,7 @@ test("the bar is one line while the user works in their app", async () => {
     seconds: 30,
     onlyShows: true,
   };
-  await show({ ...GUIDING, question: { id: 3, text: "Open Terminal", permission, theirs: false } });
+  await show({ ...GUIDING, question: { id: 3, text: "Open Terminal", permission, theirs: null } });
   expect(screen.getByRole("alertdialog").textContent).toContain("trying to trick you");
   expect(screen.getByRole("button", { name: "Show me" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Leave it out" })).toBeTruthy();

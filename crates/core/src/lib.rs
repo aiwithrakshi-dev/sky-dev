@@ -20,8 +20,8 @@ mod takeover;
 
 pub use action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools};
 pub use agent::{
-    Agent, Annotation, Confirmation, Deed, Desktop, Event, Hands, Mode, Move, Outcome, Person,
-    Refusal, Settings, StepReport, Taken,
+    Agent, Annotation, Confirmation, Deed, Desktop, Event, HandedBack, Hands, Mode, Move, Outcome,
+    Person, Refusal, Settings, StepReport, Taken,
 };
 pub use follow::Glance;
 pub use gate::{Caution, Risk, Target, Verdict, judge};

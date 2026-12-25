@@ -92,7 +92,12 @@ pub enum Action {
         text: Option<String>,
         place: Option<Place>,
     },
-    AskUser(String),
+    AskUser {
+        question: String,
+        /// The answer is a password or a code, or the user has to do it
+        /// themselves in the app.
+        private: bool,
+    },
     Done(String),
 }
 
@@ -102,7 +107,7 @@ impl Action {
     pub(crate) fn is_a_deed(&self) -> bool {
         !matches!(
             self,
-            Self::Wait(_) | Self::Annotate { .. } | Self::AskUser(_) | Self::Done(_)
+            Self::Wait(_) | Self::Annotate { .. } | Self::AskUser { .. } | Self::Done(_)
         )
     }
 
@@ -141,7 +146,7 @@ impl Action {
             Self::OpenApp(_)
             | Self::FocusWindow(_)
             | Self::Wait(_)
-            | Self::AskUser(_)
+            | Self::AskUser { .. }
             | Self::Done(_) => false,
         }
     }
@@ -321,8 +326,14 @@ pub fn tools(guide: bool) -> Vec<Tool> {
                 "Asks the user something you cannot find out yourself, or hands over a step only they may do, such as entering a password in the app. Never ask them to tell you a password or a code. Waits for the answer.",
                 "Asks the person something you need to know to go on. Waits for the answer.",
             ),
-            vec![text("question", "One short question, or what the user should do.")],
-            &["question"],
+            vec![
+                text("question", "One short question, or what the user should do."),
+                (
+                    "private".to_owned(),
+                    json!({ "type": "boolean", "description": "True if the answer would be a password, a PIN or a code, or if they have to do this themselves in the app. They then do it there, and you only hear whether they have. Otherwise false." }),
+                ),
+            ],
+            &["question", "private"],
         ),
         tool(
             "done",
@@ -544,7 +555,10 @@ pub fn parse(call: &ToolCall, guide: bool) -> Result<Step, String> {
         "ask_user" => {
             let fields: Asking = read(call)?;
             (
-                Action::AskUser(filled("question", fields.question)?),
+                Action::AskUser {
+                    question: filled("question", fields.question)?,
+                    private: fields.private.unwrap_or_default(),
+                },
                 String::new(),
             )
         }
@@ -685,6 +699,7 @@ struct Waiting {
 #[serde(deny_unknown_fields)]
 struct Asking {
     question: String,
+    private: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -811,8 +826,11 @@ mod tests {
             ),
             (
                 "ask_user",
-                json!({ "question": "Which one?" }),
-                Action::AskUser("Which one?".into()),
+                json!({ "question": "Which one?", "private": false }),
+                Action::AskUser {
+                    question: "Which one?".into(),
+                    private: false,
+                },
             ),
             (
                 "done",

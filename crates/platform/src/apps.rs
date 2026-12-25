@@ -60,6 +60,12 @@ pub trait Apps: Send + Sync {
         Ok(self.windows()?.into_iter().next())
     }
 
+    /// The window that the user worked in before they used one of Sky-Dev's
+    /// own.
+    fn behind_ours(&self) -> Result<Option<OpenWindow>> {
+        Ok(self.windows()?.into_iter().next())
+    }
+
     /// Whether a click at this point would reach one of Sky-Dev's own windows,
     /// and not one that covers it. `None` if the system does not tell.
     fn ours_at(&self, _point: Point) -> Result<Option<bool>> {

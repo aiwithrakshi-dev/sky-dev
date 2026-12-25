@@ -5,14 +5,14 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use sky_core::{Confirmation, Event, Person};
+use sky_core::{Confirmation, Event, HandedBack, Person};
 use sky_providers::{ProviderId, Timing, Usage};
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 use super::{
     Ready,
-    view::{self, Permission, Question},
+    view::{self, Permission, Question, Theirs},
 };
 use crate::{
     models::{Choice, Models},
@@ -80,7 +80,12 @@ impl PanelPerson {
         }
     }
 
-    async fn ask(&self, text: String, permission: Option<Permission>, theirs: bool) -> Answer {
+    async fn ask(
+        &self,
+        text: String,
+        permission: Option<Permission>,
+        theirs: Option<Theirs>,
+    ) -> Answer {
         let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
         *self.open.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, reply));
@@ -127,10 +132,13 @@ impl PanelPerson {
 fn read_out(question: &Question) -> String {
     let text = &question.text;
     match &question.permission {
-        _ if question.theirs => {
+        _ if question.theirs == Some(Theirs::Surely) => {
             format!(
                 "{text} Do it in the app itself, not in the Sky-Dev bar. Then press the button."
             )
+        }
+        _ if question.theirs == Some(Theirs::Perhaps) => {
+            format!("{text} Answer with a button in the Sky-Dev bar.")
         }
         Some(permission) if permission.only_shows => format!(
             "The next step is: {text}. Do you want to see how? Sky-Dev asks because {}. {TRICK} Answer in the Sky-Dev bar.",
@@ -169,17 +177,27 @@ impl Person for PanelPerson {
             seconds: confirmation.time.as_secs(),
             only_shows: confirmation.only_shows,
         };
-        self.ask(confirmation.step.clone(), Some(permission), false)
+        self.ask(confirmation.step.clone(), Some(permission), None)
             .await
             .is_some()
     }
 
     async fn answer(&self, question: &str) -> Option<String> {
-        self.ask(question.to_owned(), None, false).await
+        self.ask(question.to_owned(), None, None).await
     }
 
-    async fn hand_over(&self, request: &str) -> bool {
-        self.ask(request.to_owned(), None, true).await.is_some()
+    async fn hand_over(&self, request: &str, perhaps: bool) -> HandedBack {
+        let theirs = if perhaps {
+            Theirs::Perhaps
+        } else {
+            Theirs::Surely
+        };
+        // Whatever else might arrive here is not passed on.
+        match self.ask(request.to_owned(), None, Some(theirs)).await {
+            None => HandedBack::No,
+            Some(answer) if answer == "yes" => HandedBack::Yes,
+            Some(_) => HandedBack::Done,
+        }
     }
 
     fn tell(&self, event: Event) {
@@ -243,7 +261,7 @@ mod tests {
                 id: 1,
                 text: text.to_owned(),
                 permission: permission.cloned(),
-                theirs: false,
+                theirs: None,
             })
         };
         let permission = Permission {
@@ -268,15 +286,23 @@ mod tests {
             read_out("Which Anna do you mean?", None),
             "Which Anna do you mean? Type your answer in the Sky-Dev bar."
         );
-        let password = super::read_out(&Question {
-            id: 1,
-            text: "Please enter your password.".to_owned(),
-            permission: None,
-            theirs: true,
-        });
-        assert_eq!(
-            password,
-            "Please enter your password. Do it in the app itself, not in the Sky-Dev bar. Then press the button."
-        );
+        for (theirs, said) in [
+            (
+                Theirs::Surely,
+                "Your password? Do it in the app itself, not in the Sky-Dev bar. Then press the button.",
+            ),
+            (
+                Theirs::Perhaps,
+                "Your password? Answer with a button in the Sky-Dev bar.",
+            ),
+        ] {
+            let question = Question {
+                id: 1,
+                text: "Your password?".to_owned(),
+                permission: None,
+                theirs: Some(theirs),
+            };
+            assert_eq!(super::read_out(&question), said);
+        }
     }
 }

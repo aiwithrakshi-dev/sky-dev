@@ -26,6 +26,9 @@ import {
 } from "./ipc";
 import { isRunning } from "./task";
 
+/** Typed again in a moment. */
+const SHORT = 16;
+
 interface Props {
   task: Task;
   voice: Voice;
@@ -37,7 +40,8 @@ interface Props {
   optionsOpen: boolean;
   onOptions: () => void;
   /** Starts a task, or changes the one that is running. */
-  onSend: (text: string) => Promise<void>;
+  /** Returns whether it got through. */
+  onSend: (text: string) => Promise<boolean>;
 }
 
 const round = "grid size-10 shrink-0 place-items-center rounded-full transition-colors";
@@ -62,7 +66,7 @@ export function Bar({
   const listening = voice.state !== "off";
   const { question } = task;
   // What is typed now may be a password, and nobody is to get that.
-  const isTheirs = question?.theirs === true;
+  const isTheirs = question !== null && question.theirs !== null;
   let label = "What should Sky-Dev do?";
   if (isTheirs) label = "Do this in the app first";
   else if (question && !question.permission) label = "Your answer";
@@ -83,7 +87,10 @@ export function Bar({
   const send = () => {
     if (!canSend) return;
     setText("");
-    void onSend(text);
+    // What did not get through is not lost, unless it was a word like "yes".
+    void onSend(text).then((worked) => {
+      if (!worked && text.length > SHORT) setText((newer) => newer || text);
+    });
   };
 
   return (

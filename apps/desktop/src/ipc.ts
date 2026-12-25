@@ -188,6 +188,8 @@ export interface Task {
   phase: "idle" | "working" | "yourTurn" | "paused" | "ended";
   /** This pause ends when the user stops using the computer. */
   continuesAlone: boolean;
+  /** The user has pressed Pause, and nothing waits for them until they go on. */
+  held: boolean;
   request: string;
   /** The same, with everything that the user has said about it since. */
   wish: string;
@@ -229,9 +231,10 @@ export interface Question {
   } | null;
   /**
    * It is about a password or a code. The user enters it in the app that wants
-   * it, and only says that they have.
+   * it, and only says that they have. "Perhaps" it only mentions one, and a yes
+   * or a no is an answer.
    */
-  theirs: boolean;
+  theirs: "surely" | "perhaps" | null;
 }
 
 export interface PanelStatus extends Preferences {

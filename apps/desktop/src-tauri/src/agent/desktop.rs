@@ -6,7 +6,7 @@ use sky_core::{
     BackgroundHands, Desktop, Glance, Observation, Secrets, Session, StepReport, leave_our_window,
     look_at_focus, look_at_pointer, look_at_screen, look_at_window,
 };
-use sky_platform::{PlatformError, Point, Result, WindowContents, WindowId};
+use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents, WindowId};
 use tauri::AppHandle;
 use tokio::time::sleep;
 
@@ -107,6 +107,14 @@ impl Desktop for ScreenDesktop {
     async fn glance(&self) -> Glance {
         let moves_bar = !self.session.is_typing_to_us();
         marks::keep_up(&self.app, moves_bar, self.session.is_elsewhere()).await
+    }
+
+    async fn behind_the_bar(&self) -> Option<OpenWindow> {
+        System::run(&self.app, |platform| platform.apps.behind_ours())
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "could not tell what is behind the bar"))
+            .ok()
+            .flatten()
     }
 
     async fn open_windows(&self) -> Vec<WindowId> {

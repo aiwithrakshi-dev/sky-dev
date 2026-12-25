@@ -17,7 +17,7 @@ mod permission;
 mod secrets;
 mod watch;
 
-use std::sync::atomic::AtomicBool;
+use std::{sync::atomic::AtomicBool, time::Duration};
 
 pub use apps::{Apps, Gesture, OpenWindow, Which, WindowId};
 pub use element::{
@@ -72,6 +72,13 @@ pub trait Input: Send + Sync {
     fn type_text(&self, text: &str) -> Result<()>;
     /// Releases everything Sky-Dev is still holding down.
     fn release_all(&self) -> Result<()>;
+
+    /// How long ago anybody last used the computer, if the system knows of more
+    /// than a [`Watch`] tells: a finger on the screen makes no click in every
+    /// app. `None` if not, or if it was Sky-Dev itself.
+    fn idle_for(&self) -> Option<Duration> {
+        None
+    }
 }
 
 pub trait Accessibility: Send + Sync {

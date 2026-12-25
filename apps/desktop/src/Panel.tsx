@@ -245,7 +245,7 @@ export function Panel() {
         {setup.allowed && !running && <SystemPermissions />}
         {task.question && (
           <div className={sheet}>
-            <QuestionCard key={task.question.id} question={task.question} />
+            <QuestionCard key={task.question.id} question={task.question} held={task.held} />
           </div>
         )}
         {task.mode === "guide" && <StepAloud task={task} />}

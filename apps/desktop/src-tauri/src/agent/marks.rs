@@ -326,16 +326,20 @@ pub async fn keep_up(app: &AppHandle, moves_bar: bool, is_away: bool) -> Glance 
             }
             controls.push(now);
         }
-        Ok((controls, covered, platform.apps.front()?))
+        let last_input = platform
+            .input
+            .idle_for()
+            .and_then(|idle| Instant::now().checked_sub(idle));
+        Ok((controls, covered, platform.apps.front()?, last_input))
     })
     .await;
-    let (mut controls, covered, front) = match seen {
+    let (mut controls, covered, front, last_input) = match seen {
         Ok(seen) => seen,
         Err(error) => {
             tracing::debug!(%error, "could not follow what is marked");
             return Glance {
                 controls: before,
-                front: None,
+                ..Glance::default()
             };
         }
     };
@@ -365,7 +369,11 @@ pub async fn keep_up(app: &AppHandle, moves_bar: bool, is_away: bool) -> Glance 
         move_button(app);
     }
     draw(app);
-    Glance { controls, front }
+    Glance {
+        controls,
+        front,
+        last_input,
+    }
 }
 
 /// The step is over. Nothing of it stays.

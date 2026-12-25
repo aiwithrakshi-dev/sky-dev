@@ -38,6 +38,27 @@ pub struct SystemApps {
     pub known: Arc<KnownWindows>,
 }
 
+impl SystemApps {
+    /// The window that an app has in use.
+    fn window_of(&self, app: &NSRunningApplication) -> OpenWindow {
+        let process = app.processIdentifier();
+        let connection = connect(process);
+        // Asked once. An app that is busy, or has no window, is still in
+        // front.
+        let window = attribute(&connection, "AXFocusedWindow")
+            .or_else(|| attribute(&connection, "AXMainWindow"));
+        let (id, title) = ax::element(window).map_or((NO_WINDOW, String::new()), |window| {
+            let title = text(attribute(&window, "AXTitle"));
+            (self.known.id_of(window, process), title)
+        });
+        OpenWindow {
+            id,
+            app: name(app),
+            title,
+        }
+    }
+}
+
 impl Apps for SystemApps {
     fn windows(&self) -> Result<Vec<OpenWindow>> {
         let workspace = NSWorkspace::sharedWorkspace();
@@ -75,24 +96,18 @@ impl Apps for SystemApps {
     }
 
     fn front(&self) -> Result<Option<OpenWindow>> {
-        let Some(app) = front().filter(|app| !is_ours(app)) else {
-            return Ok(None);
-        };
-        let process = app.processIdentifier();
-        let connection = connect(process);
-        // Asked once. An app that is busy, or has no window, is still in
-        // front.
-        let window = attribute(&connection, "AXFocusedWindow")
-            .or_else(|| attribute(&connection, "AXMainWindow"));
-        let (id, title) = ax::element(window).map_or((NO_WINDOW, String::new()), |window| {
-            let title = text(attribute(&window, "AXTitle"));
-            (self.known.id_of(window, process), title)
-        });
-        Ok(Some(OpenWindow {
-            id,
-            app: name(&app),
-            title,
-        }))
+        Ok(front()
+            .filter(|app| !is_ours(app))
+            .map(|app| self.window_of(&app)))
+    }
+
+    fn behind_ours(&self) -> Result<Option<OpenWindow>> {
+        // Sky-Dev has no menu bar of its own, so the bar still belongs to the
+        // app behind it.
+        Ok(NSWorkspace::sharedWorkspace()
+            .menuBarOwningApplication()
+            .filter(|app| !is_ours(app))
+            .map(|app| self.window_of(&app)))
     }
 
     fn ours_at(&self, point: Point) -> Result<Option<bool>> {
