@@ -218,7 +218,8 @@ impl Whisper {
         }
     }
 
-    /// Frees the memory once nobody has spoken for a while.
+    /// Frees the memory once nobody has spoken for a while. Has to be called
+    /// after a model was used, from a thread of the async runtime.
     pub(crate) fn watch(self: &Arc<Self>) {
         if self.watched.swap(true, Ordering::AcqRel) {
             return;

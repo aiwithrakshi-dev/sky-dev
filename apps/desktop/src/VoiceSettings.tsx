@@ -144,7 +144,8 @@ export function VoiceSettings() {
         Voice
       </h2>
       <p className={`mt-1 ${muted}`}>
-        To understand you, Sky-Dev needs a Transcriber model. Choose one under Models.
+        Something has to turn what you say into text. Under Models, download a speech model for this
+        computer or choose a Transcriber.
       </p>
       <label className="mt-3 flex items-start gap-3">
         <input

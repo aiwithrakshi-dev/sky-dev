@@ -34,9 +34,12 @@ impl LocalTranscriber {
             .find(model)
             .ok_or(WhisperError::NotDownloaded)?;
         let whisper = Arc::clone(&self.whisper);
-        let ready = tokio::task::spawn_blocking(move || whisper.prepare(model)).await;
-        self.whisper.watch();
-        ready.map_err(|error| {
+        let ready = tokio::task::spawn_blocking(move || {
+            let ready = whisper.prepare(model);
+            whisper.watch();
+            ready
+        });
+        ready.await.map_err(|error| {
             tracing::error!(%error, "loading the speech model was interrupted");
             WhisperError::Broken
         })?
@@ -74,7 +77,11 @@ impl Transcriber for LocalTranscriber {
         let _end = End(Arc::clone(&stop));
         let (whisper, language) = (Arc::clone(&self.whisper), self.language.clone());
         let work = tokio::task::spawn_blocking(move || {
-            whisper.hear(model, &sound, language.as_deref(), &stop)
+            let heard = whisper.hear(model, &sound, language.as_deref(), &stop);
+            // Here, because nobody may be waiting for the text any more. The
+            // model is in memory all the same.
+            whisper.watch();
+            heard
         });
         let heard = tokio::select! {
             heard = work => heard.map_err(|error| {
@@ -84,7 +91,6 @@ impl Transcriber for LocalTranscriber {
             // The calculation ends by itself within a moment.
             () = cancel.cancelled() => return Err(ProviderError::Cancelled),
         };
-        self.whisper.watch();
         let took = started.elapsed();
         Ok(Transcript {
             text: text::tidy(&heard?),

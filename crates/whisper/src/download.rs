@@ -196,8 +196,14 @@ impl Whisper {
                     File::create(part).await
                 }
                 status => {
-                    // The next try starts from the beginning.
-                    delete(part)?;
+                    let does_not_fit = matches!(
+                        status,
+                        StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE
+                    );
+                    if does_not_fit {
+                        // The next try starts from the beginning.
+                        delete(part)?;
+                    }
                     return Err(WhisperError::Refused(status.as_u16()));
                 }
             }

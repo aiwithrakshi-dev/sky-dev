@@ -96,8 +96,8 @@ export function Access() {
       </label>
       <p id="about-listening" className={`mt-2 pl-7 ${muted}`}>
         It listens while its bar is open, while it works on a task and while you hold the talk
-        shortcut. What you say is sent to the provider of your Transcriber model. Sky-Dev does not
-        keep the sound.
+        shortcut. Under Models you choose who turns what you say into text: this computer, which
+        keeps the sound to itself, or a provider, which gets it. Sky-Dev does not store the sound.
       </p>
 
       <fieldset className="mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700">

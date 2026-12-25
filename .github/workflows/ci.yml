@@ -63,9 +63,12 @@ jobs:
       - name: How the speech engine was built
         shell: pwsh
         run: |
+          # Without the little programs CMake tries the compiler on.
           $logs = Get-ChildItem target/debug/build -Recurse -Filter CL.command.1.tlog |
-            Where-Object { $_.FullName -like '*whisper-rs-sys*' }
-          if (-not $logs) { throw 'The compiler left no log.' }
+            Where-Object { $_.FullName -like '*whisper-rs-sys*' -and $_.FullName -notlike '*CMakeFiles*' }
+          foreach ($part in 'whisper', 'ggml', 'ggml-base', 'ggml-cpu') {
+            if ("$part.tlog" -notin $logs.Directory.Name) { throw "The compiler left no log about $part." }
+          }
           foreach ($log in $logs) {
             # Each file is named in a line that starts with ^. How it was
             # compiled follows.
@@ -108,6 +111,15 @@ jobs:
       - name: Build app
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle
+      # Windows does not come with Microsoft's C++ library. A program that wants
+      # it does not even start.
+      - name: The app needs nothing else installed
+        shell: pwsh
+        run: |
+          $program = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$pwd/target/release/sky-dev.exe"))
+          $wants = [regex]::Matches($program, '(?i)\b(msvcp|vcruntime|concrt|vcomp)\w*\.dll').Value | Sort-Object -Unique
+          if ($wants) { throw "People would have to install $($wants -join ', ') first" }
+          "$([Math]::Round($program.Length / 1MB, 1)) MB, and complete"
       # Runs every Doctor check for real: captures the screen, clicks, types and
       # reads a window. For the last one, this script plays the user and presses
       # Esc twice.
