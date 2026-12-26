@@ -1,6 +1,6 @@
 import type { Step, Task } from "./ipc";
 
-export const isRunning = ({ phase }: Task) =>
+export const isRunning = ({ phase }: Pick<Task, "phase">) =>
   phase === "working" || phase === "yourTurn" || phase === "paused";
 
 /** The step that the user is to do, and what was explained just before it. */

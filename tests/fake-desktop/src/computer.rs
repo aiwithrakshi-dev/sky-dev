@@ -9,8 +9,8 @@ use std::{
 
 use sky_platform::{
     Accessibility, Apps, Capture, Display, Element, Frame, Gesture, Input, Key, MouseButton,
-    OpenWindow, Permission, PermissionStatus, Permissions, Platform, PlatformError, Point, Rect,
-    Result, Speech, UserEvent, Watch, Watching, Which, WindowContents, WindowId,
+    OpenWindow, Permission, PermissionStatus, Permissions, Platform, PlatformError, Point,
+    Presence, Rect, Result, Speech, UserEvent, Watch, Watching, Which, WindowContents, WindowId,
 };
 
 /// A computer that writes down everything that is done to it.
@@ -47,6 +47,8 @@ pub struct Computer {
     pub speech_takes: Duration,
     /// There is no loudspeaker.
     pub mute: bool,
+    /// Nobody can be in front of the screen.
+    pub away: bool,
     /// Only what reached the mouse and the keyboard.
     pub input: Vec<String>,
     /// Everything else.
@@ -84,6 +86,7 @@ impl FakeComputer {
             permissions: Box::new(self.clone()),
             watch: Box::new(self.clone()),
             speech: Box::new(self.clone()),
+            presence: Box::new(self.clone()),
         })
     }
 
@@ -298,24 +301,35 @@ impl Watch for FakeComputer {
     }
 }
 
+impl Presence for FakeComputer {
+    fn is_away(&self) -> bool {
+        self.state().away
+    }
+}
+
 impl Speech for FakeComputer {
-    fn say(&self, text: &str, stop: &AtomicBool) -> Result<()> {
+    fn voice(&self, text: &str, language: &str, stop: &AtomicBool) -> Result<Vec<i16>> {
         let takes = {
             let mut state = self.state();
             if state.mute {
                 return Err(PlatformError::NoVoice("no loudspeaker".to_owned()));
             }
-            state.done.push(format!("say {text}"));
+            state.done.push(if language == "en" {
+                format!("say {text}")
+            } else {
+                format!("say in {language}: {text}")
+            });
             state.speech_takes
         };
         let started = Instant::now();
         while started.elapsed() < takes {
             if stop.load(Ordering::Relaxed) {
                 self.state().done.push("hush".to_owned());
-                return Ok(());
+                return Ok(Vec::new());
             }
             thread::sleep(Duration::from_millis(5));
         }
-        Ok(())
+        // As many samples as there are letters.
+        Ok(vec![1; text.chars().count()])
     }
 }

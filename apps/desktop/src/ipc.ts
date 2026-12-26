@@ -68,7 +68,7 @@ export interface TestPage {
   scrolled: number;
 }
 
-export type ProviderId = "anthropic" | "openAi" | "openRouter" | "compatible";
+export type ProviderId = "anthropic" | "openAi" | "openRouter" | "elevenLabs" | "compatible";
 export type Role = "planner" | "decider" | "transcriber";
 
 /** Dollars for a million tokens. */
@@ -106,8 +106,6 @@ export interface ModelsStatus {
 export interface SpeechChoice {
   /** The speech model in use. `null` leaves it to the Transcriber of a provider. */
   model: string | null;
-  /** What the user speaks. `null` if the model has to find it out each time. */
-  language: string | null;
 }
 
 /** A model that turns speech into text on this computer. */
@@ -127,7 +125,6 @@ export interface SpeechHere extends SpeechChoice {
   /** Why this computer cannot do it, if it cannot. */
   problem: string | null;
   models: SpeechModel[];
-  languages: { code: string; name: string }[];
 }
 
 export interface Totals {
@@ -147,6 +144,9 @@ export interface UsageSummary {
 /** What Sky-Dev may do during a task. */
 export type Mode = "preview" | "guide" | "background" | "control";
 
+/** The one language in which Sky-Dev listens, answers and speaks. */
+export type Language = "english" | "hindi" | "kannada";
+
 /** When Sky-Dev asks before a step. */
 export type Caution = "always" | "dangerous" | "never";
 
@@ -155,7 +155,7 @@ export interface Preferences extends Choices {
   allowed: boolean;
   /** Sky-Dev may listen, and send what is said to the chosen provider. */
   hears: boolean;
-  /** The one used last. */
+  /** What Sky-Dev does with a task. Every new one works this way. */
   mode: Mode;
   caution: Caution;
 }
@@ -170,6 +170,7 @@ export interface KnownApp {
 
 /** What the user can set, mirroring preferences.rs. */
 export interface Choices {
+  language: Language;
   /** What the user always wants, in their own words. Every task gets it. */
   instructions: string;
   pace: Pace;
@@ -197,7 +198,8 @@ export interface PastTask {
   /** When it began, in seconds since 1970. */
   at: number;
   request: string;
-  mode: Mode;
+  /** "talk" if there was nothing to do, only something to say. */
+  mode: Mode | "talk";
   steps: string[];
   /** `null` if Sky-Dev was closed in the middle of it. */
   worked: boolean | null;
@@ -205,23 +207,56 @@ export interface PastTask {
   cost: Totals;
 }
 
-/** Whether Sky-Dev listens, mirroring voice/mod.rs. */
+/** Whether Sky-Dev listens and speaks, mirroring voice/mod.rs. */
 export interface Voice {
+  /** The agent is open. */
+  awake: boolean;
   state: "off" | "starting" | "listening" | "hearing" | "understanding";
+  /** Asleep, it can hear its name right now. */
+  hearsName: boolean;
   /** The talk shortcut is held down. */
   held: boolean;
   /** Sky-Dev is saying something aloud. */
   speaking: boolean;
-  /** What was understood, when Sky-Dev did not simply do it. */
+  /** It works out what to answer. */
+  thinking: boolean;
+  /** What the user said last. */
   heard: string | null;
-  /** What Sky-Dev made of it. */
+  /** What Sky-Dev answers, also if it is not said aloud. */
+  said: string | null;
+  /** A hint about listening. */
   note: string | null;
   /** Why Sky-Dev does not listen, and what would help. */
-  problem: { text: string; help: "retry" | "agree" | "settings" | "microphone" } | null;
+  problem: {
+    text: string;
+    help: "retry" | "agree" | "settings" | "voice" | "microphone";
+  } | null;
+}
+
+/** What the agent shows, mirroring orb.rs. */
+export interface OrbStatus {
+  /** The name that it wakes to. Empty if there is none yet. */
+  name: string;
+  big: boolean;
+  voice: Voice;
+  task: Task;
+}
+
+/** What the user can switch about talking to Sky-Dev. */
+export interface VoiceOptions {
+  /** It opens when it hears its name. */
+  hearsName: boolean;
+  whileWorking: boolean;
+  /** Answers are said aloud. */
+  speaks: boolean;
+  /** It is quiet and listens as soon as the user talks while it speaks. */
+  talksOver: boolean;
+  /** The agent stays in the corner while it sleeps. */
+  showsAsleep: boolean;
 }
 
 /** How the user talks to Sky-Dev, for the settings. */
-export interface VoiceStatus {
+export interface VoiceStatus extends VoiceOptions {
   /** The talk shortcut as the core reads it. */
   shortcut: string;
   /** The same keys as they are printed on a keyboard. */
@@ -231,13 +266,30 @@ export interface VoiceStatus {
    * and not by where it is (a Mac).
    */
   keysByLabel: boolean;
-  onOpen: boolean;
-  whileWorking: boolean;
-  /** Answers to what was asked aloud are said aloud. */
-  speaks: boolean;
   /** Why the talk shortcut does not work, if it does not. */
   shortcutProblem: string | null;
+  /** Empty if there is none yet. */
+  name: string;
+  /** Why it cannot hear its name although it should. */
+  nameProblem: string | null;
+  /** There is a key of ElevenLabs. */
+  hasKey: boolean;
+  /** The voice of ElevenLabs that speaks. `null` for the voice of the computer. */
+  voice: { id: string; name: string } | null;
+  /** Who turns speech into text, or what is missing for that. */
+  hearing: { by: string | null; problem: string | null };
 }
+
+/** A voice in the user's account at ElevenLabs. */
+export interface VoiceInfo {
+  id: string;
+  name: string;
+  /** Such as "Warm, Indian, female". */
+  about: string;
+}
+
+/** The pages of the settings that other windows can open. */
+export type SettingsPage = "Voice" | "Models";
 
 /** What the panel shows, mirroring agent/view.rs. */
 export interface Task {
@@ -261,8 +313,6 @@ export interface Task {
   result: { worked: boolean; text: string } | null;
   /** There is something on the screen that the user can clear. */
   marks: boolean;
-  /** The bar is near the bottom of the display, so its cards are above it. */
-  below: boolean;
 }
 
 export interface Step {
@@ -291,6 +341,11 @@ export interface Question {
     seconds: number;
     /** Nothing happens after a yes. The user is only shown how to do it. */
     onlyShows: boolean;
+    /**
+     * Such as "4 7". Somebody who says yes and this number has seen the question.
+     * `null` if only a button allows it.
+     */
+    number: string | null;
   } | null;
   /**
    * It is about a password or a code. The user enters it in the app that wants
@@ -306,6 +361,8 @@ export interface Question {
 }
 
 export interface PanelStatus extends Preferences {
+  /** The name that it wakes to. Empty if there is none yet. */
+  name: string;
   task: Task;
   /** What to set up first, in words for the user. */
   missing: string | null;
@@ -318,7 +375,7 @@ export interface PanelStatus extends Preferences {
   voice: Voice;
   /** The keys that are held down to talk, as they are printed on a keyboard. */
   shortcut: string;
-  /** The newer version that the bar offers, if there is one. */
+  /** The newer version that the card offers, if there is one. */
   update: string | null;
 }
 
@@ -333,7 +390,7 @@ export interface Drawing {
   captionOnTop: boolean;
   /** It belongs beside this instead: a window that lies over everything drawn. */
   beside: Rect | null;
-  /** What nothing should be written over, such as the bar. */
+  /** What nothing should be written over, such as the agent. */
   avoid: Rect[];
 }
 
@@ -378,25 +435,37 @@ export const testPageChanged = (page: TestPage) => invoke("test_page_changed", {
 export const overlayPainted = () => invoke("overlay_painted");
 
 export const openPanel = () => invoke("open_panel");
-export const openSettings = () => invoke("open_settings");
-export const hidePanel = () => invoke("hide_panel");
+/** `null` opens them where they were. */
+export const openSettings = (page: SettingsPage | null) => invoke("open_settings", { page });
+
+/** `still` says that the user wants nothing to move by itself, which only a page knows. */
+export const getOrbStatus = () =>
+  invoke<OrbStatus>("orb_status", {
+    still: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  });
+/** Does the one thing that makes sense at that moment. */
+export const clickOrb = () => invoke("click_orb");
+/** A menu of the system: Type, Stop, Settings, Close. */
+export const openOrbMenu = () => invoke("open_orb_menu");
+/** Sends the agent to sleep. A task goes on. */
+export const closeAgent = () => invoke("close_agent");
+/** The card is this high. 0 puts it away. */
 export const fitPanel = (height: number) => invoke("fit_panel", { height });
 export const getPanelStatus = () => invoke<PanelStatus>("panel_status");
 export const agree = () => invoke("agree");
-export const startTask = (text: string, mode: Mode) => invoke("start_task", { text, mode });
+/** It works the way that is saved. */
+export const startTask = (text: string) => invoke("start_task", { text });
 export const getPreferences = () => invoke<Preferences>("preferences");
 export const allowControl = (allowed: boolean) => invoke("allow_control", { allowed });
 export const allowMicrophone = (allowed: boolean) => invoke("allow_microphone", { allowed });
-/** A task that is spoken works the way the bar is set. */
 export const saveMode = (mode: Mode) => invoke("set_mode", { mode });
 export const setCaution = (caution: Caution) => invoke("set_caution", { caution });
 export const tellTask = (text: string) => invoke("tell_task", { text });
 /** "noSecret" says that a question is about no password, so that it can be answered. */
 export const answer = (id: number, button: "no" | "yes" | "done" | "noSecret") =>
   invoke("answer", { id, button });
+/** While somebody types what to change. */
 export const pauseTask = () => invoke("pause_task");
-export const continueTask = () => invoke("continue_task");
-export const stopTask = () => invoke("stop_task");
 /** The user has done the step of a guide, or wants it to go on where they are. */
 export const didIt = () => invoke("did_it");
 /** Draws the step of a guide once more, and says it aloud. */
@@ -426,17 +495,23 @@ export const getUpdate = () => invoke<Update>("update_status");
 export const checkForUpdate = () => invoke<Update>("check_for_update");
 /** Downloads it, installs it and opens the new version. Only ends if that fails. */
 export const installUpdate = () => invoke<null>("install_update");
-/** The bar does not offer this version again for a day. */
+/** The card does not offer this version again for a day. */
 export const putOffUpdate = () => invoke<null>("put_off_update");
 
+/** Tries once more to listen. */
 export const startListening = () => invoke("listen");
-/** Also puts away what the bar said about listening. */
-export const stopListening = () => invoke("stop_listening");
-/** Ends what Sky-Dev is saying aloud. */
-export const stopSpeaking = () => invoke("stop_speaking");
 export const getVoiceStatus = () => invoke<VoiceStatus>("voice_status");
-export const setVoiceOptions = (options: Pick<VoiceStatus, "onOpen" | "whileWorking" | "speaks">) =>
-  invoke("set_voice_options", options);
+export const setVoiceOptions = (options: VoiceOptions) =>
+  invoke("set_voice_options", { ...options });
+/** Resolves to a message. Rejects with what to change if the name is no good. */
+export const saveName = (name: string) => invoke<string>("save_name", { name });
+/** Waits up to 10 seconds for the name. Rejects with a sentence if it did not come. */
+export const tryName = () => invoke<string>("try_name");
+export const listVoices = () => invoke<VoiceInfo[]>("list_voices");
+/** Says a sentence with this voice, and keeps it if that worked. */
+export const saveVoice = (id: string) => invoke<string>("save_voice", { id });
+/** The voice of the computer speaks again. */
+export const forgetVoice = () => invoke<null>("forget_voice");
 /** Rejects with a message for the user if the keys cannot be used. */
 export const setTalkShortcut = (shortcut: string) => invoke("set_talk_shortcut", { shortcut });
 /** While the settings wait for new keys, the old ones must not start listening. */
@@ -469,7 +544,5 @@ export const deleteSpeechModel = (model: string) => invoke<null>("remove_speech_
 /** `null` leaves it to the Transcriber of a provider. */
 export const chooseSpeechModel = (model: string | null) =>
   invoke<null>("use_speech_model", { model });
-export const setSpeechLanguage = (language: string | null) =>
-  invoke<null>("set_speech_language", { language });
 export const testSpeechModel = () => invoke<string>("test_speech_model");
 export const getUsage = () => invoke<UsageSummary>("usage");

@@ -177,6 +177,24 @@ impl Database {
         Ok(self.connection().query_row(day, [], |row| row.get(0))?)
     }
 
+    /// The day and the time where the user is, such as "Saturday, 26 December 2026,
+    /// 21:05". Only the database knows the user's time zone.
+    pub fn now_in_words(&self) -> Result<String> {
+        let now = "SELECT strftime('%w', now), strftime('%d', now), strftime('%m', now),
+                          strftime('%Y', now), strftime('%H:%M', now)
+                   FROM (SELECT datetime('now', 'localtime') AS now)";
+        let parts: [String; 5] = self.connection().query_row(now, [], |row| {
+            Ok([
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ])
+        })?;
+        Ok(in_words(&parts))
+    }
+
     /// Since midnight, in the user's own time zone.
     pub fn usage_today(&self) -> Result<Totals> {
         Ok(self.connection().query_row(
@@ -290,6 +308,38 @@ fn totals(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Totals> {
     })
 }
 
+/// The day of the week from 0 for Sunday, the day, the month, the year and the time, each
+/// as SQLite writes it.
+fn in_words([week_day, day, month, year, time]: &[String; 5]) -> String {
+    const DAYS: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let number = |text: &str| text.parse::<usize>().unwrap_or_default();
+    let week_day = DAYS.get(number(week_day)).unwrap_or(&"");
+    let month = MONTHS.get(number(month).wrapping_sub(1)).unwrap_or(&"");
+    format!("{week_day}, {} {month} {year}, {time}", number(day))
+}
+
 /// SQLite only has signed numbers.
 fn signed(number: u64) -> i64 {
     i64::try_from(number).unwrap_or(i64::MAX)
@@ -326,6 +376,17 @@ mod tests {
             database.setting::<String>("list"),
             Err(StoreError::Setting(_))
         ));
+    }
+
+    #[test]
+    fn the_time_is_told_in_words() {
+        let parts = ["6", "05", "12", "2026", "21:05"].map(str::to_owned);
+        assert_eq!(in_words(&parts), "Saturday, 5 December 2026, 21:05");
+        let now = database().now_in_words().unwrap();
+        let words: Vec<&str> = now.split(' ').collect();
+        assert_eq!(words.len(), 5, "{now}");
+        assert!(words[0].ends_with("day,"), "{now}");
+        assert!(words[3].starts_with("20"), "{now}");
     }
 
     #[test]

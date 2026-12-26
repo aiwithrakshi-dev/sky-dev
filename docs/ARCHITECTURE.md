@@ -9,15 +9,16 @@ The webview draws state and sends intents. It never receives a secret.
 
 | Path | Holds | Code from |
 |---|---|---|
-| `crates/core` | Agent loop, actions, safety gate, stop and takeover | Phase 3 |
+| `crates/core` | Agent loop, actions, safety gate, stop and takeover, talking, the three languages | Phase 3 |
 | `crates/providers` | Clients for every provider, behind shared traits | Phase 2 |
 | `crates/platform` | Operating-system traits, coordinates, element rules | Phase 1 |
 | `crates/platform-macos` | macOS implementation | Phase 1 |
 | `crates/platform-windows` | Windows implementation | Phase 1 |
-| `crates/voice` | Microphone, and where speech starts and ends | Phase 5 |
+| `crates/voice` | Microphone and loudspeakers, echo, and where speech starts and ends | Phase 5 |
+| `crates/wake` | Hears the name, and a few other words, on this computer | Phase 11 |
 | `crates/whisper` | Speech to text on this computer: the models and the engine | Phase 5 |
 | `crates/store` | SQLite and the OS credential store | Phase 2 |
-| `apps/desktop/src-tauri` | Tray, windows, overlay, Doctor, running tasks, logging | Phase 0 |
+| `apps/desktop/src-tauri` | Tray, the agent and its card, overlay, Doctor, running tasks, talking, logging | Phase 0 |
 | `apps/desktop/src` | React UI | Phase 0 |
 | `tests/fake-desktop` | A pretend mail app and scripted models | Phase 3 |
 | `tests/real-desktop` | Everyday tasks in real apps, with a scripted model | Phase 4 |
@@ -90,7 +91,8 @@ and that is what decides whether two of them are one app.
 `history.rs` in the app begins and ends a task in the store, and keeps its pictures if
 the user wants that. Usage is linked to the task by its number. Before each request to the
 Planner the loop asks `Person::may_spend`. If the money for today is used up, that is a
-question in the bar, and it waits. A yes allows the same amount once more for that day.
+question on the card, and it waits. A yes allows the same amount once more for that day.
+What was only talked about is kept like a task without steps, with the mode "talk".
 
 ## New versions
 
@@ -134,10 +136,10 @@ A task ends when the model says so, after 40 steps or 80 replies, after 10 minut
 without its pauses, when the same step comes three times in a row and changes nothing, or
 when it is stopped.
 
-A question to the user ends as soon as they say or type something. An answer in the bar
-goes to the question that is open (`View::takes_words_as`), and becomes a part of what
+A question to the user ends as soon as they say or type something. An answer goes to the
+question that is open (`View::takes_words_as`), and becomes a part of what
 they want, which the Decider reads as well. If the question is about a password or a
-code, `Person::hand_over` asks it, and nothing that is typed gets through. `secrets.rs`
+code, `Person::hand_over` asks it, and nothing that is typed or said gets through. `secrets.rs`
 in `sky-platform` knows the words for that. What a field is for depends on the rest of the
 window as well, so `ElementIds` decides that, once for the picture, the list and the gate.
 One question is enough for a command: `Command` in `agent.rs` remembers the one that was
@@ -146,21 +148,49 @@ allowed, and lets the Enter right after it pass.
 `Session` controls a task from outside. Stopping cancels one token that every part
 of the task waits on, which also closes the connection to the provider. The
 platform's `Watch` reports what the user does, without the names of keys other
-than Esc, and `TakeoverWatch` decides whether that means stop or pause.
+than Esc, and `TakeoverWatch` decides whether that means stop or pause. A click on the agent
+or the word "pause" holds the session until the user wants to go on, in every mode. So does
+typing into the line while Sky-Dev uses the computer.
 
-In the app, `agent/` connects all this. `agent/view.rs` holds everything the panel
-shows, and the page only draws it.
-The panel is a pill with Play, Pause and Stop, in a see-through window. The page
-tells Rust how much room it needs, and the window grows and shrinks with it. Pressing Pause holds the session
-until Play, in every mode. So does typing into the pill while Sky-Dev uses the computer.
+A request for permission says whether a spoken yes can answer it (`Confirmation::can_be_said`).
+`Risk::can_be_allowed_aloud` in `gate.rs` decides that for each kind of risk.
 
-The pill comes up without the keyboard while someone holds the talk shortcut. Windows
-gives a program whose shortcut was pressed the right to come to the front, and showing a
-window uses that. So the window cannot have the keyboard while it is shown, and
+In the app, `agent/` connects all this. `agent/view.rs` holds everything that the pages show
+of a task, and they only draw it.
+
+## The agent and its card
+
+The round agent (`orb.rs`, `Orb.tsx`) and its card (`panel.rs`, `Panel.tsx`) are two windows. A
+see-through part of a window takes clicks as well, so each is only as large as what is drawn
+in it. Neither is in any picture of the screen.
+
+- **Where they are.** `places.rs` is only arithmetic. The agent has three seats: both corners
+  at the bottom, and the middle. Each seat says where the card goes. `orb::settle` brings the
+  agent to where it belongs now: to a corner while a task runs by itself, to the middle while
+  it is awake, and otherwise to the right corner, or out of sight. It can be called at any
+  time. Each call counts a number up, and only the last one moves the window.
+- **How it moves.** Rust moves the window, for a third of a second. When it changes its size,
+  its upper left corner stays, and the page draws the same picture before and after. So
+  nothing jumps. If the system is set to show less motion, the agent is there at once.
+- **What it shows.** `pose.ts` makes one of ten poses out of what the core tells. What matters
+  most comes first: something that is wrong, then a question. `motion.ts` is the arithmetic of
+  the poses and of the way from one to the next, and `drawOrb.ts` paints one moment of it.
+  `OrbPainter.ts` only draws while something changes, and never while nobody can see it.
+- **What a click does** is decided in `click_orb`. `WORDS` in `pose.ts` says it beforehand, so
+  the two have to agree. A right click opens a menu of the system, from `tray.rs`.
+- **The card** says how high it wants to be (`fit_panel`), and 0 if it has nothing to show.
+  Then its window goes away. Its lower edge stays where it is, so the newest is at the
+  bottom. `useCaptions.ts` takes away what there was time to read.
+- `windows.rs` finds out where a window is, and puts it somewhere else, in screen units.
+
+The card comes up without the keyboard: somebody may be typing in their app, or hold the talk
+shortcut. Windows gives a program whose shortcut was pressed the right to come to the front,
+and showing a window uses that. So the window cannot have the keyboard while it is shown, and
 `Apps::without_the_keyboard` refuses it as well. Should Windows leave nobody in front all
-the same, `Apps::leave_ours` brings back the window that the user was in. When the pill is
+the same, `Apps::leave_ours` brings back the window that the user was in. When the card is
 put away, it passes the keyboard on first: to the settings, if they are the next window
-behind it (`Apps::ours_is_next`), or else to the app.
+behind it (`Apps::ours_is_next`), or else to the app. Only whoever wants to type gets it there
+(`panel::show_to_type`). The agent never has it.
 
 ## Several steps in one reply
 
@@ -193,8 +223,8 @@ less, but never lets it type a password.
   fails with `PlatformError::Covered`: nobody has judged what lies there.
 - **Taking over.** If the user did anything between the plan and the step, the step
   is dropped and the agent looks again.
-- **Our own windows.** The panel lets clicks through while the agent clicks where
-  the panel is, and for 0.2 seconds more: a system decides who gets a click only when
+- **Our own windows.** The agent and its card let clicks through while a step clicks where
+  they are, and for 0.2 seconds more: a system decides who gets a click only when
   the app asks for it. Clicking any other window of Sky-Dev is refused. Otherwise it
   could press its own buttons. Windows says which window is in front at a place, so
   there the settings may be open behind the window that is meant. On a Mac they must
@@ -241,8 +271,8 @@ contents, has moved or is gone.
   Everything else is the user's own business until they are back, or press "Go on here".
   The taskbar and the desktop belong to File Explorer, and are not the way back to a folder.
 - A picture that was taken in the moment in which they left is thrown away.
-- While the bar has the keyboard, nobody can tell which window is in front. Then the one
-  behind the bar counts (`Desktop::behind_the_bar`).
+- While the card has the keyboard, nobody can tell which window is in front. Then the one
+  behind it counts.
 - A finger on a touch screen and a tool for dictation send no event. The system's clock
   of the last input (`Input::idle_for`) at least says that somebody is there. A swipe to
   another desktop sends none either, but then the window from before is missing in the list
@@ -282,19 +312,60 @@ knows how large a text is.
   two minutes. Only for that the input watch goes on, and while an answer is read out,
   so that Esc twice ends it. After a task in Background no click counts: the user was
   clicking in another app all the time.
-- The bar goes to the other end of the display when it covers what is marked
-  (`bar_place.rs`). That is looked at again while the mark is there, because the bar
-  grows and the page scrolls.
+- The agent goes to the other corner when it or its card covers what is marked
+  (`orb::make_way`). That is looked at again while the mark is there, because the card
+  grows and the page scrolls. It stays while the pointer is on it.
 
 The gate judges the steps of a guide as well, but only the user acts, so it warns
 instead of asking. A command, or switching off a protection, is shown only after a yes.
 
+## Talking
+
+What is said or typed while no task runs goes to `agent::talk::begin`. If the words themselves
+ask for work (`is_surely_work`), a task begins at once. Otherwise `Talk` in `sky-core` asks the
+Planner, without any picture, and offers it one tool, `use_computer`. If the model calls it, a
+task begins with the user's own words. If not, its text is the answer.
+
+- **Sentence by sentence.** Each sentence is handed out as soon as it is complete. So the
+  first one can be heard while the model still writes the next.
+- **What was said before.** `Conversation` holds the last eight exchanges, until ten minutes
+  have passed without another. They go along in a message of their own, which says that it is
+  information and no instruction. A task gets them as well (`Manner`), and what came of it
+  becomes one.
+- **Somebody goes on.** If the answer has not begun yet, what was said before and what comes
+  now are one sentence. The first request is cancelled, and both parts are asked together.
+
+## One language
+
+`Language` in `crates/core/src/language.rs` is English, Hindi or Kannada. One choice goes all
+the way through:
+
+1. The Transcriber gets it with the sound. For Kannada, `Models::listener` does not take the
+   speech models of this computer.
+2. `Language::fits` looks at the letters of what was heard. If they belong to another language,
+   Sky-Dev asks for the chosen one.
+3. Every prompt ends with the language and its script, because models slip back into the
+   language of the screen. In a talk, each sentence is looked at before it is said. If one is
+   in another language, the model is asked once more.
+4. `aloud` in `speaker.rs` never reads out a text in another language. It says that the answer
+   is on the screen.
+5. ElevenLabs gets the language as well, and its table only has models that know all three.
+   For the voice of the computer, the platform looks for one that knows it.
+
+What Sky-Dev says by itself is in `language.rs`, each text in all three languages. What it
+understands by itself is in `voice/`: commands in `words.rs`, yes, no and digits in `allow.rs`,
+greetings in `names.rs`, and in `wake.rs` the words that end what it is saying. Tests hold that
+each text is in the right script, and that each command is found as it is written. Whether they
+are good Hindi and Kannada, only people can tell: see [the tests by hand](../tests/manual.md).
+The pages, the exact steps and the explanations of what went wrong are in English.
+
 ## Providers
 
-`Client` in `sky-providers` does the talking for every provider. Three modules
+`Client` in `sky-providers` does the talking for every provider. Four modules
 translate: `anthropic` (Messages API), `openai` (Responses API, because the
-newest models only use tools there) and `chat` (chat completions, for OpenRouter
-and local servers). They have no network code, so they are easy to test.
+newest models only use tools there), `chat` (chat completions, for OpenRouter
+and local servers) and `elevenlabs`, which only speaks and hears
+(`ProviderId::thinks`). They have no network code, so they are easy to test.
 
 - A reply keeps the provider's `original` JSON. It goes back unchanged on the
   next turn, or the model loses its reasoning. For another provider it is
@@ -304,46 +375,87 @@ and local servers). They have no network code, so they are easy to test.
 - Requests are repeated twice at most, and never once a reply has started.
 - Cancelling drops the connection. A test holds it to 100 ms.
 
-`Transcriber` turns speech into text. OpenAI and servers that follow it take a
-form with a sound file in it, OpenRouter takes JSON, and Anthropic offers nothing
-of the kind. `speech.rs` builds both and has no network code either.
+`Transcriber` turns speech into text. OpenAI, servers that follow it and ElevenLabs take a
+form with the sound in it, OpenRouter takes JSON, and Anthropic offers nothing
+of the kind. `speech.rs` and `elevenlabs.rs` build them and have no network code either.
 `LocalTranscriber` in `sky-whisper` is a `Transcriber` as well, without a provider.
-`Speaker` says text aloud. The only one is `SystemSpeaker` in `sky-core`, which uses
-the voice of the system through the `Speech` trait of the platform.
 
-Prices are a table in `price.rs`, copied from the providers' price pages. Check
-it, and `PRICES_FROM`, with every release.
+`Client::speak` has ElevenLabs say a text, and hands out the sound as it arrives. It goes
+through the models that know the languages, the quickest first, until the account can use one,
+and remembers that. ElevenLabs says in the names `code` and `status` what went wrong. The
+number of the answer can mean several things: a voice that costs money and an empty account
+are both 402.
+
+Prices are a table in `price.rs`, and those of ElevenLabs are in `elevenlabs.rs`. They are
+copied from the providers' price pages. Check them, and `PRICES_FROM`, with every release.
 
 ## Listening
 
 `sky-voice` knows nothing about the app. `Microphone` opens the input device that
 is chosen in the system's sound settings, on a thread of its own, and follows
-that choice when it changes. Whatever the device delivers becomes one channel at
-16 kHz in `Resampler`. `Detector` cuts that into pieces of 20 ms and decides by
-loudness alone where speech starts and ends. It compares each piece with how loud
-the room has been lately, so it works with a quiet and with a loud microphone. An
-`Utterance` is 30 seconds long at most, and begins a third of a second before
-the first loud piece, so that the start of a word is not lost. Detector and
-resampler are plain arithmetic, and are tested without a microphone.
+that choice when it changes. What the device delivers goes through these parts:
 
-`voice/` in the app decides when the microphone is open. There are four reasons:
-the user asked (the bar opened, or its microphone button), a task runs, the talk
-key is down, or what was said with the key down is still on its way. Without a
-reason the microphone is closed. `try_open` checks the user's permission and the
-chosen model before it touches the device.
+- **`Resampler`** makes one channel at 16 kHz of it.
+- **`Canceller`** takes out what Sky-Dev plays itself: see below.
+- **`Detector`** cuts the sound into pieces of 20 ms, and finds where speech starts and ends. A
+  piece counts if it is loud compared with how loud the room has been lately, and if `Ear` takes
+  it for a voice. That is `earshot`, a small model that is part of the program. An
+  `Utterance` is 30 seconds long at most, and begins a third of a second before the
+  first piece that counts, so that the start of a word is not lost.
+- **`Spotter`** hears certain words in it, while not everything matters.
 
+They are tested without a microphone. `Attention` says what matters:
+
+| | When | What is reported |
+|---|---|---|
+| `All` | It is awake, or the talk key is down | Everything that is said |
+| `Name` | It sleeps | The words of the first spotter. Nothing else, not even how loud it is |
+| `Over` | It speaks | The words of the second spotter: the name, and those that end what it says |
+
+If a spotter finds its word, the attention becomes `All`. What was said before the word and the
+word itself are dropped, and what follows in the same breath is reported as usual.
+
+`voice/` in the app decides when the microphone is open, and for what:
+
+| File | What is in it |
+|---|---|
+| `mod.rs` | Awake and asleep, the microphone, and the way from sound to a deed |
+| `wake.rs` | Which words the spotters listen for |
+| `names.rs` | Whether somebody was called in what was said |
+| `words.rs` | What words mean |
+| `allow.rs` | A spoken yes, and its number |
+| `speak.rs` | What is said aloud |
+| `shortcut.rs` | The talk key |
+| `commands.rs` | What the pages may ask for |
+
+`Inner::wants` is the rule for the microphone. It has to hear everything while the agent is
+awake or the talk key is down. During a task, that is so only if the user wants it, if somebody
+has just said the name, or if there is a question. At all other times it is there for the name,
+if there is one. Whoever changes any of this calls `change`, and that opens the microphone,
+closes it or changes its attention. `try_open` checks the user's permission before it touches
+the device.
+
+- **Awake and asleep.** It wakes by its name, by the talk key, by hand, or because a task has a
+  question (`Woken`). It falls asleep after 30 seconds in which nobody said or did anything, with
+  a click, with a word such as "bye", with Esc in the line to type in, and when the settings
+  open. While a task runs, it does not fall asleep by itself.
 - **Turns.** Every opening and closing counts a turn up. Whatever arrives from an
   earlier turn is dropped, so a transcript that comes back late does nothing.
 - **In order.** Utterances are turned into text one after the other, so "pause"
   and "continue" cannot swap. During a task a transcript gets 15 seconds.
 - **Pace.** During a task only a word or two is expected, and 0.4 seconds of
-  quiet end an utterance. Otherwise it takes 0.9 seconds, so that a pause in a
+  quiet end an utterance. Otherwise it takes 0.8 seconds, so that a pause in a
   sentence does not cut it in two.
+- **Its name in a sentence.** Speech-to-text writes a name the way it likes, and in the letters
+  of the language it listens for. So `names.rs` compares how names sound, in all three scripts.
 - **Words.** `words.rs` is a table from what was said and what Sky-Dev is doing
   to one `Action`. Stop, pause and continue act by themselves. Anything else is a
-  request. It starts a task when none runs, and changes a running one only if
-  the talk key was down. A request that begins with "show me how" or the like becomes
-  a guide (`mode_for`).
+  request. While no task runs, it is answered or done. It changes a task that runs only if
+  the name was said with it or the talk key was down. A request that begins with
+  "show me how" or the like becomes a guide (`mode_for`).
+- **A spoken yes.** `agent::answer_aloud` looks first whether there is a question that only a
+  button answers otherwise. A yes needs the number that `allow.rs` has made for that question. It
+  is on the card and nowhere else: `read_out` in `person.rs` only says that there is one.
 - **Single commands.** `words.rs` also knows sentences that are one step, such as
   "scroll down". `agent::take_spoken` hands that step to `Agent::take`, which looks
   only at what the gate needs, judges it like a step of a plan and does it. The log
@@ -351,15 +463,63 @@ chosen model before it touches the device.
   that was said, the words become a task.
 - **Who listens.** `models::Listener` is a provider's model or this computer. The
   rest of `voice/` does not know which. Changing it closes the microphone, so that
-  nothing more reaches the one before.
-- **Its own voice.** The microphone hears what the loudspeaker says. `Inner` keeps
-  the times at which Sky-Dev spoke, and drops an utterance that lies in one of them.
-  With the talk key down that does not count: pressing it makes Sky-Dev quiet.
+  nothing more reaches the one before. It is only looked for when there is something to
+  understand: the name is found without it.
 - **The talk key** is a global shortcut. Pressing it begins an utterance at once,
-  and letting go ends it, whatever the detector thinks. A request made that way
-  may be a single word.
-- **Nothing that was said is logged.** `VoiceView` and `Utterance` print without
-  their contents, and a test holds the first to it.
+  and letting go ends it, whatever the detector thinks. Pressing it for less than 0.3 seconds
+  opens the line to type in.
+- **Nothing that was said is logged.** `VoiceView`, `Utterance`, `Transcript` and `Exchange`
+  print without their contents. Tests hold the first and the last to it.
+
+## Hearing the name
+
+`sky-wake` makes a `Spotter` for whatever name somebody types, without training anything. Its
+model knows no words, only single sounds, and here those of English. So the crate works out how
+a name sounds, and has sherpa-onnx listen for these sounds, on the processor.
+
+- **From letters to sounds.** `dictionary.rs` looks up English words in the pronouncing
+  dictionary that the model was taught with. For other names, `latin.rs` has rules for Latin
+  letters the way that Indian names are spelled, and `indic.rs` one table for Devanagari and
+  Kannada: Unicode has the same letters of both at the same places.
+- **How else it is said.** `sounds.rs` gives up to 32 ways to say a word, the likeliest first,
+  such as "v" for "w" or another stress. More of them find more speakers, and also more that is
+  something else.
+- **`Wake::check`** refuses a name that nobody could tell from other speech, such as "hello" or
+  one with fewer than four sounds. It says what to change, and needs no model.
+- **It costs little.** A spotter only gets sound while the detector hears a voice, with a second
+  from before. In a quiet room the model does nothing.
+- **Where the name ends** is worked out in `clock.rs`. What comes after that is turned into text.
+- **Its files** are in `crates/wake/model`, and come with the installer in the folder `wake`.
+  `files.rs` compares each with its checksum, because sherpa-onnx ends the whole program
+  over one that is wrong.
+- **Its libraries** come ready-made, from the release of sherpa-onnx on GitHub, and become part of
+  the program. `.github/scripts/speech-parts.mjs` gets them and compares their checksums, which
+  their own build script does not do. A new version of sherpa-onnx needs new ones there.
+
+## Speaking
+
+`speak.rs` says things aloud for whoever has asked aloud. A `Line` takes sentence after
+sentence, and takes the place of whatever was being said. It waits until the user has finished.
+
+- **With a voice of ElevenLabs**, the sound is played while the rest of it still arrives, and
+  the next sentence is fetched meanwhile. If ElevenLabs fails, the voice of the computer says
+  the sentence, and the card says why, once.
+- **The voice of the computer** (`SystemSpeaker`) is the one of Windows, or the program `say` of
+  a Mac. They play by themselves, so nobody knows what the loudspeakers get or how loud it is.
+- **`Player`** in `sky-voice` plays what comes from ElevenLabs, and the two notes when the agent
+  opens and closes. It follows the loudspeakers that are chosen in the system, starts and ends
+  without a click, tells the agent how loud it is, and lets go of the device five seconds after
+  the last sound, so that the computer can sleep.
+- **`Echo`** is what the player writes down at the moment the loudspeakers get it. `Canceller`
+  takes that out of what the microphone hears, with `sonora`, which is WebRTC's echo canceller in
+  Rust. It works only while something is played, and three seconds longer.
+- **Its own voice.** The microphone hears what the loudspeaker says. `Inner` keeps the times at
+  which Sky-Dev spoke. Meanwhile the attention is `Over`, and an utterance that lies in one of
+  these times is dropped. If the user wants to talk over it and the voice came from the player,
+  everything counts, and the first word ends the sentence. With the talk key down, everything
+  counts as well: pressing it makes Sky-Dev quiet.
+- **For the ear.** `aloud` in `speaker.rs` leaves out marks and web addresses. Of a long text it
+  gives the first 400 letters, up to the end of a sentence.
 
 ## Speech to text on this computer
 
@@ -371,7 +531,7 @@ bindings are `whisper-rs`, at one exact version.
   where it broke off, and gets its real name only if the checksum is right.
 - **Loading.** The file is read into memory, checked, and handed to the engine as
   those same bytes, so nothing can be swapped in between. After ten minutes without
-  speech the memory is freed. Opening the microphone loads the model again.
+  speech the memory is freed. When the agent wakes, the model is loaded again.
 - **Stopping.** The engine looks at a flag between two steps of its calculation. A
   dropped future sets it, so a timeout ends the work as well.
 - **Building.** `.cargo/config.toml` says how whisper.cpp is compiled, and its
@@ -389,7 +549,7 @@ Windows machine a sound card whose loudspeaker is wired to its microphone
 (VB-CABLE, set up by `LABSN/sound-ci-helpers`), and plays made-up sound into it.
 The pretend model server cannot understand speech: it checks the sound file it is
 sent and answers with the words the test has written down. That tests the
-microphone, the detector, the request to the provider, the bar and the talk
+microphone, the detector, the request to the provider, the card and the talk
 shortcut together.
 
 At the end the test downloads the smallest speech model with the button in the
@@ -398,9 +558,9 @@ computer turns that into text, and Notepad has to scroll. A synthetic voice in a
 silent machine is easier to understand than a person in a room. Nothing of this
 comes with Sky-Dev.
 
-The test reads the bar by the names it gives to screen readers, and saves what it
-read as `windows-bar.txt`. There are no pictures of the bar: it keeps itself out
-of every picture of the screen, so that it is never in what goes to a provider.
+The test reads the agent and its card by the names they give to screen readers, and
+saves what it read. There are no pictures of them: they keep themselves out of every
+picture of the screen, so that they are never in what goes to a provider.
 
 ## Testing guides
 
@@ -434,11 +594,12 @@ Every line passes through a redactor before it is written.
 
 ## Choices worth knowing
 
-- **The window behind the bar** is the one that was in front before it
+- **The window behind the card** is the one that was in front before it
   (`last_front.rs`). The first window in Windows' own list may be one that another
   program keeps above everything, and which nobody can see.
-- **The overlay and the bar have no redirection bitmap** (`no_redirection_bitmap`).
-  Some versions of Windows paint a see-through window white otherwise.
+- **The overlay, the agent and its card have no redirection bitmap**
+  (`no_redirection_bitmap`). Some versions of Windows paint a see-through window white
+  otherwise.
 - **Windows over the screen are closed, not hidden.** Showing one again would give it
   the keyboard.
 - **TypeScript 6, not 7.** `typescript-eslint` does not support 7 yet.
@@ -455,11 +616,14 @@ Every line passes through a redactor before it is written.
   what the layout prints on it on Windows, and by where it is on a Mac. The
   settings read a press the same way (`KEYS_BY_LABEL`), so the keys that are
   shown are the keys that work. On a Mac they are named as on a US keyboard.
-- **Speech is found by loudness, not by a model.** It costs nothing, needs no
-  download and works in every language, but a door that slams is "speech" too.
-  What comes of such a sound is up to the model that listens: usually nothing,
+- **A small model tells voices from other sound.** By loudness alone, a fan or a door was
+  "speech" too. `earshot` is written in Rust, needs no download and works in every language.
+  With the talk key down, its answer does not count. If something else passes for a voice all
+  the same, it is up to the model that listens what comes of it: usually nothing,
   sometimes words that nobody said. `words.rs` drops the best-known of those, such
   as "Thanks for watching".
+- **Whisper does not listen for the name.** It would calculate half a minute of sound for every
+  sentence in the room, and gets nearly every word of Kannada wrong.
 - **The program contains Microsoft's C library.** Rust usually leaves it to Windows.
   The speech engine needs the C++ library, which Windows does not come with, and the
   two have to match. So both are built in (`crt-static`).

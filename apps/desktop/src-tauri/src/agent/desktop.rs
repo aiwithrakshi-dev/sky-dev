@@ -14,7 +14,7 @@ use sky_core::{
     BackgroundHands, Desktop, Glance, Observation, Pace, Secrets, Session, StepReport,
     leave_our_window, look_at_focus, look_at_pointer, look_at_screen, look_at_window,
 };
-use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents, WindowId};
+use sky_platform::{Apps, OpenWindow, PlatformError, Point, Result, WindowContents, WindowId};
 use tauri::{AppHandle, Manager};
 use tokio::time::sleep;
 
@@ -27,7 +27,7 @@ use crate::{
 
 /// So that the user can follow a preview.
 const TIME_PER_STEP: Duration = Duration::from_millis(700);
-/// Without the keyboard, the bar has less to show in a guide. Whether it is in
+/// Without the keyboard, the card has less to show in a guide. Whether it is in
 /// the way can be told once it has got smaller.
 const TIME_TO_FOLD: Duration = Duration::from_millis(120);
 /// A click happens where the pointer was when the user had said so. Further
@@ -134,12 +134,12 @@ impl Desktop for ScreenDesktop {
         }
         let is_typing = self.session.is_typing_to_us();
         let was_there = marks::add(&self.app, report);
-        // First, because without the keyboard the bar gets smaller. Whoever has
+        // First, because without the keyboard the card gets smaller. Whoever has
         // clicked into it since the step was shown is about to ask something.
         if guides && !explains && !is_typing && !was_there && give_keyboard_back(&self.app).await {
             sleep(TIME_TO_FOLD).await;
         }
-        // Where Sky-Dev clicks by itself, it clicks through the bar.
+        // Where Sky-Dev clicks by itself, it clicks through the agent.
         let has_to_be_seen = guides || explains || self.mode == ModeName::Preview;
         marks::show(&self.app, has_to_be_seen && !is_typing).await;
         // Whatever the user has to read stays on the screen.
@@ -155,14 +155,14 @@ impl Desktop for ScreenDesktop {
     }
 
     async fn glance(&self) -> Glance {
-        let moves_bar = !self.session.is_typing_to_us();
-        marks::keep_up(&self.app, moves_bar, self.session.is_elsewhere()).await
+        let moves_agent = !self.session.is_typing_to_us();
+        marks::keep_up(&self.app, moves_agent, self.session.is_elsewhere()).await
     }
 
     async fn behind_the_bar(&self) -> Option<OpenWindow> {
         System::run(&self.app, |platform| platform.apps.behind_ours())
             .await
-            .inspect_err(|error| tracing::warn!(%error, "could not tell what is behind the bar"))
+            .inspect_err(|error| tracing::warn!(%error, "could not tell what is behind the card"))
             .ok()
             .flatten()
     }
@@ -190,7 +190,7 @@ impl Desktop for ScreenDesktop {
     }
 }
 
-/// After the user has used the bar, their keys go to the app that they work in
+/// After the user has used the card, their keys go to the app that they work in
 /// again. Returns whether one of our windows had the keyboard.
 pub async fn give_keyboard_back(app: &AppHandle) -> bool {
     let given = System::run(app, |platform| {
@@ -243,16 +243,96 @@ impl Desktop for SpokenDesktop {
         }
         let acts = self.acts;
         System::run(&self.app, move |platform| {
-            // While the bar has the keyboard, no control behind it does, and
-            // keys would go to the bar. A preview touches nothing, so it
-            // judges by what there is.
-            if acts {
-                leave_our_window(platform)?;
-            }
+            find_the_app(&*platform.apps, acts)?;
             Ok(look_at_focus(platform))
         })
         .await
     }
 
     async fn point_out(&self, _report: &StepReport) {}
+}
+
+/// Makes sure that keys go to the app that the user means. Whoever says "close the window"
+/// in our settings does not mean the one behind them.
+fn find_the_app(apps: &dyn Apps, acts: bool) -> Result<()> {
+    // They may have clicked into the card since.
+    if apps.ours_in_front()? && apps.ours_is_next()? {
+        return Err(PlatformError::OwnWindow);
+    }
+    // While the card has the keyboard, no control behind it does, and keys would go to
+    // the card. A preview touches nothing, so it judges by what there is.
+    if acts {
+        apps.leave_ours()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+
+    /// Two windows of Sky-Dev and one of another app.
+    #[derive(Default)]
+    struct Windows {
+        ours_in_front: bool,
+        settings_are_next: bool,
+        has_left: AtomicBool,
+    }
+
+    impl Apps for Windows {
+        fn windows(&self) -> Result<Vec<OpenWindow>> {
+            Ok(Vec::new())
+        }
+
+        fn ours_in_front(&self) -> Result<bool> {
+            Ok(self.ours_in_front)
+        }
+
+        fn ours_is_next(&self) -> Result<bool> {
+            Ok(self.settings_are_next)
+        }
+
+        fn leave_ours(&self) -> Result<()> {
+            self.has_left.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn bring_to_front(&self, _window: WindowId) -> Result<()> {
+            Ok(())
+        }
+
+        fn open(&self, _name: &str, _quietly: bool) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_spoken_key_is_never_for_the_app_behind_the_settings() {
+        // Who has the keyboard, and whether it is one of ours that comes below the card.
+        for (name, ours_in_front, settings_are_next, reaches) in [
+            ("in another app", false, false, true),
+            ("in the card, over another app", true, false, true),
+            ("in the settings, or in the card over them", true, true, false),
+            ("in an app that is always on top", false, true, true),
+        ] {
+            for acts in [true, false] {
+                let windows = Windows {
+                    ours_in_front,
+                    settings_are_next,
+                    ..Windows::default()
+                };
+                let found = find_the_app(&windows, acts);
+                let wanted = if reaches {
+                    Ok(())
+                } else {
+                    Err(PlatformError::OwnWindow)
+                };
+                assert_eq!(found, wanted, "{name}");
+                let has_left = windows.has_left.load(Ordering::Relaxed);
+                assert_eq!(has_left, reaches && acts, "{name}");
+            }
+        }
+    }
 }

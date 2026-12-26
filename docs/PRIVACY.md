@@ -1,15 +1,43 @@
 # Privacy
 
-## While a task runs
+## What goes to whom
+
+| What | Who gets it |
+|---|---|
+| The sound of what you say | Whoever turns it into text: this computer, or the provider of your Transcriber model |
+| What you say or type, as text | The provider of your Planner model. If something is to be done, also the one of your Decider model |
+| Pictures of your screen | The provider of your Planner model, and only for a task |
+| The text of what Sky-Dev says aloud | ElevenLabs, if you use a voice of it. Otherwise nobody |
+| The sound in the room while Sky-Dev sleeps | Nobody. This computer looks for its name in it |
+
+Everything goes straight to these providers, never to us. What they keep depends on your
+agreement with them.
 
 The first time, Sky-Dev asks once whether it may use the computer, and says what
-it sends and to whom. Nothing is captured or sent before you press Allow. It does
-not ask again. If you choose a model from another provider in the settings later,
+it sends and to whom. Before you press Allow, it captures, hears and sends nothing by itself.
+It does not ask again. If you choose a model from another provider in the settings later,
 what it sees goes there instead. You can take the permission back in the settings.
 
-Then, for each step of a task, it sends the provider of your Planner model:
+## When you only talk
+
+If there is nothing to do on the computer, Sky-Dev takes no picture and reads no window. The
+provider of your Planner model gets:
 
 - what you typed or said, as text
+- the last things that you have talked about, with the answers: at most eight, and none
+  after ten minutes without a word
+- your instructions, the name that you have given Sky-Dev, your language, the day and the time
+
+That model decides whether it has to look at your computer for the answer. If so, a task
+begins. If your words clearly ask for something to do, such as "open", "send" or "show me
+how", a task begins at once.
+
+## While a task runs
+
+For each step of a task, Sky-Dev sends the provider of your Planner model:
+
+- what you typed or said, as text. With it go the last things that you have talked about,
+  your instructions, the name of Sky-Dev and your language
 - a picture of every display that changed, made smaller
 - the name of the front window and its app, and the names and contents of its
   controls, also of menus that are open
@@ -26,9 +54,6 @@ windows that are.
 The provider of your Decider model gets what you typed or said, a description of
 the step and the names of the app and window. The description names the control, and for
 Enter also what is written in it. It gets no pictures.
-
-Everything goes straight to the provider, never to us. What the provider keeps
-depends on your agreement with it.
 
 Left out are:
 
@@ -47,7 +72,7 @@ Left out are:
   be seen on your screen, the picture is black. They are not read or listed. As soon as
   there is one app on the list, the messages that your system shows are left out as well,
   because nobody can tell which app they are from
-- Sky-Dev's own panel and drawings
+- Sky-Dev itself: the agent, its card and what it draws
 
 Everything else on your displays can be in the pictures. Close what you do not
 want to share, or turn on **private mode**.
@@ -89,18 +114,19 @@ done something else in the same app. It does not take any while the guide is pau
 while you are in another app, unless the step itself has led you there. A click on the
 taskbar does that, for example. What you click and type in the other app never counts
 as the step. If you press **I did it**, **Go on here**, **I have done it** or **I need
-help**, or ask something while you are there, Sky-Dev looks at that app.
+help**, click the agent, or ask something while you are there, Sky-Dev looks at that app.
 
 Nobody can tell for sure why an app has come to the front. If one opens by itself within
 20 seconds after a step, and you have done nothing else since, Sky-Dev takes it for what
 the step has opened, and looks at it. That can be a call that comes in at that moment.
 
-Press **Pause** before you do something that is none of its business in the same app.
-It then also stops speaking and closes the microphone. **Play** or the talk shortcut
-go on.
+Say "pause" before you do something that is none of its business in the same app. It then
+also stops speaking. But it goes on listening, or it could not hear "continue". A click on
+the agent goes on as well.
 
-If Sky-Dev asks for a password or a code, there is no place in the bar to type it. You
-enter it in the app, and the model only hears that you have.
+If Sky-Dev asks for a password or a code, you cannot type it here: the line is locked. You
+enter it in the app, and the model only hears that you have. Do not say it aloud either. The
+sound of it would go to whoever turns your speech into text.
 
 What you type into a field is on the screen afterwards, and so in the next picture,
 unless it is one of the fields above.
@@ -114,60 +140,93 @@ see below.
 
 ## When it listens
 
-The one Allow covers the microphone. You can take that part back by itself in the
-settings. Sky-Dev does not listen until you have allowed it and have chosen what
-turns speech into text: this computer, or the Transcriber model of a provider. After
-that the microphone is open:
+The one Allow covers the microphone. You can take that part back by itself in the settings,
+under General. Then Sky-Dev does not listen at all.
 
-- when the bar opens or you press its microphone button, until you have made a
-  request or nobody has spoken for 20 seconds
-- while a task runs, to hear "stop", "pause" and "continue", and in a guide also
-  "next", "again" and "help". Not after you have pressed **Pause**, until you press
-  **Play**. After you have said "pause", it stays open to hear "continue"
-- while you hold the talk shortcut
+| When | What it listens for | Who hears it |
+|---|---|---|
+| It sleeps | Its name, if you have given it one. Otherwise nothing: the microphone is off | Only this computer |
+| It is open | Everything that is said | This computer, or your Transcriber |
+| It works on a task, or is paused | Everything as well, to find "stop", "pause" and "continue" in it | This computer, or your Transcriber |
+| It has asked you something | Everything that is said, until there is an answer | This computer, or your Transcriber |
+| It speaks | Its name, and words such as "stop" | Only this computer |
+| You hold the talk shortcut | Everything that is said | This computer, or your Transcriber |
 
-The bar shows when Sky-Dev listens, and its microphone button turns listening
-off. The first two can be switched off in the settings. Your system's own switch
-for the microphone still counts: a Mac asks you the first time, and Windows has
-it under Privacy in its settings.
+Under Voice you can turn off the first (**Open when I say its name**) and the third (**Keep
+listening while Sky-Dev works**). Saving its first name turns the first one on. As long as the
+third is on, everything that is said near you during a task is turned into text. What is not
+for Sky-Dev is shown on the card for a moment, and that is all. If you turn the third off, it
+only listens for its name during a task, and for your answer when it has asked something.
 
-While the microphone is open, Sky-Dev measures on this computer how loud the
-sound is, and nothing else. Sound that is no louder than the room is dropped
-here and goes nowhere. So is anything shorter than a word. Each longer stretch
-that is louder, up to 30 seconds, is turned into text:
+Your system's own switch for the microphone still counts: a Mac asks you the first time, and
+Windows has it under Privacy in its settings.
+
+**While it sleeps**, a small model that comes with Sky-Dev looks for the sound of its name. It
+runs on this computer and needs no internet. While somebody talks, up to the last 20 seconds
+are held in memory and then forgotten. Nothing of that is turned into text, saved or sent.
+When the name is found, what was said before it is dropped, and so is the name. What follows
+counts, also in the same breath. Your system shows all the time that the microphone is in use.
+
+**While it is open**, it takes everything for something that is said to it: also what people
+near you say, and what a video says. It cannot tell one voice from another. If a provider turns
+your speech into text, it gets all of that. You see that Sky-Dev is open, because the agent is
+large and in the middle. If answers are said aloud, two short notes tell you as well when it
+opens and closes. It closes with a click, and by itself after 30 seconds in which nobody
+speaks. A conversation next to it keeps it open.
+
+It may take something else for its name and open by mistake. Click it then. If that happens
+often, choose a longer name.
+
+Sky-Dev measures on this computer how loud the sound is, and a small model that is part of it
+says whether it is a voice. Sound that is no louder than the room is dropped here and goes
+nowhere. So is most of what is no voice, such as a fan or a keyboard, and anything shorter
+than a word. Each longer stretch, up to 30 seconds, is turned into text:
 
 - **On this computer**, if you downloaded a speech model and use it. The sound then
   never leaves this computer. That is so for every sound, also while a task runs.
 - **By the provider** of your Transcriber model, if you chose one instead. Sky-Dev
-  sends it the recording, and it sends back the words.
+  sends it the recording, and it sends back the words. If you use **Save and test** for a
+  voice, ElevenLabs becomes your Transcriber.
 
 If you change from one to the other, an open microphone closes first. What you were
 saying at that moment is dropped.
 
-Sky-Dev cannot tell speech from other loud sound, or your voice from another
-one. So a provider also gets what people near you say, and what a video says,
-while the microphone is open.
+A recording is held in memory until there is text, or an error. It is never saved. The
+words are shown on the card. Something you say is then handled like something you type,
+whoever turned it into text. A command that happens at once, such as "scroll down", is not
+sent to your Planner. If the safety rules do not cover it, your Decider gets it.
 
-A recording is held in memory until there is text, or an error. It is never saved.
-The words are shown in the bar when Sky-Dev did not simply do what they said.
-A request you say is then handled like one you type, whoever turned it into text:
-it goes to your Planner and Decider, and is part of the history if you keep one. A command that happens at once, such as "scroll down", is not sent
-to your Planner. If the safety rules do not cover it, your Decider gets it.
-
-If more than 12 stretches of sound come within a minute, Sky-Dev stops listening
-and says so. That is a room full of sound, not requests.
+If more than 20 stretches of sound come within a minute, Sky-Dev stops listening
+and says so. That is a room full of sound, and no conversation.
 
 ## When it speaks
 
-If you asked aloud, Sky-Dev says its answers and questions aloud. It uses the voice
-of your system, which works without internet and sends nothing anywhere. People
-near you can hear it: an answer may contain what is on your screen. You can turn
-this off in the settings.
+If you asked aloud, Sky-Dev says its answers and questions aloud. People near you can hear it:
+an answer may contain what is on your screen. You can turn this off under Voice.
 
-The microphone picks this voice up as well. Whatever is heard while Sky-Dev speaks,
-and for 0.7 seconds after that, is dropped on this computer.
+- **With the voice of your computer**, nothing is sent anywhere. It works without internet.
+- **With a voice of ElevenLabs**, ElevenLabs gets the text of everything that is said aloud:
+  answers, questions, the steps of a guide, and how a task ended. That can hold what is on
+  your screen, or the beginning of a letter that Sky-Dev asks you about. What is only shown is
+  not sent.
 
-## On the Models page
+While Sky-Dev speaks, the microphone picks up its voice as well. So this computer only looks
+for its name and a few words such as "stop" meanwhile. Everything else is dropped here, and
+so is what is heard right after it, for less than a second. If you turn on **Let me talk over
+it**, Sky-Dev takes its own voice out of the sound instead, and what is left counts as
+something that you say.
+
+## What ElevenLabs does with it
+
+If ElevenLabs speaks, it gets the text. If it also listens, it gets the sound of what you say.
+Unless you have agreed on something else with it, it keeps both in the USA. Only customers
+with a contract for large companies can have it keep nothing, or keep it elsewhere.
+
+It may use both to improve its models until you turn that off in your account there. In
+December 2026 the switch was under Terms and privacy, then Data use, and was called "Improve
+the models for everyone".
+
+## On the pages Models and Voice
 
 Sky-Dev contacts the providers you connect when you press a button:
 
@@ -176,6 +235,12 @@ Sky-Dev contacts the providers you connect when you press a button:
 - **Test model** sends a small made-up picture or question. For a Transcriber it
   sends one second of a tone that Sky-Dev makes itself. The microphone is not
   used. Your provider charges for it, usually less than a cent.
+- **Choose from my voices** asks ElevenLabs for the voices in your account.
+- **Save and test** sends ElevenLabs one sentence, with the name that you have given Sky-Dev.
+  Then it sends the sound that came back, to see whether ElevenLabs also understands speech.
+  The microphone is not used. ElevenLabs charges for both.
+
+**Try it** listens for the name for ten seconds, on this computer only.
 
 **Download** gets a speech model from `huggingface.co`, which passes the request on
 to a server of its own, under `hf.co`. They learn your internet address, the name of
@@ -190,21 +255,26 @@ removes it. **Test** in that list sends nothing.
 Windows can keep a history of the clipboard. If yours is on, delete the key there
 after pasting it (Windows+V).
 
-Your choices, token counts and the history are kept in a file on this computer. Keys are
-not in it: they are in your computer's password store.
+Your choices, the name of Sky-Dev, token counts and the history are kept in a file on this
+computer. Keys are not in it: they are in your computer's password store.
 
 **The history** holds what you asked, the steps, how it ended and what it cost, for the
-last 500 tasks. A step can hold what was typed, such as a letter. Passwords and codes
+last 500 tasks. What you only talked about is in it as well, with the answers. It is called
+"Talk" there. A step can hold what was typed, such as a letter. Passwords and codes
 are not in it, because Sky-Dev never gets them. You can turn the history off on its page.
 Then the Usage page has only numbers. **Delete the history** takes all of it away, and
 overwrites it in the file. What was spent stays, without a name, because the budget needs
 it.
 
+**What you have just talked about** is also in memory, so that Sky-Dev knows what "and
+tomorrow?" means. That is so without a history, too. After ten minutes without a word it is
+not used any more, and it is gone when you quit Sky-Dev.
+
 **Pictures of tasks** are only kept if you turn that on under History. They are exactly
 what the model got, for the last 20 tasks, in a folder on this computer. They are
 deleted together with the history.
 
-**Your instructions** go to the provider of your Planner model with every task.
+**Your instructions** go to the provider of your Planner model with everything you ask.
 
 Outside a task, Sky-Dev takes a picture of your screen only when you press a button
 in Doctor. It shows it to you and keeps it in memory until you close the page.
@@ -213,9 +283,10 @@ its button, and says how loud it was. It keeps and sends nothing.
 
 It writes a local log with its version, your operating system, the result of each
 check, how long each step took and any errors. For speech it notes how long it
-was and what kind of thing Sky-Dev did about it, and for a guide, that you went to
-another app and came back. It holds neither your screen nor what you typed or said, nor
-the names of windows, of apps or of your microphone. Logs are deleted after seven days.
+was and what kind of thing Sky-Dev did about it, when it heard its name, and when it opened
+and closed. For a guide it notes that you went to another app and came back. It holds neither
+your screen nor what you typed or said, nor what was answered, nor the names of windows, of
+apps, of your microphone or of Sky-Dev itself. Logs are deleted after seven days.
 
 ## Looking for new versions
 

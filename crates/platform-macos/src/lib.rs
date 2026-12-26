@@ -8,6 +8,7 @@ mod capture;
 mod input;
 mod layout;
 mod permissions;
+mod presence;
 mod speech;
 mod watch;
 
@@ -28,5 +29,6 @@ pub fn platform() -> Platform {
         permissions: Box::new(permissions::SystemPermissions),
         watch: Box::new(watch::InputWatch),
         speech: Box::new(speech::SystemVoice::default()),
+        presence: Box::new(presence::SystemPresence),
     }
 }

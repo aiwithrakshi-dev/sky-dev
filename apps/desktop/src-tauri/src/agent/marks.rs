@@ -23,11 +23,12 @@ use super::{
     view,
 };
 use crate::{
-    bar_place,
+    orb,
     overlay::{self, Area, Displays},
-    panel,
+    panel, places,
     platform::System,
     preferences::ModeName,
+    voice,
 };
 
 const EVENT: &str = "drawing";
@@ -74,7 +75,7 @@ struct Inner {
     canvases: Vec<Canvas>,
     displays: Displays,
     /// Where the pointer was when something was last drawn. The user is on that
-    /// display, if the bar does not tell.
+    /// display, if the agent does not tell.
     pointer: Option<Point>,
     ticks: u32,
     /// Set once the task is over.
@@ -87,9 +88,9 @@ struct Inner {
 
 impl Inner {
     /// Whether there is something to clear, and nothing else to clear it with.
-    fn wants_button(&self, bar_is_there: bool) -> bool {
+    fn wants_button(&self, card_is_there: bool) -> bool {
         let guides = self.mode == ModeName::Guide && !self.canvases.is_empty();
-        self.left.is_some() || guides && !bar_is_there && self.drawings.can_be_cleared(self.mode)
+        self.left.is_some() || guides && !card_is_there && self.drawings.can_be_cleared(self.mode)
     }
 
     /// Where the window is that lies over everything drawn, if there is one.
@@ -139,7 +140,11 @@ fn lock(app: &AppHandle) -> MutexGuard<'_, Inner> {
 /// open while the agent takes its first look.
 pub fn begin(app: &AppHandle, mode: ModeName) {
     let turn = take_down(app);
-    lock(app).mode = mode;
+    {
+        let mut inner = lock(app);
+        inner.mode = mode;
+        inner.drawings.language = voice::language(app);
+    }
     tauri::async_runtime::spawn(open(app.clone(), turn));
 }
 
@@ -165,7 +170,7 @@ async fn open(app: AppHandle, turn: u64) {
     let (displays, canvases) = match opened.await {
         Ok(opened) => opened,
         Err(error) => {
-            // The bar still shows every step.
+            // The card still shows every step.
             tracing::error!(%error, "could not open the overlay");
             return;
         }
@@ -205,9 +210,9 @@ fn page(window: &WebviewWindow) -> tauri::Result<Page> {
     ))
 }
 
-/// Draws a step or an explanation. `moves_bar` says that the bar may get out
+/// Draws a step or an explanation. `moves_agent` says that the agent may get out
 /// of the way for it. Call [`add`] first.
-pub async fn show(app: &AppHandle, moves_bar: bool) {
+pub async fn show(app: &AppHandle, moves_agent: bool) {
     let (pointer, on_top) = System::run(app, |platform| {
         let pointer = platform.input.pointer().ok();
         Ok((pointer, on_top(platform.apps.as_ref())))
@@ -231,13 +236,13 @@ pub async fn show(app: &AppHandle, moves_bar: bool) {
     if in_background {
         keep_up(app, false, false).await;
     }
-    if moves_bar && !seen.is_empty() {
-        panel::make_way(app, &seen).await;
+    if moves_agent && !seen.is_empty() {
+        orb::make_way(app, &seen).await;
     }
     move_button(app);
     draw(app);
     // Nobody waits for this: it only matters if a menu has just been opened, or
-    // if the bar is put away.
+    // if the card is put away.
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         lift(&app).await;
@@ -310,7 +315,7 @@ async fn lift(app: &AppHandle) {
 fn draw(app: &AppHandle) {
     // Asked before anything is locked: the answer comes from the thread that
     // draws the windows, which may be waiting for us.
-    let bar = panel::place(app);
+    let agent = orb::area(app);
     let can_be_cleared = {
         let mut inner = lock(app);
         let on_top = inner.on_top();
@@ -322,16 +327,16 @@ fn draw(app: &AppHandle) {
             button,
             ..
         } = &mut *inner;
-        // Words about no place in particular are said where the bar is, or
+        // Words about no place in particular are said where the agent is, or
         // else where the user is.
         let beside = on_top.flatten();
-        let their_place = beside.or(bar).map(|area| area.center()).or(*pointer);
+        let their_place = beside.or(agent).map(|area| area.center()).or(*pointer);
         let says_captions = canvases
             .iter()
             .position(|canvas| their_place.is_some_and(|place| canvas.page.shows(place)))
             .unwrap_or(0);
         let besides = Besides {
-            bar,
+            agent,
             button: button.as_ref().map(|(_, area)| *area),
             on_top,
         };
@@ -352,9 +357,9 @@ fn draw(app: &AppHandle) {
 }
 
 /// What has become of everything that is marked. The marks move along, and if
-/// `moves_bar`, the bar does not stay on what the user has to see. `is_away`
+/// `moves_agent`, the agent does not stay on what the user has to see. `is_away`
 /// says that they are in another app than the step.
-pub async fn keep_up(app: &AppHandle, moves_bar: bool, is_away: bool) -> Glance {
+pub async fn keep_up(app: &AppHandle, moves_agent: bool, is_away: bool) -> Glance {
     let (known, covered, closely, turn, displays) = {
         let mut inner = lock(app);
         inner.ticks += 1;
@@ -438,8 +443,8 @@ pub async fn keep_up(app: &AppHandle, moves_bar: bool, is_away: bool) -> Glance 
     };
     // It may have grown since, or the pointer has left it, or the control has
     // come under it.
-    if closely && moves_bar && !seen.is_empty() {
-        panel::make_way(app, &seen).await;
+    if closely && moves_agent && !seen.is_empty() {
+        orb::make_way(app, &seen).await;
         move_button(app);
     }
     draw(app);
@@ -484,20 +489,16 @@ fn settle_button_soon(app: &AppHandle) {
     tauri::async_runtime::spawn(async move { settle_button(&app).await });
 }
 
-/// The task is over. What was explained stays until the user works on, and so
-/// does the answer if nobody can read it in the bar. Whoever stopped the task
-/// gets none, and wants a clean screen.
-pub async fn end(app: &AppHandle, watching: Option<Arc<dyn Watching>>, answer: Option<&str>) {
-    let bar_is_there = panel::place(app).is_some();
+/// The task is over. What was explained stays until the user works on. The answer is on
+/// the card. Whoever stopped the task gets none, and wants a clean screen.
+pub async fn end(app: &AppHandle, watching: Option<Arc<dyn Watching>>, has_answer: bool) {
     let pointer = pointer(app).await;
     let turn = {
         let mut inner = lock(app);
         inner.pointer = pointer;
         inner.drawings.end_step();
-        match answer {
-            Some(answer) if !bar_is_there => inner.drawings.say(answer),
-            Some(_) => {}
-            None => inner.drawings.clear(),
+        if !has_answer {
+            inner.drawings.clear();
         }
         if inner.drawings.is_empty() {
             None
@@ -609,13 +610,13 @@ fn take_down(app: &AppHandle) -> u64 {
 }
 
 /// Shows the button that clears the screen where there is no other: after a
-/// task, and in a guide while the bar is put away. Takes it away when there is
+/// task, and in a guide while the card is put away. Takes it away when there is
 /// nothing to clear.
 pub async fn settle_button(app: &AppHandle) {
-    let bar_is_there = panel::place(app).is_some();
+    let card_is_there = panel::is_there(app);
     let (over, unwanted, turn) = {
         let mut inner = lock(app);
-        if !inner.wants_button(bar_is_there) {
+        if !inner.wants_button(card_is_there) {
             (None, inner.button.take(), inner.turn)
         } else if inner.button.is_some() {
             return;
@@ -630,11 +631,11 @@ pub async fn settle_button(app: &AppHandle) {
     };
     match button(app, &over) {
         Ok(button) => {
-            // The bar may have come back while it was built.
-            let bar_is_there = panel::place(app).is_some();
+            // The card may have come back while it was built.
+            let card_is_there = panel::is_there(app);
             let unused = {
                 let mut inner = lock(app);
-                let is_wanted = inner.wants_button(bar_is_there) && inner.button.is_none();
+                let is_wanted = inner.wants_button(card_is_there) && inner.button.is_none();
                 if inner.turn == turn && is_wanted {
                     inner.button = Some(button);
                     None
@@ -647,7 +648,7 @@ pub async fn settle_button(app: &AppHandle) {
             draw(app);
             lift(app).await;
         }
-        // The bar, the tray and the voice can do the same.
+        // The card, the tray and the voice can do the same.
         Err(error) => tracing::error!(%error, "could not show the button that clears the screen"),
     }
 }
@@ -677,8 +678,7 @@ fn button(app: &AppHandle, over: &WebviewWindow) -> tauri::Result<(WebviewWindow
     }
 }
 
-/// Moves the button that clears the screen off what is marked now, and to the
-/// end of the display where the bar is not.
+/// Moves the button that clears the screen off what is marked now, and off the agent.
 fn move_button(app: &AppHandle) {
     let (button, before, over, marked) = {
         let inner = lock(app);
@@ -738,8 +738,9 @@ fn button_area(
         f64::from(room.size.height) / unit,
     );
     let size = (BUTTON.0 * page, BUTTON.1 * page);
-    let at_top = panel::is_low(app);
-    let there = bar_place::for_button(display, size, MARGIN * page, at_top, marked);
+    // Nor does it stand on the agent, wherever that is on its way to.
+    let taken: Vec<Rect> = marked.iter().copied().chain(orb::area(app)).collect();
+    let there = places::for_button(display, size, MARGIN * page, &taken);
     let pixels = |length: f64| (length * unit).round();
     let area = Area {
         corner: PhysicalPosition::new(pixels(there.x) as i32, pixels(there.y) as i32),

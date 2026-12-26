@@ -1,20 +1,21 @@
-//! What the panel may ask for.
+//! What the card may ask for.
 
-use std::{sync::atomic::Ordering, time::Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use sky_core::is_a_bare_secret;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::{
-    Current, IS_WRITING, Told, give_keyboard_back, marks, nothing_is_written,
+    Current, Told, give_keyboard_back, is_writing, marks, nothing_is_written,
     person::Answer,
-    ready,
+    ready, talk,
     view::{self, View},
 };
 use crate::{
+    keyboard,
     models::{ModelsError, Role, blocking},
-    preferences::{ModeName, Preferences},
+    preferences::Preferences,
     update,
     voice::{self, VoiceView},
 };
@@ -25,6 +26,8 @@ const NO_REQUEST: &str = "That looks like a password or a code, so Sky-Dev does 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelStatus {
+    /// What the user calls it. Empty if they have given it no name.
+    name: String,
     task: View,
     /// What is missing before the first task, in words for the user.
     missing: Option<String>,
@@ -34,11 +37,13 @@ pub struct PanelStatus {
     speech: Option<&'static str>,
     /// This computer turns speech into text, so nobody gets it.
     speech_here: bool,
+    /// Which provider gets the text of what Sky-Dev says aloud, if it is one.
+    voice_by: Option<&'static str>,
     /// Whether Sky-Dev listens, and what it made of what it heard.
     voice: VoiceView,
     /// The keys that are held down to talk.
     shortcut: String,
-    /// A newer version that the bar offers.
+    /// A newer version that the card offers.
     update: Option<String>,
     #[serde(flatten)]
     preferences: Preferences,
@@ -47,8 +52,8 @@ pub struct PanelStatus {
 #[tauri::command]
 pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
     let task = view::read(&app, View::clone);
-    let (voice, shortcut) = (voice::view(&app), voice::shortcut(&app));
-    let update = update::offered(&app);
+    let (voice, shortcut, name) = (voice::view(&app), voice::shortcut(&app), voice::name(&app));
+    let (update, voice_by) = (update::offered(&app), voice::speaks_with(&app));
     blocking(&app, move |models| {
         let (missing, receivers) = match ready(models) {
             Err(ModelsError::Told(missing)) => (Some(missing), Vec::new()),
@@ -65,11 +70,13 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
             models.choice(Role::Transcriber)?
         };
         Ok(PanelStatus {
+            name,
             task,
             missing,
             receivers,
             speech: transcriber.map(|choice| choice.provider.name()),
             speech_here,
+            voice_by,
             voice,
             shortcut,
             update,
@@ -85,19 +92,17 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
 #[tauri::command]
 pub async fn agree(app: AppHandle) -> Result<(), ModelsError> {
     blocking(&app, Preferences::agree).await?;
-    // The bar is open, and now it may listen.
-    voice::pill_opened(&app);
+    // It is open, and now it may listen.
+    voice::listen_again(&app);
     Ok(())
 }
 
-/// Whoever asks to be shown something is guided, whichever mode is chosen.
+/// Something that was typed while no task runs. It is answered, or a task begins, the
+/// way that is chosen in the settings.
 #[tauri::command]
-pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
+pub async fn start_task(app: AppHandle, text: String) -> Result<(), ModelsError> {
     nothing_is_written();
-    let text = checked_request(&text)?;
-    blocking(&app, move |models| Preferences::choose(models, mode)).await?;
-    let mode = voice::mode_for(&text, mode);
-    super::start(&app, Told::typed(text), mode).await
+    talk::begin(&app, Told::typed(text))
 }
 
 /// Changes the running task, or answers its question.
@@ -121,6 +126,11 @@ pub enum Button {
 
 #[tauri::command]
 pub async fn answer(app: AppHandle, id: u64, button: Button) {
+    press(&app, id, button);
+}
+
+/// Does what a button does. Somebody may also have said it.
+pub(super) fn press(app: &AppHandle, id: u64, button: Button) {
     let Some(task) = app.state::<Current>().task() else {
         return;
     };
@@ -129,11 +139,11 @@ pub async fn answer(app: AppHandle, id: u64, button: Button) {
         Button::Yes => Answer::Yes,
         Button::Done => Answer::Done,
         Button::NoSecret => {
-            view::update(&app, |view| view.is_no_secret(id));
+            view::update(app, |view| view.is_no_secret(id));
             return;
         }
     };
-    view::update(&app, |view| match answer {
+    view::update(app, |view| match answer {
         Answer::Yes => view.add_yes_or_no("Yes."),
         // The button says "Skip" then.
         Answer::No if view.is_asking() => answer = Answer::Skipped,
@@ -141,30 +151,14 @@ pub async fn answer(app: AppHandle, id: u64, button: Button) {
         Answer::Done | Answer::Skipped | Answer::Words(_) => {}
     });
     // First, because the next step may be shown at once.
-    task.resume(&app);
+    task.resume(app);
     task.person.receive(id, answer);
 }
 
-#[tauri::command]
-pub async fn continue_task(app: AppHandle) {
-    if let Some(task) = app.state::<Current>().task() {
-        task.resume(&app);
-    }
-}
-
-/// Until the user presses Play. What is said until then is not for Sky-Dev:
-/// somebody may have called. Whoever pauses by voice can also go on by voice.
+/// While the user types what to change, nothing happens behind their back.
 #[tauri::command]
 pub async fn pause_task(app: AppHandle) {
-    if let Some(task) = app.state::<Current>().task() {
-        task.pause(&app);
-        voice::task_paused(&app);
-    }
-}
-
-#[tauri::command]
-pub async fn stop_task(app: AppHandle) {
-    super::stop(&app);
+    super::pause(&app);
 }
 
 /// The button for a step of a guide that Sky-Dev has not noticed.
@@ -192,12 +186,12 @@ pub async fn do_it_for_me(app: AppHandle) -> Result<(), ModelsError> {
 /// Takes everything off the screen that Sky-Dev has drawn.
 #[tauri::command]
 pub async fn clear_marks(app: AppHandle, window: WebviewWindow) {
+    let ours = keyboard::before_the_click();
     marks::clear(&app);
-    // The next key is for the app that the user works in, unless they are in the
-    // middle of a sentence to us. A Mac brings Sky-Dev to the front even for a
-    // click on a window that cannot have the keyboard.
-    let is_writing = IS_WRITING.load(Ordering::Relaxed);
-    if !is_writing && (marks::is_button(&window) || view::read(&app, View::is_their_turn)) {
+    if marks::is_button(&window) {
+        keyboard::goes_back(&app, ours).await;
+    } else if !is_writing() && view::read(&app, View::is_their_turn) {
+        // They have used the card, and their next key is for the step.
         give_keyboard_back(&app).await;
     }
 }

@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Doctor } from "./Doctor";
@@ -7,8 +8,10 @@ import { Licences } from "./Licences";
 import { Models } from "./Models";
 import { Privacy } from "./Privacy";
 import { Usage } from "./Usage";
+import { VoicePage } from "./VoicePage";
 
-type PageName = "General" | "Privacy" | "Models" | "Usage" | "History" | "Doctor";
+const PAGES = ["General", "Voice", "Privacy", "Models", "Usage", "History", "Doctor"] as const;
+type PageName = (typeof PAGES)[number];
 
 export function SettingsWindow() {
   const [name, setName] = useState<PageName>("General");
@@ -24,6 +27,25 @@ export function SettingsWindow() {
     licencesButton.current?.focus();
   }, [licences]);
 
+  const open = (page: PageName) => {
+    setName(page);
+    setLicences(false);
+  };
+  useEffect(() => {
+    // The agent sends the user to the page with what is missing.
+    const event = listen<string>("settings-page", ({ payload }) => {
+      const page = PAGES.find((page) => page === payload);
+      if (!page) return;
+      setName(page);
+      setLicences(false);
+    });
+    return () => {
+      void event.then((stop) => {
+        stop();
+      });
+    };
+  }, []);
+
   const pages: Record<PageName, ReactNode> = {
     General: (
       <General
@@ -33,8 +55,21 @@ export function SettingsWindow() {
         }}
       />
     ),
+    Voice: (
+      <VoicePage
+        onModels={() => {
+          open("Models");
+        }}
+      />
+    ),
     Privacy: <Privacy />,
-    Models: <Models />,
+    Models: (
+      <Models
+        onVoice={() => {
+          open("Voice");
+        }}
+      />
+    ),
     Usage: <Usage />,
     History: <History />,
     Doctor: <Doctor />,
@@ -46,15 +81,14 @@ export function SettingsWindow() {
         aria-label="Settings"
         className="w-40 shrink-0 space-y-1 border-r border-neutral-200 p-3 dark:border-neutral-700"
       >
-        {(Object.keys(pages) as PageName[]).map((page) => (
+        {PAGES.map((page) => (
           <button
             key={page}
             type="button"
             aria-current={page === name ? "page" : undefined}
             className="block w-full rounded-md px-3 py-1.5 text-left text-sm hover:bg-neutral-100 aria-[current]:bg-neutral-200 aria-[current]:font-medium dark:hover:bg-neutral-800 dark:aria-[current]:bg-neutral-700"
             onClick={() => {
-              setName(page);
-              setLicences(false);
+              open(page);
             }}
           >
             {page}

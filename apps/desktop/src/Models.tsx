@@ -1,22 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 
-import {
-  getModelsStatus,
-  openKeyPage,
-  pasteKey,
-  removeKey,
-  setServerAddress,
-  testConnection,
-  type ModelsStatus,
-} from "./ipc";
+import { getModelsStatus, setServerAddress, type ModelsStatus } from "./ipc";
+import { Key, KeyButtons, paste, type KeyProps, type Provider } from "./Key";
 import { RolePicker } from "./RolePicker";
 import { SpeechHere } from "./SpeechHere";
-import { button, card, field, good, muted, quietButton } from "./ui";
+import { button, card, field, link, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
-type Provider = ModelsStatus["providers"][number];
+interface Props {
+  /** Opens the page with the voice, and the key that belongs to it. */
+  onVoice: () => void;
+}
 
-export function Models() {
+export function Models({ onVoice }: Props) {
   const [status, setStatus] = useState<ModelsStatus | null>(null);
   const { outcome, run } = useAction();
 
@@ -29,6 +25,8 @@ export function Models() {
   }, [run, refresh]);
 
   const usable = status?.providers.filter((provider) => isUsable(provider, status)) ?? [];
+  // It speaks and hears, but none of its models can plan or decide.
+  const thinking = usable.filter(({ id }) => id !== "elevenLabs");
   return (
     <>
       <h1 className="text-xl font-semibold">Models</h1>
@@ -44,7 +42,7 @@ export function Models() {
           <h2 className="mt-8 font-medium">Providers</h2>
           <div className="mt-3 space-y-3">
             {status.providers.map((provider) =>
-              provider.id === "compatible" ? (
+              provider.id === "elevenLabs" ? null : provider.id === "compatible" ? (
                 <ServerCard
                   key={provider.id}
                   provider={provider}
@@ -56,9 +54,15 @@ export function Models() {
               ),
             )}
           </div>
+          <p className={`mt-3 text-sm ${muted}`}>
+            The key for ElevenLabs is with its voice.{" "}
+            <button type="button" className={link} onClick={onVoice}>
+              Open Voice
+            </button>
+          </p>
 
           <h2 className="mt-8 font-medium">Which model does what</h2>
-          {usable.length === 0 ? (
+          {thinking.length === 0 ? (
             <p className={`mt-2 text-sm ${muted}`}>Connect a provider first.</p>
           ) : (
             <div className="mt-3 space-y-3">
@@ -67,7 +71,7 @@ export function Models() {
                 title="Planner"
                 description="Looks at the screen and plans each step. It needs to accept pictures and use tools."
                 choice={status.roles.planner}
-                providers={usable}
+                providers={thinking}
                 refresh={refresh}
               />
               <RolePicker
@@ -75,7 +79,7 @@ export function Models() {
                 title="Decider"
                 description="Answers quick questions, such as whether an action is risky. A small, fast model works well."
                 choice={status.roles.decider}
-                providers={usable}
+                providers={thinking}
                 refresh={refresh}
               />
             </div>
@@ -114,60 +118,15 @@ function isUsable(provider: Provider, status: ModelsStatus) {
   return provider.id === "compatible" ? status.serverAddress !== null : provider.hasKey;
 }
 
-interface CardProps {
-  provider: Provider;
-  refresh: () => Promise<null>;
-}
-
-function ProviderCard({ provider, refresh }: CardProps) {
-  const { busy, outcome, run } = useAction();
-  const { id, name, hasKey } = provider;
-
+function ProviderCard({ provider, refresh }: KeyProps) {
   return (
-    <section aria-label={name} className={card}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-medium">{name}</h3>
-          <p className={`text-sm ${hasKey ? good : muted}`}>{hasKey ? "✓ Key saved" : "No key"}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {hasKey ? (
-            <KeyButtons provider={provider} busy={busy} run={run} refresh={refresh} />
-          ) : (
-            <>
-              <button
-                type="button"
-                className={quietButton}
-                aria-label={`Get a key for ${name}`}
-                disabled={busy}
-                onClick={() => void run(() => openKeyPage(id))}
-              >
-                Get a key
-              </button>
-              <button
-                type="button"
-                className={button}
-                aria-label={`Paste key for ${name}`}
-                disabled={busy}
-                onClick={() => void run(() => paste(provider, refresh))}
-              >
-                {busy ? "Checking…" : "Paste key"}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-      {!hasKey && (
-        <p className={`mt-2 text-sm ${muted}`}>
-          Copy your key, then press Paste key. Sky-Dev checks it, saves it and clears the clipboard.
-        </p>
-      )}
-      <OutcomeText outcome={outcome} />
+    <section aria-label={provider.name} className={card}>
+      <Key provider={provider} refresh={refresh} />
     </section>
   );
 }
 
-function ServerCard({ provider, address, refresh }: CardProps & { address: string | null }) {
+function ServerCard({ provider, address, refresh }: KeyProps & { address: string | null }) {
   const { busy, outcome, run } = useAction();
   const [typed, setTyped] = useState(address ?? "");
 
@@ -226,46 +185,4 @@ function ServerCard({ provider, address, refresh }: CardProps & { address: strin
       <OutcomeText outcome={outcome} />
     </section>
   );
-}
-
-function KeyButtons({
-  provider,
-  busy,
-  run,
-  refresh,
-}: CardProps & Pick<ReturnType<typeof useAction>, "busy" | "run">) {
-  return (
-    <>
-      <button
-        type="button"
-        className={quietButton}
-        aria-label={`Test connection to ${provider.name}`}
-        disabled={busy}
-        onClick={() => void run(() => testConnection(provider.id))}
-      >
-        {busy ? "Testing…" : "Test connection"}
-      </button>
-      <button
-        type="button"
-        className={quietButton}
-        aria-label={`Remove the ${provider.name} key`}
-        disabled={busy}
-        onClick={() =>
-          void run(async () => {
-            await removeKey(provider.id);
-            await refresh();
-            return "Key removed.";
-          })
-        }
-      >
-        Remove
-      </button>
-    </>
-  );
-}
-
-async function paste(provider: Provider, refresh: () => Promise<null>) {
-  const message = await pasteKey(provider.id);
-  await refresh();
-  return message;
 }

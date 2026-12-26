@@ -34,8 +34,8 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType, SCWindow,
 };
 use sky_platform::{
-    Capture, Display, Frame, Layer, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, Part, PlatformError,
-    Rect, Result, Scene, WindowId, is_hidden_by_names, sees_one_app,
+    Capture, Display, Frame, Layer, MARKS_TITLE, ORB_TITLE, OVERLAY_TITLE, PANEL_TITLE, Part,
+    PlatformError, Rect, Result, Scene, WindowId, is_hidden_by_names, sees_one_app,
 };
 
 use crate::{
@@ -53,23 +53,10 @@ pub struct ScreenCapture {
 
 impl Capture for ScreenCapture {
     fn displays(&self) -> Result<Vec<Display>> {
-        let mut ids: [CGDirectDisplayID; MOST_DISPLAYS] = [0; MOST_DISPLAYS];
-        let mut count = 0;
-        // SAFETY: the size passed is the size of `ids`.
-        let status = unsafe {
-            CGGetActiveDisplayList(MOST_DISPLAYS as u32, ids.as_mut_ptr(), &raw mut count)
-        };
-        if status != CGError::Success {
-            return Err(PlatformError::system(
-                "Listing the displays",
-                format!("error {}", status.0),
-            ));
-        }
-        Ok(ids
-            .iter()
-            .take(count as usize)
+        Ok(displays_in_use()?
+            .into_iter()
             .zip(1..)
-            .map(|(id, number)| describe(*id, number))
+            .map(|(id, number)| describe(id, number))
             .collect())
     }
 
@@ -121,6 +108,22 @@ impl Capture for ScreenCapture {
         };
         frame(first_picture(&filter, &display)?, &display)
     }
+}
+
+/// The displays that macOS draws on.
+pub fn displays_in_use() -> Result<Vec<CGDirectDisplayID>> {
+    let mut ids: [CGDirectDisplayID; MOST_DISPLAYS] = [0; MOST_DISPLAYS];
+    let mut count = 0;
+    // SAFETY: the size passed is the size of `ids`.
+    let status =
+        unsafe { CGGetActiveDisplayList(MOST_DISPLAYS as u32, ids.as_mut_ptr(), &raw mut count) };
+    if status != CGError::Success {
+        return Err(PlatformError::system(
+            "Listing the displays",
+            format!("error {}", status.0),
+        ));
+    }
+    Ok(ids.into_iter().take(count as usize).collect())
 }
 
 /// Without permission macOS delivers the wallpaper alone, which would look like
@@ -335,7 +338,7 @@ fn filter(
                 let app = window.owningApplication();
                 app.is_some_and(|app| u32::try_from(app.processID()) == Ok(own_id))
                     && window.title().is_some_and(|title| {
-                        [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE]
+                        [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE, ORB_TITLE]
                             .contains(&title.to_string().as_str())
                     })
             })

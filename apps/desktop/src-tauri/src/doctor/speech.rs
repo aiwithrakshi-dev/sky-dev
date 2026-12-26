@@ -4,24 +4,37 @@ use std::{
 };
 
 use tauri::AppHandle;
+use tokio::time::sleep;
 
 use super::{CheckError, Item, Report};
 use crate::{platform::System, voice};
 
-/// Short enough to sit through, and long enough to tell that it was said.
-const SENTENCE: &str = "This is Sky-Dev. If you can hear this, it can read its answers out to you.";
+/// Short enough to sit through, and long enough to tell that it was said. The name is not
+/// in it: Sky-Dev may be listening for that.
+const SENTENCE: &str = "If you can hear this, your computer can read answers out to you.";
 /// No voice says a sentence faster than this.
 const TOO_QUICK: Duration = Duration::from_millis(500);
+/// Nobody waits longer than this for the end of it.
+const TOO_SLOW: Duration = Duration::from_secs(30);
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 /// Says one sentence with the system's own voice. Nothing is sent anywhere.
 pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
     // Otherwise Sky-Dev would listen to itself.
     voice::stop(app);
-    let started = Instant::now();
-    let said = System::run(app, |platform| {
-        platform.speech.say(SENTENCE, &AtomicBool::new(false))
+    let sound = System::run(app, |platform| {
+        platform.speech.voice(SENTENCE, "en", &AtomicBool::new(false))
     });
-    said.await?;
+    let sound = sound.await?;
+    let player = voice::player(app).await?;
+    let started = Instant::now();
+    player.play(sound);
+    while !player.is_done() && started.elapsed() < TOO_SLOW {
+        sleep(LOOK_AGAIN).await;
+    }
+    if let Some(problem) = player.problem() {
+        return Err(problem.into());
+    }
     let took = started.elapsed();
 
     Ok(Report::new(

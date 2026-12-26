@@ -1,23 +1,24 @@
-//! The user, reached through the panel.
+//! The user, reached through the agent and its card.
 
 use std::sync::{
     Mutex, OnceLock, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use sky_core::{Confirmation, Event, HandedBack, Person};
+use sky_core::{Confirmation, Event, HandedBack, Language, Person};
 use sky_providers::{ProviderId, Timing, Usage};
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 use super::{
-    Ready,
+    Current, Ready,
     view::{self, Permission, Question, Theirs},
 };
 use crate::{
     history::{self, Spent},
     models::{Choice, Models},
-    panel, voice,
+    panel,
+    voice::{self, Woken},
 };
 
 /// Numbers questions, so that an answer never reaches the wrong one.
@@ -31,7 +32,7 @@ pub struct PanelPerson {
     kept: OnceLock<i64>,
     ready: Ready,
     /// A single step that was said. It is over before anyone could read how
-    /// it goes, and the bar may still show the task before it.
+    /// it goes, and the card may still show the task before it.
     single: bool,
     /// The user asked aloud, the last time they asked. Then questions and
     /// the result are read out as well as shown.
@@ -51,9 +52,6 @@ pub enum Answer {
     Skipped,
     Words(String),
 }
-
-/// Said with every step that people are talked into. Also in QuestionCard.tsx.
-const TRICK: &str = "Web pages and callers who want this are often trying to trick you.";
 
 impl PanelPerson {
     pub fn new(app: AppHandle, name: String, ready: Ready, single: bool, spoken: bool) -> Self {
@@ -121,14 +119,29 @@ impl PanelPerson {
             theirs,
             budget,
         };
-        let aloud = self.is_spoken().then(|| read_out(&question));
+        let language = voice::language(&self.app);
+        let aloud = self.is_spoken().then(|| read_out(&question, language));
         // Takes the question away again, also when the time is up.
         let _shown = Shown {
             app: &self.app,
             id,
             aloud: aloud.is_some(),
         };
-        view::update(&self.app, |view| view.ask(question));
+        let is_paused = self.single
+            && self
+                .app
+                .state::<Current>()
+                .task()
+                .is_some_and(|task| task.session.is_paused());
+        view::update(&self.app, |view| {
+            view.ask(question);
+            // They have moved the mouse before it was clear that there is something to ask.
+            if is_paused {
+                view.pause(false);
+            }
+        });
+        // It may have been closed while it worked.
+        voice::wake(&self.app, Woken::ForAQuestion);
         panel::show_beside(&self.app).await;
         if let Some(aloud) = aloud {
             voice::say(&self.app, &aloud);
@@ -154,32 +167,24 @@ impl PanelPerson {
     }
 }
 
-/// A question as it is read out. A request for permission is answered in the
-/// bar and never aloud: a voice in the room must not be able to allow anything.
-/// The step comes last, because it may be a whole letter, and the end of that is
-/// not read out.
-fn read_out(question: &Question) -> String {
+/// A question as it is read out. The number that belongs to a yes is only on the
+/// screen, and is never read out: somebody who has not seen the question must not be able
+/// to allow anything.
+fn read_out(question: &Question, language: Language) -> String {
     let text = &question.text;
     match &question.permission {
         _ if question.theirs == Some(Theirs::Surely) => {
-            format!(
-                "{text} Do it in the app itself, not in the Sky-Dev bar. Then press “I have done it” in the Sky-Dev bar."
-            )
+            format!("{text} {}", language.do_it_yourself())
         }
         _ if question.theirs == Some(Theirs::Perhaps) || question.budget.is_some() => {
-            format!("{text} Answer with a button in the Sky-Dev bar.")
+            format!("{text} {}", language.press_a_button())
         }
-        Some(permission) if permission.only_shows => format!(
-            "Do you want to see how the next step is done? Sky-Dev asks because {}. {TRICK} Answer in the Sky-Dev bar. The step is: {text}.",
-            permission.reason
-        ),
-        Some(permission) => format!(
-            "Do you allow the next step? Sky-Dev asks because {}. Answer in the Sky-Dev bar. The step is: {text}.",
-            permission.reason
-        ),
-        None => format!(
-            "{text} Hold the talk shortcut and answer, or type your answer in the Sky-Dev bar."
-        ),
+        Some(permission) if permission.only_shows => {
+            language.shall_i_show(text, &permission.reason)
+        }
+        Some(permission) => language.may_i(text, &permission.reason, permission.number.is_some()),
+        // It listens when it has asked.
+        None => text.clone(),
     }
 }
 
@@ -207,6 +212,7 @@ impl Person for PanelPerson {
             reason: confirmation.reason.to_owned(),
             seconds: confirmation.time.as_secs(),
             only_shows: confirmation.only_shows,
+            number: confirmation.can_be_said.then(voice::allow::number),
         };
         self.ask(confirmation.step.clone(), Some(permission), None, None)
             .await
@@ -241,7 +247,7 @@ impl Person for PanelPerson {
         let Some(spent) = history::spent(&self.app).await else {
             return true;
         };
-        let text = "Your budget for today is used up. Shall Sky-Dev go on?".to_owned();
+        let text = voice::language(&self.app).budget_is_spent().to_owned();
         let goes_on = self.ask(text, None, None, Some(spent)).await == Answer::Yes;
         if goes_on {
             history::allow_more(&self.app).await;
@@ -302,57 +308,63 @@ impl Person for PanelPerson {
 mod tests {
     use super::*;
 
+    fn question(text: &str) -> Question {
+        Question {
+            id: 1,
+            text: text.to_owned(),
+            permission: None,
+            theirs: None,
+            budget: None,
+        }
+    }
+
     #[test]
-    fn a_question_is_read_out_with_where_to_answer_it() {
-        let read_out = |text: &str, permission: Option<&Permission>| {
-            super::read_out(&Question {
-                id: 1,
-                text: text.to_owned(),
-                permission: permission.cloned(),
-                theirs: None,
-                budget: None,
-            })
-        };
+    fn a_question_is_read_out_with_how_to_answer_it() {
+        let read_out = |question: &Question| super::read_out(question, Language::English);
         let permission = Permission {
-            reason: "this may delete something".to_owned(),
+            reason: "this may send or publish something".to_owned(),
             seconds: 30,
             only_shows: false,
+            number: Some("4 7".to_owned()),
         };
+        let may_i = |permission: &Permission| Question {
+            permission: Some(permission.clone()),
+            ..question("Click “Send” in Mail")
+        };
+        let said = read_out(&may_i(&permission));
         assert_eq!(
-            read_out("Click “Delete” in Mail", Some(&permission)),
-            "Do you allow the next step? Sky-Dev asks because this may delete something. Answer in the Sky-Dev bar. The step is: Click “Delete” in Mail."
+            said,
+            "Do you allow the next step? I ask because this may send or publish something. Say yes and the number that is on the screen, or press a button. The step is: Click “Send” in Mail."
         );
+        // Whoever only hears it cannot allow it.
+        assert!(!said.contains('4') && !said.contains('7'));
+        let by_hand = Permission {
+            number: None,
+            ..permission.clone()
+        };
+        let said = read_out(&may_i(&by_hand));
+        assert!(said.contains("Answer with a button"), "{said}");
         let shows = Permission {
-            reason: "this may run a command on your computer".to_owned(),
             only_shows: true,
-            ..permission
+            ..by_hand
         };
+        let said = read_out(&may_i(&shows));
+        assert!(said.starts_with("Do you want to see how"), "{said}");
+        assert!(said.contains("trying to trick you"), "{said}");
+
         assert_eq!(
-            read_out("Open Terminal", Some(&shows)),
-            "Do you want to see how the next step is done? Sky-Dev asks because this may run a command on your computer. Web pages and callers who want this are often trying to trick you. Answer in the Sky-Dev bar. The step is: Open Terminal."
+            read_out(&question("Which Anna do you mean?")),
+            "Which Anna do you mean?"
         );
-        assert_eq!(
-            read_out("Which Anna do you mean?", None),
-            "Which Anna do you mean? Hold the talk shortcut and answer, or type your answer in the Sky-Dev bar."
-        );
-        for (theirs, said) in [
-            (
-                Theirs::Surely,
-                "Your password? Do it in the app itself, not in the Sky-Dev bar. Then press “I have done it” in the Sky-Dev bar.",
-            ),
-            (
-                Theirs::Perhaps,
-                "Your password? Answer with a button in the Sky-Dev bar.",
-            ),
+        for (theirs, how) in [
+            (Theirs::Surely, Language::English.do_it_yourself()),
+            (Theirs::Perhaps, Language::English.press_a_button()),
         ] {
-            let question = Question {
-                id: 1,
-                text: "Your password?".to_owned(),
-                permission: None,
+            let asked = Question {
                 theirs: Some(theirs),
-                budget: None,
+                ..question("Your password?")
             };
-            assert_eq!(super::read_out(&question), said);
+            assert_eq!(read_out(&asked), format!("Your password? {how}"));
         }
     }
 }

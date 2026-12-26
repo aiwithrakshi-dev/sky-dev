@@ -1,0 +1,53 @@
+name: Try wake
+on:
+  push:
+    branches: [try-11-wake]
+permissions:
+  contents: read
+concurrency:
+  group: try-wake
+  cancel-in-progress: true
+jobs:
+  wake:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: windows-latest, target: x86_64-pc-windows-msvc }
+          - { on: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { on: macos-26-intel, target: x86_64-apple-darwin }
+          - { on: macos-latest, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: try-wake-${{ matrix.target }}
+      - run: node .github/scripts/speech-parts.mjs speech-parts ${{ matrix.target }} >> "$GITHUB_ENV"
+      - run: cargo clippy --locked -p sky-wake --all-targets
+        if: always()
+      - run: cargo test --locked -p sky-wake
+        if: always()
+      - if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: .github/scripts/record-names.ps1 speech/names
+      - if: always() && runner.os == 'macOS'
+        run: say -v '?' | grep -E 'en_|hi_|kn_'; bash .github/scripts/record-names.sh speech/names
+      - if: always()
+        env:
+          SKY_WAKE_SPEECH: ${{ github.workspace }}/speech/names
+        run: cargo test --locked --release -p sky-wake --test real -- --ignored --nocapture
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: names-${{ matrix.target }}
+          path: speech/names

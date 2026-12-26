@@ -1,6 +1,6 @@
 import { CheckIcon } from "./icons";
-import { hidePanel, type Caution } from "./ipc";
-import { whereSoundGoes } from "./speech";
+import { closeAgent, type Caution } from "./ipc";
+import { LISTENS_FOR_NAME, whereSoundGoes } from "./speech";
 import { button, muted, quietButton } from "./ui";
 
 interface Props {
@@ -39,7 +39,7 @@ export function Allow({ receivers, speech, speechHere, caution, pending, busy, o
         <Line title="Use your mouse and keyboard" text="It clicks and types for you." />
         <Line
           title="Hear you"
-          text={`It listens while this bar is open, while it works on a task and while you hold the talk shortcut. ${whereSoundGoes(speech, speechHere)}`}
+          text={`It listens while it is open, while it works on a task and while you hold the talk shortcut. ${whereSoundGoes(speech, speechHere)} ${LISTENS_FOR_NAME}`}
         />
         <Line
           title={`Send what it sees to ${receivers.join(" and ")}`}
@@ -80,7 +80,7 @@ export function Allow({ receivers, speech, speechHere, caution, pending, busy, o
         <button type="button" className={button} disabled={busy} onClick={onAllow}>
           Allow
         </button>
-        <button type="button" className={quietButton} onClick={() => void hidePanel()}>
+        <button type="button" className={quietButton} onClick={() => void closeAgent()}>
           Not now
         </button>
       </div>

@@ -1,11 +1,11 @@
 // @vitest-environment node
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { choose, compose, inProgram, objection, textOf } from "./licences.mjs";
+import { choose, compose, FILES, inProgram, objection, partsOf, textOf } from "./licences.mjs";
 
 // This is for "node --test". "npm test" finds the file as well, with Vitest.
 const { test } = process.env.VITEST ? await import("vitest") : await import("node:test");
@@ -13,20 +13,25 @@ const { test } = process.env.VITEST ? await import("vitest") : await import("nod
 const MIT = "Copyright (c) Ada\n\nAs it is, without warranty of any kind.";
 const APACHE = "Apache License\n\nWithout warranties or conditions.";
 
-/** What the script finds in a package with these files. */
-async function textWith(files, about = {}) {
+/** Does something with a package that has these files. */
+async function withFiles(files, use) {
   const folder = mkdtempSync(path.join(tmpdir(), "licences-"));
   try {
     for (const [name, text] of Object.entries(files)) {
       mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });
       writeFileSync(path.join(folder, name), text);
     }
-    const licence = "MIT OR Apache-2.0";
-    return await textOf({ licence, address: "https://a.test", folder, ...about });
+    return await use(folder);
   } finally {
     rmSync(folder, { recursive: true });
   }
 }
+
+/** What the script finds in it. */
+const textWith = (files, about = {}) =>
+  withFiles(files, (folder) =>
+    textOf({ licence: "MIT OR Apache-2.0", address: "https://a.test", folder, ...about }),
+  );
 
 test("understands what packages say about their licence", () => {
   for (const [expression, chosen] of [
@@ -90,6 +95,56 @@ test("writes the usual text for a package that comes without one", async () => {
     /^ISC:\n\nISC License\n\nCopyright \(c\) Ada, Grace\n[^]*\n\nMPL-2\.0:\n\nMozilla/,
   );
   await assert.rejects(textWith({}, { licence: "0BSD" }), /Put the text into .*0BSD\.txt/);
+});
+
+test("knows the licence that a package has forgotten, until it brings one", async () => {
+  const about = { name: "earshot", authors: ["Ada"] };
+  const known = await textWith({}, about);
+  assert.match(known, /^MIT License\n\nCopyright \(c\) 2025-2026 pyke\.io\n\nPermission/);
+  assert.equal(await textWith({ "LICENSE-MIT": MIT }, about), MIT);
+});
+
+test("names what others made inside a package, each with its own text", async () => {
+  const about = { version: "1.0.0", licence: "Apache-2.0", address: "https://a.test" };
+  const partsIn = (name) =>
+    withFiles({ LICENSE: APACHE }, (folder) => partsOf({ name, folder, ...about }));
+  for (const name of ["sherpa-onnx-sys", "sonora-agc2", "sonora-fft"]) {
+    const [own, ...inside] = await partsIn(name);
+    assert.deepEqual([own.name, own.text], [name, APACHE]);
+    assert.notEqual(inside.length, 0);
+    assert.equal(new Set(inside.map((part) => part.name)).size, inside.length);
+    for (const { text, ...part } of inside) {
+      assert.doesNotMatch(text, /\{holders\}/, part.name);
+      // These licences ask to keep the names of the people who made the part.
+      const names = /^(MIT|BSD|Zlib)/.test(part.licence) ? /^Copyright .*\w/m : /./;
+      assert.match(text, names, part.name);
+    }
+  }
+  const { text } = (await partsIn("sherpa-onnx-sys")).find(({ name }) => /^cpuinfo/.test(name));
+  assert.match(text, /^Copyright \(c\) 2019 Google LLC\nCopyright \(c\) 2017-2018 Facebook /);
+});
+
+test("has looked into this version of the ready-made libraries", () => {
+  // They do not say what is in them. If this fails, look again, and bring INSIDE up to date.
+  const lock = readFileSync(path.join(import.meta.dirname, "../../../Cargo.lock"), "utf8");
+  assert.match(lock, /^name = "sherpa-onnx-sys"\r?\nversion = "2\.0\.4"\r?$/m);
+});
+
+test("knows whose files the installer brings along", async () => {
+  const app = path.join(import.meta.dirname, "../src-tauri");
+  const { bundle } = JSON.parse(readFileSync(path.join(app, "tauri.conf.json"), "utf8"));
+  // Whatever is new under "resources" needs a place in FILES.
+  assert.deepEqual(
+    FILES.map(({ folder }) => folder),
+    Object.keys(bundle.resources).map((folder) => path.resolve(app, folder)),
+  );
+  assert.deepEqual(FILES.map(objection), [null]);
+
+  const [model, dictionary, ...others] = (await Promise.all(FILES.map(partsOf))).flat();
+  assert.match(model.text, /^ +Apache License\n/);
+  assert.equal(dictionary.name, `CMU Pronouncing Dictionary, in ${model.name}`);
+  assert.match(dictionary.text, /^Copyright \(C\) 1993-2015 Carnegie Mellon University\. /);
+  assert.deepEqual(others, []);
 });
 
 test("puts parts with the same words together, in the order of their names", () => {

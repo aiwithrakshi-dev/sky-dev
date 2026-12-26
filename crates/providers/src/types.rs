@@ -11,15 +11,18 @@ pub enum ProviderId {
     Anthropic,
     OpenAi,
     OpenRouter,
+    /// Speaks and hears, and does nothing else.
+    ElevenLabs,
     /// Any server that speaks OpenAI's chat format, such as Ollama.
     Compatible,
 }
 
 impl ProviderId {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Anthropic,
         Self::OpenAi,
         Self::OpenRouter,
+        Self::ElevenLabs,
         Self::Compatible,
     ];
 
@@ -29,8 +32,15 @@ impl ProviderId {
             Self::Anthropic => "Anthropic",
             Self::OpenAi => "OpenAI",
             Self::OpenRouter => "OpenRouter",
+            Self::ElevenLabs => "ElevenLabs",
             Self::Compatible => "Your server",
         }
+    }
+
+    /// Whether its models can plan and decide.
+    #[must_use]
+    pub const fn thinks(self) -> bool {
+        !matches!(self, Self::ElevenLabs)
     }
 }
 
@@ -154,6 +164,29 @@ impl fmt::Debug for Transcript {
             .field("timing", &self.timing)
             .finish()
     }
+}
+
+/// A voice the user can choose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceInfo {
+    pub id: String,
+    pub name: String,
+    /// Such as "Warm, Indian, female". Empty if nothing is known.
+    pub about: String,
+}
+
+/// What saying a text took.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spoken {
+    /// The model that spoke.
+    pub model: &'static str,
+    /// What was billed, if it says. The quick model bills half a character for
+    /// each letter.
+    pub characters: Option<u64>,
+    /// Has no tokens, only the cost.
+    pub usage: Usage,
+    pub timing: Timing,
 }
 
 /// A question with a fixed set of answers.

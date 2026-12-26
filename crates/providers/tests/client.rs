@@ -11,8 +11,8 @@ use std::{
 
 use serde_json::{Value, json};
 use sky_providers::{
-    CancellationToken, Client, Decider, Input, ModelInfo, Planner, ProviderError, ProviderId,
-    Question, Reply, Request, Stop, Tool, ToolResult, Transcriber, Turn, Usage,
+    CancellationToken, Client, Decider, Input, ModelInfo, Permission, Planner, ProviderError,
+    ProviderId, Question, Reply, Request, Spoken, Stop, Tool, ToolResult, Transcriber, Turn, Usage,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -32,17 +32,21 @@ const OPENROUTER_SPEECH_MODELS: &str = include_str!("fixtures/live/openrouter-sp
 const OPENAI_TRANSCRIPTION: &str = include_str!("fixtures/documented/openai-transcription.json");
 const OPENROUTER_TRANSCRIPTION: &str =
     include_str!("fixtures/documented/openrouter-transcription.json");
+const ELEVENLABS_BAD_KEY: &str = include_str!("fixtures/live/elevenlabs-bad-key.json");
+const ELEVENLABS_VOICES: &str = include_str!("fixtures/documented/elevenlabs-voices.json");
+const ELEVENLABS_TRANSCRIPTION: &str =
+    include_str!("fixtures/documented/elevenlabs-transcription.json");
 
 /// One prepared answer.
 struct Answer {
     status: u16,
     headers: &'static str,
-    body: String,
+    body: Vec<u8>,
     /// Keep the connection open and say nothing more.
     hang: bool,
 }
 
-fn answer(status: u16, body: impl Into<String>) -> Answer {
+fn answer(status: u16, body: impl Into<Vec<u8>>) -> Answer {
     Answer {
         status,
         headers: "",
@@ -75,7 +79,7 @@ impl Server {
                 let (mut connection, _) = listener.accept().await.unwrap();
                 let request = read(&mut connection).await;
                 log.lock().unwrap().push(request);
-                let length = if answer.hang {
+                let length = if answer.hang || answer.headers.contains("Transfer-Encoding") {
                     String::new()
                 } else {
                     format!("Content-Length: {}\r\n", answer.body.len())
@@ -85,7 +89,7 @@ impl Server {
                     answer.status, answer.headers
                 );
                 connection.write_all(head.as_bytes()).await.unwrap();
-                connection.write_all(answer.body.as_bytes()).await.unwrap();
+                connection.write_all(&answer.body).await.unwrap();
                 if answer.hang {
                     // Until the client hangs up.
                     let _ = connection.read(&mut [0]).await;
@@ -97,6 +101,12 @@ impl Server {
 
     fn client(&self, provider: ProviderId) -> Client {
         Client::new(provider, Some(KEY.into()), Some(&self.address)).unwrap()
+    }
+
+    /// ElevenLabs has the version in each path and not in its address.
+    fn elevenlabs(&self) -> Client {
+        let address = self.address.trim_end_matches("/v1");
+        Client::new(ProviderId::ElevenLabs, Some(KEY.into()), Some(address)).unwrap()
     }
 
     fn requests(&self) -> usize {
@@ -724,12 +734,17 @@ fn ids(models: &[ModelInfo]) -> Vec<&str> {
 
 #[tokio::test]
 async fn speech_goes_to_openai_and_your_own_server_as_a_file() {
-    for provider in [ProviderId::OpenAi, ProviderId::Compatible] {
+    for (provider, language, field) in [
+        (ProviderId::OpenAi, None, ""),
+        // OpenAI's newest model has a name of its own for it.
+        (ProviderId::OpenAi, Some("kn"), "languages[]"),
+        (ProviderId::Compatible, Some("kn"), "language"),
+    ] {
         let server = Server::start(vec![answer(200, OPENAI_TRANSCRIPTION)]).await;
         let wav = sound();
         let heard = server
             .client(provider)
-            .transcribe("gpt-transcribe", &wav, &CancellationToken::new())
+            .transcribe("gpt-transcribe", language, &wav, &CancellationToken::new())
             .await
             .unwrap();
         assert!(heard.text.starts_with("Imagine the wildest idea"));
@@ -750,9 +765,15 @@ async fn speech_goes_to_openai_and_your_own_server_as_a_file() {
             .find_map(|line| line.strip_prefix("content-type: multipart/form-data; boundary="))
             .unwrap();
         let raw = server.raw(0);
+        let told = language.map_or(String::new(), |language| {
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n\
+                 {language}\r\n"
+            )
+        });
         let before = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n\
-             gpt-transcribe\r\n--{boundary}\r\n\
+             gpt-transcribe\r\n{told}--{boundary}\r\n\
              Content-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n\
              Content-Type: audio/wav\r\n\r\n"
         );
@@ -771,7 +792,12 @@ async fn speech_goes_to_openrouter_inside_json() {
     let server = Server::start(vec![answer(200, OPENROUTER_TRANSCRIPTION)]).await;
     let heard = server
         .client(ProviderId::OpenRouter)
-        .transcribe("openai/whisper-1", &[1, 2, 3], &CancellationToken::new())
+        .transcribe(
+            "openai/whisper-1",
+            Some("hi"),
+            &[1, 2, 3],
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -793,6 +819,7 @@ async fn speech_goes_to_openrouter_inside_json() {
         server.body(0),
         json!({
             "model": "openai/whisper-1",
+            "language": "hi",
             "input_audio": { "data": "AQID", "format": "wav" },
         })
     );
@@ -806,7 +833,7 @@ async fn a_provider_without_speech_to_text_says_so() {
     // Anthropic takes no sound, so nothing is sent to it.
     let anthropic = server.client(ProviderId::Anthropic);
     let error = anthropic
-        .transcribe("claude-opus-5-6", &sound(), &cancel)
+        .transcribe("claude-opus-5-6", None, &sound(), &cancel)
         .await
         .unwrap_err();
     assert_eq!(error, ProviderError::NoSpeech);
@@ -821,7 +848,7 @@ async fn a_provider_without_speech_to_text_says_so() {
     // A server that only chats has nothing at that address.
     let error = server
         .client(ProviderId::Compatible)
-        .transcribe("llama3.2", &sound(), &cancel)
+        .transcribe("llama3.2", None, &sound(), &cancel)
         .await
         .unwrap_err();
     assert_eq!(error, ProviderError::NoSpeech);
@@ -900,7 +927,7 @@ async fn a_reply_without_the_words_is_an_error() {
         ProviderError::BadKey,
     ] {
         let error = client
-            .transcribe("whisper-1", &sound(), &cancel)
+            .transcribe("whisper-1", None, &sound(), &cancel)
             .await
             .unwrap_err();
         assert_eq!(error, expected);
@@ -924,10 +951,427 @@ async fn waiting_for_the_words_can_be_stopped() {
         Instant::now()
     });
     let error = client
-        .transcribe("whisper-1", &sound(), &cancel)
+        .transcribe("whisper-1", None, &sound(), &cancel)
         .await
         .unwrap_err();
     let delay = stopped.await.unwrap().elapsed();
     assert_eq!(error, ProviderError::Cancelled);
     assert!(delay < Duration::from_millis(100), "took {delay:?}");
+}
+
+const VOICE: &str = "K9wMnqOxfnDmtKBIH8oT";
+
+/// Says it and collects the samples.
+async fn speak(client: &Client, text: &str) -> (Result<Spoken, ProviderError>, Vec<i16>) {
+    let mut heard = Vec::new();
+    let spoken = client
+        .speak(
+            VOICE,
+            "kn",
+            text,
+            &mut |sound| heard.extend(sound),
+            &CancellationToken::new(),
+        )
+        .await;
+    (spoken, heard)
+}
+
+/// Samples as they travel.
+fn bytes(samples: &[i16]) -> Vec<u8> {
+    samples
+        .iter()
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect()
+}
+
+fn refusal(code: &str) -> String {
+    json!({ "detail": { "code": code, "status": code, "message": "m" } }).to_string()
+}
+
+#[tokio::test]
+async fn a_text_is_said_in_the_chosen_language() {
+    let samples: Vec<i16> = (0..20_000).collect();
+    let server = Server::start(vec![
+        Answer {
+            headers: "Content-Type: audio/pcm\r\nCharacter-Cost: 70\r\n",
+            ..answer(200, bytes(&samples))
+        },
+        answer(200, bytes(&[1, 2])),
+    ])
+    .await;
+    let client = server.elevenlabs();
+
+    let (spoken, heard) = speak(&client, "[calm] ನಮಸ್ಕಾರ").await;
+    let spoken = spoken.unwrap();
+    assert!(heard == samples, "the sound changed on the way");
+    assert_eq!(spoken.model, "eleven_v4_turbo");
+    assert_eq!(spoken.characters, Some(70));
+    assert_eq!(spoken.usage.nanodollars(None), Some(5_600_000));
+    assert_eq!(spoken.usage.total_input(), 0);
+    assert!(spoken.timing.first <= spoken.timing.total);
+
+    let head = server.head(0);
+    let path = format!("post /v1/text-to-speech/{VOICE}/stream?output_format=pcm_24000 ");
+    assert!(head.starts_with(&path.to_lowercase()), "{head}");
+    assert!(head.contains("xi-api-key: sk-test-canary"));
+    assert!(!head.contains("authorization"));
+    assert_eq!(
+        server.body(0),
+        json!({
+            "text": "calm ನಮಸ್ಕಾರ",
+            "model_id": "eleven_v4_turbo",
+            "language_code": "kn",
+        })
+    );
+
+    // If it does not say what it billed, the list price counts.
+    let (spoken, _) = speak(&client, "ಹಾಯ್").await;
+    let spoken = spoken.unwrap();
+    assert_eq!(spoken.characters, None);
+    assert_eq!(spoken.usage.nanodollars(None), Some(160_000));
+}
+
+#[tokio::test]
+async fn the_next_model_speaks_if_an_account_cannot_use_the_first() {
+    let server = Server::start(vec![
+        answer(403, refusal("model_access_denied")),
+        answer(200, bytes(&[1])),
+        answer(200, bytes(&[2])),
+        // Later, the others are refused too.
+        answer(400, refusal("unsupported_model")),
+        answer(400, refusal("unsupported_model")),
+        answer(200, bytes(&[3])),
+    ])
+    .await;
+    let client = server.elevenlabs();
+    let model = |index: usize| server.body(index)["model_id"].clone();
+
+    let (spoken, heard) = speak(&client, "ಹಾಯ್").await;
+    assert_eq!((spoken.unwrap().model, &*heard), ("eleven_v4", &[1][..]));
+    // What worked is asked first from now on.
+    let (spoken, _) = speak(&client, "ಹಾಯ್").await;
+    assert_eq!(spoken.unwrap().model, "eleven_v4");
+    assert_eq!(model(2), "eleven_v4");
+
+    let (error, heard) = speak(&client, "ಹಾಯ್").await;
+    let words = error.unwrap_err().explain(ProviderId::ElevenLabs);
+    assert!(words.contains("your computer's voice"), "{words}");
+    assert!(heard.is_empty());
+    assert_eq!(model(4), "eleven_v3");
+    // The user may have changed the plan, so all of them are asked again.
+    speak(&client, "ಹಾಯ್").await.0.unwrap();
+    assert_eq!(model(5), "eleven_v4_turbo");
+}
+
+#[tokio::test]
+async fn why_nothing_is_said_is_explained() {
+    let lacks = json!({ "detail": {
+        "status": "missing_permissions",
+        "message": "The API key you used is missing the permission text_to_speech to execute this operation.",
+    }});
+    let paid = json!({ "detail": {
+        "type": "payment_required",
+        "code": "paid_plan_required",
+        "message": "Free users cannot use library voices via the API.",
+        "status": "payment_required",
+    }});
+    let unusual = json!({ "detail": {
+        "status": "detected_unusual_activity",
+        "message": "Unusual activity detected. Free Tier usage disabled.",
+    }});
+    for (status, body, expected, words) in [
+        (
+            401,
+            ELEVENLABS_BAD_KEY.to_owned(),
+            ProviderError::BadKey,
+            "Copy the key",
+        ),
+        (
+            401,
+            lacks.to_string(),
+            ProviderError::KeyMayNot(Permission::Speak),
+            "“Text to Speech”",
+        ),
+        (
+            402,
+            paid.to_string(),
+            ProviderError::NeedsPaidPlan,
+            "paid ElevenLabs plan",
+        ),
+        (
+            402,
+            refusal("insufficient_credits"),
+            ProviderError::NoCredit,
+            "Add credit",
+        ),
+        (
+            404,
+            refusal("voice_not_found"),
+            ProviderError::NoSuchVoice,
+            "voice ID again",
+        ),
+        (401, unusual.to_string(), ProviderError::Blocked, "VPN"),
+        (
+            400,
+            refusal("something_new"),
+            ProviderError::Rejected("m".to_owned()),
+            "“m”",
+        ),
+    ] {
+        let server = Server::start(vec![answer(status, body)]).await;
+        let (error, heard) = speak(&server.elevenlabs(), "ಹಾಯ್").await;
+        let error = error.unwrap_err();
+        assert_eq!(error, expected);
+        let told = error.explain(ProviderId::ElevenLabs);
+        assert!(told.contains(words), "{told}");
+        assert!(heard.is_empty());
+        assert_eq!(server.requests(), 1, "{expected:?} is not tried again");
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_asked_for_that_cannot_be_said() {
+    let server = Server::start(Vec::new()).await;
+    let client = server.elevenlabs();
+    let cancel = CancellationToken::new();
+    let (spoken, heard) = speak(&client, " [] ").await;
+    assert_eq!(spoken.unwrap().usage.nanodollars(None), Some(0));
+    assert!(heard.is_empty());
+
+    let nobody = &mut |_: Vec<i16>| {};
+    let error = client.speak("../user", "en", "Hi", nobody, &cancel).await;
+    assert_eq!(error, Err(ProviderError::NoSuchVoice));
+    // A language that no model is known to speak well.
+    let error = client.speak(VOICE, "xx", "Hi", nobody, &cancel).await;
+    assert!(matches!(error, Err(ProviderError::NoVoice(_))));
+    // The others have no voices, and ElevenLabs does not think.
+    let openai = server.client(ProviderId::OpenAi);
+    let error = openai.voices(&cancel).await;
+    assert!(matches!(error, Err(ProviderError::NoVoice(_))));
+    let error = plan(&client, &request()).await.unwrap_err();
+    assert_eq!(error, ProviderError::NoSuchModel);
+    assert!(!ProviderId::ElevenLabs.thinks() && ProviderId::OpenAi.thinks());
+    assert_eq!(server.requests(), 0);
+}
+
+#[tokio::test]
+async fn sound_that_breaks_off_is_noticed() {
+    let server = Server::start(vec![
+        // Promises more than it gives.
+        Answer {
+            headers: "Transfer-Encoding: chunked\r\n",
+            ..answer(200, "4\r\nabcd\r\n")
+        },
+        answer(200, ""),
+        Answer {
+            headers: "Content-Type: application/json\r\n",
+            ..answer(200, "{}")
+        },
+    ])
+    .await;
+    let client = server.elevenlabs();
+    let (error, heard) = speak(&client, "ಹಾಯ್").await;
+    assert_eq!(error, Err(ProviderError::Interrupted));
+    assert_eq!(bytes(&heard), b"abcd");
+    for _ in 0..2 {
+        let (error, heard) = speak(&client, "ಹಾಯ್").await;
+        assert_eq!(error, Err(ProviderError::Unreadable));
+        assert!(heard.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn speaking_can_be_stopped_in_the_middle() {
+    let server = Server::start(vec![Answer {
+        hang: true,
+        ..answer(200, bytes(&[1, 2, 3]))
+    }])
+    .await;
+    let cancel = CancellationToken::new();
+    let stopper = cancel.clone();
+    let mut heard = Vec::new();
+    // Whoever plays the sound may be who stops it.
+    let mut on_sound = |sound: Vec<i16>| {
+        heard.extend(sound);
+        stopper.cancel();
+    };
+    let start = Instant::now();
+    let spoken = server
+        .elevenlabs()
+        .speak(VOICE, "en", "Hello", &mut on_sound, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(heard, [1, 2, 3]);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    // All of it has to be paid for.
+    assert!(spoken.usage.reported_cost > Some(0.0));
+}
+
+#[tokio::test]
+async fn nothing_is_said_or_paid_if_it_is_stopped_before_the_first_sound() {
+    let server = Server::start(vec![Answer {
+        hang: true,
+        ..answer(200, bytes(&[]))
+    }])
+    .await;
+    let cancel = CancellationToken::new();
+    let stopper = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        stopper.cancel();
+    });
+    let mut on_sound = |sound: Vec<i16>| panic!("{sound:?}");
+    let error = server
+        .elevenlabs()
+        .speak(VOICE, "en", "Hello", &mut on_sound, &cancel)
+        .await;
+    assert_eq!(error, Err(ProviderError::Cancelled));
+}
+
+#[tokio::test]
+async fn a_key_that_may_only_speak_is_a_good_key() {
+    let lacks = |permission: &str| {
+        let message = format!("The API key you used is missing the permission {permission}.");
+        let body = json!({ "detail": { "status": "missing_permissions", "message": message } });
+        answer(401, body.to_string())
+    };
+    let server = Server::start(vec![
+        answer(200, r#"[{"model_id":"eleven_v4_turbo"}]"#),
+        lacks("models_read"),
+        answer(401, ELEVENLABS_BAD_KEY),
+        lacks("voices_read"),
+        lacks("voices_read"),
+    ])
+    .await;
+    let client = server.elevenlabs();
+    let cancel = CancellationToken::new();
+    for _ in 0..2 {
+        let models = client.models(&cancel).await.unwrap();
+        assert_eq!(
+            ids(&models),
+            [
+                "eleven_v4_turbo",
+                "eleven_v4",
+                "eleven_v3",
+                "scribe_v3",
+                "scribe_v2"
+            ]
+        );
+        assert_eq!(models[0].name, "Eleven v4 turbo");
+    }
+    assert!(server.head(0).starts_with("get /v1/models "));
+    let error = client.models(&cancel).await.unwrap_err();
+    assert_eq!(error, ProviderError::BadKey);
+
+    let error = client.voices(&cancel).await.unwrap_err();
+    assert_eq!(error, ProviderError::KeyMayNot(Permission::Voices));
+    // Whoever may not know the name can still use the voice.
+    assert_eq!(client.voice_name(VOICE, &cancel).await, Ok(None));
+}
+
+#[tokio::test]
+async fn all_voices_of_an_account_are_listed() {
+    let server = Server::start(vec![
+        answer(200, ELEVENLABS_VOICES),
+        answer(
+            200,
+            r#"{"voices":[{"voice_id":"second","name":"","labels":{}},
+                {"voice_id":"not/an/id","name":"Odd"}],"has_more":false}"#,
+        ),
+        answer(200, r#"{"voice_id":"second","name":" Asha "}"#),
+    ])
+    .await;
+    let client = server.elevenlabs();
+    let cancel = CancellationToken::new();
+    let voices = client.voices(&cancel).await.unwrap();
+    let voices: Vec<_> = voices
+        .iter()
+        .map(|voice| (&*voice.id, &*voice.name, &*voice.about))
+        .collect();
+    assert_eq!(
+        voices,
+        [
+            (
+                "21m00Tcm4TlvDq8ikWAM",
+                "Rachel",
+                "Expressive, American, female"
+            ),
+            ("second", "second", ""),
+        ]
+    );
+    let first = "get /v2/voices?page_size=100&include_total_count=false ";
+    assert!(server.head(0).starts_with(first));
+    assert!(
+        server
+            .head(1)
+            .contains("&next_page_token=a+page%26more http")
+    );
+
+    let name = client.voice_name("second", &cancel).await.unwrap();
+    assert_eq!(name.as_deref(), Some("Asha"));
+    assert!(server.head(2).starts_with("get /v1/voices/second "));
+}
+
+#[tokio::test]
+async fn elevenlabs_hears_one_language() {
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0".to_vec();
+    // One channel of 16 bits at 16 kHz, uncompressed.
+    wav.extend([1, 0, 1, 0, 0x80, 0x3E, 0, 0, 0, 0x7D, 0, 0, 2, 0, 16, 0]);
+    wav.extend(b"data\x04\0\0\0\x01\xFF\x02\xFE");
+    let server = Server::start(vec![
+        answer(200, ELEVENLABS_TRANSCRIPTION),
+        answer(200, r#"{"text":""}"#),
+        answer(401, refusal("missing_permissions")),
+    ])
+    .await;
+    let client = server.elevenlabs();
+    let cancel = CancellationToken::new();
+    let models = client.speech_models(&cancel).await.unwrap();
+    assert_eq!(ids(&models), ["scribe_v3", "scribe_v2"]);
+    assert_eq!(server.requests(), 0);
+
+    let heard = client
+        .transcribe("scribe_v3", Some("kn"), &wav, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(heard.text, "Hello world!");
+    // 1.8 seconds at 20 cents an hour.
+    assert_eq!(heard.usage.nanodollars(None), Some(100_000));
+    assert!(server.head(0).starts_with("post /v1/speech-to-text "));
+    let raw = server.raw(0);
+    let form = String::from_utf8_lossy(&raw);
+    for (field, value) in [
+        ("model_id", "scribe_v3"),
+        ("file_format", "pcm_s16le_16"),
+        ("language_code", "kn"),
+        ("tag_audio_events", "false"),
+        ("no_verbatim", "true"),
+        ("timestamps_granularity", "none"),
+    ] {
+        let part = format!("name=\"{field}\"\r\n\r\n{value}\r\n");
+        assert!(form.contains(&part), "{field}");
+    }
+    // Only the samples are sent, and not the file around them.
+    assert!(!form.contains("RIFF"));
+    let sound = b"\r\n\r\n\x01\xFF\x02\xFE\r\n--";
+    assert!(raw.windows(sound.len()).any(|window| window == sound));
+
+    // Any other file is sent as it is, and the language can be left open.
+    let heard = client
+        .transcribe("scribe_v2", None, b"another kind", &cancel)
+        .await
+        .unwrap();
+    assert_eq!(heard.text, "");
+    assert_eq!(heard.usage.nanodollars(None), None);
+    let raw = server.raw(1);
+    let form = String::from_utf8_lossy(&raw);
+    assert!(form.contains("name=\"file_format\"\r\n\r\nother\r\n"));
+    assert!(form.contains("another kind"));
+    assert!(!form.contains("language_code"));
+
+    let error = client
+        .transcribe("scribe_v3", Some("kn"), &wav, &cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(error, ProviderError::KeyMayNot(Permission::Hear));
 }

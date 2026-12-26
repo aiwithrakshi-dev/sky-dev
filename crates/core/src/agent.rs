@@ -20,7 +20,7 @@ use sky_providers::{
 use tokio::time::{self, sleep, timeout};
 
 use crate::{
-    Caution, Glance, Observation, Pace, Risk, Session, Target, Verdict,
+    Caution, Glance, Manner, Observation, Pace, Risk, Session, Target, Verdict,
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
     gate::{
@@ -60,7 +60,7 @@ const TIME_TO_SEE_AGAIN: Duration = Duration::from_secs(30);
 const SKIPPED: &str = "Not done: a step before it in the same reply was not done.";
 const NEW_WISH: &str = "Not done: the person has just said something new.";
 /// Completes "Careful: …" for a step that only a model has doubts about.
-const DOUBT: &str = "this may be hard to undo, or may not belong to what you asked for";
+pub(crate) const DOUBT: &str = "this may be hard to undo, or may not belong to what you asked for";
 
 /// Looks at the computer, and draws on it.
 #[async_trait::async_trait]
@@ -214,6 +214,8 @@ pub struct Confirmation {
     pub time: Duration,
     /// Nothing happens after a yes. The user is only shown how to do it.
     pub only_shows: bool,
+    /// A spoken yes counts, together with something that only the screen shows.
+    pub can_be_said: bool,
 }
 
 /// What the user gets to see of a step.
@@ -379,6 +381,8 @@ pub struct Settings {
     pub pace: Pace,
     /// What the user always wants, in their own words. May be empty.
     pub instructions: String,
+    /// In which language it talks, and what was said before.
+    pub manner: Manner,
     /// Private mode: the only app that can be seen.
     pub only_app: Option<String>,
 }
@@ -741,7 +745,12 @@ impl Agent {
         let mut reach = self.reach();
         // What the user wants, including later changes.
         let mut wishes = vec![task.to_owned()];
-        let mut news = vec![Input::Text(prompt::said(task))];
+        let before = prompt::before(&self.settings.manner.before);
+        let mut news: Vec<_> = before
+            .into_iter()
+            .chain([prompt::said(task)])
+            .map(Input::Text)
+            .collect();
         let mut results: Vec<ToolResult> = Vec::new();
         let mut seen: Option<Observation> = None;
         let mut steps = 0;
@@ -1994,6 +2003,7 @@ impl Agent {
             reason,
             time: self.settings.time_to_confirm,
             only_shows,
+            can_be_said: !only_shows && Risk::of(reason).is_some_and(Risk::can_be_allowed_aloud),
         };
         tokio::select! {
             biased;

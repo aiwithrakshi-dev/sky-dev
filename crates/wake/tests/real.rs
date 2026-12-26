@@ -1,0 +1,103 @@
+//! The model itself, with real files.
+//!
+//! The second test needs recordings, so it is left out unless it is asked for:
+//! `cargo test -p sky-wake --test real -- --ignored --nocapture`
+//!
+//! `SKY_WAKE_SPEECH` is a folder with them, and with a list of them in `list.tsv`. Each line
+//! has a sound file with one channel of 16-bit samples at 16 kHz, the word to listen for,
+//! and "yes" or "no" for whether somebody says it there. `.github/scripts/record-names.ps1`
+//! and `record-names.sh` make both with the voices of the system.
+
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use sky_voice::{RATE, Spotted, Spotter};
+use sky_wake::{Wake, WakeError};
+
+const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/model");
+/// The microphone hands out this much at a time: 20 ms.
+const PIECE: usize = RATE as usize / 50;
+
+/// Names of users are in all letters, and Sky-Dev is installed in their folder.
+#[test]
+fn the_model_is_found_in_a_folder_with_any_name() {
+    let folder = env::temp_dir().join(format!("sky-wake-{}-हे-ಜಾರ್ವಿಸ್", process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    for file in fs::read_dir(MODEL).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), folder.join(file.file_name())).unwrap();
+    }
+    let loaded = Wake::load(&folder).map(Arc::new);
+    let spotter = loaded.map(|wake| wake.listen_for(&["Hey Jarvis".to_owned()]).is_ok());
+    fs::remove_dir_all(&folder).unwrap();
+    let works = cfg!(any(windows, target_os = "macos"));
+    assert_eq!(spotter, works.then_some(true).ok_or(WakeError::WrongSystem));
+
+    assert_eq!(
+        Wake::load(Path::new("nowhere")).unwrap_err(),
+        WakeError::Files
+    );
+}
+
+/// The samples of a WAV file, which may have other parts before them.
+fn samples(file: &Path) -> Vec<f32> {
+    let bytes = fs::read(file).unwrap();
+    let mut rest = &bytes[12..];
+    loop {
+        let size = u32::from_le_bytes(rest[4..8].try_into().unwrap()) as usize;
+        if rest.starts_with(b"data") {
+            let (samples, _) = rest[8..].as_chunks::<2>();
+            let samples = samples.iter().map(|sample| i16::from_le_bytes(*sample));
+            return samples.map(|sample| f32::from(sample) / 32768.0).collect();
+        }
+        rest = &rest[8 + size + size % 2..];
+    }
+}
+
+/// Lets it hear this, with some quiet before and after.
+fn hear(spotter: &mut dyn Spotter, sound: &[f32]) -> Option<Spotted> {
+    let quiet = vec![0.0; RATE as usize];
+    let all = [&quiet[..], sound, &quiet].concat();
+    all.chunks(PIECE).find_map(|piece| spotter.hear(piece))
+}
+
+#[test]
+#[ignore = "needs recordings"]
+fn names_are_heard_in_real_speech() {
+    let folder = PathBuf::from(env::var("SKY_WAKE_SPEECH").unwrap());
+    let wake = Arc::new(Wake::load(Path::new(MODEL)).unwrap());
+    let list = fs::read_to_string(folder.join("list.tsv")).unwrap();
+    let (mut said, mut found, mut wrong) = (0, 0, 0);
+    let (mut length, mut took) = (Duration::ZERO, Duration::ZERO);
+    for line in list.lines().filter(|line| !line.is_empty()) {
+        let [file, word, is_there] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("not a line of the list: {line}");
+        };
+        let is_there = is_there.trim() == "yes";
+        let sound = samples(&folder.join(file));
+        let mut spotter = wake.listen_for(&[word.to_owned()]).unwrap();
+        let start = Instant::now();
+        let heard = hear(&mut *spotter, &sound);
+        took += start.elapsed();
+        length += Duration::from_secs_f32(sound.len() as f32 / RATE as f32 + 2.0);
+        println!("{file}: \u{201c}{word}\u{201d} is there: {is_there}, heard: {heard:?}");
+        said += usize::from(is_there);
+        found += usize::from(is_there && heard.is_some());
+        wrong += usize::from(!is_there && heard.is_some());
+    }
+    let load = took.as_secs_f32() / length.as_secs_f32();
+    println!(
+        "found {found} of {said}, {wrong} by mistake, {:.1} % of a processor",
+        load * 100.0
+    );
+    assert!(said > 0);
+    assert_eq!(wrong, 0);
+    // Not every voice speaks clearly.
+    assert!(found * 4 >= said * 3, "found only {found} of {said}");
+    assert!(load < 0.5, "it needs {load} processors");
+}

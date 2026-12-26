@@ -82,11 +82,11 @@ workflow and takes some minutes.
 3. Bring both to `main`. If the checks are green, tag that commit and push the tag:
 
    ```powershell
-   git tag v0.9.0
+   git tag v0.10.0
    ```
 
    ```powershell
-   git push origin v0.9.0
+   git push origin v0.10.0
    ```
 
 4. The workflow **Release** takes about an hour. Then the draft is under **Releases**.
@@ -95,7 +95,7 @@ workflow and takes some minutes.
 ## If something is wrong
 
 - **A check fails, or you find a mistake in the draft.** Nothing was published. Repair it,
-  delete the draft if there is one and the tag (`git push origin :v0.9.0`), and tag again.
+  delete the draft if there is one and the tag (`git push origin :v0.10.0`), and tag again.
 - **A published version is bad.** Publish a newer one with the repair. An older one would
   not reach anybody: Sky-Dev never goes back to a lower number.
 - **Nobody is offered the new version.** The release has to be marked as the latest one, and
