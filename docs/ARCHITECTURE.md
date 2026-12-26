@@ -75,7 +75,8 @@ and that is what decides whether two of them are one app.
 - **On Windows** a picture has everything in it that is on the display, so `Scene` is asked
   before and after it was taken, and `Stage` remembers which windows have just come, gone
   or moved, because they may still fade. `EnumWindows` leaves out what Windows shows above
-  every program, such as messages and the Start menu, so `above_programs` looks for those.
+  every program, such as messages, the Start menu and the widgets. So `above_programs` goes
+  through all windows one by one, which takes less than a millisecond.
 - **On a Mac** the system leaves out whole apps itself, also a window that opens right
   before the picture is taken. It would show what is behind them, so `Scene` makes those
   places black.

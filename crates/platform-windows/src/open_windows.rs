@@ -300,8 +300,7 @@ pub fn scene(display: Rect) -> Result<Scene> {
 fn layers() -> Result<Vec<Layer>> {
     let is_private = sees_one_app();
     let ordinary = shown()?;
-    let mut above = above_programs();
-    above.retain(|window| !ordinary.contains(window));
+    let above = above_programs(&ordinary);
     let all = above
         .iter()
         .map(|window| (*window, true))
@@ -340,38 +339,35 @@ fn layers() -> Result<Vec<Layer>> {
 }
 
 /// What Windows shows above every program, front to back: messages that come in,
-/// the Start menu and the like. [`shown`] cannot have them, because Windows
-/// leaves them out of its list.
-fn above_programs() -> Vec<HWND> {
+/// the Start menu, the widgets and the like. Windows leaves them out of its list
+/// of windows, so none of them is in `listed`.
+fn above_programs(listed: &[HWND]) -> Vec<HWND> {
     const TRIES: usize = 5;
-    let kinds = [
-        w!("Windows.UI.Core.CoreWindow"),
-        w!("ControlCenterWindow"),
-        w!("XamlExplorerHostIslandWindow"),
-    ];
     let mut found = Vec::new();
-    for kind in kinds {
-        for _ in 0..TRIES {
-            let (windows, is_all) = every(kind);
-            if is_all {
-                found.extend(windows);
-                break;
-            }
+    for _ in 0..TRIES {
+        let (windows, is_all) = one_by_one();
+        found = windows;
+        if is_all {
+            break;
         }
     }
-    found.retain(|window| is_shown(*window));
+    found.retain(|window| !listed.contains(window) && is_shown(*window));
     found
 }
 
-/// The windows of one kind, and whether that is all of them.
-fn every(kind: PCWSTR) -> (Vec<HWND>, bool) {
+/// The windows from front to back, and whether that is all of them.
+fn one_by_one() -> (Vec<HWND>, bool) {
     let mut windows: Vec<HWND> = Vec::new();
     loop {
-        // SAFETY: `kind` is a text that is always there. A window that has
-        // closed makes it fail.
+        // SAFETY: a window that has closed makes it fail.
         let next = unsafe {
             SetLastError(NO_ERROR);
-            FindWindowExW(None, windows.last().copied(), kind, PCWSTR::null())
+            FindWindowExW(
+                None,
+                windows.last().copied(),
+                PCWSTR::null(),
+                PCWSTR::null(),
+            )
         };
         match next {
             Ok(window) => windows.push(window),
