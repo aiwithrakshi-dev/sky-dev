@@ -143,6 +143,7 @@ function Sight({ choices, open, save }: PartProps) {
 
 function NeverSeen({ choices, open, save }: PartProps) {
   const heading = useId();
+  const spelling = useId();
   const { busy, outcome, run } = useAction();
   const [picked, setPicked] = useState<KnownApp | null>(null);
   const [typed, setTyped] = useState("");
@@ -234,6 +235,7 @@ function NeverSeen({ choices, open, save }: PartProps) {
           An app that is not open
           <input
             className={`${field} mt-1 block w-full`}
+            aria-describedby={spelling}
             spellCheck={false}
             value={typed}
             onChange={(event) => {
@@ -250,7 +252,9 @@ function NeverSeen({ choices, open, save }: PartProps) {
           Add
         </button>
       </form>
-      <p className={`mt-1 ${muted}`}>Write the name exactly as the app shows it.</p>
+      <p id={spelling} className={`mt-1 ${muted}`}>
+        Write the name exactly as the app shows it.
+      </p>
       <OutcomeText outcome={outcome} />
     </section>
   );

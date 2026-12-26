@@ -182,6 +182,7 @@ function Instructions({ saved, save }: { saved: string | undefined; save: Save }
 }
 
 function Limits({ choices, save }: PartProps) {
+  const about = useId();
   const { outcome, run } = useAction();
   const keep = (change: Partial<Choices>) =>
     run(async () => {
@@ -189,7 +190,7 @@ function Limits({ choices, save }: PartProps) {
       return "Saved.";
     });
   return (
-    <fieldset className={part}>
+    <fieldset aria-describedby={about} className={part}>
       <legend className="float-left font-medium">A task ends after</legend>
       <div className="clear-both flex flex-wrap items-center gap-x-3 gap-y-2 pt-2">
         <NumberField
@@ -208,7 +209,7 @@ function Limits({ choices, save }: PartProps) {
           onSave={(mostMinutes) => keep({ mostMinutes })}
         />
       </div>
-      <p className={`mt-2 ${muted}`}>
+      <p id={about} className={`mt-2 ${muted}`}>
         Whichever comes first. You can set 5 to 200 steps and 1 to 120 minutes. A guide has its own
         limits, because you set the pace there.
       </p>
