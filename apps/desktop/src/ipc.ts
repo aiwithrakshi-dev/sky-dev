@@ -14,7 +14,7 @@ export type Update =
   /** This copy cannot update itself. */
   | { state: "off" }
   /** Nothing newer is known. It last looked then, in seconds since 1970. */
-  | { state: "none"; checked: number | null }
+  | { state: "none"; checked: number | null; refused: boolean }
   | { state: "checking" }
   /** The notes say what is new. They may be empty. */
   | { state: "ready"; version: string; notes: string }

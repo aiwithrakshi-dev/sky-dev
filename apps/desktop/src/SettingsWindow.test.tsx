@@ -71,7 +71,7 @@ function answer(answers: Record<string, unknown>) {
     ...structuredClone(CHOICES),
   };
   startsAtLogin = false;
-  update = { state: "none", checked: null };
+  update = { state: "none", checked: null, refused: false };
   voice = {
     shortcut: "Ctrl+Space",
     shortcutName: "Ctrl+Space",
@@ -934,11 +934,16 @@ test("says that this is the newest version, and when it looked", async () => {
   expect(await about.findByText("Sky-Dev has not looked for a newer version yet.")).toBeTruthy();
   expect(about.queryByText(/Last looked/)).toBeNull();
 
-  await comeBack({ state: "none", checked: LOOKED_AT });
+  await comeBack({ state: "none", checked: LOOKED_AT, refused: false });
   expect(about.getByText("You have the newest version.")).toBeTruthy();
   const date = { dateStyle: "medium", timeStyle: "short" } as const;
   const when = new Date(LOOKED_AT * 1000).toLocaleString(undefined, date);
   expect(about.getByText(/Last looked/).textContent).toBe(`Last looked: ${when}`);
+
+  // There was a newer one, and somebody has pressed Update in the bar.
+  await comeBack({ state: "none", checked: LOOKED_AT, refused: true });
+  expect(about.queryByText("You have the newest version.")).toBeNull();
+  expect(about.getByText(/refused a newer version, because its signature is wrong/)).toBeTruthy();
 });
 
 test("looks for a newer version, and says what is new in it", async () => {
@@ -994,7 +999,7 @@ test("says why it could not look for a newer version, and can try again", async 
   expect(await about.findByText(refusal)).toBeTruthy();
   await ready(about.getByRole("button", { name: "Look for updates" }));
   // Nobody knows now whether this is the newest one, also if it was the last time.
-  await comeBack({ state: "none", checked: LOOKED_AT });
+  await comeBack({ state: "none", checked: LOOKED_AT, refused: false });
   expect(about.queryByText("You have the newest version.")).toBeNull();
   expect(about.queryByText(/Last looked/)).toBeNull();
 
@@ -1064,7 +1069,7 @@ test("follows what was begun elsewhere, and stops asking when it is over", async
   render(<SettingsWindow />);
   await wait(0);
   expect(screen.getByText("Looking for a newer version…")).toBeTruthy();
-  update = { state: "none", checked: LOOKED_AT };
+  update = { state: "none", checked: LOOKED_AT, refused: false };
   await wait(1000);
   expect(screen.getByText("You have the newest version.")).toBeTruthy();
   const before = asked();

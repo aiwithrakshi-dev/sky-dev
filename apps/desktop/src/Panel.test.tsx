@@ -1058,7 +1058,7 @@ test("does not offer an update again that was no good", async () => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
         throw refusal;
       },
-      update_status: () => ({ state: "none", checked: 1_798_300_000 }),
+      update_status: () => ({ state: "none", checked: 1_798_300_000, refused: true }),
     },
   );
   render(<Panel />);

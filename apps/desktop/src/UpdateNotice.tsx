@@ -60,6 +60,9 @@ export function sentenceOf(update: Update) {
     case "off":
       return "This copy of Sky-Dev cannot update itself. Get new versions from the place where you found this one.";
     case "none":
+      if (update.refused) {
+        return "Sky-Dev has refused a newer version, because its signature is wrong.";
+      }
       return update.checked === null
         ? "Sky-Dev has not looked for a newer version yet."
         : "You have the newest version.";
@@ -122,7 +125,7 @@ export function UpdateNotice({ version, onPress, onChange }: Props) {
     // Always there, so that screen readers say when it offers something.
     <div role="status">
       {(version !== null || isDropped) && (
-        <section aria-label="Update" className={sheet}>
+        <section aria-label="Update" className={isDropped ? `${sheet} pt-1` : sheet}>
           {version !== null && !isDropped && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <p id={sentence} className="mr-auto min-w-0">

@@ -98,7 +98,7 @@ function Updates({ choices, save }: ChoiceProps) {
   const { update, busy, outcome, look, check, install } = useUpdate();
   const { outcome: looked, run } = useAction();
   // It could not look, or what it found was no good. So this may not be the newest
-  // version, and the reason below says why.
+  // version, and the reason stands in the place of that sentence.
   const isUnknown = update?.state === "none" && outcome !== null;
 
   useEffect(() => {
@@ -131,8 +131,8 @@ function Updates({ choices, save }: ChoiceProps) {
       {update && (
         <div className="mt-1 flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
           <div className="mr-auto min-w-0">
-            <p id={`${id}-sentence`} role="status">
-              {!isUnknown && sentenceOf(update)}
+            <p id={`${id}-sentence`} role="status" className={isUnknown ? bad : undefined}>
+              {isUnknown ? outcome.message : sentenceOf(update)}
             </p>
             {update.state === "none" && update.checked !== null && !isUnknown && (
               <LastLooked at={new Date(update.checked * 1000)} />
@@ -166,7 +166,7 @@ function Updates({ choices, save }: ChoiceProps) {
         />
       )}
       <OutcomeText outcome={looked} />
-      <OutcomeText outcome={outcome} />
+      <OutcomeText outcome={isUnknown ? null : outcome} />
       {update && update.state !== "off" && <Daily choices={choices} save={save} />}
     </div>
   );

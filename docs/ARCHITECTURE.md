@@ -102,8 +102,12 @@ each kind of computer. `.github/scripts/updates.mjs` writes it and checks every 
 it the way the app does.
 
 `release.yml` calls `installers.yml`, so what is published is what was tested. There, an
-older version with a key of its own is installed, is offered three updates by a server on the
-same machine, refuses two of them and becomes the new version.
+older version with a key of its own is installed and is offered updates by a server on the
+same machine. It refuses what was not signed for that version, and becomes the new one. On
+Windows it also has to stay there if the system does not start the installer.
+
+A task and an update never run at the same time. Each announces itself first and then looks
+for the other, in `agent::begin` and in `update::download_and_install`.
 
 ## Running a task
 

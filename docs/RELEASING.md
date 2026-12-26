@@ -39,6 +39,8 @@ release uses them by itself.
 | `WINDOWS_CERTIFICATE` | The certificate for signing with its private key, a `.pfx` file as Base64 |
 | `WINDOWS_CERTIFICATE_PASSWORD` | The password of that file |
 
+Both are needed. If one is missing, the release stops at once and says so.
+
 Since 2023, the shops keep the private key on a USB stick or in their own cloud, and it
 cannot be exported as a file. For such a certificate, one script has to call the program of
 the shop instead: `.github/scripts/sign-windows.ps1`. Before you buy one, ask whether it can
@@ -92,8 +94,8 @@ workflow and takes some minutes.
 
 ## If something is wrong
 
-- **A check fails.** Nothing was published. Repair it, delete the tag
-  (`git push origin :v0.9.0`), and tag again.
+- **A check fails, or you find a mistake in the draft.** Nothing was published. Repair it,
+  delete the draft if there is one and the tag (`git push origin :v0.9.0`), and tag again.
 - **A published version is bad.** Publish a newer one with the repair. An older one would
   not reach anybody: Sky-Dev never goes back to a lower number.
 - **Nobody is offered the new version.** The release has to be marked as the latest one, and

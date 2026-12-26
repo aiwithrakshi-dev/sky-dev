@@ -93,6 +93,8 @@ pub enum Status {
     None {
         /// When Sky-Dev has looked last, in seconds since 1970.
         checked: Option<u64>,
+        /// There was a newer version, but its signature is wrong.
+        refused: bool,
     },
     Checking,
     Ready {
@@ -116,6 +118,8 @@ struct Remembered {
     checked: Option<u64>,
     /// There was a newer version then.
     found: bool,
+    /// There was one, but its signature was wrong.
+    refused: bool,
     /// An update was about to be installed.
     installs: bool,
     put_off: Option<PutOff>,
@@ -204,11 +208,13 @@ pub async fn update_status(app: AppHandle) -> Result<Status> {
     if is_off(&app) {
         return Ok(Status::Off);
     }
-    let checked = remembered(&app).await?.checked;
+    let Remembered {
+        checked, refused, ..
+    } = remembered(&app).await?;
     let state = state(&app);
     let found = state.found.as_ref();
     let found = found.map(|found| (&*found.version, found.body.as_deref().unwrap_or_default()));
-    Ok(describe(state.work, found, checked))
+    Ok(describe(state.work, found, checked, refused))
 }
 
 #[tauri::command]
@@ -250,11 +256,16 @@ fn is_off(app: &AppHandle) -> bool {
     key.and_then(|key| key.as_str()).is_none_or(str::is_empty)
 }
 
-fn describe(work: Work, found: Option<(&str, &str)>, checked: Option<u64>) -> Status {
+fn describe(
+    work: Work,
+    found: Option<(&str, &str)>,
+    checked: Option<u64>,
+    refused: bool,
+) -> Status {
     let Some((version, notes)) = found else {
         return match work {
             Work::Looking => Status::Checking,
-            _ => Status::None { checked },
+            _ => Status::None { checked, refused },
         };
     };
     let version = version.to_owned();
@@ -350,6 +361,7 @@ async fn look(app: &AppHandle) -> Result<()> {
     remember(app, move |remembered| {
         remembered.checked = Some(seconds_now());
         remembered.found = found;
+        remembered.refused = false;
     })
     .await
 }
@@ -449,7 +461,11 @@ async fn failed(app: &AppHandle, error: Error) -> ModelsError {
     if has_wrong_signature(&error) {
         state(app).found = None;
         tray::offer(app, None);
-        let _ = remember(app, |remembered| remembered.found = false).await;
+        let _ = remember(app, |remembered| {
+            remembered.found = false;
+            remembered.refused = true;
+        })
+        .await;
     }
     message
 }
@@ -499,9 +515,13 @@ mod tests {
     fn the_pages_hear_what_is_going_on() {
         let found = Some(("1.2.3", "Faster.\nSafer."));
         let version = || "1.2.3".to_owned();
+        let nothing = Status::None {
+            checked: Some(7),
+            refused: true,
+        };
         let loading = |received, size| Work::Downloading { received, size };
         for (work, found, status) in [
-            (Work::Nothing, None, Status::None { checked: Some(7) }),
+            (Work::Nothing, None, nothing),
             (Work::Looking, None, Status::Checking),
             (Work::Looking, found, Status::Checking),
             (
@@ -542,10 +562,11 @@ mod tests {
                 Status::Installing { version: version() },
             ),
         ] {
-            assert_eq!(describe(work, found, Some(7)), status, "{work:?}");
+            assert_eq!(describe(work, found, Some(7), true), status, "{work:?}");
         }
         let long = "é".repeat(LONGEST_NOTES + 1);
-        let Status::Ready { notes, .. } = describe(Work::Nothing, Some(("1", &long)), None) else {
+        let found = Some(("1", &*long));
+        let Status::Ready { notes, .. } = describe(Work::Nothing, found, None, false) else {
             panic!("there is a newer version");
         };
         assert_eq!(notes.chars().count(), LONGEST_NOTES);
@@ -570,7 +591,7 @@ mod tests {
             // Somebody has put the clock back.
             (checked(Some(now + 10 * day)), false, true),
             // The app has been restarted since.
-            (found, false, true),
+            (found.clone(), false, true),
             (found, true, false),
         ] {
             assert_eq!(
