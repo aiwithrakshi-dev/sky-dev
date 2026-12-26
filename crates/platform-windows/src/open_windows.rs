@@ -2,12 +2,15 @@
 
 use std::{mem, sync::OnceLock};
 
-use sky_platform::{OVERLAY_TITLE, Point, Rect, Result, WindowId, is_password_manager};
+use sky_platform::{
+    MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, Point, Rect, Result, WindowId, is_hidden,
+    is_password_manager,
+};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::{
-            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         },
         System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
@@ -168,14 +171,7 @@ pub fn area(window: HWND) -> Option<Rect> {
     }
     let size = |area: RECT| (area.right - area.left, area.bottom - area.top);
     let ((width, height), room) = (size(area), size(display.rcWork));
-    (width < room.0 || height < room.1).then(|| {
-        Rect::new(
-            area.left.into(),
-            area.top.into(),
-            width.into(),
-            height.into(),
-        )
-    })
+    (width < room.0 || height < room.1).then(|| rect(area))
 }
 
 /// Whether the first window below those that always stay on top is one of
@@ -211,11 +207,10 @@ pub fn of_others() -> Result<Vec<HWND>> {
     Ok(shown()?
         .into_iter()
         .filter(|window| {
-            let process = process::id_of(*window);
-            process != std::process::id()
+            process::id_of(*window) != std::process::id()
                 && *window != desktop
                 && !title(*window).is_empty()
-                && !process::name(process).is_ok_and(|name| is_password_manager(&name))
+                && !is_hidden(&app(*window))
         })
         .collect())
 }
@@ -243,25 +238,91 @@ pub fn opened_by(window: HWND) -> Vec<HWND> {
         .collect()
 }
 
-/// Where password managers are on the screen.
+/// Where the windows are that must not be seen, whatever lies over them.
 pub fn secret_areas() -> Result<Vec<Rect>> {
     Ok(shown()?
         .into_iter()
-        .filter(|window| {
-            process::name(process::id_of(*window)).is_ok_and(|name| is_password_manager(&name))
-        })
-        .filter_map(|window| {
-            let mut area = RECT::default();
-            // SAFETY: `area` outlives the call.
-            unsafe { GetWindowRect(window, &raw mut area) }.ok()?;
-            Some(Rect::new(
-                area.left.into(),
-                area.top.into(),
-                (area.right - area.left).into(),
-                (area.bottom - area.top).into(),
-            ))
-        })
+        .filter(|window| is_hidden(&app(*window)))
+        .filter_map(whole_area)
         .collect())
+}
+
+/// For private mode: every window from back to front, and whether it may be
+/// seen. The desktop and the taskbar belong to File Explorer, and show more than
+/// its folders.
+pub fn layers() -> Result<Vec<(Rect, bool)>> {
+    let layers = shown()?.into_iter().rev().filter_map(|window| {
+        // These are in no picture, which shows what is behind them.
+        let is_ours = process::id_of(window) == std::process::id()
+            && [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE].contains(&&*title(window));
+        // Some programs keep an empty window over the whole display.
+        let is_empty = !is_for_people(window) && area(window).is_none();
+        if is_ours || is_empty {
+            return None;
+        }
+        let is_shell = is_desktop(window) || TASKBARS.contains(&&*class(window));
+        let may_be_seen = !is_shell && !is_hidden(&app(window));
+        // What can be seen of a window is a little smaller than the window.
+        let area = if may_be_seen {
+            seen_area(window)
+        } else {
+            whole_area(window)
+        };
+        Some((area?, may_be_seen))
+    });
+    Ok(layers.collect())
+}
+
+/// Every app that has a window open, for the user to choose from.
+pub fn apps() -> Result<Vec<String>> {
+    let mut apps: Vec<_> = shown()?
+        .into_iter()
+        .filter(|window| {
+            process::id_of(*window) != std::process::id()
+                && !is_desktop(*window)
+                && !title(*window).is_empty()
+                && is_for_people(*window)
+        })
+        .map(app)
+        .filter(|app| !app.is_empty() && !is_password_manager(app))
+        .collect();
+    apps.sort_unstable();
+    apps.dedup();
+    Ok(apps)
+}
+
+fn whole_area(window: HWND) -> Option<Rect> {
+    let mut area = RECT::default();
+    // SAFETY: `area` outlives the call.
+    unsafe { GetWindowRect(window, &raw mut area) }.ok()?;
+    Some(rect(area))
+}
+
+/// Without the edges that nobody sees, through which the window behind shows.
+fn seen_area(window: HWND) -> Option<Rect> {
+    let mut area = RECT::default();
+    // SAFETY: the size passed is the size of `area`, which outlives the call.
+    let asked = unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut area).cast(),
+            size_of::<RECT>() as u32,
+        )
+    };
+    if asked.is_err() {
+        return whole_area(window);
+    }
+    Some(rect(area))
+}
+
+fn rect(area: RECT) -> Rect {
+    Rect::new(
+        area.left.into(),
+        area.top.into(),
+        (area.right - area.left).into(),
+        (area.bottom - area.top).into(),
+    )
 }
 
 /// Never waits. The usual function would ask one of our own windows with a

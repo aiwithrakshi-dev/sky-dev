@@ -3,7 +3,7 @@ use std::{collections::HashMap, hash::Hash, iter, mem};
 use serde::Serialize;
 
 use crate::{
-    Point, Rect, WindowId,
+    HIDDEN, Point, Rect, WindowId, is_password_manager,
     secrets::{
         is_only_called_code, is_secret_field, may_be_another_code, mentions_a_code, names_a_place,
         names_a_postal_code, speaks_of_a_code, speaks_of_another_code, takes_text,
@@ -48,10 +48,16 @@ impl WindowContents {
     /// For a window whose contents are nobody's business.
     #[must_use]
     pub fn withheld(window: WindowId, app: String) -> Self {
+        // Which app somebody keeps to themselves is nobody's business either.
+        let app = if is_password_manager(&app) {
+            app
+        } else {
+            HIDDEN.to_owned()
+        };
         Self {
             window,
             app,
-            title: "(hidden)".to_owned(),
+            title: HIDDEN.to_owned(),
             elements: Vec::new(),
             secrets: Vec::new(),
         }

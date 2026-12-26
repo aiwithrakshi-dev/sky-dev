@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::{ops::Range, time::SystemTime};
 
 use image::{RgbImage, codecs::jpeg::JpegEncoder, imageops};
 
@@ -55,20 +55,62 @@ impl Frame {
 
     /// Paints a part of the screen black.
     pub fn black_out(&mut self, area: Rect) {
-        let map = self.map();
-        let edge = |position: f64, start: f64, screen: f64, picture: u32| {
-            ((position - start) * f64::from(picture) / screen).clamp(0.0, f64::from(picture))
-        };
-        let bounds = map.bounds;
-        let left = edge(area.x, bounds.x, bounds.width, map.width).floor() as u32;
-        let right = edge(area.x + area.width, bounds.x, bounds.width, map.width).ceil() as u32;
-        let top = edge(area.y, bounds.y, bounds.height, map.height).floor() as u32;
-        let bottom = edge(area.y + area.height, bounds.y, bounds.height, map.height).ceil() as u32;
-        for y in top..bottom {
-            for x in left..right {
+        let (columns, rows) = self.pixels_of(area, true);
+        for y in rows {
+            for x in columns.clone() {
                 self.image.put_pixel(x, y, image::Rgb([0; 3]));
             }
         }
+    }
+
+    /// Paints everything black that must not be seen. `windows` are those on the
+    /// screen from back to front, each with whether it may be seen.
+    pub fn keep_only(&mut self, windows: &[(Rect, bool)]) {
+        let (width, height) = self.size();
+        let mut is_seen = vec![false; width as usize * height as usize];
+        for (area, may_be_seen) in windows {
+            let (columns, rows) = self.pixels_of(*area, !may_be_seen);
+            for y in rows {
+                let row = y as usize * width as usize;
+                let part = row + columns.start as usize..row + columns.end as usize;
+                if let Some(part) = is_seen.get_mut(part) {
+                    part.fill(*may_be_seen);
+                }
+            }
+        }
+        for (y, row) in (0..height).zip(is_seen.chunks(width as usize)) {
+            for (x, _) in (0..width).zip(row).filter(|(_, is_seen)| !**is_seen) {
+                self.image.put_pixel(x, y, image::Rgb([0; 3]));
+            }
+        }
+    }
+
+    /// The columns and rows of the picture that show a part of the screen.
+    /// `whole` also takes in the pixels that show only a bit of it.
+    fn pixels_of(&self, area: Rect, whole: bool) -> (Range<u32>, Range<u32>) {
+        let map = self.map();
+        let range = |start: f64, end: f64, screen: (f64, f64), picture: u32| {
+            let edge = |position: f64| {
+                ((position - screen.0) * f64::from(picture) / screen.1)
+                    .clamp(0.0, f64::from(picture))
+            };
+            let (start, end) = if whole {
+                (edge(start).floor(), edge(end).ceil())
+            } else {
+                (edge(start).ceil(), edge(end).floor())
+            };
+            start as u32..end.max(start) as u32
+        };
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = map.bounds;
+        (
+            range(area.x, area.x + area.width, (x, width), map.width),
+            range(area.y, area.y + area.height, (y, height), map.height),
+        )
     }
 
     /// A copy whose longer edge is at most `longest_edge` pixels.
@@ -351,5 +393,33 @@ mod tests {
         assert!(Frame::from_bgra(screen(), 2, 2, 8, &[0; 8]).is_err());
         assert!(Frame::from_bgra(screen(), 2, 2, 4, &[0; 16]).is_err());
         assert!(Frame::from_bgra(screen(), 0, 0, 0, &[]).is_err());
+    }
+
+    #[test]
+    fn in_private_mode_only_one_app_can_be_seen() {
+        // Two pixels of the picture for each unit of the screen.
+        let display = display(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0);
+        let mut frame = Frame::from_bgra(display, 20, 20, 80, &[255; 1600]).unwrap();
+        frame.keep_only(&[
+            (Rect::new(0.0, 0.0, 10.0, 10.0), false),
+            (Rect::new(2.0, 2.0, 6.0, 6.0), true),
+            // A message comes in.
+            (Rect::new(6.0, 6.0, 4.0, 4.0), false),
+        ]);
+        let is_seen = |x, y| frame.pixel(x, y) != Some([0; 3]);
+        for (x, y, seen) in [
+            (3, 3, false),
+            (4, 4, true),
+            (11, 11, true),
+            (12, 12, false),
+            (15, 4, true),
+            (16, 4, false),
+            (19, 19, false),
+        ] {
+            assert_eq!(is_seen(x, y), seen, "{x}, {y}");
+        }
+        // Without a window of the app there is nothing to see.
+        frame.keep_only(&[]);
+        assert!((0..20).all(|x| !(0..20).any(|y| frame.pixel(x, y) != Some([0; 3]))));
     }
 }

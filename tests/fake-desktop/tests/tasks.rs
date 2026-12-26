@@ -10,7 +10,7 @@ use std::{
 
 use serde_json::json;
 use sky_core::{
-    Action, Agent, Caution, ClickKind, Direction, Event, Hands, Mode, Move, Outcome, Place,
+    Action, Agent, Caution, ClickKind, Direction, Event, Hands, Mode, Move, Outcome, Pace, Place,
     Refusal, Session, Settings, Step, Taken,
 };
 use sky_fake_desktop::{
@@ -52,6 +52,9 @@ impl Test {
                 time_to_confirm: Duration::from_millis(300),
                 patience: Duration::from_secs(10),
                 caution: Caution::Always,
+                pace: Pace::Normal,
+                instructions: String::new(),
+                only_app: None,
             },
         }
     }

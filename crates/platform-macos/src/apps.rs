@@ -25,7 +25,7 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSPoint, NSString};
 use sky_platform::{
     Apps, MARKS_TITLE, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId,
-    is_password_manager,
+    is_hidden, is_password_manager,
 };
 
 use crate::ax::{self, KnownWindows, attribute, text};
@@ -70,7 +70,7 @@ impl Apps for SystemApps {
         apps.retain(|app| {
             app.activationPolicy() == NSApplicationActivationPolicy::Regular
                 && !is_ours(app)
-                && !is_password_manager(&name(app))
+                && !is_hidden(&name(app))
         });
 
         let mut windows: Vec<OpenWindow> = Vec::new();
@@ -134,6 +134,21 @@ impl Apps for SystemApps {
             }
         });
         Ok(())
+    }
+
+    fn open_apps(&self) -> Result<Vec<String>> {
+        let running = NSWorkspace::sharedWorkspace().runningApplications();
+        let mut apps: Vec<_> = running
+            .iter()
+            .filter(|app| {
+                app.activationPolicy() == NSApplicationActivationPolicy::Regular && !is_ours(app)
+            })
+            .map(|app| name(&app))
+            .filter(|app| !app.is_empty() && !is_password_manager(app))
+            .collect();
+        apps.sort_unstable();
+        apps.dedup();
+        Ok(apps)
     }
 
     fn is_on_another_desktop(&self, window: WindowId) -> Result<bool> {

@@ -7,7 +7,7 @@ use std::{
 };
 
 use sky_platform::{
-    Capture, Display, Frame, PlatformError, Rect, Result, WindowId, is_password_manager,
+    Capture, Display, Frame, PlatformError, Rect, Result, WindowId, is_hidden, sees_one_app,
 };
 use windows::{
     Foundation::TypedEventHandler,
@@ -85,6 +85,7 @@ impl Capture for ScreenCapture {
         let display = describe(handle(id))?;
         // Looked up before and after, in case one opens or moves meanwhile.
         let mut secrets = open_windows::secret_areas()?;
+        let before = sees_one_app().then(open_windows::layers).transpose()?;
         let mut frame = self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {
             let monitor = handle(id);
             match capture_with(gpu, Source::Display(monitor), &display) {
@@ -98,17 +99,20 @@ impl Capture for ScreenCapture {
             }
         })?;
         secrets.extend(open_windows::secret_areas()?);
-        for area in secrets {
-            frame.black_out(area);
+        if let Some(before) = before {
+            // Of one that is seen, only what is in front both times.
+            frame.keep_only(&before);
+            frame.keep_only(&open_windows::layers()?);
+        } else {
+            for area in secrets {
+                frame.black_out(area);
+            }
         }
         Ok(frame)
     }
 
     fn capture_window(&self, window: WindowId) -> Result<Frame> {
-        let secret = |window| {
-            process::name(process::id_of(window)).is_ok_and(|name| is_password_manager(&name))
-        };
-        if secret(open_windows::handle(window)) {
+        if is_hidden(&open_windows::app(open_windows::handle(window))) {
             return Err(PlatformError::NoWindow);
         }
         self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {

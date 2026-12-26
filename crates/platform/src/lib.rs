@@ -14,6 +14,7 @@ mod frame;
 mod geometry;
 mod key;
 mod permission;
+mod privacy;
 mod secrets;
 mod watch;
 
@@ -29,6 +30,7 @@ pub use frame::{Frame, FrameMap, fit_within};
 pub use geometry::{Display, Point, Rect};
 pub use key::{Key, KeyError, MouseButton, parse_keys};
 pub use permission::{Access, Permission, PermissionStatus};
+pub use privacy::{HIDDEN, Sight, is_hidden, is_hidden_by_names, sees_one_app, set_sight};
 pub use secrets::{
     asks_for_a_code, is_password_manager, is_secret_field, names_a_secret, without_harmless_codes,
 };
@@ -50,11 +52,12 @@ pub trait Capture: Send + Sync {
     fn displays(&self) -> Result<Vec<Display>>;
 
     /// One picture of a display, at full resolution, without the overlay, the
-    /// panel, the mouse pointer or the windows of password managers.
+    /// panel, the mouse pointer or the windows that must not be seen: see
+    /// [`is_hidden`].
     fn capture(&self, display: &Display) -> Result<Frame>;
 
-    /// One picture of a single window, even if others cover it. Refuses the
-    /// windows of password managers.
+    /// One picture of a single window, even if others cover it. Refuses those
+    /// that must not be seen.
     fn capture_window(&self, window: WindowId) -> Result<Frame>;
 }
 

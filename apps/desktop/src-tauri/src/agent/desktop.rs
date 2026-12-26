@@ -1,22 +1,31 @@
 //! This computer's screen, and how steps are shown on it.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
 
 use sky_core::{
-    BackgroundHands, Desktop, Glance, Observation, Secrets, Session, StepReport, leave_our_window,
-    look_at_focus, look_at_pointer, look_at_screen, look_at_window,
+    BackgroundHands, Desktop, Glance, Observation, Pace, Secrets, Session, StepReport,
+    leave_our_window, look_at_focus, look_at_pointer, look_at_screen, look_at_window,
 };
 use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents, WindowId};
 use tauri::AppHandle;
 use tokio::time::sleep;
 
 use super::{Task, marks};
-use crate::{platform::System, preferences::ModeName};
+use crate::{
+    platform::System,
+    preferences::{Choices, ModeName},
+};
 
 /// So that the user can follow a preview.
 const TIME_PER_STEP: Duration = Duration::from_millis(700);
-/// Before a step that really happens.
-const NOTICE: Duration = Duration::from_millis(150);
 /// Without the keyboard, the bar has less to show in a guide. Whether it is in
 /// the way can be told once it has got smaller.
 const TIME_TO_FOLD: Duration = Duration::from_millis(120);
@@ -30,17 +39,44 @@ pub struct ScreenDesktop {
     session: Arc<Session>,
     background: Arc<BackgroundHands>,
     secrets: Arc<Secrets>,
+    pace: Pace,
+    /// The longer side of a picture, in pixels.
+    picture_size: u32,
+    /// Where the pictures are kept, if the user wants that.
+    folder: Option<PathBuf>,
+    looks: AtomicU32,
 }
 
 impl ScreenDesktop {
-    pub fn new(app: AppHandle, task: &Task) -> Self {
+    pub fn new(app: AppHandle, task: &Task, choices: &Choices, folder: Option<PathBuf>) -> Self {
         Self {
             app,
             mode: task.mode,
             session: Arc::clone(&task.session),
             background: Arc::clone(&task.background),
             secrets: Arc::default(),
+            pace: choices.pace,
+            picture_size: choices.picture_size,
+            folder,
+            looks: AtomicU32::new(0),
         }
+    }
+
+    /// Exactly what the model gets, with everything black that it does not see.
+    fn keep(&self, seen: &Observation) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let look = self.looks.fetch_add(1, Ordering::Relaxed) + 1;
+        let pictures: Vec<_> = seen.shots.iter().map(|shot| shot.jpeg.clone()).collect();
+        tauri::async_runtime::spawn_blocking(move || {
+            for (display, picture) in (1..).zip(pictures) {
+                let file = folder.join(format!("look {look:03}, display {display}.jpg"));
+                if let Err(error) = fs::write(file, picture) {
+                    tracing::warn!(%error, "could not keep a picture");
+                }
+            }
+        });
     }
 
     fn in_background(&self) -> bool {
@@ -51,18 +87,21 @@ impl ScreenDesktop {
 #[async_trait::async_trait]
 impl Desktop for ScreenDesktop {
     async fn observe(&self) -> Result<Observation> {
-        let secrets = Arc::clone(&self.secrets);
+        let (secrets, size) = (Arc::clone(&self.secrets), self.picture_size);
         if self.in_background() {
             let background = Arc::clone(&self.background);
-            return System::run(&self.app, move |platform| {
-                look_at_window(platform, &background, &secrets)
+            let seen = System::run(&self.app, move |platform| {
+                look_at_window(platform, &background, &secrets, size)
             })
-            .await;
+            .await?;
+            self.keep(&seen);
+            return Ok(seen);
         }
         let seen = System::run(&self.app, move |platform| {
-            look_at_screen(platform, &secrets)
+            look_at_screen(platform, &secrets, size)
         })
         .await?;
+        self.keep(&seen);
         if let Some(window) = &seen.window {
             marks::looked_at(&self.app, window);
         }
@@ -102,7 +141,7 @@ impl Desktop for ScreenDesktop {
         sleep(if self.mode == ModeName::Preview {
             TIME_PER_STEP
         } else {
-            NOTICE
+            self.pace.notice()
         })
         .await;
     }

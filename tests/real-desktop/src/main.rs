@@ -22,7 +22,7 @@ use std::{
 
 use sky_core::{
     Access, Agent, BackgroundHands, Caution, ControlHands, Desktop, HandedOver, Mode, Observation,
-    Outcome, Secrets, Session, Settings, StepReport, look_at_screen, look_at_window,
+    Outcome, Pace, Secrets, Session, Settings, StepReport, look_at_screen, look_at_window,
 };
 use sky_fake_desktop::{FakePerson, ScriptedDecider, ScriptedPlanner};
 use sky_platform::{Platform, PlatformError, Point, WindowContents};
@@ -44,9 +44,9 @@ impl Desktop for RealDesktop {
         let secrets = self.secrets.clone();
         let seen = tokio::task::spawn_blocking(move || match background {
             Some(background) if background.in_background() => {
-                look_at_window(&platform, &background, &secrets)
+                look_at_window(&platform, &background, &secrets, 1280)
             }
-            _ => look_at_screen(&platform, &secrets),
+            _ => look_at_screen(&platform, &secrets, 1280),
         })
         .await
         .unwrap()?;
@@ -187,6 +187,9 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             patience: Duration::from_secs(90),
             // The strictest level, so that every kind of question is tested.
             caution: Caution::Always,
+            pace: Pace::Normal,
+            instructions: String::new(),
+            only_app: None,
         },
     };
     let users = |platform: &Platform| {

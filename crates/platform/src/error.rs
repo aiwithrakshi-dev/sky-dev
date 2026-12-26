@@ -33,6 +33,10 @@ pub enum PlatformError {
     PasswordField,
     #[error("That is one of Sky-Dev's own windows, which it does not use itself.")]
     OwnWindow,
+    #[error(
+        "The person does not let Sky-Dev see that app. Work in one that can be seen, or ask them."
+    )]
+    HiddenApp,
     #[error("This is not possible in the background. It needs the mouse or keyboard.")]
     NeedsControl,
     #[error("The person started using the computer in the middle of this step.")]

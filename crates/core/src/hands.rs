@@ -15,13 +15,11 @@ use sky_platform::{
 use tokio::time::{Instant, sleep};
 
 use crate::{
-    Hands, Move, Session,
+    Hands, Move, Pace, Session,
     follow::{has_words, is_app},
     names,
 };
 
-/// For the app to show what a step did, before the next look at the screen.
-const SETTLE: Duration = Duration::from_millis(250);
 /// Between moving the pointer and pressing, so that the app notices it first.
 const HOVER: Duration = Duration::from_millis(40);
 const DRAG_STEPS: u32 = 12;
@@ -215,8 +213,15 @@ impl ControlHands {
     pub fn new(access: Arc<Access>) -> Self {
         Self {
             access,
-            settle: SETTLE,
+            settle: Pace::Normal.settle(),
         }
+    }
+
+    /// Waits after each step as long as the user wants it to.
+    #[must_use]
+    pub const fn at(mut self, pace: Pace) -> Self {
+        self.settle = pace.settle();
+        self
     }
 
     /// Returns as soon as a step is done. For a step that nothing looks at
@@ -615,7 +620,7 @@ impl Hands for BackgroundHands {
             }
             _ => return Err(PlatformError::NeedsControl),
         }
-        sleep(SETTLE).await;
+        sleep(Pace::Normal.settle()).await;
         Ok(())
     }
 }

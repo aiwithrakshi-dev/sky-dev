@@ -1,7 +1,7 @@
 //! The user, reached through the panel.
 
 use std::sync::{
-    Mutex, PoisonError,
+    Mutex, OnceLock, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
@@ -15,6 +15,7 @@ use super::{
     view::{self, Permission, Question, Theirs},
 };
 use crate::{
+    history::{self, Spent},
     models::{Choice, Models},
     panel, voice,
 };
@@ -24,8 +25,10 @@ static NEXT_QUESTION: AtomicU64 = AtomicU64::new(1);
 
 pub struct PanelPerson {
     app: AppHandle,
-    /// The task's name in the list of usage.
+    /// The task's name in the list of usage. Empty if the user keeps no history.
     name: String,
+    /// Its number in the history, if it is there.
+    kept: OnceLock<i64>,
     ready: Ready,
     /// A single step that was said. It is over before anyone could read how
     /// it goes, and the bar may still show the task before it.
@@ -57,6 +60,7 @@ impl PanelPerson {
         Self {
             app,
             name,
+            kept: OnceLock::new(),
             ready,
             single,
             spoken: AtomicBool::new(spoken),
@@ -71,6 +75,16 @@ impl PanelPerson {
     /// The user changed the task, aloud or by typing.
     pub fn set_spoken(&self, spoken: bool) {
         self.spoken.store(spoken, Ordering::Relaxed);
+    }
+
+    /// This task is in the history now, under this number.
+    pub fn is_kept_as(&self, id: i64) {
+        // Told once, before the task begins.
+        let _ = self.kept.set(id);
+    }
+
+    pub fn kept(&self) -> Option<i64> {
+        self.kept.get().copied()
     }
 
     pub fn planner(&self) -> ProviderId {
@@ -95,6 +109,7 @@ impl PanelPerson {
         text: String,
         permission: Option<Permission>,
         theirs: Option<Theirs>,
+        budget: Option<Spent>,
     ) -> Answer {
         let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
@@ -104,6 +119,7 @@ impl PanelPerson {
             text,
             permission,
             theirs,
+            budget,
         };
         let aloud = self.is_spoken().then(|| read_out(&question));
         // Takes the question away again, also when the time is up.
@@ -129,8 +145,9 @@ impl PanelPerson {
             "model replied"
         );
         let (app, name, choice) = (self.app.clone(), self.name.clone(), choice.clone());
+        let kept = self.kept();
         tauri::async_runtime::spawn_blocking(move || {
-            if let Err(error) = app.state::<Models>().record(&name, &choice, usage) {
+            if let Err(error) = app.state::<Models>().record(&name, kept, &choice, usage) {
                 tracing::error!(%error, "could not save the usage");
             }
         });
@@ -149,7 +166,7 @@ fn read_out(question: &Question) -> String {
                 "{text} Do it in the app itself, not in the Sky-Dev bar. Then press “I have done it” in the Sky-Dev bar."
             )
         }
-        _ if question.theirs == Some(Theirs::Perhaps) => {
+        _ if question.theirs == Some(Theirs::Perhaps) || question.budget.is_some() => {
             format!("{text} Answer with a button in the Sky-Dev bar.")
         }
         Some(permission) if permission.only_shows => format!(
@@ -191,13 +208,13 @@ impl Person for PanelPerson {
             seconds: confirmation.time.as_secs(),
             only_shows: confirmation.only_shows,
         };
-        self.ask(confirmation.step.clone(), Some(permission), None)
+        self.ask(confirmation.step.clone(), Some(permission), None, None)
             .await
             == Answer::Yes
     }
 
     async fn answer(&self, question: &str) -> Option<String> {
-        match self.ask(question.to_owned(), None, None).await {
+        match self.ask(question.to_owned(), None, None, None).await {
             Answer::Words(text) => Some(text),
             Answer::No | Answer::Yes | Answer::Done | Answer::Skipped => None,
         }
@@ -209,7 +226,8 @@ impl Person for PanelPerson {
         } else {
             Theirs::Surely
         };
-        match self.ask(request.to_owned(), None, Some(theirs)).await {
+        let asked = self.ask(request.to_owned(), None, Some(theirs), None);
+        match asked.await {
             Answer::No => HandedBack::No,
             Answer::Yes => HandedBack::Yes,
             Answer::Done => HandedBack::Done,
@@ -217,6 +235,18 @@ impl Person for PanelPerson {
             // Only after they have said that it is about no password.
             Answer::Words(text) => HandedBack::Answer(text),
         }
+    }
+
+    async fn may_spend(&self) -> bool {
+        let Some(spent) = history::spent(&self.app).await else {
+            return true;
+        };
+        let text = "Your budget for today is used up. Shall Sky-Dev go on?".to_owned();
+        let goes_on = self.ask(text, None, None, Some(spent)).await == Answer::Yes;
+        if goes_on {
+            history::allow_more(&self.app).await;
+        }
+        goes_on
     }
 
     fn tell(&self, event: Event) {
