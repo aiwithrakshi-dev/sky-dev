@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::{
     Point, Rect, WindowId,
     secrets::{
-        is_only_called_code, is_secret_field, may_be_another_code, names_a_place,
+        is_only_called_code, is_secret_field, may_be_another_code, mentions_a_code, names_a_place,
         names_a_postal_code, speaks_of_a_code, speaks_of_another_code, takes_text,
     },
 };
@@ -150,7 +150,7 @@ pub struct ElementIds<K> {
     secrets: Vec<Secret<K>>,
     /// Fields for a code that is nobody's secret. An address may be longer than
     /// the window, so they stay known when the rest of it is out of sight.
-    ordinary: Vec<K>,
+    ordinary: Vec<(K, String)>,
     last: u32,
 }
 
@@ -222,14 +222,16 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
         let has_others = !sends_codes && texts().any(|item| speaks_of_another_code(&item.label));
         // Beside a city and a state, a PIN code is what other countries call a
         // postal code.
-        let is_an_address = fields().filter(|item| names_a_place(&item.label)).count() >= 2;
+        let is_an_address =
+            fields().any(|item| names_a_place(&item.label) && !names_a_postal_code(&item.label));
         let is_ordinary = |item: &Found<K>| {
             is_an_address && names_a_postal_code(&item.label)
                 || has_others && may_be_another_code(&item.label)
         };
         for item in fields().filter(|item| is_ordinary(item)) {
-            if !self.ordinary.contains(&item.key) {
-                self.ordinary.push(item.key.clone());
+            let known = (item.key.clone(), item.label.clone());
+            if !self.ordinary.contains(&known) {
+                self.ordinary.push(known);
             }
         }
         let too_many = self.ordinary.len().saturating_sub(MOST_SECRETS);
@@ -239,7 +241,7 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
             return;
         }
         for item in fields().filter(|item| may_be_another_code(&item.label)) {
-            self.ordinary.retain(|key| *key != item.key);
+            self.ordinary.retain(|(key, _)| *key != item.key);
         }
         // Others have a box for each digit, often without any name.
         let nameless: Vec<Rect> = fields()
@@ -254,8 +256,9 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
         };
         for item in found.iter_mut().filter(|item| takes_text(item.role)) {
             let is_nameless = item.label.trim().is_empty();
-            item.secure |=
-                is_only_called_code(&item.label) || is_nameless && is_a_box(&item.bounds);
+            item.secure |= is_only_called_code(&item.label)
+                || mentions_a_code(&item.label)
+                || is_nameless && is_a_box(&item.bounds);
         }
     }
 
@@ -265,7 +268,10 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
         if !takes_text(item.role) {
             return;
         }
-        item.ordinary = self.ordinary.contains(&item.key);
+        item.ordinary = self
+            .ordinary
+            .iter()
+            .any(|(key, label)| *key == item.key && *label == item.label);
         item.secure |= !item.ordinary
             && self.secrets.iter().any(|secret| {
                 secret.label == item.label
@@ -666,19 +672,21 @@ mod tests {
         };
         let mut names = ElementIds::default();
         let mut look = |mut fields: Vec<Found<u32>>| names.secrets(&mut fields).len();
-        // The state is still below the window.
+        // The city is still below the window.
         assert_eq!(
-            look(vec![at(1, "PIN code", 100.0), at(2, "City", 200.0)]),
+            look(vec![at(1, "PIN code", 100.0), at(2, "Phone", 200.0)]),
             1
         );
         let all = vec![
-            at(1, "PIN code", 40.0),
-            at(2, "City", 140.0),
-            at(3, "State", 240.0),
+            at(2, "Phone", 0.0),
+            at(1, "PIN code", 100.0),
+            at(3, "City", 200.0),
         ];
         assert_eq!(look(all), 0);
-        // And now the city is above it.
-        assert_eq!(look(vec![at(1, "PIN code", 10.0), at(3, "State", 90.0)]), 0);
+        // And now it is above it.
+        assert_eq!(look(vec![at(1, "PIN code", 10.0), at(2, "Phone", 90.0)]), 0);
+        // The next page asks for something else in the same place.
+        assert_eq!(look(vec![at(1, "Enter OTP", 10.0)]), 1);
     }
 
     #[test]
@@ -708,7 +716,9 @@ mod tests {
             (&["Pin code *", "Town/Village", "District"], false),
             // Nothing says that it is an address.
             (&["PIN code"], true),
-            (&["PIN code", "City"], true),
+            (&["PIN code", "Email address"], true),
+            (&["PIN code", "City"], false),
+            (&["PIN code", "Name", "Phone", "Address"], false),
             // These are secrets wherever they are.
             (&["PIN", "City", "State"], true),
             (&["UPI PIN code or password", "City", "State"], true),

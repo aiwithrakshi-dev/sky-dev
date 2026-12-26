@@ -117,6 +117,12 @@ pub fn is_busy(app: &AXUIElement) -> bool {
     status == AXError::CannotComplete
 }
 
+/// Whether something is still there. What macOS once gave out about a window of
+/// another space goes on answering, and about one that was closed it does not.
+pub fn is_there(element: &AXUIElement) -> bool {
+    attribute(element, "AXRole").is_some()
+}
+
 /// The process that something belongs to.
 pub fn process(element: &AXUIElement) -> Option<i32> {
     let mut process = 0;

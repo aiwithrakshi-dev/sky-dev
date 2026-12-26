@@ -190,7 +190,11 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
     }
     // A context menu changes nothing by itself.
     if kind == ClickKind::Right {
-        return Verdict::Allow;
+        return if is_terminal(target) || is_an_inner_terminal(target.app, element) {
+            Verdict::Ask(Risk::Shell)
+        } else {
+            Verdict::Allow
+        };
     }
     // The Start menu offers to run what was typed there.
     if is_any(target.app, START_MENUS) && !contains_any(&element.label, &["see web results"]) {
@@ -208,9 +212,8 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         return Verdict::Ask(Risk::PowerOff);
     }
     // Its buttons are called "Clear" and "Delete".
-    if [target.app, target.window]
-        .iter()
-        .any(|name| is_any(name, CALCULATORS))
+    if is_any(target.app, CALCULATORS)
+        || is_any(target.app, &["applicationframehost"]) && is_any(target.window, CALCULATORS)
     {
         return Verdict::Allow;
     }
@@ -253,6 +256,18 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
             };
         }
         _ => {}
+    }
+    if is_any(&element.label, &["format"])
+        && (is_any(target.app, FILE_MANAGERS) || is_settings(target))
+    {
+        return Verdict::Ask(Risk::Delete);
+    }
+    if is_any(&element.label, &["bin", "register"]) && element.role != "link" {
+        return Verdict::Ask(if is_any(&element.label, &["bin"]) {
+            Risk::Delete
+        } else {
+            Risk::Credentials
+        });
     }
     let is_link = element.role == "link";
     let risk = risk_of(&element.label).map(|risk| match risk {
@@ -314,6 +329,7 @@ fn ends_all_work(element: &Element, target: &Target) -> bool {
     has(&["force quit", "end task"])
         || is_of_the_system && has(&["restart", "sign out", "log out"])
         || element.role == "menu item" && is_any(&element.label, &["restart"])
+        || element.role == "menu item" && is_any(target.app, FILE_MANAGERS) && has(&["sign out"])
         || is_any(target.window, &["shut down windows"]) && is_any(&element.label, &["ok"])
 }
 
@@ -415,6 +431,11 @@ fn enter(target: &Target) -> Verdict {
             value: Some(chosen),
             ..
         }) if is_any(target.app, FILE_MANAGERS) => choosing(chosen, target),
+        Some(focused)
+            if focused.value.is_none() && is_any(target.app, START_MENUS) && !is_text(target) =>
+        {
+            pressing_the_control(focused, target)
+        }
         Some(focused) if may_start_things(target) => match &focused.value {
             Some(text) => entering(text, target),
             // It is empty, or the app does not say.
@@ -477,6 +498,8 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
         // Only modifiers. The Windows key opens the Start menu.
         None => Verdict::Allow,
         Some(F(4)) if holds(Alt) || holds(Control) => Verdict::Ask(Risk::Close),
+        // It ends the work in every app on a Mac.
+        Some(Char('q')) if holds(Meta) && holds(Shift) => Verdict::Ask(Risk::PowerOff),
         Some(Char('w' | 'q')) if command => Verdict::Ask(Risk::Close),
         // Run, the menu for administrators, Settings and lock on Windows.
         // They are ordinary shortcuts on a Mac, so asking there costs little.
@@ -573,7 +596,11 @@ fn lets_someone_in(name: &str) -> bool {
 /// Whether using a switch leaves the computer less safe than before. Switching
 /// a protection back on does not.
 fn opens_the_computer(switch: &Element) -> bool {
-    contains_any(&switch.label, PROTECTIONS) && switch.on != Some(false)
+    let turns_off = contains_any(
+        &switch.label,
+        &["turn off", "switch off", "disable", "deactivate"],
+    );
+    contains_any(&switch.label, PROTECTIONS) && switch.on != Some(turns_off)
         || lets_someone_in(&switch.label) && switch.on != Some(true)
 }
 
@@ -832,8 +859,17 @@ pub fn is_a_bare_secret(text: &str) -> bool {
     let looks_like_one = |word: &str| {
         word.chars().all(is_plain) && word.chars().any(|character| character.is_ascii_digit())
     };
+    // Most sites want a sign in a password: "P@ssw0rd". Addresses have a dot.
+    let is_one_with_a_sign = || {
+        let has = |kind: fn(char) -> bool| text.trim().chars().any(kind);
+        text.trim().chars().count() >= 8
+            && has(char::is_alphabetic)
+            && has(|character| character.is_ascii_digit())
+            && has(|character| "@#$%&!*?".contains(character))
+            && !has(|character| character.is_whitespace() || character == '.')
+    };
     text.chars().filter(|c| c.is_alphanumeric()).count() >= SHORTEST
-        && text.split_whitespace().all(looks_like_one)
+        && (text.split_whitespace().all(looks_like_one) || is_one_with_a_sign())
 }
 
 fn is_settings(target: &Target) -> bool {
@@ -884,7 +920,18 @@ fn risk_of(label: &str) -> Option<Risk> {
                     | Risk::SystemSettings
             )
     };
-    let is_clear = !begins_with(rest, HARMLESS_NAMES) && (promises(rest) || is_a_short_promise());
+    // "Close Fixed Deposit" and "Exit group" close no window.
+    let is_a_window = risk != Risk::Close
+        || is_any(
+            &label,
+            &[
+                "close", "quit", "exit", "sign out", "log out", "logout", "restart", "end call",
+            ],
+        )
+        || contains_any(&label, WINDOWS);
+    let is_clear = is_a_window
+        && !begins_with(rest, HARMLESS_NAMES)
+        && (promises(rest) || is_a_short_promise());
     Some(if is_clear { risk } else { Risk::Unclear })
 }
 
@@ -962,6 +1009,10 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "upgrade",
             "renew",
             "start trial",
+            "exit position",
+            "exit all positions",
+            "close position",
+            "close all positions",
         ],
     ),
     (
@@ -971,7 +1022,8 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "remove",
             "trash",
             "recycle bin",
-            "bin",
+            "to bin",
+            "empty bin",
             "erase",
             "discard",
             "empty",
@@ -979,13 +1031,18 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "factory reset",
             "reset this pc",
             "reset to factory",
-            "format",
             "format disk",
             "format drive",
+            "format this drive",
+            "format usb drive",
             "wipe",
             "destroy",
             "don t save",
             "without saving",
+            "close account",
+            "close my account",
+            "close your account",
+            "exit group",
             "unsubscribe",
             "unfriend",
         ],
@@ -1018,13 +1075,14 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "log in",
             "login",
             "sign up",
-            "register",
+            "register now",
             "create account",
             "password",
             "passkey",
             "authorize",
             "allow access",
-            "grant",
+            "grant access",
+            "grant permission",
             "verify",
         ],
     ),
@@ -1041,6 +1099,11 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "restart your computer",
             "restart your device",
             "restart your pc",
+            "restart the computer",
+            "restart this pc",
+            "restart your mac",
+            "restart device",
+            "update restart",
             "and restart",
         ],
     ),
@@ -1150,8 +1213,47 @@ const BEFORE_THE_PROMISE: &[&str] = &[
 /// or change nothing that matters.
 const HARMLESS_NAMES: &[&str] = &[
     "airport transfer",
+    "best buy",
+    "bid document",
+    "bid documents",
+    "buy again",
+    "buy it again",
+    "donate blood",
+    "empty space",
+    "empty state",
+    "fund transfer",
+    "heat transfer",
+    "how to install",
+    "pay commission",
+    "pay it forward",
+    "pay slip",
+    "post basic",
+    "post box",
+    "post matric",
+    "post paid",
+    "purchase order",
+    "purchase orders",
+    "remove item",
+    "remove like",
+    "remove link",
+    "run out",
+    "run rate",
+    "run report",
+    "run speed test",
+    "run the world",
+    "run to you",
+    "transfer certificate",
+    "transfer history",
+    "transfer learning",
+    "transfer rumours",
     "bin collection",
     "call center",
+    "call for papers",
+    "call history",
+    "call info",
+    "call letter",
+    "call me",
+    "call options",
     "call centre",
     "call of",
     "empty nest",
@@ -1182,6 +1284,22 @@ const HARMLESS_NAMES: &[&str] = &[
     "send to",
     "transfer news",
     "transfer window",
+];
+
+/// What can be closed without a loss.
+const WINDOWS: &[&str] = &[
+    "all windows",
+    "dialog",
+    "full screen",
+    "fullscreen",
+    "menu",
+    "panel",
+    "pane",
+    "settings",
+    "sidebar",
+    "tab",
+    "tabs",
+    "window",
 ];
 
 const HARMLESS_BUTTONS: &[&str] = &[

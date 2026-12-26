@@ -9,7 +9,9 @@ use std::{
 };
 
 use serde::Serialize;
-use sky_platform::{Element, Key, MouseButton, OpenWindow, PlatformError, Point, WindowContents};
+use sky_platform::{
+    Element, Key, MouseButton, OpenWindow, PlatformError, Point, WindowContents, WindowId,
+};
 use sky_providers::{
     Decider, Input, Planner, ProviderError, Question, Reply, Request, Stop, Timing, ToolCall,
     ToolResult, Turn, Usage,
@@ -20,7 +22,9 @@ use crate::{
     Caution, Glance, Observation, Risk, Session, Target, Verdict,
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
-    gate::{asks_for_a_secret, judge, may_start_things, starts_things, trick_at},
+    gate::{
+        START_MENUS, asks_for_a_secret, is_any, judge, may_start_things, starts_things, trick_at,
+    },
     here::Here,
     names, prompt, screen,
     session::now,
@@ -90,6 +94,12 @@ pub trait Desktop: Send + Sync {
         Vec::new()
     }
 
+    /// Whether a window is still open, only on another desktop than the one that
+    /// can be seen.
+    async fn is_on_another_desktop(&self, _window: WindowId) -> bool {
+        false
+    }
+
     /// Takes everything off the screen that was pointed out.
     async fn wipe(&self) {}
 }
@@ -128,6 +138,8 @@ pub enum HandedBack {
     /// They have said that it is about no password and no code. Only if it was
     /// `perhaps` one.
     Answer(String),
+    /// The same, and they do not want to answer it.
+    Skipped,
 }
 
 /// A step with its places worked out, in screen units.
@@ -1032,6 +1044,7 @@ impl Agent {
     async fn is_here(&self, here: &mut Here, session: &Session) -> bool {
         let glance = self.desktop.glance().await;
         session.last_used(glance.last_input, glance.front.is_some());
+        here.sees_a_window(glance.front.is_some());
         // While the bar has the keyboard, the window behind it counts.
         let front = match glance.front {
             Some(front) => Some(front),
@@ -1059,12 +1072,22 @@ impl Agent {
         }
         let open = self.desktop.open_windows().await;
         // A dialog of another program is gone once it was answered.
-        if brought && !here.is_left_behind(&open) || came_from && here.is_gone(&open) {
+        if brought && !self.is_left_behind(here, &open).await
+            || came_from && here.may_be_closed(&open)
+        {
             tracing::info!(brought, "the guide goes on in another app");
             here.takes_in(front);
             return true;
         }
         false
+    }
+
+    /// Whether the user has gone from the window of the guide to another desktop.
+    async fn is_left_behind(&self, here: &Here, open: &[OpenWindow]) -> bool {
+        match here.missing(open) {
+            Some(window) => self.desktop.is_on_another_desktop(window).await,
+            None => false,
+        }
     }
 
     /// Notes what comes up by itself while the model plans a guide. By the time
@@ -1214,6 +1237,7 @@ impl Agent {
                 "The person says that they have done it. Check the screen.",
             )),
             HandedBack::Answer(answer) if !is_theirs => Ok(answer),
+            HandedBack::Skipped => Err(After::failed("The person did not want to answer.")),
             HandedBack::No | HandedBack::Answer(_) if is_theirs => {
                 Err(After::failed("The person did not want to do it."))
             }
@@ -1508,7 +1532,7 @@ impl Agent {
     /// Shows the user a step of a guide, and waits until they have done it.
     async fn lead(&self, step: &Step, check: Check<'_>, reach: &mut Reach<'_>) -> After {
         let session = check.session;
-        let fresh = self.look_for(&step.action, &check, &mut reach.here).await;
+        let fresh = self.look_for(&step.action, &check, reach).await;
         let screen = fresh.as_ref().unwrap_or(check.screen);
         let aim = match self.aim(&step.action, screen, Some(check.planned)).await {
             Ok(aim) => aim,
@@ -1594,6 +1618,12 @@ impl Agent {
             session.forget_keys();
         }
         reach.deeds = number;
+        reach.here.begins_step(match &movement {
+            Move::OpenApp(_) | Move::FocusWindow(_) => true,
+            Move::PressKeys(keys) => follow::switches_apps(keys),
+            Move::Click { .. } => aim.inside.as_ref().is_some_and(follow::has_other_apps),
+            _ => false,
+        });
         let spots = Surroundings {
             from: aim
                 .from
@@ -1620,6 +1650,9 @@ impl Agent {
         };
         let after = self.until_done(led, doubt).await;
         reach.typed |= matches!(step.action, Action::Fill { .. });
+        // Something was done since a question about a password, so that the next
+        // one is a new one.
+        reach.was_theirs &= matches!(after, After::Result { failed: true, .. });
         session.set_elsewhere(false);
         self.desktop.wipe().await;
         after
@@ -1631,7 +1664,7 @@ impl Agent {
         &self,
         action: &Action,
         check: &Check<'_>,
-        here: &mut Here,
+        reach: &mut Reach<'_>,
     ) -> Option<Observation> {
         let place = action
             .place()
@@ -1646,16 +1679,22 @@ impl Agent {
         while !is_there(fresh.as_ref().unwrap_or(check.screen)) && start.elapsed() < TIME_TO_APPEAR
         {
             sleep(LOOK_AGAIN).await;
-            self.until_they_are_back(here, check.session).await;
+            // Then it goes on where they are now, and this step is for where they
+            // were.
+            let goes_on_here = self
+                .until_they_are_back(&mut reach.here, check.session)
+                .await;
+            reach.says_so |= goes_on_here;
             // It may have ended because nobody comes back.
-            if check.session.has_instructions()
+            if goes_on_here
+                || check.session.has_instructions()
                 || check.session.alone_for() >= self.settings.patience
             {
                 break;
             }
             match self.desktop.observe().await {
                 // Unless they have left in this very moment.
-                Ok(now) if now.in_front().is_none_or(|front| here.knows(&front)) => {
+                Ok(now) if now.in_front().is_none_or(|front| reach.here.knows(&front)) => {
                     fresh = Some(now);
                 }
                 Ok(_) => {}
@@ -1750,6 +1789,8 @@ impl Agent {
                 self.show(&report).await;
                 self.person.tell(Event::YourTurn);
                 shown = now();
+                // They may still be in the other app, and are told so once more.
+                away = None;
             }
             if session.has_instructions() {
                 return After::failed(NEW_WISH);
@@ -1757,17 +1798,22 @@ impl Agent {
             if session.takes_did_it(shown) {
                 *says_so = true;
                 here.step_is_over(None);
-                return After::worked(if follow.is_away() {
-                    "The person says to go on in the app that is in front now. Look whether this step was done."
+                return if follow.is_away() {
+                    // What else was planned is for the app that they have left.
+                    After::failed(
+                        "The person says to go on in the app that is in front now. Look whether this step was done.",
+                    )
                 } else {
-                    "The person says that this step is done. Check the effect."
-                });
+                    After::worked("The person says that this step is done. Check the effect.")
+                };
             }
             let mut until = now();
+            let mut clicked = None;
             let followed = session.with_input(|input| match follow.look(input, now()) {
                 Some(Followed::Did(used)) => {
                     let last = used.checked_sub(1).and_then(|last| input.get(last));
                     until = last.map_or(until, |event| event.at);
+                    clicked = last.and_then(|last| follow.around_the_click(last));
                     (Some(true), used)
                 }
                 Some(Followed::Else) => (Some(false), input.len()),
@@ -1783,7 +1829,7 @@ impl Agent {
                         .has_gone_by_themselves(Some(until), here, session)
                         .await;
                 here.step_is_over(front.as_ref().filter(|_| !has_gone));
-                session.starts_over(follow.area(), until);
+                session.starts_over(clicked, until);
                 if has_gone {
                     session.has_gone_elsewhere();
                 }
@@ -1791,6 +1837,15 @@ impl Agent {
             }
 
             front = self.keep_up(&mut follow, here, session).await;
+            // While the bar has the keyboard, nobody knows what is behind it.
+            let is_back = was_paused && front.is_some();
+            let is_quiet = is_back || followed == Some(false);
+            if let Some(front) = front.as_ref().filter(|_| is_quiet)
+                && !here.knows(front)
+                && !is_any(&front.app, START_MENUS)
+            {
+                follow.was_led_astray(front, now());
+            }
             session.set_elsewhere(follow.is_away());
             // On the way to an app, they are at the taskbar for a moment. And the
             // step may have led there, and is over once it has settled.
@@ -1808,9 +1863,7 @@ impl Agent {
                 }
                 known => is_elsewhere.then(|| known.unwrap_or((now(), false))),
             };
-            // While the bar has the keyboard, nobody knows what is behind it.
-            let is_back = was_paused && front.is_some();
-            if (is_back || followed == Some(false)) && !follow.is_away() {
+            if is_quiet && !follow.is_away() {
                 was_paused = false;
                 let fresh = match self.look(true).await {
                     Ok(fresh) => fresh,
@@ -1860,7 +1913,9 @@ impl Agent {
         session: &Session,
     ) -> bool {
         session.did_something_unseen(after)
-            || here.is_left_behind(&self.desktop.open_windows().await)
+            || self
+                .is_left_behind(here, &self.desktop.open_windows().await)
+                .await
     }
 
     /// Sees what has become of the control and the windows, and returns the one
@@ -1873,6 +1928,7 @@ impl Agent {
     ) -> Option<OpenWindow> {
         let glance = self.desktop.glance().await;
         session.last_used(glance.last_input, glance.front.is_some());
+        here.sees_a_window(glance.front.is_some());
         if let Some(front) = &glance.front
             && self.goes_on_in(front, here, session).await
         {

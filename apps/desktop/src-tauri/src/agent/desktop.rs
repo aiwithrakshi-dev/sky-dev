@@ -6,7 +6,7 @@ use sky_core::{
     BackgroundHands, Desktop, Glance, Observation, Secrets, Session, StepReport, leave_our_window,
     look_at_focus, look_at_pointer, look_at_screen, look_at_window,
 };
-use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents};
+use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents, WindowId};
 use tauri::AppHandle;
 use tokio::time::sleep;
 
@@ -125,6 +125,17 @@ impl Desktop for ScreenDesktop {
             .await
             .inspect_err(|error| tracing::warn!(%error, "could not list the windows"))
             .unwrap_or_default()
+    }
+
+    async fn is_on_another_desktop(&self, window: WindowId) -> bool {
+        System::run(&self.app, move |platform| {
+            platform.apps.is_on_another_desktop(window)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not tell which desktop a window is on");
+            false
+        })
     }
 
     async fn wipe(&self) {

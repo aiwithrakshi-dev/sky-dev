@@ -282,7 +282,11 @@ impl Reader {
         let front = unsafe { GetForegroundWindow() };
         let window = match which {
             Which::Window(id) => open_windows::handle(id),
-            Which::BehindOurs if process::id_of(front) == std::process::id() => {
+            // Without any window in front as well: the pictures show the one
+            // that was there last, and it may have fields for a password.
+            Which::BehindOurs
+                if front.is_invalid() || process::id_of(front) == std::process::id() =>
+            {
                 open_windows::behind_ours()?
             }
             Which::InFront | Which::BehindOurs => front,

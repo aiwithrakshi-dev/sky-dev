@@ -119,7 +119,7 @@ pub async fn answer(app: AppHandle, id: u64, button: Button) {
     let Some(task) = app.state::<Current>().task() else {
         return;
     };
-    let answer = match button {
+    let mut answer = match button {
         Button::No => Answer::No,
         Button::Yes => Answer::Yes,
         Button::Done => Answer::Done,
@@ -130,8 +130,10 @@ pub async fn answer(app: AppHandle, id: u64, button: Button) {
     };
     view::update(&app, |view| match answer {
         Answer::Yes => view.add_yes_or_no("Yes."),
+        // The button says "Skip" then.
+        Answer::No if view.is_asking() => answer = Answer::Skipped,
         Answer::No => view.add_yes_or_no("No."),
-        Answer::Done | Answer::Words(_) => {}
+        Answer::Done | Answer::Skipped | Answer::Words(_) => {}
     });
     // First, because the next step may be shown at once.
     task.resume(&app);

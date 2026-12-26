@@ -14,7 +14,11 @@ use sky_platform::{
 };
 use tokio::time::{Instant, sleep};
 
-use crate::{Hands, Move, Session, names};
+use crate::{
+    Hands, Move, Session,
+    follow::{has_words, is_app},
+    names,
+};
 
 /// For the app to show what a step did, before the next look at the screen.
 const SETTLE: Duration = Duration::from_millis(250);
@@ -97,13 +101,10 @@ impl Access {
         if let Some(open) = before.iter().find(is_named) {
             return Ok(Some(open.id));
         }
-        let is_it = |window: &&OpenWindow| {
-            [&window.app, &window.title]
-                .iter()
-                .any(|name| words(name).contains(&wanted))
-        };
-        let name = name.to_owned();
-        self.run(move |platform| platform.apps.open(&name, quietly))
+        // By whole words: "Change your password" is not Word.
+        let is_it = |window: &&OpenWindow| is_app(window, name);
+        let app = name.to_owned();
+        self.run(move |platform| platform.apps.open(&app, quietly))
             .await?;
         let start = Instant::now();
         while start.elapsed() < APP_START {
@@ -146,8 +147,15 @@ impl Access {
         let wanted = words(title);
         let found = [
             |window: &OpenWindow, wanted: &str| words(&window.title) == wanted,
-            |window: &OpenWindow, wanted: &str| words(&window.title).contains(wanted),
-            |window: &OpenWindow, wanted: &str| words(&window.app).contains(wanted),
+            |window: &OpenWindow, wanted: &str| {
+                words(names::of_app(&window.app, &window.title)) == wanted
+            },
+            // By whole words, as above. Only a longer title may be cut off.
+            |window: &OpenWindow, wanted: &str| has_words(&window.title, wanted),
+            is_app,
+            |window: &OpenWindow, wanted: &str| {
+                wanted.contains(' ') && words(&window.title).contains(wanted)
+            },
         ]
         .iter()
         .find_map(|fits| windows.iter().position(|window| fits(window, &wanted)));

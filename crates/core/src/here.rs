@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use sky_platform::OpenWindow;
+use sky_platform::{OpenWindow, WindowId};
 
 use crate::{
     Session,
@@ -40,6 +40,12 @@ pub(crate) struct Here {
     pauses: u64,
     /// When the last step was over.
     done_at: Option<Instant>,
+    /// Since when no window has been in front: the system itself asks for
+    /// something, or the bar has the keyboard.
+    hidden_since: Option<Instant>,
+    /// The step is for going to another app, and that one may be on another
+    /// desktop.
+    switches: bool,
     /// Since when they have been seen in another app.
     away_since: Option<Instant>,
     /// Where the guide was before a step led to another app. That one may be no
@@ -65,6 +71,23 @@ impl Here {
         self.away_since = None;
     }
 
+    /// Notes whether there is a window in front. As long as Windows asks for a
+    /// permission there is none, and the app that waits for it cannot come up
+    /// either, so that time does not count.
+    pub fn sees_a_window(&mut self, is_there: bool) {
+        if !is_there {
+            self.hidden_since.get_or_insert_with(now);
+        } else if let (Some(since), Some(done)) = (self.hidden_since.take(), self.done_at) {
+            self.done_at = Some(done + now().saturating_duration_since(since.max(done)));
+        }
+    }
+
+    /// A step begins. `switches` if it is for going to another app, as a click in
+    /// the Dock is.
+    pub fn begins_step(&mut self, switches: bool) {
+        self.switches = switches;
+    }
+
     /// Notes whether the user was just seen here, or in another app.
     pub fn was_seen(&mut self, is_here: bool) {
         self.away_since = (!is_here).then(|| self.away_since.unwrap_or_else(now));
@@ -82,7 +105,7 @@ impl Here {
         if let Some(front) = front
             && !self.knows(front)
         {
-            self.windows.push(front.clone());
+            self.takes_in(front);
         }
     }
 
@@ -111,23 +134,27 @@ impl Here {
             && !session.has_begun()
     }
 
-    /// Whether the window from before is not listed any more.
-    pub fn is_gone(&self, open_now: &[OpenWindow]) -> bool {
+    /// Whether the window from before has closed, as far as the lists of windows
+    /// tell. One without a title was never in any, so nothing is known of it.
+    pub fn may_be_closed(&self, open_now: &[OpenWindow]) -> bool {
         let is_in = |here: &OpenWindow, windows: &[OpenWindow]| {
             windows.iter().any(|window| window.id == here.id)
         };
         self.windows
             .first()
-            .is_some_and(|here| is_in(here, &self.open) && !is_in(here, open_now))
+            .is_some_and(|here| !is_in(here, &self.open) || !is_in(here, open_now))
     }
 
-    /// The same if nothing else explains it than that the user has gone to
-    /// another desktop: a swipe on a touchpad does that, no event tells of it,
-    /// and no system lists the windows of another desktop.
-    pub fn is_left_behind(&self, open_now: &[OpenWindow]) -> bool {
-        let closes_by_itself =
-            |here: &OpenWindow| is_any(&here.app, START_MENUS) || is_any(&here.app, DIALOGS);
-        self.is_gone(open_now) && !self.windows.first().is_some_and(closes_by_itself)
+    /// The window from before, if it was listed and is not any more, and nothing
+    /// explains that. Then it was closed, or the user has gone to another
+    /// desktop: a swipe on a touchpad does that, no event tells of it, and no
+    /// system lists the windows there.
+    pub fn missing(&self, open_now: &[OpenWindow]) -> Option<WindowId> {
+        let here = self.windows.first()?;
+        let was_listed = self.open.iter().any(|open| open.id == here.id);
+        let closes_by_itself = is_any(&here.app, START_MENUS) || is_any(&here.app, DIALOGS);
+        let is_missing = was_listed && self.may_be_closed(open_now);
+        (is_missing && !closes_by_itself && !self.switches).then_some(here.id)
     }
 
     /// Whether this may be where the guide was before a step led elsewhere.
@@ -136,7 +163,49 @@ impl Here {
         self.before.as_ref().is_some_and(is_it)
     }
 
+    /// The step before has led to this window.
     pub fn takes_in(&mut self, front: &OpenWindow) {
         self.windows.push(front.clone());
+        self.switches = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(id: u64, app: &str) -> OpenWindow {
+        OpenWindow {
+            id: WindowId(id),
+            app: app.to_owned(),
+            title: app.to_owned(),
+        }
+    }
+
+    #[test]
+    fn some_steps_lead_to_another_desktop() {
+        let (mail, chat, browser) = (window(1, "Mail"), window(2, "Chat"), window(3, "Browser"));
+        let mut here = Here::default();
+        here.is_in(Some(mail.clone()), vec![mail.clone(), chat.clone()], 0);
+        assert_eq!(here.missing(&[mail, chat.clone()]), None);
+        // It was closed, or they have swiped.
+        assert_eq!(here.missing(&[chat.clone()]), Some(WindowId(1)));
+        // A click in the Dock goes wherever the app is.
+        here.begins_step(true);
+        assert_eq!(here.missing(&[chat.clone()]), None);
+        // Whatever comes after that has nothing to do with it.
+        here.step_is_over(Some(&browser));
+        assert_eq!(here.missing(&[chat]), Some(WindowId(1)));
+    }
+
+    #[test]
+    fn a_window_that_was_never_listed_may_be_closed() {
+        let (question, finder) = (window(1, ""), window(2, "Finder"));
+        let mut here = Here::default();
+        here.is_in(Some(question.clone()), vec![finder.clone()], 0);
+        assert!(here.may_be_closed(&[finder.clone()]));
+        assert_eq!(here.missing(&[finder.clone()]), None);
+        here.is_in(Some(question.clone()), vec![question.clone(), finder], 0);
+        assert!(!here.may_be_closed(&[question]));
     }
 }

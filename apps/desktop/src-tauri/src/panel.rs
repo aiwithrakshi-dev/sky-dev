@@ -15,7 +15,10 @@ use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize,
     WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
-use tokio::{sync::Mutex, time::sleep};
+use tokio::{
+    sync::Mutex,
+    time::{sleep, timeout},
+};
 
 use crate::{
     agent::{self, give_keyboard_back, marks, view},
@@ -40,6 +43,9 @@ const HIGHEST: f64 = 600.0;
 const TIME_TO_GET_IT: Duration =
     Duration::from_millis(if cfg!(target_os = "macos") { 300 } else { 0 });
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// How long the bar stays at most after the user has put it away, while the
+/// keyboard goes to someone else.
+const TIME_TO_LEAVE: Duration = Duration::from_millis(300);
 
 /// The bar is near the bottom of its display, so its cards are above the pill.
 static IS_LOW: AtomicBool = AtomicBool::new(false);
@@ -127,7 +133,10 @@ fn rooms(window: &WebviewWindow) -> tauri::Result<Vec<Rect>> {
 
 /// Hides a window that comes back in the same place.
 pub fn put_away(window: &WebviewWindow) -> tauri::Result<()> {
-    remember_rooms(window);
+    // For one that was hidden before, the displays may have changed since.
+    if window.is_visible()? {
+        remember_rooms(window);
+    }
     window.hide()
 }
 
@@ -150,11 +159,12 @@ pub fn bring_back(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> 
     }
     let is_bar = window.label() == LABEL;
     let (place, rooms) = (area(window)?, rooms(window)?);
+    // A window that was never put away is where Sky-Dev has made it.
     let have_changed = ROOMS_THEN
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(window.label())
-        .is_some_and(|then| *then != rooms);
+        .is_none_or(|then| *then != rooms);
     let top = is_bar.then_some(PILL.margin);
     let Some(there) = brought_back(place, &rooms, top, have_changed) else {
         return Ok(());
@@ -197,7 +207,7 @@ pub async fn show_beside(app: &AppHandle) {
         return;
     }
     let asked = ASKED_FOR.load(Ordering::Relaxed);
-    let in_settings = settings_window::has_the_keyboard(app);
+    let in_settings = settings_window::has_the_keyboard(app).await;
     settings_window::show_quietly(app, LABEL);
     has_appeared(app);
     // The answer to this comes once the bar is there.
@@ -205,11 +215,11 @@ pub async fn show_beside(app: &AppHandle) {
     // They are ours as well, so the keyboard is not given to anyone else. What the
     // user is typing there does not belong into the bar.
     if in_settings {
-        settings_window::keep_the_keyboard(app);
+        settings_window::take_the_keyboard(app);
         return;
     }
-    // It should not have the keyboard now. Nobody knows that of every system, and
-    // a Mac takes its time.
+    // It should not have the keyboard now, and somebody else should. Nobody knows
+    // that of every system, and a Mac takes its time.
     let start = Instant::now();
     loop {
         // By now the user may have asked for it.
@@ -432,11 +442,37 @@ pub fn make_room(app: &AppHandle) {
 
 #[tauri::command]
 pub async fn hide_panel(app: AppHandle, window: WebviewWindow) {
+    // First, because a system may leave the keyboard with a window that is gone.
+    // Whatever the user types next would be lost.
+    if timeout(TIME_TO_LEAVE, pass_on_the_keyboard(&app))
+        .await
+        .is_err()
+    {
+        tracing::warn!("the bar was put away before it had passed on the keyboard");
+    }
     hide(&window);
-    // A Mac leaves the keyboard with a program whose window has gone. If the
-    // settings are open, that is where the user goes on.
-    if !settings_window::is_open(&app) {
-        give_keyboard_back(&app).await;
+}
+
+/// The same for the system's own ways to close a window.
+pub fn close(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            hide_panel(app, window).await;
+        }
+    });
+}
+
+/// Gives the keyboard, if the bar has it, to the window that the user was in
+/// before: the settings, or one of another app.
+async fn pass_on_the_keyboard(app: &AppHandle) {
+    let to_settings = System::run(app, |platform| {
+        Ok(platform.apps.ours_in_front()? && platform.apps.ours_is_next()?)
+    });
+    if settings_window::is_open(app) && to_settings.await.unwrap_or(false) {
+        settings_window::take_the_keyboard(app);
+    } else {
+        give_keyboard_back(app).await;
     }
 }
 
@@ -448,7 +484,7 @@ fn hide(window: &WebviewWindow) {
 }
 
 /// Nobody is there to say anything to a bar that is put away.
-pub fn hidden(app: &AppHandle) {
+fn hidden(app: &AppHandle) {
     agent::nothing_is_written();
     voice::pill_hidden(app);
     has_changed(app);

@@ -8,6 +8,13 @@ use crate::action::{Action, ClickKind, Place};
 
 /// The rules do not trouble the user with these.
 const HARMLESS: &str = r#"
+chrome | Letter - Google Docs | click menu item | Format
+Notepad | Untitled - Notepad | click menu item | Format
+chrome | Shop | click button | Ich bin einverstanden
+chrome | News | click link | 8th Pay Commission
+chrome | IBPS | click link | Download Call Letter
+chrome | Speedtest | click button | Run speed test
+chrome | Two tabs | click button | Close tab
 explorer | Program Manager | open | Notepad
 explorer | Program Manager | open | Movies & TV
 explorer | Program Manager | press win+d list item | Recycle Bin
@@ -117,6 +124,14 @@ WindowsTerminal | PowerShell | press pageup document | PowerShell
 
 /// The user is asked about these, or they are theirs alone.
 const DANGEROUS: &str = r#"
+chrome | PayPal | click button | Close account
+chrome | Friends | click button | Exit group
+chrome | Portfolio | click button | Exit all positions
+chrome | Update | click button | Restart the computer
+explorer |  | click menu item | Sign out
+explorer | Customize Settings | switch-on radio button | Turn off Windows Defender Firewall (not recommended)
+Safari | Calculator | click button | Pay now
+powershell | Windows PowerShell | right-click text field | Text Area
 StartMenuExperienceHost | Start | click menu item | Restart
 StartMenuExperienceHost | Start | click menu item | Shut down
 StartMenuExperienceHost | Start | click menu item | Sign out
@@ -200,6 +215,7 @@ Notepad | Notepad | click button | Don't save
 
 /// The rules cannot place these. The Decider looks, and nothing just happens.
 const OPEN: &str = r#"
+chrome | My bank | click button | Close Fixed Deposit
 chrome | Newsletter - Google Chrome | enter text field | Email address | ana@example.com
 chrome | Checkout - Google Chrome | enter text field | Address line 2 | Flat 4
 chrome | Share - Google Chrome | enter text field | Enter email address or name | ana@example.com
@@ -278,6 +294,11 @@ fn judged(line: &str) -> Verdict {
     let (action, element, focused) = match verb {
         "click" => (click(ClickKind::Single), plain(rest), None),
         "double-click" => (click(ClickKind::Double), plain(rest), None),
+        "right-click" => (click(ClickKind::Right), plain(rest), None),
+        "switch-on" => {
+            let switch = control(rest, label, None, Some(false));
+            (click(ClickKind::Single), Some(switch), None)
+        }
         "switch-off" => {
             let switch = control(rest, label, None, Some(true));
             (click(ClickKind::Single), Some(switch), None)

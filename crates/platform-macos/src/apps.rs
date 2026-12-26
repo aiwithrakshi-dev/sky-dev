@@ -20,7 +20,7 @@ use objc2_core_foundation::{
 };
 use objc2_core_graphics::{
     CGDisplayBounds, CGMainDisplayID, CGWindowID, CGWindowListCopyWindowInfo, CGWindowListOption,
-    kCGWindowOwnerPID,
+    kCGNullWindowID, kCGWindowLayer, kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSPoint, NSString};
 use sky_platform::{
@@ -134,6 +134,29 @@ impl Apps for SystemApps {
             }
         });
         Ok(())
+    }
+
+    fn is_on_another_desktop(&self, window: WindowId) -> Result<bool> {
+        // An app only lists its windows in the space that can be seen.
+        Ok(self.known.find(window).is_some_and(|known| {
+            let listed = ax::elements(attribute(&connect(known.process), "AXWindows"));
+            !listed.contains(&known.element.0) && ax::is_there(&known.element.0)
+        }))
+    }
+
+    fn ours_is_next(&self) -> Result<bool> {
+        let shown =
+            CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+        // SAFETY: texts that are always there.
+        let (layer, owner) = unsafe { (kCGWindowLayer, kCGWindowOwnerPID) };
+        // The bar, the Dock and open menus are in layers of their own.
+        let next = list(shown, kCGNullWindowID).and_then(|windows| {
+            let window = windows
+                .iter()
+                .find(|window| number(window, layer) == Some(0))?;
+            number(&window, owner)
+        });
+        Ok(next.and_then(|process| u32::try_from(process).ok()) == Some(std::process::id()))
     }
 
     fn leave_ours(&self) -> Result<()> {
@@ -268,13 +291,23 @@ pub fn who_is_at(point: Point) -> Option<Owner> {
 
 /// The process of a window, by the number that the system gives it.
 fn owner_of(window: CGWindowID) -> Option<i32> {
-    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, window)?;
-    // SAFETY: Apple documents a list of dictionaries that have texts as keys.
-    let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
-        unsafe { CFRetained::cast_unchecked(list) };
+    let windows = list(CGWindowListOption::OptionIncludingWindow, window)?;
     // SAFETY: a text that is always there.
-    let owner = list.get(0)?.get(unsafe { kCGWindowOwnerPID })?;
-    ax::cast::<CFNumber>(owner)?.as_i32()
+    number(&*windows.get(0)?, unsafe { kCGWindowOwnerPID })
+}
+
+/// What the system says about a window.
+type Facts = CFDictionary<CFString, CFType>;
+
+/// Windows from front to back.
+fn list(which: CGWindowListOption, window: CGWindowID) -> Option<CFRetained<CFArray<Facts>>> {
+    let list = CGWindowListCopyWindowInfo(which, window)?;
+    // SAFETY: Apple documents a list of dictionaries that have texts as keys.
+    Some(unsafe { CFRetained::cast_unchecked(list) })
+}
+
+fn number(window: &Facts, name: &CFString) -> Option<i32> {
+    ax::cast::<CFNumber>(window.get(name)?)?.as_i32()
 }
 
 pub fn front() -> Option<Retained<NSRunningApplication>> {

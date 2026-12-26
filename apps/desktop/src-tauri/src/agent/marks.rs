@@ -12,8 +12,8 @@ use std::{
 
 use sky_core::{Glance, StepReport};
 use sky_platform::{
-    Apps, MARKS_TITLE, PlatformError, Point, Rect, UserEvent, UserInput, Watching, WindowContents,
-    WindowId,
+    Apps, Element, MARKS_TITLE, PlatformError, Point, Rect, UserEvent, UserInput, Watching,
+    WindowContents, WindowId,
 };
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 use tokio::time::sleep;
@@ -63,8 +63,9 @@ struct Inner {
     drawings: Drawings,
     /// Marked controls that something lies over.
     covered: Vec<u32>,
-    /// The window in front, if it lies over everything that is drawn.
-    on_top: Option<WindowId>,
+    /// The window in front, if it lies over everything that is drawn, and where
+    /// it says that it is.
+    on_top: Option<(WindowId, Option<Rect>)>,
     /// The window that was looked at last, and where in it the controls are. The
     /// Start menu says that it is as large as the display.
     looked_at: Option<(WindowId, Rect)>,
@@ -93,9 +94,11 @@ impl Inner {
 
     /// Where the window is that lies over everything drawn, if there is one.
     fn on_top(&self) -> Option<Option<Rect>> {
-        let on_top = self.on_top?;
+        let (on_top, area) = self.on_top?;
+        // With the first letter, the search takes the place of the Start menu, and
+        // nobody has looked at that one yet.
         let looked_at = self.looked_at.filter(|(window, _)| *window == on_top);
-        Some(looked_at.map(|(_, area)| area))
+        Some(looked_at.map(|(_, area)| area).or(area))
     }
 
     /// On the display that has something on it, or else on the user's.
@@ -243,11 +246,12 @@ pub async fn show(app: &AppHandle, moves_bar: bool) {
 }
 
 /// The window in front, if it lies over everything that is drawn.
-fn on_top(apps: &dyn Apps) -> Option<WindowId> {
+fn on_top(apps: &dyn Apps) -> Option<(WindowId, Option<Rect>)> {
     if !apps.front_hides_drawings().unwrap_or(false) {
         return None;
     }
-    apps.front().ok().flatten().map(|front| front.id)
+    let front = apps.front().ok().flatten()?;
+    Some((front.id, apps.front_area().ok().flatten()))
 }
 
 /// Remembers where the controls of a window are. Something may have to be
@@ -259,7 +263,10 @@ pub fn looked_at(app: &AppHandle, window: &WindowContents) {
         let bottom = (one.y + one.height).max(other.y + other.height);
         Rect::new(x, y, right - x, bottom - y)
     };
-    let areas = window.elements.iter().map(|element| element.bounds);
+    // What is around everything says it as well.
+    let is_in_it = |element: &&Element| !["window", "group"].contains(&element.role);
+    let controls = window.elements.iter().filter(is_in_it);
+    let areas = controls.map(|element| element.bounds);
     let area = areas.filter(Rect::has_size).reduce(around);
     lock(app).looked_at = area.map(|area| (window.window, area));
 }

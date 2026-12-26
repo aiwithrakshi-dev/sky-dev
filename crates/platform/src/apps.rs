@@ -1,4 +1,4 @@
-use crate::{Point, Result};
+use crate::{Point, Rect, Result};
 
 /// One window of another app. Never used again for a different window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,10 +79,28 @@ pub trait Apps: Send + Sync {
         Ok(())
     }
 
+    /// Whether a window is still open, only on another desktop than the one that
+    /// can be seen. One that was closed is not.
+    fn is_on_another_desktop(&self, _window: WindowId) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Whether the next window behind the bar is another one of Sky-Dev's own,
+    /// such as the settings. Then that is where the user was before the bar.
+    fn ours_is_next(&self) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Whether the window in front lies over everything that Sky-Dev can draw, as
     /// the Start menu of Windows does.
     fn front_hides_drawings(&self) -> Result<bool> {
         Ok(false)
+    }
+
+    /// Where the window in front is. `None` if nobody knows, or if it says that it
+    /// is as large as the display: the Start menu does, and is smaller.
+    fn front_area(&self) -> Result<Option<Rect>> {
+        Ok(None)
     }
 
     /// Runs `show`, which shows one of Sky-Dev's own windows, and leaves the

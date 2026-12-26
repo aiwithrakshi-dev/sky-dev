@@ -131,3 +131,63 @@ pub fn check_search(platform: &Platform) -> Result<(), String> {
     )?;
     expect(after != search, format!("{search} is still there"))
 }
+
+pub const DESKTOPS: &str = "Tell a window that was closed from one on another desktop";
+
+/// A guide waits for someone who has gone to another desktop, and not for a
+/// window that was closed. Expects the editor to be open.
+pub fn check_desktops(platform: &Platform) -> Result<(), String> {
+    const MAC: bool = cfg!(target_os = "macos");
+    let apps = &platform.apps;
+    let text = |error: PlatformError| error.to_string();
+    let press = |keys: &[Key]| {
+        platform.input.press_keys(keys).map_err(text)?;
+        thread::sleep(3 * SETTLE);
+        Ok::<(), String>(())
+    };
+    let is_editor = |window: &&OpenWindow| {
+        [&window.app, &window.title]
+            .iter()
+            .any(|name| name.to_lowercase().contains(&EDITOR.to_lowercase()))
+    };
+    let known = apps.windows().map_err(text)?;
+    let editor = known.iter().find(is_editor);
+    let editor = editor.ok_or("the editor is not open")?;
+    apps.bring_to_front(editor.id).map_err(text)?;
+    thread::sleep(SETTLE);
+    press(if MAC {
+        &[Key::Meta, Key::Char('n')]
+    } else {
+        &[Key::Control, Key::Shift, Key::Char('n')]
+    })?;
+    let open = apps.windows().map_err(text)?;
+    let fresh = open
+        .iter()
+        .find(|window| !known.iter().any(|known| known.id == window.id))
+        .ok_or("the editor did not open another window")?;
+    // Whether it is listed, and whether it is on another desktop.
+    let looks = || -> Result<(bool, bool), String> {
+        let open = apps.windows().map_err(text)?;
+        let is_listed = open.iter().any(|window| window.id == fresh.id);
+        let is_away = apps.is_on_another_desktop(fresh.id).map_err(text)?;
+        println!("  listed: {is_listed}, on another desktop: {is_away}");
+        Ok((is_listed, is_away))
+    };
+    expect(looks()? == (true, false), "it is not here")?;
+    // Nothing on a Mac makes another desktop at the press of a key.
+    if !MAC {
+        press(&[Key::Meta, Key::Control, Key::Char('d')])?;
+        let away = looks();
+        press(&[Key::Meta, Key::Control, Key::F(4)])?;
+        expect(away? == (false, true), "it was not left behind")?;
+        expect(looks()? == (true, false), "it did not come back")?;
+    }
+    apps.bring_to_front(fresh.id).map_err(text)?;
+    thread::sleep(SETTLE);
+    press(if MAC {
+        &[Key::Meta, Key::Char('w')]
+    } else {
+        &[Key::Alt, Key::F(4)]
+    })?;
+    expect(looks()? == (false, false), "it was not closed")
+}

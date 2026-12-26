@@ -35,8 +35,9 @@ pub struct Computer {
     /// The next app that is opened has this window already, under a name that
     /// nobody knows it by.
     pub is_open_already: Option<WindowId>,
-    /// An app that has started and has no window yet.
-    not_ready: Option<OpenWindow>,
+    /// How long an app takes to start, if it is not the usual moment.
+    pub start_takes: Option<Duration>,
+    starting: Option<Starting>,
     pub pointer: Option<Point>,
     /// A password field has the keyboard.
     pub typing_is_secret: bool,
@@ -52,9 +53,26 @@ pub struct Computer {
     pub done: Vec<String>,
 }
 
+/// An app that has started and has no window yet.
+struct Starting {
+    app: OpenWindow,
+    ready_at: tokio::time::Instant,
+    /// The one that it has open already.
+    window: Option<WindowId>,
+}
+
 impl FakeComputer {
     pub fn state(&self) -> MutexGuard<'_, Computer> {
-        self.0.lock().unwrap()
+        let mut state = self.0.lock().unwrap();
+        let now = tokio::time::Instant::now();
+        let ready = state.starting.take_if(|app| app.ready_at <= now);
+        if let Some(Starting { app, window, .. }) = ready {
+            match window {
+                Some(window) => state.windows.sort_by_key(|known| known.id != window),
+                None => state.windows.push(Self::window(99, &app.app, "Untitled")),
+            }
+        }
+        state
     }
 
     pub fn platform(&self) -> Arc<Platform> {
@@ -215,7 +233,9 @@ impl Apps for FakeComputer {
 
     fn front(&self) -> Result<Option<OpenWindow>> {
         let state = self.state();
-        let front = state.not_ready.as_ref().or(state.windows.first());
+        // The app itself is there first.
+        let starting = state.starting.as_ref().map(|starting| &starting.app);
+        let front = starting.or(state.windows.first());
         Ok(front.filter(|_| !state.ours_in_front).cloned())
     }
 
@@ -231,25 +251,15 @@ impl Apps for FakeComputer {
         if name == "Nothing" {
             return Err(PlatformError::NoSuchApp(name.to_owned()));
         }
-        self.state().done.push(format!("open {name} {quietly}"));
-        let (computer, name) = (self.clone(), name.to_owned());
-        let of_the_user = self.state().opened_by_user.take();
-        self.state().windows.extend(of_the_user);
-        let is_open = self.state().is_open_already.take();
-        thread::spawn(move || {
-            // The app itself is there first.
-            computer.state().not_ready = Some(Self::window(0, &name, ""));
-            thread::sleep(Duration::from_millis(300));
-            computer.state().not_ready = None;
-            if let Some(window) = is_open {
-                let mut state = computer.state();
-                state.windows.sort_by_key(|known| known.id != window);
-                return;
-            }
-            computer
-                .state()
-                .windows
-                .push(Self::window(99, &name, "Untitled"));
+        let mut state = self.state();
+        state.done.push(format!("open {name} {quietly}"));
+        let of_the_user = state.opened_by_user.take();
+        state.windows.extend(of_the_user);
+        let takes = state.start_takes.unwrap_or(Duration::from_millis(300));
+        state.starting = Some(Starting {
+            app: Self::window(0, name, ""),
+            ready_at: tokio::time::Instant::now() + takes,
+            window: state.is_open_already.take(),
         });
         Ok(())
     }

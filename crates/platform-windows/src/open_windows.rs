@@ -6,7 +6,10 @@ use sky_platform::{OVERLAY_TITLE, Point, Rect, Result, WindowId, is_password_man
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
-        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        },
         System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
         UI::WindowsAndMessaging::{
             EnumWindows, FindWindowExW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
@@ -148,6 +151,45 @@ pub fn behind_ours() -> Result<HWND> {
     others.retain(|window| is_for_people(*window) && !is_small(*window));
     others.sort_by_key(|window| ex_style(*window).contains(WS_EX_TOPMOST));
     Ok(others.first().copied().unwrap_or_else(desktop))
+}
+
+/// Where a window is, unless it says that it fills its display.
+pub fn area(window: HWND) -> Option<Rect> {
+    let mut area = RECT::default();
+    let mut display = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: both outlive the calls, and `display` says how large it is.
+    unsafe {
+        GetWindowRect(window, &raw mut area).ok()?;
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &raw mut display).ok().ok()?;
+    }
+    let size = |area: RECT| (area.right - area.left, area.bottom - area.top);
+    let ((width, height), room) = (size(area), size(display.rcWork));
+    (width < room.0 || height < room.1).then(|| {
+        Rect::new(
+            area.left.into(),
+            area.top.into(),
+            width.into(),
+            height.into(),
+        )
+    })
+}
+
+/// Whether the first window below those that always stay on top is one of
+/// Sky-Dev's own.
+pub fn ours_is_next() -> Result<bool> {
+    let next = shown()?.into_iter().find(|window| {
+        // SAFETY: takes no pointers.
+        let is_small = unsafe { IsIconic(*window) }.as_bool();
+        !is_small
+            && is_for_people(*window)
+            && !ex_style(*window).contains(WS_EX_TOPMOST)
+            && !title(*window).is_empty()
+    });
+    Ok(next.is_some_and(is_ours))
 }
 
 fn ex_style(window: HWND) -> WINDOW_EX_STYLE {

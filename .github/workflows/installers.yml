@@ -968,8 +968,13 @@ jobs:
           press 45 command; sleep 2
           echo '--- before'; press 49 control; sleep 2; ./list-windows
           osascript -e 'tell application "System Events" to tell process "TextEdit" to set value of attribute "AXFullScreen" of window 1 to true' || true
-          sleep 5
-          echo '--- TextEdit fills the display'; ./list-windows
+          # On this machine it takes its time. Then the settings, an ordinary
+          # window, are not listed any more, but the bar should be.
+          for n in {1..20}; do
+            sleep 2
+            [ "$(./list-windows | grep -c '^Sky-Dev 0')" = 0 ] && break
+          done
+          echo "--- TextEdit fills the display, after $n looks"; ./list-windows
           press 49 control; sleep 2
           echo '--- after the talk shortcut'; ./list-windows
           screencapture -x macos-full.png

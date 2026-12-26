@@ -46,6 +46,8 @@ const COMING_BACK: Duration = Duration::from_secs(1);
 /// How far from a spot without a control a click may be, in screen units. Also
 /// how far something has to be dragged.
 const REACH: f64 = 48.0;
+/// How far from one click the next one may be to be in the same place.
+const SAME_PLACE: f64 = 24.0;
 
 /// Where a step is, beside its spot.
 #[derive(Debug, Clone, Default)]
@@ -226,9 +228,26 @@ impl Follow {
         }
     }
 
-    /// Where the step was, as far as it can be seen.
-    pub fn area(&self) -> Option<Rect> {
-        self.clicked_in.or(self.area)
+    /// Around the click that has completed the step, if one has. Whoever clicks
+    /// there once more has no patience. Anywhere else a notification may lie over
+    /// the control, and a click on that one is for another app.
+    pub fn around_the_click(&self, last: &UserEvent) -> Option<Rect> {
+        match (&self.sign, last.input) {
+            (Sign::Click { .. }, UserInput::ButtonUp { at, .. }) => Some(Rect::new(
+                at.x - SAME_PLACE,
+                at.y - SAME_PLACE,
+                2.0 * SAME_PLACE,
+                2.0 * SAME_PLACE,
+            )),
+            _ => None,
+        }
+    }
+
+    /// What came up during a step that opens something is usually on the way to
+    /// it. This window is not: the user has been busy in it.
+    pub fn was_led_astray(&mut self, front: &OpenWindow, now: Instant) {
+        self.open.push(front.id);
+        self.see_in_front(front, now);
     }
 
     /// Whether another app is in front, as far as was last seen.
@@ -450,9 +469,13 @@ impl Follow {
             let mut own = step.iter().skip(begins);
             !is_a_click && !is_for_that && !self.holds_alt && own.any(switches)
         };
+        // Nothing opens because somebody clicks into a text. If another app comes
+        // up, they have clicked on what lay over it, such as a notification.
+        let is_into_a_text = is_a_click && self.control.as_ref().is_some_and(takes_text);
         done.zip(self.left).is_some_and(|(done, left)| {
             let (step, after) = input.split_at(done.min(input.len()));
-            step.last().is_none_or(|last| last.at <= left)
+            !is_into_a_text
+                && step.last().is_none_or(|last| last.at <= left)
                 && !has_switched(step)
                 && !after
                     .iter()
@@ -692,7 +715,7 @@ fn is_button_down(event: &UserEvent) -> bool {
 
 /// Whether keys are for going to another app, as the systems tell about them in
 /// [`UserInput::KeyDown`].
-fn switches_apps(keys: &[Key]) -> bool {
+pub(crate) fn switches_apps(keys: &[Key]) -> bool {
     let tab = keys.contains(&Key::Tab);
     if cfg!(target_os = "macos") {
         // Also Spotlight, and another space.
@@ -765,9 +788,15 @@ fn is_desktop(window: &OpenWindow) -> bool {
         && ["", "Program Manager"].contains(&window.title.as_str())
 }
 
+/// Whether a click there is for going to another app: the desktop, the taskbar
+/// or the Dock.
+pub(crate) fn has_other_apps(window: &OpenWindow) -> bool {
+    is_desktop(window) || window.app == "Dock"
+}
+
 /// Whether the first text has all the words of the second, one after the other.
 /// "Password reset" does not have the word "Word".
-fn has_words(text: &str, words: &str) -> bool {
+pub(crate) fn has_words(text: &str, words: &str) -> bool {
     let plain = |text: &str| -> String {
         text.to_lowercase()
             .split(|character: char| !character.is_alphanumeric())
@@ -785,7 +814,7 @@ fn is_called(window: &OpenWindow, title: &str) -> bool {
 /// Whether a window belongs to the app that is meant. Windows knows some of
 /// them by other names than people do, but they put their own at the end of
 /// the title: "WINWORD" shows "Letter - Word".
-fn is_app(window: &OpenWindow, name: &str) -> bool {
+pub(crate) fn is_app(window: &OpenWindow, name: &str) -> bool {
     if is_desktop(window) {
         return false;
     }

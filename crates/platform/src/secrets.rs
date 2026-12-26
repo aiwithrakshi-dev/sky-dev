@@ -45,6 +45,23 @@ const SECRET_FIELDS: &[&str] = &[
     "card code",
     // German. In India, a TAN is the number of a tax account.
     "mtan",
+    "smstan",
+    "ihre tan",
+    "code confidentiel",
+    "code personnel",
+    "clave de acceso",
+    "clave de internet",
+    "clave dinámica",
+    "client secret",
+    "secret access key",
+    "pwd",
+    "tan eingabe",
+    "card verification number",
+    "card verification value",
+    "card security number",
+    "cvn",
+    "recovery phrase",
+    "network security key",
     "sms tan",
     "tan eingeben",
     "tan nummer",
@@ -104,6 +121,13 @@ const SECRET_PARTS: &[&str] = &[
     "geheimzahl",
     "kartenprüfnummer",
     "bestätigungscode",
+    "verifizierungscode",
+    "authentifizierungscode",
+    "anmeldecode",
+    "freigabecode",
+    "prüfziffer",
+    "सीवीवी",
+    "ಸಿವಿವಿ",
     "sicherheitscode",
     "einmalcode",
     "zugangscode",
@@ -261,6 +285,8 @@ const DISCOUNTS: &[&str] = &[
     "gift",
     "voucher",
     "referral",
+    "gutschein",
+    "rabatt",
 ];
 
 /// What a page is about where people look up a journey.
@@ -291,6 +317,8 @@ pub fn is_secret_field(role: &str, label: &str) -> bool {
 
 /// What the other fields of an address ask for.
 const PLACES: &[&str] = &[
+    "address",
+    "address line 1",
     "city",
     "country",
     "district",
@@ -313,7 +341,7 @@ fn has_words(label: &str, wanted: &[&str]) -> bool {
 }
 
 pub(crate) fn names_a_place(label: &str) -> bool {
-    has_words(label, PLACES)
+    has_words(label, PLACES) && !has_words(label, &["email", "e mail", "mail", "ip", "web"])
 }
 
 /// Whether a field may be for a postal code in India, where it is called PIN
@@ -577,7 +605,21 @@ fn has(text: &str, names: &[&str], parts: &[&str]) -> bool {
 pub(crate) fn is_only_called_code(label: &str) -> bool {
     let label = plain(label);
     let is_a_part = |word: &str| {
-        ["character", "digit", "digits", "of"].contains(&word)
+        [
+            "character",
+            "digit",
+            "digits",
+            "of",
+            "ziffer",
+            "von",
+            "chiffre",
+            "sur",
+            "dígito",
+            "de",
+            "अंक",
+            "ಅಂಕಿ",
+        ]
+        .contains(&word)
             || word
                 .chars()
                 .all(|letter| letter.is_ascii_digit() || letter == 'x')
@@ -593,8 +635,10 @@ pub(crate) fn is_only_called_code(label: &str) -> bool {
 /// that the rest of the window has to: "Enter code", "Confirmation code".
 pub(crate) fn may_be_another_code(label: &str) -> bool {
     let label = plain(label);
-    let name = words(&label).collect::<Vec<_>>().join(" ");
-    SOME_CODE.contains(&name.as_str()) || SOME_CODE_PARTS.contains(&label.trim())
+    has(&label, SOME_CODE, SOME_CODE_PARTS)
+        && !has(&label, SECRET_FIELDS, SECRET_PARTS)
+        && !has(&label, SENT, SENT_PARTS)
+        && !has(&label, SENDERS, SENDER_PARTS)
 }
 
 /// Without the codes that are nobody's secret.
@@ -638,7 +682,12 @@ pub fn asks_for_a_code(question: &str, wants_one: bool) -> bool {
 pub(crate) fn speaks_of_another_code(text: &str) -> bool {
     let text = plain(text);
     has_words(&text, BOOKINGS)
-        || has(&text, CODES, CODE_PARTS) && DISCOUNTS.iter().any(|word| text.contains(word))
+        || DISCOUNTS
+            .iter()
+            .filter(|word| !["gift", "referral"].contains(word))
+            .any(|word| text.contains(word))
+        || (has(&text, CODES, CODE_PARTS) || has_words(&text, &["codes"]))
+            && DISCOUNTS.iter().any(|word| text.contains(word))
 }
 
 /// Whether something with this name on it is about a password or a code.
@@ -898,4 +947,11 @@ mod tests {
             assert!(!is_password_manager(name), "{name}");
         }
     }
+}
+
+/// Whether the name of a field has a word for a code, and none that says that it is another one.
+pub(crate) fn mentions_a_code(label: &str) -> bool {
+    let label = without_harmless_codes(label);
+    let mut others = OTHER_CODES.iter().chain(DISCOUNTS);
+    has(&label, CODES, CODE_PARTS) && !others.any(|other| label.contains(other))
 }

@@ -6,17 +6,21 @@ use std::{
 };
 
 use sky_platform::{
-    Apps, MARKS_TITLE, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId,
+    Apps, MARKS_TITLE, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Rect, Result, WindowId,
 };
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        System::{Com::CoTaskMemFree, Threading::GetCurrentThreadId},
+        System::{
+            Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
+            Threading::GetCurrentThreadId,
+        },
         UI::{
             Shell::{
-                BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
-                SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
-                ShellExecuteW,
+                BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem,
+                IVirtualDesktopManager, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN,
+                SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteW,
+                VirtualDesktopManager,
             },
             WindowsAndMessaging::{
                 CallNextHookEx, GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow,
@@ -41,9 +45,12 @@ const RAISE_AGAIN: Duration = Duration::from_millis(50);
 /// A window that does not answer holds a step up no longer than this.
 const SETTLE_TIMEOUT: Duration = Duration::from_millis(100);
 const LOOK_AGAIN: Duration = Duration::from_millis(2);
+/// How long there may be no window in front while one comes after another.
+const BETWEEN_WINDOWS: Duration = Duration::from_millis(200);
+const FINDING_THE_DESKTOP: Duration = Duration::from_millis(500);
 
 pub struct SystemApps {
-    /// The Start menu needs COM.
+    /// The Start menu and the virtual desktops need COM.
     worker: Worker<()>,
 }
 
@@ -119,8 +126,30 @@ impl Apps for SystemApps {
         Ok(())
     }
 
+    fn is_on_another_desktop(&self, window: WindowId) -> Result<bool> {
+        self.worker.run(FINDING_THE_DESKTOP, move |()| {
+            // SAFETY: COM is running on this thread.
+            let desktops: IVirtualDesktopManager =
+                unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }
+                    .map_err(failed("Finding the desktop of a window"))?;
+            let window = open_windows::handle(window);
+            // SAFETY: takes no pointers. Of a window that was closed or hidden,
+            // Windows does not know a desktop, and gives an error.
+            let is_here = unsafe { desktops.IsWindowOnCurrentVirtualDesktop(window) };
+            Ok(is_here.is_ok_and(|is_here| !is_here.as_bool()))
+        })
+    }
+
+    fn ours_is_next(&self) -> Result<bool> {
+        open_windows::ours_is_next()
+    }
+
     fn front_hides_drawings(&self) -> Result<bool> {
         Ok(open_windows::is_over_everything(front()))
+    }
+
+    fn front_area(&self) -> Result<Option<Rect>> {
+        Ok(open_windows::area(front()))
     }
 
     fn without_the_keyboard(&self, show: &mut dyn FnMut()) {
@@ -135,7 +164,7 @@ impl Apps for SystemApps {
     }
 
     fn leave_ours(&self) -> Result<()> {
-        if self.ours_in_front()? {
+        if nobody_is_in_front() || self.ours_in_front()? {
             self.bring_to_front(open_windows::id(open_windows::behind_ours()?))?;
         }
         Ok(())
@@ -255,6 +284,19 @@ fn describe(window: HWND) -> OpenWindow {
         app: open_windows::app(window),
         title: open_windows::title(window),
     }
+}
+
+/// Whether Windows has left no window in front, so that whatever is typed is
+/// lost.
+fn nobody_is_in_front() -> bool {
+    let start = Instant::now();
+    while front().is_invalid() {
+        if start.elapsed() >= BETWEEN_WINDOWS {
+            return true;
+        }
+        thread::sleep(LOOK_AGAIN);
+    }
+    false
 }
 
 fn front() -> HWND {

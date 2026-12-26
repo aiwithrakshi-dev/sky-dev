@@ -389,6 +389,41 @@ async fn a_window_that_the_user_opens_is_not_the_app_that_starts() {
     assert_eq!(hands.window(), Some(WindowId(99)));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_word_in_a_title_does_not_make_it_that_app() {
+    let mine = [
+        ("Word", "Change your password - My Bank"),
+        ("Mail", "Inbox - ana@gmail.com"),
+        ("Excel", "An excellent recipe"),
+    ];
+    for (app, title) in mine {
+        // It is slow, and the user has something else open.
+        let test = Test::new();
+        let mine = FakeComputer::window(5, "Browser", title);
+        test.computer.state().windows = vec![mine];
+        test.computer.state().start_takes = Some(Duration::from_secs(4));
+        let hands = BackgroundHands::new(test.access.clone());
+        let error = hands.act(&Move::FocusWindow(app.into())).await.unwrap_err();
+        assert!(matches!(error, PlatformError::NoSuchWindow { .. }), "{app}");
+        hands.act(&Move::OpenApp(app.into())).await.unwrap();
+        assert_eq!(hands.window(), Some(WindowId(99)), "{app}");
+    }
+    // It is found by what it is called, and by what the title ends with.
+    let test = Test::new();
+    test.computer.state().windows = vec![
+        FakeComputer::window(5, "Browser", "Word of the day"),
+        FakeComputer::window(6, "WINWORD", "A letter - Word"),
+    ];
+    let hands = BackgroundHands::new(test.access.clone());
+    for name in ["Word", "a letter", "A letter - Wo"] {
+        hands.act(&Move::FocusWindow(name.into())).await.unwrap();
+        assert_eq!(hands.window(), Some(WindowId(6)), "{name}");
+    }
+    let page = Move::FocusWindow("the day".into());
+    hands.act(&page).await.unwrap();
+    assert_eq!(hands.window(), Some(WindowId(5)));
+}
+
 #[tokio::test]
 async fn the_mouse_continues_where_the_background_left_off() {
     let test = Test::new();

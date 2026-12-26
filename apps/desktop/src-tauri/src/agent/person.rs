@@ -44,6 +44,8 @@ pub enum Answer {
     Yes,
     /// They have done in their app what they were asked to do.
     Done,
+    /// They do not want to answer something that could be answered in words.
+    Skipped,
     Words(String),
 }
 
@@ -197,7 +199,7 @@ impl Person for PanelPerson {
     async fn answer(&self, question: &str) -> Option<String> {
         match self.ask(question.to_owned(), None, None).await {
             Answer::Words(text) => Some(text),
-            Answer::No | Answer::Yes | Answer::Done => None,
+            Answer::No | Answer::Yes | Answer::Done | Answer::Skipped => None,
         }
     }
 
@@ -211,6 +213,7 @@ impl Person for PanelPerson {
             Answer::No => HandedBack::No,
             Answer::Yes => HandedBack::Yes,
             Answer::Done => HandedBack::Done,
+            Answer::Skipped => HandedBack::Skipped,
             // Only after they have said that it is about no password.
             Answer::Words(text) => HandedBack::Answer(text),
         }

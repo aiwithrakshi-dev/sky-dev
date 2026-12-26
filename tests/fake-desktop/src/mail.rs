@@ -98,6 +98,8 @@ struct State {
     jumps_to_password: bool,
     /// The user has gone to another desktop.
     on_another_desktop: bool,
+    /// The window of this app was closed.
+    is_closed: bool,
 }
 
 impl MailApp {
@@ -200,6 +202,12 @@ impl MailApp {
             app: app.to_owned(),
             title: title.to_owned(),
         });
+    }
+
+    /// The window of this app closes, and this one is in front then.
+    pub fn is_closed_over(&self, app: &str, title: &str) {
+        self.is_in(app, title);
+        self.state().is_closed = true;
     }
 
     /// Something happens while the screen is looked at for the nth time.
@@ -554,9 +562,21 @@ impl Desktop for MailApp {
             .into_iter()
             .chain(others)
             // No system lists the windows of another desktop.
-            .filter(|_| !state.on_another_desktop)
-            .chain(state.elsewhere.clone())
+            .filter(|window| {
+                !state.on_another_desktop && !(state.is_closed && window.app == "Mail")
+            })
+            // Nor one without a title.
+            .chain(
+                state
+                    .elsewhere
+                    .clone()
+                    .filter(|window| !window.title.is_empty()),
+            )
             .collect()
+    }
+
+    async fn is_on_another_desktop(&self, _window: WindowId) -> bool {
+        self.state().on_another_desktop
     }
 
     async fn wipe(&self) {
