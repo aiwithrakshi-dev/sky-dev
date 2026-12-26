@@ -8,7 +8,7 @@ use sky_core::{Deed, Language, StepReport, is_a_bare_secret};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Current, drawing};
-use crate::{history::Spent, orb, panel, preferences::ModeName};
+use crate::{history::Spent, orb, panel, preferences::ModeName, voice};
 
 const EVENT: &str = "task";
 /// Why words are not passed on, and what to do instead.
@@ -500,6 +500,7 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut View)) {
     }
     // It works from the corner, and talks in the middle.
     if moves {
+        voice::asks(app, view.question.is_some());
         orb::settle(app);
     }
 }

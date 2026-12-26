@@ -4,14 +4,16 @@ use std::time::Duration;
 
 use serde::Serialize;
 use sky_core::Language;
-use sky_providers::{CancellationToken, Client, ModelInfo, ProviderId, VoiceInfo};
+use sky_providers::{
+    CancellationToken, Client, ModelInfo, ProviderError, ProviderId, Transcriber, VoiceInfo,
+};
 use sky_voice::as_wav;
 use tauri::AppHandle;
 use tokio::{sync::oneshot, time::timeout};
 
 use super::{
-    ChosenVoice, Inner, VoiceSettings, change, fall_asleep, language, name_or_ours, shortcut,
-    speak, wake, with,
+    ChosenVoice, Inner, VoiceSettings, change, fall_asleep, language, short_name, shortcut, speak,
+    wake, with,
 };
 use crate::{
     models::{Models, ModelsError, Result, Role, blocking},
@@ -178,7 +180,7 @@ pub async fn try_name(app: AppHandle) -> Result<String> {
         // The switch stays as the user has set it.
         inner.settings.hears_name = was_on;
     });
-    let name = name_or_ours(&app);
+    let name = with(&app, |inner| inner.settings.name.clone());
     result.map(|()| format!("It heard “{name}”."))
 }
 
@@ -225,7 +227,7 @@ pub async fn list_voices(app: AppHandle) -> Result<Vec<VoiceInfo>> {
         .map_err(explain)
 }
 
-fn explain(error: sky_providers::ProviderError) -> ModelsError {
+fn explain(error: ProviderError) -> ModelsError {
     // The reason inside may quote the request, so it stays out.
     tracing::warn!(%error, "ElevenLabs did not do it");
     ModelsError::Told(error.explain(ProviderId::ElevenLabs))
@@ -237,7 +239,7 @@ fn explain(error: sky_providers::ProviderError) -> ModelsError {
 pub async fn save_voice(app: AppHandle, id: String) -> Result<String> {
     let client = elevenlabs(&app).await?;
     let never = CancellationToken::new();
-    let (language, name) = (language(&app), name_or_ours(&app));
+    let (language, name) = (language(&app), short_name(&app));
     super::hush(&app);
 
     // The user hears it. If this computer has no loudspeaker, the test is still good.
@@ -268,7 +270,7 @@ pub async fn save_voice(app: AppHandle, id: String) -> Result<String> {
                     .await;
                 heard.map(|_| model)
             }
-            None => Err(sky_providers::ProviderError::NoSuchModel),
+            None => Err(ProviderError::NoSuchModel),
         },
         Err(error) => Err(error),
     };

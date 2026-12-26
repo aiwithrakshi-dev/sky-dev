@@ -299,6 +299,8 @@ struct Inner {
     awake: bool,
     /// A task runs.
     at_work: bool,
+    /// It has asked the user something.
+    asks: bool,
     /// When its name was said. What comes right after that is for Sky-Dev.
     called: Option<Instant>,
     /// The settings wait for somebody to say the name. That wakes nobody.
@@ -430,8 +432,9 @@ impl Inner {
     /// What the microphone has to be open for: everything that is said, or only the
     /// name. `None` if nobody needs it.
     fn wants(&self) -> Option<Attention> {
-        let is_called = self.called.is_some();
-        let talks = self.awake && (!self.at_work || self.settings.while_working || is_called);
+        // Whoever is called, or has asked something, listens.
+        let expects = self.asks || self.called.is_some();
+        let talks = self.awake && (!self.at_work || self.settings.while_working || expects);
         if !self.refused && (talks || self.key_down || self.key_speech) {
             return Some(Attention::All);
         }
@@ -477,7 +480,7 @@ impl Inner {
             self.close();
         }
         // During a task only a word or two is expected.
-        let pace = if self.at_work {
+        let pace = if self.at_work && !self.asks && self.called.is_none() {
             Pace::Word
         } else {
             Pace::Sentence
@@ -724,13 +727,13 @@ pub fn name(app: &AppHandle) -> String {
     with(app, |inner| inner.settings.name.clone())
 }
 
-/// The same, or the name that it came with.
-pub fn name_or_ours(app: &AppHandle) -> String {
+/// The name by itself: "Jarvis" for "Hey Jarvis". Without one, the name that it came with.
+pub fn short_name(app: &AppHandle) -> String {
     let name = name(app);
-    if name.is_empty() {
-        NAME.to_owned()
-    } else {
-        name
+    match names::without_greeting(&name) {
+        Some(short) => short.to_owned(),
+        None if name.is_empty() => NAME.to_owned(),
+        None => name,
     }
 }
 
@@ -847,6 +850,15 @@ pub fn task_started(app: &AppHandle, goes_on: bool) {
 pub fn task_ended(app: &AppHandle) {
     change(app, |inner| {
         inner.at_work = false;
+        inner.asks = false;
+        inner.has_happened();
+    });
+}
+
+/// The task has a question, or none any more.
+pub fn asks(app: &AppHandle, asks: bool) {
+    change(app, |inner| {
+        inner.asks = asks;
         inner.has_happened();
     });
 }
@@ -1343,7 +1355,7 @@ async fn understand(
     }
     sent.push_back(Instant::now());
 
-    let (language, name) = (language(app), name_or_ours(app));
+    let (language, name) = (language(app), short_name(app));
     tracing::info!(
         speech_ms = utterance.duration().as_millis() as u64,
         waited_ms = ended.elapsed().as_millis() as u64,
@@ -1539,14 +1551,14 @@ async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Ins
         Action::Ignore(Why::Nothing) => Outcome::Done,
         Action::Ignore(Why::Elsewhere) => hint(format!(
             "The step is in another app, and Sky-Dev waits until you are back. To go on from here, say “{}” first, or hold {} while you speak.",
-            name_or_ours(app),
+            short_name(app),
             shortcut(app)
         )),
         Action::Ignore(Why::NeedsName) => {
             if let Some(how) = agent::how_to_answer(app) {
                 return hint(how.to_owned());
             }
-            hint(language.say_my_name(&name_or_ours(app)))
+            hint(language.say_my_name(&short_name(app)))
         }
     }
 }
@@ -1686,7 +1698,7 @@ mod tests {
             ..Inner::default()
         };
         assert_eq!(asleep().wants(), Some(Name));
-        let changes: [(&str, fn(&mut Inner), Option<Attention>); 9] = [
+        let changes: [(&str, fn(&mut Inner), Option<Attention>); 10] = [
             ("awake", |inner| inner.awake = true, Some(All)),
             ("the talk key", |inner| inner.key_down = true, Some(All)),
             ("its last words", |inner| inner.key_speech = true, Some(All)),
@@ -1702,6 +1714,14 @@ mod tests {
                     inner.settings.while_working = false;
                 },
                 Some(Name),
+            ),
+            (
+                "at work, with a question",
+                |inner| {
+                    (inner.awake, inner.at_work, inner.asks) = (true, true, true);
+                    inner.settings.while_working = false;
+                },
+                Some(All),
             ),
             (
                 "called at work",

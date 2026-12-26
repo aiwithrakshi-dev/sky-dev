@@ -117,7 +117,7 @@ pub fn remember(app: &AppHandle, said: &str, answered: &str) {
 pub fn manner(app: &AppHandle) -> Manner {
     Manner {
         language: voice::language(app),
-        name: voice::name(app),
+        name: voice::short_name(app),
         before: with(app, |inner| inner.lately(Instant::now())),
     }
 }
