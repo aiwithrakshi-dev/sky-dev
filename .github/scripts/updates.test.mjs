@@ -57,6 +57,9 @@ test("finds what is new in a version", () => {
   assert.equal(notesOf(changelog, "1.1.0"), "One.\n- Two");
   assert.equal(notesOf(changelog, "1.10.0"), "- Ten");
   assert.throws(() => notesOf(changelog, "1.1"), /nothing about 1\.1$/);
+  const long = "## 1.0.0\n\nIt goes\non.\n\n- One\n  and a half\n- Two\n  - Three\n\n### Four\n\nFive\n";
+  const notes = "It goes on.\n\n- One and a half\n- Two\n  - Three\n\n### Four\n\nFive";
+  assert.equal(notesOf(long, "1.0.0"), notes);
 });
 
 test("has a file for every kind of computer", () => {

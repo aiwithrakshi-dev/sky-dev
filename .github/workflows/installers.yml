@@ -55,13 +55,13 @@ jobs:
         shell: bash
         run: |
           node .github/scripts/updates.mjs signing signing.json $HAS_CERTIFICATE
-          cd apps/desktop && npm run tauri -- build --bundles nsis,msi --config ../../signing.json
+          (cd apps/desktop && npm run tauri -- build --bundles nsis,msi --config ../../signing.json)
+          mkdir built
+          cp target/release/bundle/nsis/*-setup.exe target/release/bundle/msi/*.msi built
       - uses: actions/upload-artifact@v7
         with:
           name: installer-windows
-          path: |
-            target/release/bundle/nsis/*-setup.exe
-            target/release/bundle/msi/*.msi
+          path: built/*
           if-no-files-found: error
 
       # GitHub's machines have no sound card. This gives the machine a
@@ -76,7 +76,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           trap { Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log"; break }
-          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe
+          $setup = Get-ChildItem built/*-setup.exe
           $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "The installer failed: $($install.ExitCode)" }
 
@@ -933,7 +933,6 @@ jobs:
       - name: Build an older version
         shell: pwsh
         run: |
-          mkdir built; Copy-Item target/release/bundle/nsis/*-setup.exe, target/release/bundle/msi/*.msi built
           .github/scripts/windows-certificate.ps1 -Pretend
           $env:WINDOWS_CERTIFICATE_THUMBPRINT = (Get-Content $env:GITHUB_ENV | Select-String '^WINDOWS_CERTIFICATE_THUMBPRINT=(.*)').Matches[-1].Groups[1].Value
           node .github/scripts/updates.mjs pretend update-test
@@ -1182,7 +1181,7 @@ jobs:
         run: |
           set -euo pipefail
           app=/Applications/Sky-Dev.app
-          version_of() { defaults read "$1/Contents/Info" CFBundleShortVersionString; }
+          version_of() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$1/Contents/Info.plist"; }
           version=$(node .github/scripts/updates.mjs version .)
           package=$PWD/Sky-Dev_${version}_universal.app.tar.gz
           (pkill -x sky-dev && sleep 2) || true

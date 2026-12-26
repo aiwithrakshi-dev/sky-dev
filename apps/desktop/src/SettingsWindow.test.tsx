@@ -930,11 +930,12 @@ const comeBack = async (newer: Update) => {
 test("says that this is the newest version, and when it looked", async () => {
   answer({ app_info: INFO });
   const about = await openAbout();
-  expect(await about.findByText("You have the newest version.")).toBeTruthy();
-  // It has never looked.
+  // It cannot know that before it has looked.
+  expect(await about.findByText("Sky-Dev has not looked for a newer version yet.")).toBeTruthy();
   expect(about.queryByText(/Last looked/)).toBeNull();
 
   await comeBack({ state: "none", checked: LOOKED_AT });
+  expect(about.getByText("You have the newest version.")).toBeTruthy();
   const date = { dateStyle: "medium", timeStyle: "short" } as const;
   const when = new Date(LOOKED_AT * 1000).toLocaleString(undefined, date);
   expect(about.getByText(/Last looked/).textContent).toBe(`Last looked: ${when}`);
@@ -992,7 +993,7 @@ test("says why it could not look for a newer version, and can try again", async 
   fireEvent.click(await about.findByRole("button", { name: "Look for updates" }));
   expect(await about.findByText(refusal)).toBeTruthy();
   await ready(about.getByRole("button", { name: "Look for updates" }));
-  expect(about.getByText("You have the newest version.")).toBeTruthy();
+  expect(about.getByText("Sky-Dev has not looked for a newer version yet.")).toBeTruthy();
 
   // They look at their connection, and come back. It still says what was wrong.
   await comeBack(update);

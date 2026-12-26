@@ -313,7 +313,15 @@ async fn look(app: &AppHandle) -> Result<()> {
 }
 
 async fn ask(app: &AppHandle) -> std::result::Result<Option<Update>, Error> {
-    let updater = app.updater_builder().timeout(TIME_TO_ANSWER).build()?;
+    let own = app.clone();
+    let updater = app
+        .updater_builder()
+        .timeout(TIME_TO_ANSWER)
+        // Windows would keep showing the icon of an app that has just ended. By
+        // itself the updater also hides all windows here. But Windows may refuse to
+        // start the installer, and then somebody has to say so.
+        .on_before_exit(move || tray::set_visible(&own, false))
+        .build()?;
     updater.check().await
 }
 
@@ -360,8 +368,10 @@ async fn download_and_install(app: &AppHandle, mut update: Update) -> Result<()>
                     *whole = size;
                 }
             };
-            let package = update.download(progress, || {}).await;
-            package.map_err(|error| failed(app, &error))?
+            match update.download(progress, || {}).await {
+                Ok(package) => package,
+                Err(error) => return Err(failed(app, error).await),
+            }
         }
     };
     // It may have been told to do something in the meantime.
@@ -381,21 +391,24 @@ async fn download_and_install(app: &AppHandle, mut update: Update) -> Result<()>
     match installed {
         Ok(Ok(())) => app.restart(),
         Ok(Err(error)) => {
+            tray::set_visible(app, true);
             let _ = remember(app, |remembered| remembered.installs = false).await;
-            Err(failed(app, &error))
+            Err(failed(app, error).await)
         }
         Err(_) => Err(ModelsError::Interrupted),
     }
 }
 
-/// An update with a wrong signature is none, so it is not offered again. The
-/// next time that Sky-Dev looks, there may be a good one.
-fn failed(app: &AppHandle, error: &Error) -> ModelsError {
-    if has_wrong_signature(error) {
+/// An update with a wrong signature is none, so it is not offered again. When
+/// Sky-Dev looks tomorrow, there may be a good one.
+async fn failed(app: &AppHandle, error: Error) -> ModelsError {
+    let message = told(&error);
+    if has_wrong_signature(&error) {
         state(app).found = None;
         tray::offer(app, None);
+        let _ = remember(app, |remembered| remembered.found = false).await;
     }
-    told(error)
+    message
 }
 
 fn has_wrong_signature(error: &Error) -> bool {
@@ -424,6 +437,9 @@ fn told(error: &Error) -> ModelsError {
         }
         error if has_wrong_signature(error) => {
             "The signature of the update is wrong, so it was not installed. It may not come from the makers of Sky-Dev. Try again tomorrow, and do not install it by hand."
+        }
+        Error::Io(_) if cfg!(windows) => {
+            "Windows did not start the installer, so nothing has changed. Smart App Control or your antivirus program may have blocked it. Look at what they say about it, then try again."
         }
         _ => {
             "The update could not be installed. Restart your computer, then try again. If it still fails, install the newest version by hand."

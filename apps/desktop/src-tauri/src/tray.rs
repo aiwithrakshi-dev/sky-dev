@@ -114,6 +114,16 @@ pub fn offer(app: &AppHandle, version: Option<&str>) {
     }
 }
 
+/// Takes the icon away for a while, or puts it back.
+pub fn set_visible(app: &AppHandle, is_visible: bool) {
+    let Some(tray) = app.tray_by_id(ID) else {
+        return;
+    };
+    if let Err(error) = tray.set_visible(is_visible) {
+        tracing::warn!(%error, is_visible, "could not change the tray icon");
+    }
+}
+
 /// `update` is the newer version, if there is one.
 fn menu(app: &AppHandle, update: Option<&str>) -> tauri::Result<Menu<Wry>> {
     let named = |command: TrayCommand, label: &str| {

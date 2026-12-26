@@ -115,7 +115,13 @@ function Updates({ choices, save }: ChoiceProps) {
   };
 
   return (
-    <div ref={group} role="group" aria-labelledby={`${id}-heading`} tabIndex={-1} className={part}>
+    <div
+      ref={group}
+      role="group"
+      aria-labelledby={`${id}-heading`}
+      tabIndex={-1}
+      className={`${part} outline-none`}
+    >
       <h3 id={`${id}-heading`} className="font-medium">
         Updates
       </h3>

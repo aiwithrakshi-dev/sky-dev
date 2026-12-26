@@ -67,13 +67,16 @@ export function check(file, signature, publicKey, version) {
   if (signedFor !== version) throw new Error(`It was signed for version ${signedFor}`);
 }
 
-/** What the changelog says about a version, without its heading. */
+/**
+ * What the changelog says about a version, without its heading. A sentence that goes
+ * on in the next line there comes in one line, because a window has its own width.
+ */
 export function notesOf(changelog, version) {
   const parts = changelog.replaceAll("\r\n", "\n").split(/^## /m);
   const part = parts.find((text) => /^\S+/.exec(text)?.[0] === version);
   const notes = part?.slice(part.indexOf("\n")).trim();
   if (!notes) throw new Error(`CHANGELOG.md says nothing about ${version}`);
-  return notes;
+  return notes.replace(/(?<=\S)\n *(?![\s#-])/g, " ");
 }
 
 /** `files` are the names in the release, `sign` gives the signature of one. */

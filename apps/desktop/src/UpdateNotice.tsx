@@ -60,7 +60,9 @@ export function sentenceOf(update: Update) {
     case "off":
       return "This copy of Sky-Dev cannot update itself. Get new versions from the place where you found this one.";
     case "none":
-      return "You have the newest version.";
+      return update.checked === null
+        ? "Sky-Dev has not looked for a newer version yet."
+        : "You have the newest version.";
     case "checking":
       return "Looking for a newer version…";
     case "ready":

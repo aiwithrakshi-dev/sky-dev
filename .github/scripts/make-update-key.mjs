@@ -40,6 +40,8 @@ if (!settings.includes('"pubkey": ""')) {
     "The app has a key already, so nothing was done. With another one, the copies that people have could never update again.",
   );
 }
+const cli = path.join(APP, "node_modules/@tauri-apps/cli/tauri.js");
+if (!existsSync(cli)) stop('Run "npm ci" in apps/desktop first, then try again.');
 if (existsSync(FOLDER)) {
   stop(
     `There is a folder "${FOLDER}" already, so nothing was done. If a key in it is in use, keep it. If not, give the folder another name, then try again.`,
@@ -55,8 +57,6 @@ try {
 
 mkdirSync(FOLDER);
 const key = path.join(FOLDER, "update.key");
-const cli = path.join(APP, "node_modules/@tauri-apps/cli/tauri.js");
-if (!existsSync(cli)) stop('Run "npm ci" in apps/desktop first, then try again.');
 execFileSync(process.execPath, [cli, "signer", "generate", "--ci", "-w", key], {
   stdio: ["ignore", "ignore", "inherit"],
 });

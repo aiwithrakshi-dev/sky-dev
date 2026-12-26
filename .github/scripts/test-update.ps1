@@ -24,7 +24,10 @@ function Wait-Until($what, [scriptblock] $is, $seconds = 60) {
   }
   throw "Not in $seconds seconds: $what"
 }
-function Get-Version { (Get-Item $exe).VersionInfo.ProductVersion }
+function Get-Version {
+  # The installer may be replacing it right now.
+  (Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+}
 
 # --- Removing it takes away everything, also the keys.
 Get-Process sky-dev -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -73,7 +76,7 @@ function Find($name) {
   $wanted = [System.Windows.Automation.PropertyCondition]::new($tree::NameProperty, $name)
   foreach ($attempt in 1..40) {
     $found = $window.FindFirst('Descendants', $wanted)
-    if ($found) { return $found }
+    if ($found -and $found.Current.IsEnabled) { return $found }
     Start-Sleep -Milliseconds 500
   }
   throw "There is nothing called '$name', only: $((Read-Window) -join ' | ')"
@@ -82,15 +85,18 @@ function Press($name) {
   (Find $name).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   "Pressed: $name"
 }
-$daily = 'Look for updates once a day'
-function Get-Daily {
-  (Find $daily).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+function Get-Switch($name) {
+  (Find $name).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
 }
 
 Open-Settings
-Wait-For 'You have the newest version.'
-if ((Get-Daily).Current.ToggleState -ne 'On') { throw 'It does not look for updates by itself' }
-(Get-Daily).Toggle()
+Wait-For 'Sky-Dev has not looked for a newer version yet.'
+if ((Get-Switch 'Look for updates once a day').Current.ToggleState -ne 'On') {
+  throw 'It does not look for updates by itself'
+}
+$setting = 'Listen as soon as the bar opens'
+if ((Get-Switch $setting).Current.ToggleState -ne 'On') { throw 'There are old settings left' }
+(Get-Switch $setting).Toggle()
 
 $tools = "$PSScriptRoot\updates.mjs"
 $offered = Join-Path $Folder 'offered'
@@ -126,11 +132,33 @@ node $tools offer $offered $Version $Newer $right
 Press 'Look for updates'
 Wait-For "Sky-Dev $Version is ready."
 Press 'Update and restart'
-Wait-Until "Sky-Dev is $Version" { (Test-Path $exe) -and (Get-Version) -eq $Version } 120
+Wait-Until "Sky-Dev is $Version" { (Get-Version) -eq $Version } 120
 Wait-Until 'It has opened again' { Get-Process sky-dev -ErrorAction SilentlyContinue }
 Open-Settings
 Wait-For $Version
-if ((Get-Daily).Current.ToggleState -ne 'Off') { throw 'The update has lost a setting' }
+if ((Get-Switch $setting).Current.ToggleState -ne 'Off') { throw 'The update has lost a setting' }
 'The settings have stayed'
+
+# --- If Windows does not start the installer, Sky-Dev is still there and says so.
+$null = Start-Process $Older '/S' -Wait
+$broken = Join-Path $Folder 'broken-setup.exe'
+[System.IO.File]::WriteAllBytes($broken, [byte[]](@(77, 90) + @(0) * 1000))
+Sign $broken $Version $right
+node $tools offer $offered $Version $broken $right
+Open-Settings
+Press 'Look for updates'
+Wait-For "Sky-Dev $Version is ready."
+Press 'Update and restart'
+# Windows explains by itself what is wrong with it, and waits for an answer.
+$mine = [System.Windows.Automation.PropertyCondition]::new($tree::ProcessIdProperty, (Get-Process sky-dev).Id)
+Wait-Until 'Windows has not started the installer' {
+  $others = $tree::RootElement.FindAll('Children', $mine) | Where-Object { $_.Current.ClassName -eq '#32770' }
+  foreach ($other in $others) {
+    "Windows says: $($other.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition).Current.Name -join ' | ')" | Out-Host
+    $other.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+  }
+  (Read-Window) -match 'Windows did not start the installer'
+}
+if ((Get-Version) -ne '0.0.1') { throw 'It has installed something broken' }
 Stop-Process $server
 Get-Process sky-dev | Stop-Process -Force
