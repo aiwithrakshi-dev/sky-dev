@@ -63,7 +63,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
-        .content_protected(true)
+        .content_protected(false)
         // A Mac uses up the first click on a window that is not in front, so a
         // button would take two.
         .accept_first_mouse(true)

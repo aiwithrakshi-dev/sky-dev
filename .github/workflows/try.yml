@@ -46,3 +46,34 @@ jobs:
           shared-key: try
       - run: mkdir -p apps/desktop/dist && touch apps/desktop/dist/index.html
       - run: cargo clippy --workspace --all-targets --keep-going --locked --target aarch64-apple-darwin
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: try-run
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: npm run tauri -- build --debug --no-bundle
+        working-directory: apps/desktop
+      - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1.0.6
+      - shell: pwsh
+        timeout-minutes: 12
+        run: .github/scripts/try-run.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures/*.png

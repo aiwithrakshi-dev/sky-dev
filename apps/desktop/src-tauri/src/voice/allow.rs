@@ -84,7 +84,7 @@ pub fn is_allowed(text: &str, number: &str) -> bool {
     let has = |list: &[&str]| {
         said.iter().any(|said| {
             let is_same = |known: &&str| plain(known) == said.plain;
-            list.iter().any(|known| is_same(&known))
+            list.iter().any(is_same)
         })
     };
     let wanted: Vec<u8> = digits(number).collect();

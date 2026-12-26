@@ -129,7 +129,7 @@ impl PanelPerson {
         };
         view::update(&self.app, |view| view.ask(question));
         // It may have been closed while it worked.
-        voice::wake(&self.app, Woken::ByTask);
+        voice::wake(&self.app, Woken::ForAQuestion);
         panel::show_beside(&self.app).await;
         if let Some(aloud) = aloud {
             voice::say(&self.app, &aloud);

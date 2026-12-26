@@ -3,7 +3,8 @@
 ## In place today
 
 - Each window may only call the commands it needs. The overlay and the test
-  window can report on themselves and nothing else.
+  window can report on themselves and nothing else. The page of the agent can say that
+  somebody clicked it, and not what is to be done about that.
 - Doctor stops before typing if its own test window does not have the keyboard.
 - Password fields are never read. Nor are fields that are called "verification code",
   "SMS code", "6-digit code", "UPI PIN" or something like it, in English and in the
@@ -16,13 +17,14 @@
 - "Enter code" and "Confirmation code" are taken for one of these, unless the window is
   about a discount or a booking. In an Indian address, "PIN code" is the postal code:
   beside a city or an address it is an ordinary field, for as long as it has that name.
-- Nobody is asked to tell Sky-Dev a password or a code. When a task needs one, the bar
-  asks you to enter it in the app. It takes no text while that question is open, only
-  one of its buttons, such as "I have done it". The model says when a question is of
+- Nobody is asked to tell Sky-Dev a password or a code. When a task needs one, the card
+  asks you to enter it in the app. While that question is open, the line to type in is
+  locked, and what you say changes nothing. You only tell that it is done: with the button
+  "I have done it", or with the word "done". The model says when a question is of
   this kind, and Sky-Dev also decides by itself: by the words, by the fields in the
   window, and because the task has just come to such a field. If it was wrong about
-  that, the button "It is no password or code" lets you type an answer.
-- At a guide's step that is for a password or a code, the bar takes no text either.
+  that, the button "It is no password or code" lets you answer.
+- At a guide's step that is for a password or a code, the line is locked as well.
 - A request that looks like nothing but a password, a key or a code is not sent, in
   case you typed it into the wrong window.
 - API keys are kept in the macOS Keychain or Windows Credential Manager. The
@@ -43,6 +45,13 @@
   Sky-Dev's code. It is checked after the download and again each time the model is
   loaded. A file that does not match is deleted. It is only downloaded over a secure
   connection.
+- The model that hears the name comes with the installer. Its files are checked in the same
+  way each time they are loaded.
+- The libraries that run that model, sherpa-onnx with ONNX Runtime, come ready-made from the
+  release of sherpa-onnx on GitHub. We did not build them, and did not look for what is
+  hidden in them. `.github/scripts/speech-parts.mjs` has the checksum of each file, as it
+  was on 26 December 2026, and stops the build if one is different. So nobody can change
+  them later without being noticed. Their own build script downloads them without a check.
 - CI has read-only access to the repository. Only the job that writes the draft of a release
   may write. It runs for nothing but a tag, and runs no code from the repository.
 
@@ -108,6 +117,39 @@ could also start something. The terminal inside Visual Studio Code is known in e
 language that it has. On a Mac, Spotlight counts like the Start menu, and Script Editor,
 Automator and Shortcuts ask before they run what is written in them.
 
+## A yes with your voice
+
+You can always answer the gate with a click. For some steps, a spoken yes counts as well.
+
+- The card shows two digits with the question, such as 4 7. They are new for each question.
+  You say yes and exactly these digits. A yes alone does nothing, also if it is typed.
+- Sky-Dev never says the digits. If it reads the question out, it only says that there is a
+  number on the screen. So somebody who hears the question does not know them, and Sky-Dev
+  cannot answer itself.
+- No model and no web page can find them out. The card is in no picture that a model gets,
+  and the digits are in no text for it and in no log.
+- What is hard to take back always needs a hand at the computer: deleting, paying, signing
+  in, ending programs, signing out or switching off the computer, switching off a protection
+  or letting others in, opening a terminal, and running a command. The card shows no digits
+  then. It shows none either when a guide asks whether you want to see such a step, when
+  Background asks for your mouse, and when your budget is used up.
+- What can be allowed like this: sending or publishing something, closing something, changing
+  a setting of the computer, replacing a file, and steps of which nobody can say what they do.
+- "No" always counts, whoever says it.
+
+Why at all? Whoever uses Sky-Dev by voice may not have a free hand, or may not be able to use
+one. Until version 0.9 no voice could allow anything.
+
+What this does not protect against:
+
+- **Somebody else who sees your screen and can speak.** They can say what you can say. That
+  may be a person behind you, or one who looks through a camera.
+- **Trying it out.** There are 56 pairs of digits, and wrong ones are not counted. Somebody
+  who can speak near your computer for some minutes finds the right pair without seeing it.
+  You would hear and see it.
+- **The setting "Never".** Then nothing asks, and there is nothing to allow. Anybody who can
+  speak to Sky-Dev can then have it delete or pay. Do not use it together with a name.
+
 ## Guides
 
 In a guide, Sky-Dev has no way to click or type. Its code holds nothing that could.
@@ -117,9 +159,9 @@ What is left is that a fooled model could lead **you** somewhere. So:
   puts a warning beside the step, such as "Careful: this may send or publish
   something."
 - A step that runs a command, switches off a protection or opens an app that lets
-  others in is not shown at first. The bar asks whether you want to see it, and says
-  that this is a common trick. No answer means no. If such a control is only pointed
-  out, the warning stands beside it.
+  others in is not shown at first. The card asks whether you want to see it, and says
+  that this is a common trick. No answer means no, and only a click means yes. If such a
+  control is only pointed out, the warning stands beside it.
 - Beside the model's own words there is always the exact step, written by Sky-Dev from
   the control that is really there. The model cannot change it.
 - For a password or a code, Sky-Dev says that it is yours alone. If a model names a
@@ -136,82 +178,109 @@ What this cannot do:
 - **The model's sentence is free text.** It can be wrong, or be what a page made the
   model say. If it does not fit the exact step below it, trust the exact step.
 - **On a Mac, Esc twice does not work while a password field has the keyboard.** macOS
-  hides all keys from other programs then. The Stop button works.
+  hides all keys from other programs then. **Stop the task** in the menu of the agent works.
 
 ## Stopping
 
-Press Esc twice within a second, use Stop in the panel, or Stop in the tray menu.
-Using the mouse or keyboard yourself pauses a task, also if you type into the bar. If the system does not let
-Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
+Press Esc twice within a second. Or right-click the agent or its icon next to the clock, and
+choose **Stop the task**. Using the mouse or keyboard yourself pauses a task, also if you type
+into the line. If the system does not let Sky-Dev listen for Esc, a preview says so. Control
+will refuse to start.
 
 Saying "stop" works too, while Sky-Dev listens. It is the slow way: Sky-Dev waits
 0.4 seconds for the end of the word, and then the sound has to be turned into text.
-If a provider does that and is slow or cannot be reached, nothing happens. And while
-Sky-Dev reads a question out, it does not hear a "stop" at all, unless you hold the
-talk shortcut. Esc twice does not depend on anyone, so that is the one to rely on.
+If a provider does that and is slow or cannot be reached, nothing happens. Only while Sky-Dev
+speaks, this computer finds the word by itself. Esc twice does not depend on anyone, so that
+is the one to rely on.
 
 ## Voice
 
 - What you say goes the same way as what you type. Every step that follows
   passes the safety gate, and no spoken word goes around it.
-- A question about permission is answered with a click. Saying "yes" or "allow"
-  does nothing.
+- While Sky-Dev sleeps, it does nothing but look for its name, on this computer. What was said
+  before the name is dropped.
+- While it is open and no task runs, everything that is said is for it. It answers, takes one
+  step, or begins a task.
 - Three kinds of words act by themselves while a task runs: stop, pause and
-  continue. In a guide there are three more: next, again and help. They are only
+  continue. In a guide there are more: next, again, help and do it for me. They are only
   followed when they are said alone. While you are in another app than the step,
-  "next" and "help" need the talk shortcut, because Sky-Dev would look at that app.
-- After you have pressed Pause, nothing that is said in the room is heard until you
-  press Play. The talk shortcut works all the same.
-- When no task runs, commands such as "scroll down" or "close window" are taken at
+  "next" and "help" need the name or the talk shortcut, because Sky-Dev would look at that
+  app.
+- Anything else changes a running task only if the name was said with it, or if the talk
+  shortcut was held down. The first two seconds of a task are an exception: you may still be
+  finishing your sentence.
+- If Sky-Dev asks something that words can answer, whatever is said next is the answer. Only
+  "stop" and "pause" keep their meaning.
+- When no task runs, commands such as "copy", "scroll down" or "close window" are taken at
   once, without a model that plans. [README](README.md) lists them. They are a fixed
   table in the code, and the words have to be nothing but the command. The gate
   judges each one by the same rules as a planned step, and asks before the same
-  things. A command of one word needs the talk shortcut.
-- "Click" always needs the talk shortcut, because the pointer is always on something.
-  It is judged by the control that is under the pointer, and refused if you have moved
+  things.
+- "Click" is judged by the control that is under the pointer, and refused if you have moved
   the pointer since you said it.
-- "Again" needs it as well, except after scrolling and changing tabs.
 - Sky-Dev presses none of its keys while you still hold the talk shortcut. Together
   they would be another shortcut.
-- A question about permission is read out, but only ever answered in the bar. A voice
-  in the room, or Sky-Dev's own, cannot allow anything. Other questions can also be
-  answered with the talk shortcut held down. Then every word counts, also "okay", and
-  only "stop" and "pause" keep their meaning.
 - What the microphone hears while Sky-Dev speaks is dropped, so it does not follow
-  its own words. Holding the talk shortcut makes it quiet and listens to you.
-- Anything else is a request. It needs two words or more, and starts a task only
-  when none is running. A running task is changed by voice only while the talk
-  shortcut is held down.
-- Sky-Dev shows the words it understood whenever it did not simply follow them,
-  so you can see a mistake.
+  its own words. Only its name and words such as "stop" work then. With **Let me talk over
+  it**, its own voice is taken out of the sound instead. If that does not work well with your
+  loudspeakers, it may take a word of its own for one of yours.
+- The card shows the words that it understood, so you can see a mistake.
 - Sound goes to the provider of the Transcriber model and nowhere else, over the
   same checked connection as everything else. If this computer turns speech into
   text, it goes nowhere.
-- After more than 12 stretches of sound in a minute, Sky-Dev stops listening
-  until you turn it on again.
+- After more than 20 stretches of sound in a minute, Sky-Dev stops listening
+  until you click it, or until it has slept.
 - The talk shortcut cannot be Esc, a key you type with, or what apps copy, paste,
   undo, save and select with.
 
-What voice cannot do:
+### Its name, and other people
 
-- **It does not know who is speaking.** While it listens, another person, or a
-  video that is playing, can start a task or say "stop", "pause" or "continue".
-  "Continue" also ends a pause that began because you took the mouse. They can also
-  say a command of two words or more, such as "select all". The safety gate still
-  asks before dangerous steps, and passwords are still left to you. If that is not
-  enough where you work, turn off both kinds of listening in the settings and use
-  the talk shortcut only.
+**Sky-Dev does not know who is speaking.** Anybody can say its name: a person in the room,
+somebody on the phone, or a video. It also opens if something only sounds like its name. As
+long as it is open, they can then
+
+- ask it something, at your cost, and hear the answer. It can also look at your screen for
+  that, and read out what is there
+- start a task, or change one that runs: open an app or a page, write something, press a key,
+  close a window
+- say "stop", "pause" or "continue". "Continue" also ends a pause that began because you took
+  the mouse
+
+They can not
+
+- delete, pay, sign in, run a command, switch off a protection or the computer. That takes a
+  hand at the computer
+- send something, or do another step that the gate asks about, unless they know the two digits
+- get a password or a code out of it. It never has one
+
+All of this is so only if you have not chosen "Never" above. When it opens, the agent gets
+large and comes to the middle of the screen, and two notes sound. Esc twice stops everything.
+
+To be safer, from a little to a lot:
+
+- Take a longer name that nobody says otherwise, with "Hey" before it.
+- Lock your computer when you leave it.
+- Under Voice, turn off **Open when I say its name**. It then opens only with a click or with
+  the talk shortcut. After that it listens to everybody until it sleeps again.
+- There, also turn off **Keep listening while Sky-Dev works**. Then nobody in the room can
+  steer a task.
+- Under General, turn off **Sky-Dev may listen through my microphone**. You type then.
+
+### What else voice cannot do
+
 - **Speech-to-text makes mistakes.** A request can be understood wrongly, and
-  some models return words for a sound that was not speech at all. The bar shows
-  the task that was started, and Esc twice stops it. The smallest speech model for
+  some models return words for a sound that was not speech at all. The card shows
+  what was understood, and Esc twice stops it. The smallest speech model for
   this computer makes the most mistakes.
-- **The speech engine is part of Sky-Dev.** whisper.cpp is C++ and runs inside the
-  app. If it fails badly, Sky-Dev closes, and with it whatever it was doing. That is
-  why it only gets models Sky-Dev knows, and sound Sky-Dev recorded itself.
-- **Holding the talk shortcut counts as using the keyboard**, unless the bar has
+- **The engines for speech are part of Sky-Dev.** whisper.cpp, sherpa-onnx and ONNX Runtime
+  are C++ and run inside the app. The last two run whenever somebody talks while it
+  listens for its name. If one of them fails badly, Sky-Dev closes, and with it whatever it
+  was doing. That is why they only get models that Sky-Dev knows, and sound that it recorded
+  itself.
+- **Holding the talk shortcut counts as using the keyboard**, unless the card has
   the keyboard at that moment. In Control that pauses the task. What you then
   say changes the task and makes it go on. If nothing was understood, it stays
-  paused until you press Play or say "continue". A preview goes on by itself.
+  paused until you click the agent or say "continue". A preview goes on by itself.
 
 ## Control and Background mode
 
@@ -222,13 +291,13 @@ What voice cannot do:
 - A model may send up to five steps in one reply. The gate still judges each one,
   against a fresh look at the screen. The rest are dropped as soon as one is not
   done, the screen no longer matches, or you take over.
-- In Control, a pause lasts until you press Play. While you type into the bar, Sky-Dev
-  waits as well, so that your words do not land in another app.
+- In Control, a pause lasts until you click the agent or say "continue". While you type into
+  the line, Sky-Dev waits as well, so that your words do not land in another app.
 - Sky-Dev only opens apps that are installed, by name. It never runs a file or a
   command to do so.
-- It cannot click its own panel or settings, so it cannot give itself permission.
+- It cannot click the agent, its card or the settings, so it cannot give itself permission.
 - Background mode does not pause when you use the computer, because it does not
-  need your mouse. Esc twice and Stop still work.
+  need your mouse. Esc twice and **Stop the task** still work.
 - In Background, Sky-Dev looks at the one window it works in. If that one was closed or
   does not answer, it sees nothing, and never the window that you have in front.
 - On Windows, apps that run as administrator cannot be controlled. Sky-Dev does not

@@ -251,7 +251,11 @@ impl Problem {
                 | ProviderError::TimedOut
                 | ProviderError::Interrupted,
             ) => Help::Retry,
-            _ => Help::Voice,
+            // Its key is under Voice, and everybody else's is under Models.
+            (Listener::Provider { choice, .. }, _) if choice.provider == ProviderId::ElevenLabs => {
+                Help::Voice
+            }
+            _ => Help::Settings,
         };
         Self::new(listener.explain(error), help)
     }
@@ -276,7 +280,7 @@ pub enum Woken {
     /// With a click, or by opening the app.
     ByHand,
     /// A task has a question.
-    ByTask,
+    ForAQuestion,
 }
 
 /// Whether Sky-Dev is awake and listens, and why.
@@ -1698,7 +1702,8 @@ mod tests {
             ..Inner::default()
         };
         assert_eq!(asleep().wants(), Some(Name));
-        let changes: [(&str, fn(&mut Inner), Option<Attention>); 10] = [
+        type Change = fn(&mut Inner);
+        let changes: [(&str, Change, Option<Attention>); 10] = [
             ("awake", |inner| inner.awake = true, Some(All)),
             ("the talk key", |inner| inner.key_down = true, Some(All)),
             ("its last words", |inner| inner.key_speech = true, Some(All)),
