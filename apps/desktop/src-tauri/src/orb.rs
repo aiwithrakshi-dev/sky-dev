@@ -56,8 +56,10 @@ struct Inner {
     /// The display that it is on.
     room: Option<Room>,
     is_shown: bool,
-    /// How large its window is right now.
+    /// How large its window is right now, and how large the page draws it. They differ
+    /// while it flies.
     is_large: bool,
+    is_drawn_large: bool,
     /// The user has set up their system so that nothing moves by itself.
     is_still: bool,
 }
@@ -154,9 +156,9 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
     let Some(seat) = wanted(app) else {
         return leave(app, &window);
     };
-    let (before, was_shown, was_large, is_still) = {
+    let (before, was_shown, is_still) = {
         let inner = lock(app);
-        (inner.seat, inner.is_shown, inner.is_large, inner.is_still)
+        (inner.seat, inner.is_shown, inner.is_still)
     };
     let rooms = windows::rooms(&window)?;
     let comes_to_talk = seat.is_large() && !(was_shown && before.is_large());
@@ -187,9 +189,12 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
 
     let from = windows::area(&window)?;
     let is_large = seat.is_large();
-    let was_large = was_large && was_shown;
-    let is_there = is_near(from, there);
-    if is_there && was_large == is_large {
+    // The last flight may not have come to its end.
+    let (was_large, was_drawn_large) = {
+        let inner = lock(app);
+        (inner.is_large, inner.is_drawn_large)
+    };
+    if is_near(from, there) && was_large == is_large && was_drawn_large == is_large {
         return Ok(());
     }
     let time = if is_still { Duration::ZERO } else { FLIGHT };
@@ -200,7 +205,8 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
         windows::put(&window, Rect::new(from.x, from.y, side * unit, side * unit))?;
         lock(app).is_large = true;
     }
-    if was_large != is_large {
+    if was_drawn_large != is_large {
+        lock(app).is_drawn_large = is_large;
         tell(
             app,
             SIZE_EVENT,
@@ -243,6 +249,7 @@ fn appear(app: &AppHandle, window: &WebviewWindow, room: Room) -> tauri::Result<
     let mut inner = lock(app);
     inner.is_shown = true;
     inner.is_large = false;
+    inner.is_drawn_large = false;
     Ok(())
 }
 
@@ -348,7 +355,7 @@ pub async fn orb_status(app: AppHandle, still: bool) -> OrbStatus {
     let big = {
         let mut inner = lock(&app);
         inner.is_still = still;
-        inner.is_large
+        inner.is_drawn_large
     };
     OrbStatus {
         name: voice::name(&app),

@@ -616,6 +616,18 @@ impl Inner {
         self.awake && !is_busy && has_been
     }
 
+    /// The agent opens. Returns whether it was open already.
+    fn opens(&mut self) -> bool {
+        let was_awake = mem::replace(&mut self.awake, true);
+        self.refused = false;
+        self.view.problem = None;
+        if !was_awake {
+            self.forget();
+        }
+        self.has_happened();
+        was_awake
+    }
+
     /// Nothing of what was said before is shown any more.
     fn forget(&mut self) {
         self.view.heard = None;
@@ -778,19 +790,12 @@ pub fn watch(app: &AppHandle) {
 /// Opens the agent, which then listens to everything that is said. It may be open
 /// already.
 pub fn wake(app: &AppHandle, how: Woken) {
-    let was_awake = change(app, |inner| {
-        let was_awake = mem::replace(&mut inner.awake, true);
-        inner.refused = false;
-        inner.view.problem = None;
-        if !was_awake {
-            inner.forget();
-        }
-        inner.has_happened();
-        was_awake
-    });
-    if was_awake {
-        return;
+    if !change(app, Inner::opens) {
+        has_woken(app, how);
     }
+}
+
+fn has_woken(app: &AppHandle, how: Woken) {
     tracing::info!(?how, "awake");
     if how != Woken::ByKey {
         speak::chime(app, true);
@@ -1205,9 +1210,9 @@ fn was_called(app: &AppHandle, turn: u64, word: usize) -> bool {
             let _ = trial.send(());
             return;
         }
-        was_awake = inner.awake;
-        inner.has_happened();
         if is_name {
+            // At once: what they say in the same breath is for Sky-Dev.
+            was_awake = inner.opens();
             inner.called = Some(Instant::now());
             // They want to say something else.
             inner.hush();
@@ -1220,7 +1225,7 @@ fn was_called(app: &AppHandle, turn: u64, word: usize) -> bool {
     if !is_name {
         agent::stop(app);
     } else if !was_awake {
-        wake(app, Woken::ByName);
+        has_woken(app, Woken::ByName);
     }
     true
 }
@@ -1369,6 +1374,15 @@ async fn understand(
     let arrived = Instant::now();
     let addressed = names::without_name(&transcript.text, &name);
     let text = &*addressed.text;
+    if addressed.by_name && text.is_empty() {
+        // Now they will say what they want.
+        change(app, |inner| {
+            inner.called = Some(Instant::now());
+            inner.hush();
+        });
+        record(app, listener, transcript.usage, transcript.timing);
+        return Outcome::Done;
+    }
     // What follows the beginning of a task in the same breath belongs to it.
     let called = held || said.called || addressed.by_name || agent::has_just_begun(app, said.began);
     let (saw_marks, is_busy, asked) = with(app, |inner| {
@@ -1720,6 +1734,25 @@ mod tests {
             change(&mut inner);
             assert_eq!(inner.wants(), wants, "{name}");
         }
+    }
+
+    #[test]
+    fn whoever_wakes_it_by_name_is_listened_to_at_once() {
+        let mut inner = Inner {
+            settings: with_a_name(),
+            ..Inner::default()
+        };
+        inner.view.said = Some("Good night.".to_owned());
+        inner.view.problem = Some(problem());
+        assert_eq!(inner.wants(), Some(Attention::Name));
+        assert!(!inner.opens());
+        // Otherwise "Hey Jarvis, open my mail" would lose its second half.
+        assert_eq!(inner.wants(), Some(Attention::All));
+        assert!(inner.view.said.is_none() && inner.view.problem.is_none());
+        // Called once more, it keeps what is on the card.
+        inner.view.said = Some("Yes?".to_owned());
+        assert!(inner.opens());
+        assert!(inner.view.said.is_some());
     }
 
     #[test]

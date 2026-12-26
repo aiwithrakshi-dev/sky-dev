@@ -19,5 +19,3 @@ tracing = "0.1.45"
 # Ready-made libraries in C++, for the systems and processors Sky-Dev is made
 # for. The version is exact because .github/scripts/speech-parts.mjs has the
 # checksums of the libraries that belong to it.
-[target.'cfg(any(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")), target_os = "macos"))'.dependencies]
-sherpa-onnx = "=2.0.4"
