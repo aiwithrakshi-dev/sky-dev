@@ -120,6 +120,10 @@ pub fn all(folder: &Path) -> Vec<Task> {
         .trim_start_matches(r"\\?\")
         .to_owned();
     let (page, address) = Page::start();
+    // Safari completes an address that it knows while somebody types a longer
+    // one, and on a slow machine an Enter opens the short one. A person would see
+    // that and try again, and so does a model. The script here does not look.
+    let unknown = address.replace("127.0.0.1", "localhost");
     let sent = {
         let page = page.clone();
         move || page.sent().last().cloned().unwrap_or_default()
@@ -239,11 +243,11 @@ pub fn all(folder: &Path) -> Vec<Task> {
             vec![
                 keys("mod+t"),
                 wait(1.0),
-                type_text(&format!("{address}first\n")),
+                type_text(&format!("{unknown}first\n")),
                 wait(2.0),
                 keys("mod+t"),
                 wait(1.0),
-                type_text(&format!("{address}second\n")),
+                type_text(&format!("{unknown}second\n")),
                 wait(2.0),
                 // Back to the page that the next task needs.
                 keys("ctrl+tab"),

@@ -8,6 +8,7 @@ npm run lint
 npm test
 npm run build
 cd ../..
+node --test .github/scripts/ apps/desktop/scripts/
 cargo fmt --all --check
 CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --keep-going
 cargo test --workspace

@@ -43,7 +43,8 @@
   Sky-Dev's code. It is checked after the download and again each time the model is
   loaded. A file that does not match is deleted. It is only downloaded over a secure
   connection.
-- CI has read-only access to the repository.
+- CI has read-only access to the repository. Only the job that writes the draft of a release
+  may write, and it runs for nothing but a tag of the owner.
 
 ## The safety gate
 
@@ -253,6 +254,24 @@ What voice cannot do:
 - Your instructions are part of what the model is told. They cannot switch off the safety
   gate, which does not read them. A line that looks like a password is not saved.
 - The budget is no safety rule. If the numbers cannot be read, a task goes on.
+
+## Updates and releases
+
+- An update is only installed if it was signed with the key of the publisher. The public
+  half is in the app. The secret half is on the publisher's computer and in the secrets of
+  the repository. No other job of the workflows gets it.
+- The signature also names the version. So nobody who can change what GitHub answers can
+  pass an old version, with holes that are closed by now, off as a new one.
+- Sky-Dev never goes back to a lower version, and never installs anything while a task runs.
+- The user decides about every update. A file with a wrong signature is not installed, and
+  not offered again.
+- A release is published from exactly the files that were installed and tested before. For
+  each of them GitHub notes from which source it was built, and everybody can check that.
+- A release only comes from a tag, and only as a draft. A person publishes it.
+- The installers are not signed with a certificate yet, so Windows and macOS warn about
+  them. [RELEASING](RELEASING.md) says what is needed for that.
+- `--forget-keys` deletes the keys of all providers and does nothing else. The uninstaller
+  for Windows calls it if the user wants the data deleted.
 
 ## Reporting a problem
 
