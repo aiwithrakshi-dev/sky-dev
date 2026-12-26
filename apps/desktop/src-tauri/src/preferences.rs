@@ -68,6 +68,8 @@ pub struct Choices {
     pub keeps_pictures: bool,
     /// For a day.
     pub budget_cents: Option<u64>,
+    /// Asks GitHub once a day whether there is a newer version.
+    pub looks_for_updates: bool,
 }
 
 impl Default for Choices {
@@ -83,6 +85,7 @@ impl Default for Choices {
             keeps_history: true,
             keeps_pictures: false,
             budget_cents: None,
+            looks_for_updates: true,
         }
     }
 }

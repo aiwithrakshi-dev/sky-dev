@@ -4,6 +4,7 @@
 //! of them the task can be stopped, and the user can take over.
 
 use std::{
+    ops::RangeInclusive,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -24,8 +25,10 @@ const HOVER: Duration = Duration::from_millis(40);
 const DRAG_STEPS: u32 = 12;
 const DRAG_PACE: Duration = Duration::from_millis(15);
 /// Address bars and search fields complete what is typed. An Enter that comes too
-/// early opens what they have guessed before.
-const TIME_TO_COMPLETE: Duration = Duration::from_millis(150);
+/// early opens what they have guessed before. An app that is slow to take the text
+/// gets more time.
+const TIME_TO_COMPLETE: RangeInclusive<Duration> =
+    Duration::from_millis(150)..=Duration::from_millis(1500);
 /// Characters typed in one piece.
 const PIECE: usize = 20;
 const APP_START: Duration = Duration::from_secs(10);
@@ -365,11 +368,15 @@ impl ControlHands {
             Some(before) if !before.is_empty() => (before, Some("\n")),
             _ => (text, None),
         };
+        let mut slowest = Duration::ZERO;
         for piece in pieces(text) {
+            let start = Instant::now();
             self.type_piece(piece).await?;
+            slowest = slowest.max(start.elapsed());
         }
         if let Some(enter) = enter {
-            sleep(TIME_TO_COMPLETE).await;
+            let (least, most) = (*TIME_TO_COMPLETE.start(), *TIME_TO_COMPLETE.end());
+            sleep((slowest * 3).clamp(least, most)).await;
             self.type_piece(enter).await?;
         }
         Ok(())

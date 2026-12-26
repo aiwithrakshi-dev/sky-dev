@@ -4,7 +4,17 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, test, vi } from "vitest";
 
 import { ClearMarks } from "./ClearMarks";
-import type { Choices, DoctorStatus, Drawing, Mark, PanelStatus, Step, Task, Voice } from "./ipc";
+import type {
+  Choices,
+  DoctorStatus,
+  Drawing,
+  Mark,
+  PanelStatus,
+  Step,
+  Task,
+  Update,
+  Voice,
+} from "./ipc";
 import { Overlay } from "./Overlay";
 import { Panel } from "./Panel";
 
@@ -45,6 +55,7 @@ const CHOICES: Choices = {
   keepsHistory: true,
   keepsPictures: false,
   budgetCents: null,
+  looksForUpdates: true,
 };
 
 /** Stands in for the core, and returns the commands that were called. */
@@ -58,6 +69,7 @@ function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => 
     speechHere: false,
     voice: QUIET,
     shortcut: "Ctrl+Space",
+    update: null,
     allowed: true,
     hears: true,
     mode: "control",
@@ -875,6 +887,284 @@ test("at the bottom of a display, the cards are above the pill", async () => {
   expect(cards()).not.toContain("flex-col-reverse");
   await show({ ...WORKING, below: true });
   expect(cards()).toContain("flex-col-reverse");
+});
+
+/** The line that offers version 1.2.3, if it is there. */
+const offer = () => screen.queryByRole("region", { name: "Update" });
+
+test("offers a newer version in one line, and leaves the keyboard to the pill", async () => {
+  core({ update: "1.2.3" });
+  render(<Panel />);
+  const line = await box();
+  await vi.waitFor(() => {
+    expect(document.activeElement).toBe(line);
+  });
+  const notice = within(screen.getByRole("region", { name: "Update" }));
+  expect(notice.getByText("Sky-Dev 1.2.3 is ready.")).toBeTruthy();
+  expect(notice.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
+    "Update",
+    "Later",
+  ]);
+  // Someone who hears the screen is told about it, and keeps the line as well.
+  expect(offer()?.closest("[role=status]")).toBeTruthy();
+});
+
+test("offers an update only while nothing runs and no other card is there", async () => {
+  const { answer } = core({ update: "1.2.3" });
+  render(<Panel />);
+  await box();
+  expect(offer()).toBeTruthy();
+
+  const question = { id: 2, text: "Which Ana?", permission: null, theirs: null, budget: null };
+  for (const task of [WORKING, { ...WORKING, phase: "paused" }, { ...IDLE, question }] as Task[]) {
+    await show(task);
+    expect(offer()).toBeNull();
+    await show(IDLE);
+    expect(offer()).toBeTruthy();
+  }
+  // What a task has left stays until the user puts it away.
+  const result = { worked: true, text: "The mail to Ana is sent." };
+  await show({ ...IDLE, phase: "ended", request: "Reply to Ana", result });
+  expect(offer()).toBeNull();
+  press("Clear");
+  expect(offer()).toBeTruthy();
+
+  await hear({ state: "listening", heard: "Open", note: "Say a little more." });
+  expect(offer()).toBeNull();
+  await hear({ problem: { text: "Sky-Dev found no microphone.", help: "retry" } });
+  expect(offer()).toBeNull();
+  await hear({});
+  expect(offer()).toBeTruthy();
+  press("Options");
+  expect(offer()).toBeNull();
+  press("Options");
+  expect(offer()).toBeTruthy();
+
+  // The user changes something in the settings, and comes back.
+  answer.allowed = false;
+  fireEvent.focus(window);
+  await screen.findByRole("button", { name: "Allow" });
+  expect(offer()).toBeNull();
+  Object.assign(answer, { allowed: true, missing: "Choose a Planner model first." });
+  fireEvent.focus(window);
+  await screen.findByText("Choose a Planner model first.");
+  expect(offer()).toBeNull();
+});
+
+test("a message about something that did not work comes before an update", async () => {
+  const refusal = "Sky-Dev could not start. Try again.";
+  core(
+    { update: "1.2.3" },
+    {
+      start_task: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+        throw refusal;
+      },
+    },
+  );
+  render(<Panel />);
+  await box();
+  type("What should Sky-Dev do?", "Reply to Ana");
+  press("Play");
+  expect(await screen.findByText(refusal)).toBeTruthy();
+  expect(offer()).toBeNull();
+});
+
+test("what a Mac still has to allow comes before an update", async () => {
+  const permissions: DoctorStatus["permissions"] = [
+    { permission: "accessibility", access: "denied", required: true },
+  ];
+  const { answer } = core(
+    { update: "1.2.3" },
+    { doctor_status: () => ({ permissions, blockedWindows: [] }) },
+  );
+  render(<Panel />);
+  await screen.findByRole("button", { name: "Allow Accessibility" });
+  // The style sheet hides it then, and the test environment has none.
+  const place = () => offer()?.closest(".peer-not-empty\\:hidden");
+  expect(place()?.matches(".peer:not(:empty) ~ *")).toBe(true);
+
+  cleanup();
+  core({ ...answer });
+  render(<Panel />);
+  await box();
+  expect(place()?.matches(".peer:empty ~ *")).toBe(true);
+});
+
+test("an update can wait until another day", async () => {
+  const { answer, called } = core(
+    { update: "1.2.3" },
+    {
+      put_off_update: () => {
+        answer.update = null;
+      },
+    },
+  );
+  render(<Panel />);
+  const line = await box();
+  screen.getByRole("button", { name: "Later" }).focus();
+  press("Later");
+  expect(called("put_off_update")).toBe(true);
+  // The button goes away, so the keyboard is in the pill again.
+  expect(document.activeElement).toBe(line);
+  await vi.waitFor(() => {
+    expect(offer()).toBeNull();
+  });
+  expect(called("install_update")).toBe(false);
+
+  // The next day the core offers it again.
+  answer.update = "1.2.3";
+  fireEvent.focus(window);
+  expect(await screen.findByText("Sky-Dev 1.2.3 is ready.")).toBeTruthy();
+});
+
+test("offers an update beside everything else if the user has asked for it", async () => {
+  const { answer } = core({ update: "1.2.3", missing: "Choose a Planner model first." });
+  render(<Panel />);
+  await box();
+  expect(offer()).toBeNull();
+  // They choose it in the menu of the icon.
+  await act(() => emit("update-asked"));
+  expect(await screen.findByText("Sky-Dev 1.2.3 is ready.")).toBeTruthy();
+  const result = { worked: true, text: "The mail to Ana is sent." };
+  await show({ ...IDLE, phase: "ended", request: "Reply to Ana", result });
+  expect(offer()).toBeTruthy();
+  expect(screen.getByText(result.text)).toBeTruthy();
+
+  // From then on it waits for its turn again.
+  answer.update = null;
+  press("Later");
+  await vi.waitFor(() => {
+    expect(offer()).toBeNull();
+  });
+  answer.update = "1.2.4";
+  answer.missing = null;
+  fireEvent.focus(window);
+  await vi.waitFor(() => {
+    expect(screen.queryByText("Choose a Planner model first.")).toBeNull();
+  });
+  expect(offer()).toBeNull();
+  press("Clear");
+  expect(screen.getByText("Sky-Dev 1.2.4 is ready.")).toBeTruthy();
+});
+
+test("does not offer an update again that was no good", async () => {
+  const refusal = "The signature of the update is wrong, so it was not installed.";
+  const { answer } = core(
+    { update: "1.2.3" },
+    {
+      install_update: () => {
+        answer.update = null;
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+        throw refusal;
+      },
+      update_status: () => ({ state: "none", checked: 1_798_300_000, refused: true }),
+    },
+  );
+  render(<Panel />);
+  const line = await box();
+  press("Update");
+  expect(await screen.findByText(refusal)).toBeTruthy();
+  expect(screen.queryByText("Sky-Dev 1.2.3 is ready.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+  press("OK");
+  expect(offer()).toBeNull();
+  expect(document.activeElement).toBe(line);
+});
+
+test("updates from the bar, and shows in the same line how far it is", async () => {
+  let update: Update = { state: "downloading", version: "1.2.3", percent: null };
+  const { calls, called } = core(
+    { update: "1.2.3" },
+    // It does not return if it works, because the app is closed.
+    { install_update: () => new Promise(() => undefined), update_status: () => update },
+  );
+  const asked = () => calls.filter(([name]) => name === "update_status").length;
+  render(<Panel />);
+  const line = await box();
+  vi.useFakeTimers();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  // As long as it is only offered, there is nothing to ask.
+  expect(asked()).toBe(0);
+
+  screen.getByRole("button", { name: "Update" }).focus();
+  press("Update");
+  expect(called("install_update")).toBe(true);
+  expect(document.activeElement).toBe(line);
+  expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Later" })).toBeNull();
+  const progress = screen.getByRole("progressbar", { name: "Downloading Sky-Dev 1.2.3…" });
+  expect(offer()?.contains(progress)).toBe(true);
+  // Nobody knows yet how much there is.
+  expect(progress.hasAttribute("value")).toBe(false);
+
+  update = { state: "downloading", version: "1.2.3", percent: 42 };
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(asked()).toBe(1);
+  expect(progress).toHaveProperty("value", 42);
+  expect(screen.getByText("42%")).toBeTruthy();
+  update = { state: "installing", version: "1.2.3" };
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText("Sky-Dev closes now and opens again by itself.")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+test("says why an update did not work, and offers it again", async () => {
+  const refusal = "Sky-Dev could not reach GitHub. Check your internet connection, then try again.";
+  const update: Update = { state: "ready", version: "1.2.3", notes: "" };
+  core(
+    { update: "1.2.3" },
+    {
+      install_update: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+        throw refusal;
+      },
+      update_status: () => update,
+    },
+  );
+  render(<Panel />);
+  await box();
+  press("Update");
+  const message = await screen.findByText(refusal);
+  expect(offer()?.contains(message)).toBe(true);
+  expect(screen.getByText("Sky-Dev 1.2.3 is ready.")).toBeTruthy();
+  await vi.waitFor(() => {
+    expect(screen.getByRole("button", { name: "Update" })).toHaveProperty("disabled", false);
+  });
+  expect(screen.getByRole("button", { name: "Later" })).toBeTruthy();
+});
+
+test("still says what came of an update when a task was there meanwhile", async () => {
+  const refusal =
+    "A task has started in the meantime. The update is downloaded: press the button again when the task has ended.";
+  let refuse: (message: string) => void = () => undefined;
+  let update: Update = { state: "downloading", version: "1.2.3", percent: 90 };
+  core(
+    { update: "1.2.3" },
+    {
+      install_update: () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+      update_status: () => update,
+    },
+  );
+  render(<Panel />);
+  await box();
+  press("Update");
+  // They say something while it is downloaded.
+  await show(WORKING);
+  expect(offer()).toBeNull();
+  update = { state: "ready", version: "1.2.3", notes: "" };
+  await act(async () => {
+    refuse(refusal);
+    await new Promise((done) => setTimeout(done));
+  });
+  expect(screen.queryByText(refusal)).toBeNull();
+
+  await show(IDLE);
+  expect(screen.getByText(refusal)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Update" })).toHaveProperty("disabled", false);
 });
 
 const NOTHING_DRAWN: Drawing = {

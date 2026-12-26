@@ -26,6 +26,7 @@ import { QuestionCard } from "./QuestionCard";
 import { SystemPermissions } from "./SystemPermissions";
 import { isRunning, wordsOf } from "./task";
 import { bad, button, link, muted, quietButton, sheet } from "./ui";
+import { UpdateNotice } from "./UpdateNotice";
 import { OutcomeText, useAction } from "./useAction";
 
 interface Setup {
@@ -41,6 +42,8 @@ interface Setup {
   caution: Caution;
   /** Private mode: Sky-Dev sees nothing else. */
   onlyApp: KnownApp | null;
+  /** The newer version that there is to offer. */
+  update: string | null;
 }
 
 /** Whether the keyboard is in this window. */
@@ -74,9 +77,12 @@ export function Panel() {
   const [pending, setPending] = useState<string | null>(null);
   /** The user has put the finished task away. */
   const [putAway, setPutAway] = useState(false);
+  /** The user has chosen the update in the menu of the icon. */
+  const [asked, setAsked] = useState(false);
   const { busy, outcome, run } = useAction();
   const hasKeyboard = useKeyboard();
   const allowedBefore = useRef<boolean | null>(null);
+  const pill = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     const { task, voice, mode: saved, ...setup } = await getPanelStatus();
@@ -97,6 +103,13 @@ export function Panel() {
       }),
       listen<Voice>("voice", ({ payload }) => {
         setVoice(payload);
+      }),
+      listen("update-asked", () => {
+        void run(async () => {
+          await load();
+          setAsked(true);
+          return null;
+        });
       }),
     ];
     // The user may come back from the settings.
@@ -165,6 +178,17 @@ export function Panel() {
   // the bar covers as little of it as it can.
   const folded = running && task.mode === "guide" && !hasKeyboard && task.warning === null;
 
+  // An update can wait until there is no other card, so that it pushes none away.
+  const others = [setup.missing, task.question, voice.problem, voice.heard, voice.note, outcome];
+  const canOffer =
+    setup.allowed &&
+    !running &&
+    !options &&
+    (task.phase === "idle" || putAway) &&
+    others.every((card) => card === null);
+  // Until it is put off or gone.
+  if (asked && setup.update === null) setAsked(false);
+
   // At the bottom of a display the cards are above the pill, which stays where
   // it is. For the keyboard and for screen readers it still comes first.
   return (
@@ -179,7 +203,7 @@ export function Panel() {
         className={`flex shrink-0 px-3 pt-1 pb-3 ${task.below ? "flex-col-reverse" : "flex-col"}`}
       >
         <h1 className="sr-only">Ask Sky-Dev</h1>
-        <div className={`sticky z-10 ${task.below ? "bottom-0" : "top-0"}`}>
+        <div ref={pill} className={`sticky z-10 ${task.below ? "bottom-0" : "top-0"}`}>
           <Bar
             task={task}
             voice={voice}
@@ -251,7 +275,11 @@ export function Panel() {
           speech={setup.speech}
           speechHere={setup.speechHere}
         />
-        {setup.allowed && !running && <SystemPermissions />}
+        {setup.allowed && !running && (
+          <div className="peer">
+            <SystemPermissions />
+          </div>
+        )}
         {task.question && (
           <div className={sheet}>
             <QuestionCard
@@ -279,6 +307,14 @@ export function Panel() {
             <OutcomeText outcome={outcome} />
           </div>
         )}
+        {/* Only its own card knows whether a Mac still has to allow something. */}
+        <div className={asked ? undefined : "peer-not-empty:hidden"}>
+          <UpdateNotice
+            version={canOffer || asked ? setup.update : null}
+            onPress={() => pill.current?.querySelector("textarea")?.focus()}
+            onChange={load}
+          />
+        </div>
       </div>
     </main>
   );

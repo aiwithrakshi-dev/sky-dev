@@ -4,7 +4,7 @@ A desktop voice-and-screen agent for macOS and Windows, by MyDesignNexus. You
 say or type what you want. Sky-Dev looks at the screen, plans with a model you
 choose and pay for directly, and clicks and types for you.
 
-**Status: Phase 7.** Give Sky-Dev a task, typed or spoken, and it looks at your
+**Status: Phase 8.** Give Sky-Dev a task, typed or spoken, and it looks at your
 screen, plans each step with your own model, and works in one of four modes:
 
 | Mode | What it does |
@@ -13,6 +13,33 @@ screen, plans each step with your own model, and works in one of four modes:
 | Guide | Shows you how, one step at a time. You click and type yourself |
 | Background | Works in one window. Your mouse and keyboard stay yours |
 | Preview | Shows each step on the screen. Touches nothing |
+
+## Get it
+
+Download it from the [releases](https://github.com/aiwithrakshi-dev/sky-dev/releases):
+
+| Your computer | The file that ends in |
+|---|---|
+| Windows 10 (22H2) or 11 | `_x64-setup.exe` |
+| Windows 11 on an ARM processor, such as Snapdragon | `_arm64-setup.exe`. It cannot turn speech into text by itself, so that needs a provider |
+| Mac with macOS 13 or newer | `_universal.dmg`. Open it and drag Sky-Dev into Applications |
+
+**New versions.** Once a day Sky-Dev asks GitHub whether there is a newer one. If so, the
+bar and the settings offer it, and one click installs it. Your settings, keys and history
+stay. Sky-Dev never updates by itself, and you can turn the daily look off under General.
+
+**Removing it.** On Windows, remove it under Settings, Apps. If you tick "Delete the
+application data", your settings, history, speech models and keys are deleted as well. On a
+Mac, first run this in the Terminal to delete the keys, then put Sky-Dev into the bin:
+
+```sh
+/Applications/Sky-Dev.app/Contents/MacOS/sky-dev --forget-keys
+```
+
+Its data is in the folders `com.aiwithrakshi.Sky-Dev` under `~/Library/Application Support`,
+`~/Library/WebKit`, `~/Library/Caches` and `~/Library/Logs`.
+
+## Using it
 
 Sky-Dev opens as one small pill. The first time, it asks once whether it may use
 the computer. After that you type a task and press Play, or you say it. Pause
@@ -191,9 +218,13 @@ Sky-Dev cannot be compiled on that PC while it is on.
 - [ARCHITECTURE](ARCHITECTURE.md): how the code is laid out
 - [SECURITY](SECURITY.md) and [PRIVACY](PRIVACY.md)
 - [CONTRIBUTING](CONTRIBUTING.md): checks to run before a commit
+- [RELEASING](RELEASING.md): how a new version reaches everybody
+- [Changelog](../CHANGELOG.md): what is new in each version
 - [Ten everyday tasks](../tests/manual.md): how Control, Background, Guide and voice
   are tested
 
 ## Licence
 
-[MIT](../LICENSE)
+[MIT](../LICENSE). The licences of the open-source parts are in the app, under Settings,
+General, Open-source licences. See also
+[THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md).
