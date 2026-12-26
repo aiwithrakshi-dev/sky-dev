@@ -224,6 +224,10 @@ impl View {
     }
 
     pub fn set_away(&mut self) {
+        // They may be looking for their password. The line stays locked.
+        if self.is_at_a_secret() {
+            return;
+        }
         self.set_activity(
             "You are in another app. Sky-Dev waits until you go back. To go on where you are now, press “Go on here”.",
         );
@@ -239,6 +243,14 @@ impl View {
         self.phase = Phase::YourTurn;
         self.away = false;
         self.step_aloud()
+    }
+
+    /// They are in the app of the step again, which has been read out before.
+    pub fn is_back(&mut self) {
+        if self.away && self.phase == Phase::Working {
+            self.away = false;
+            self.phase = Phase::YourTurn;
+        }
     }
 
     pub fn is_their_turn(&self) -> bool {
@@ -640,6 +652,9 @@ mod tests {
         view.your_turn();
         let refused = Words::Refused(NOT_AT_THIS_STEP);
         assert_eq!(view.takes_words_as("correct horse battery"), refused);
+        // They look for it in another app.
+        view.set_away();
+        assert_eq!(view.takes_words_as("correct horse battery"), refused);
         view.pause(false);
         assert_eq!(view.takes_words_as("correct horse battery"), refused);
         // The next one is planned already.
@@ -680,6 +695,13 @@ mod tests {
         assert!(view.away && view.activity.contains("Go on here"));
         view.set_activity("Looking at the screen…");
         assert!(!view.away);
+        // They leave while a step waits for them.
+        view.add_step(&report(1, None));
+        view.your_turn();
+        view.set_away();
+        assert!(view.away && !view.is_their_turn());
+        view.is_back();
+        assert!(!view.away && view.is_their_turn());
         view.set_away();
         view.end(false, "Stopped.".to_owned());
         assert!(!view.away);

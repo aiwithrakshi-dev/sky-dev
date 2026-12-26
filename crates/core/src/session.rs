@@ -13,7 +13,7 @@ use sky_platform::{KNOWS_WHERE_CLICKS_GO, Point, Rect, UserEvent, UserInput};
 use sky_providers::CancellationToken;
 use tokio::{
     sync::{Notify, watch},
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 use crate::Caution;
@@ -58,6 +58,9 @@ struct Guided {
     input: Vec<UserEvent>,
     /// When they last did anything at all, also moving the mouse.
     last_sign: Instant,
+    /// The same, but only what Sky-Dev was told of. If the system knows of
+    /// something later, nobody can say what it was.
+    accounted: Instant,
     /// When they said or pressed that a step is done.
     did_it: Option<Instant>,
     /// They hold the talk shortcut, so the keys are no step.
@@ -85,6 +88,7 @@ impl Default for Guided {
         Self {
             input: Vec::new(),
             last_sign: now(),
+            accounted: now(),
             did_it: None,
             talking: false,
             typed_to_us: false,
@@ -94,6 +98,13 @@ impl Default for Guided {
             unseen: None,
             hidden: false,
         }
+    }
+}
+
+impl Guided {
+    fn heard_of(&mut self, at: Instant) {
+        self.accounted = at;
+        self.last_sign = self.last_sign.max(at);
     }
 }
 
@@ -128,7 +139,7 @@ impl Session {
     pub fn resume(&self) {
         {
             let mut guided = self.guided();
-            guided.last_sign = now();
+            guided.heard_of(now());
             // Pressing a button is not typing.
             guided.typed_to_us = false;
         }
@@ -154,7 +165,7 @@ impl Session {
     /// Changes the task while it runs. Takes priority over the current plan,
     /// and continues a paused task.
     pub fn instruct(&self, text: String) {
-        self.guided().last_sign = now();
+        self.guided().heard_of(now());
         self.queue().push_back(text);
         self.arrived.notify_one();
         self.resume();
@@ -186,7 +197,7 @@ impl Session {
     /// system waits for it.
     pub fn notice(&self, event: UserEvent) {
         let mut guided = self.guided();
-        guided.last_sign = event.at;
+        guided.heard_of(event.at);
         if self.is_paused() {
             return;
         }
@@ -225,7 +236,7 @@ impl Session {
     pub fn did_it(&self, at: Instant) {
         let mut guided = self.guided();
         guided.did_it = Some(at);
-        guided.last_sign = now();
+        guided.heard_of(now());
         // They may have pressed the button with the keyboard.
         guided.typed_to_us = false;
     }
@@ -270,6 +281,31 @@ impl Session {
     /// A control shows that they did something that no event told of.
     pub(crate) fn saw_them(&self) {
         self.guided().last_sign = now();
+    }
+
+    /// Returns once they have written nothing for so long, or have clicked
+    /// somewhere, or have something to say.
+    pub(crate) async fn until_they_have_typed(&self, quiet: Duration) {
+        loop {
+            let last = self.with_input(|input| {
+                let mut input = input.iter().rev().filter(|event| !event.in_our_window);
+                let last = input.find(|event| {
+                    matches!(
+                        event.input,
+                        UserInput::KeyDown { .. } | UserInput::ButtonDown { .. }
+                    )
+                });
+                (last.copied(), 0)
+            });
+            let typed = last.filter(|last| matches!(last.input, UserInput::KeyDown { .. }));
+            let left = typed.map_or(Duration::ZERO, |last| {
+                quiet.saturating_sub(now().saturating_duration_since(last.at))
+            });
+            if left.is_zero() || self.has_instructions() {
+                return;
+            }
+            sleep(left).await;
+        }
     }
 
     /// Whether they did anything since the last look.
@@ -317,8 +353,8 @@ impl Session {
     pub(crate) fn last_used(&self, at: Option<Instant>, sees_a_window: bool) {
         let mut guided = self.guided();
         let was_hidden = std::mem::replace(&mut guided.hidden, !sees_a_window);
-        if let Some(at) = at.filter(|at| *at > guided.last_sign + TIME_TO_TELL) {
-            guided.last_sign = at;
+        if let Some(at) = at.filter(|at| *at > guided.accounted + TIME_TO_TELL) {
+            guided.heard_of(at);
             if sees_a_window && !was_hidden {
                 guided.unseen = Some(at);
                 guided.begun = true;

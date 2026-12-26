@@ -69,8 +69,8 @@ It takes and sends pictures after each step, as in the other modes, and when you
 done something else in the same app. It does not take any while the guide is paused, or
 while you are in another app, unless the step itself has led you there. A click on the
 taskbar does that, for example. What you click and type in the other app never counts
-as the step. If you press **I did it**, **Go on here** or **I need help** or ask
-something while you are there, Sky-Dev looks at that app.
+as the step. If you press **I did it**, **Go on here**, **I have done it** or **I need
+help**, or ask something while you are there, Sky-Dev looks at that app.
 
 Nobody can tell for sure why an app has come to the front. If one opens by itself within
 20 seconds after a step, and you have done nothing else since, Sky-Dev takes it for what

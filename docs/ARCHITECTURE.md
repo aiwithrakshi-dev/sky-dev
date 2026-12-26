@@ -183,8 +183,10 @@ contents, has moved or is gone.
 - `Here` in `here.rs` knows where a guide goes on: in the window that was looked at last,
   and in one that the step before has brought up. That is a new window within 20 seconds,
   or within 3 seconds one that was open before, as long as the user has begun nothing
-  else since. The agent watches for them while the model plans, too (`keep_track`).
+  else since. The agent watches for them while the model plans, too (`keep_track`). When
+  a dialog of another program closes, the guide goes back to where it was.
   Everything else is the user's own business until they are back, or press "Go on here".
+  The taskbar and the desktop belong to File Explorer, and are not the way back to a folder.
 - A picture that was taken in the moment in which they left is thrown away.
 - While the bar has the keyboard, nobody can tell which window is in front. Then the one
   behind the bar counts (`Desktop::behind_the_bar`).
@@ -192,7 +194,7 @@ contents, has moved or is gone.
   of the last input (`Input::idle_for`) at least says that somebody is there. A swipe to
   another desktop sends none either, but then the app from before has no window left in the
   list of the system.
-- `tests/fake-desktop/tests/guide.rs` lets a pretend user do 150 guides in any order they
+- `tests/fake-desktop/tests/guide.rs` lets a pretend user do forty guides in any order they
   like, and fails if Sky-Dev ever looks at an app that they went to by themselves.
 - What was done before the step was shown counts if it was a click, because a user
   can be faster than a model. A field that was filled in meanwhile is not shown at all.

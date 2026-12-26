@@ -193,6 +193,15 @@ impl MailApp {
         vec![SWITCH, SWITCH, KEY_UP, KEY_UP]
     }
 
+    /// This window is in front now, and nothing tells how it came there.
+    pub fn is_in(&self, app: &str, title: &str) {
+        self.state().elsewhere = Some(OpenWindow {
+            id: window_of(&format!("{app}, {title}")),
+            app: app.to_owned(),
+            title: title.to_owned(),
+        });
+    }
+
     /// Something happens while the screen is looked at for the nth time.
     pub fn when_looked(&self, nth: u32, action: impl FnOnce() + Send + 'static) {
         *self.when_looked.lock().unwrap() = Some((nth, Box::new(action)));

@@ -234,6 +234,7 @@ impl Person for PanelPerson {
             Event::Away => {
                 view::update(&self.app, view::View::set_away);
             }
+            Event::Back => view::update(&self.app, view::View::is_back),
             Event::Step(report) => {
                 let mut again = None;
                 view::update(&self.app, |view| {

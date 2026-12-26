@@ -15,8 +15,8 @@ use windows::Win32::{
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_LMENU, VK_LWIN, VK_MENU, VK_RMENU,
-            VK_RWIN, VK_TAB,
+            GetAsyncKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LWIN, VK_MENU,
+            VK_RMENU, VK_RWIN, VK_TAB,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT,
@@ -140,14 +140,16 @@ fn report(input: UserInput, in_our_window: bool) {
 }
 
 /// Whether a key is one of those that bring another app to the front: Alt, and
-/// Tab while it is held, or anything together with the Windows key.
+/// Tab while it is held, or anything together with the Windows key. AltGr is
+/// none: it is for writing, and arrives as a left Ctrl and a right Alt.
 fn switches_apps(key: &KBDLLHOOKSTRUCT) -> bool {
     const ALT: [VIRTUAL_KEY; 3] = [VK_MENU, VK_LMENU, VK_RMENU];
     const WINDOWS: [VIRTUAL_KEY; 2] = [VK_LWIN, VK_RWIN];
     let is = |wanted: VIRTUAL_KEY| key.vkCode == u32::from(wanted.0);
     // SAFETY: takes no pointers.
     let is_held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0.into()) } < 0;
-    ALT.into_iter().any(is)
+    let is_alt_gr = is(VK_RMENU) && is_held(VK_LCONTROL);
+    ALT.into_iter().any(is) && !is_alt_gr
         || is(VK_TAB) && key.flags.contains(LLKHF_ALTDOWN)
         || WINDOWS.into_iter().any(|key| is(key) || is_held(key))
 }

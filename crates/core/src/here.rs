@@ -10,7 +10,12 @@ use std::time::{Duration, Instant};
 
 use sky_platform::OpenWindow;
 
-use crate::{Session, follow::are_of_one_app, session::now};
+use crate::{
+    Session,
+    follow::are_of_one_app,
+    gate::{START_MENUS, is_any},
+    session::now,
+};
 
 /// How long an app may take to open after the step that opens it. What comes up
 /// later has nothing to do with it.
@@ -18,6 +23,10 @@ const TIME_TO_OPEN: Duration = Duration::from_secs(20);
 /// The same for a window that was open before, such as a browser that shows
 /// another page. It only has to come to the front.
 const TIME_TO_COME_UP: Duration = Duration::from_secs(3);
+
+/// Programs of Windows that only ask something for another one: which app to open
+/// a file with, or which printer to use.
+const DIALOGS: &[&str] = &["openwith", "pickerhost", "printdialog"];
 
 #[derive(Debug, Default)]
 pub(crate) struct Here {
@@ -33,6 +42,9 @@ pub(crate) struct Here {
     done_at: Option<Instant>,
     /// Since when they have been seen in another app.
     away_since: Option<Instant>,
+    /// Where the guide was before a step led to another app. That one may be no
+    /// more than a dialog, such as the one for printing, and close.
+    before: Option<OpenWindow>,
 }
 
 impl Here {
@@ -42,6 +54,11 @@ impl Here {
 
     /// The guide goes on in this window. `None` if nobody can tell.
     pub fn is_in(&mut self, front: Option<OpenWindow>, open: Vec<OpenWindow>, pauses: u64) {
+        if let (Some(was), Some(is)) = (self.windows.first(), &front)
+            && !are_of_one_app(was, is)
+        {
+            self.before = Some(was.clone());
+        }
         self.windows = front.into_iter().collect();
         self.open = open;
         self.pauses = pauses;
@@ -94,16 +111,29 @@ impl Here {
             && !session.has_begun()
     }
 
-    /// Whether the user has gone to another desktop. A swipe on a touchpad does
-    /// that, and no event tells of it. But the app from before has left all of
-    /// its windows there: no system lists those of another desktop.
-    pub fn is_left_behind(&self, open_now: &[OpenWindow]) -> bool {
-        let has_one = |here: &OpenWindow, windows: &[OpenWindow]| {
-            windows.iter().any(|window| window.app == here.app)
+    /// Whether the window from before is not listed any more.
+    pub fn is_gone(&self, open_now: &[OpenWindow]) -> bool {
+        let is_in = |here: &OpenWindow, windows: &[OpenWindow]| {
+            windows.iter().any(|window| window.id == here.id)
         };
         self.windows
             .first()
-            .is_some_and(|here| has_one(here, &self.open) && !has_one(here, open_now))
+            .is_some_and(|here| is_in(here, &self.open) && !is_in(here, open_now))
+    }
+
+    /// The same if nothing else explains it than that the user has gone to
+    /// another desktop: a swipe on a touchpad does that, no event tells of it,
+    /// and no system lists the windows of another desktop.
+    pub fn is_left_behind(&self, open_now: &[OpenWindow]) -> bool {
+        let closes_by_itself =
+            |here: &OpenWindow| is_any(&here.app, START_MENUS) || is_any(&here.app, DIALOGS);
+        self.is_gone(open_now) && !self.windows.first().is_some_and(closes_by_itself)
+    }
+
+    /// Whether this may be where the guide was before a step led elsewhere.
+    pub fn came_from(&self, front: &OpenWindow) -> bool {
+        let is_it = |before: &OpenWindow| are_of_one_app(before, front);
+        self.before.as_ref().is_some_and(is_it)
     }
 
     pub fn takes_in(&mut self, front: &OpenWindow) {

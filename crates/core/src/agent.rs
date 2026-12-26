@@ -48,6 +48,9 @@ const TICK: Duration = Duration::from_millis(150);
 /// How long a control may take to appear that a step before it brings up.
 const TIME_TO_APPEAR: Duration = Duration::from_secs(3);
 const LOOK_AGAIN: Duration = Duration::from_millis(300);
+/// Whoever is in another app for so long has gone there for something else than
+/// the step.
+const TIME_TO_BE_AWAY: Duration = Duration::from_secs(1);
 /// How often Sky-Dev looks whether the user is back from another app.
 const LOOK_FOR_THEM: Duration = Duration::from_millis(500);
 /// While the system asks for a password, it hides the screen. The user needs a
@@ -243,6 +246,8 @@ pub enum Event {
     YourTurn,
     /// In a guide: the user is in another app, and Sky-Dev waits for them.
     Away,
+    /// In a guide: they are back where the step is.
+    Back,
     /// The model named in the settings used this much.
     PlannerUsed(Usage, Timing),
     DeciderUsed(Usage, Timing),
@@ -479,8 +484,8 @@ struct Led<'a> {
     session: &'a Session,
     here: &'a mut Here,
     says_so: &'a mut bool,
-    /// Before it was shown they have clicked at most, and pressed no key.
-    only_clicked: bool,
+    /// What they did before it was shown may have led them to another app.
+    left_by_a_key: bool,
 }
 
 /// A question to the Decider that is not answered yet.
@@ -1051,14 +1056,18 @@ impl Agent {
         if here.knows(front) {
             return true;
         }
-        if !here.may_have_brought(front, session)
-            || here.is_left_behind(&self.desktop.open_windows().await)
-        {
+        let (brought, came_from) = (here.may_have_brought(front, session), here.came_from(front));
+        if !brought && !came_from {
             return false;
         }
-        tracing::info!("a step has brought up another app");
-        here.takes_in(front);
-        true
+        let open = self.desktop.open_windows().await;
+        // A dialog of another program is gone once it was answered.
+        if brought && !here.is_left_behind(&open) || came_from && here.is_gone(&open) {
+            tracing::info!(brought, "the guide goes on in another app");
+            here.takes_in(front);
+            return true;
+        }
+        false
     }
 
     /// Notes what comes up by itself while the model plans a guide. By the time
@@ -1138,7 +1147,12 @@ impl Agent {
                         reach.said = Some(prompt::answered(question, &answer));
                         after
                     }
-                    Err(after) => after,
+                    Err(after) => {
+                        // "I have done it" means the same as "I did it". They may
+                        // have signed in in the browser that opened for that.
+                        reach.says_so |= matches!(after, After::Result { failed: false, .. });
+                        after
+                    }
                 };
             }
             Action::Wait(time) => {
@@ -1528,6 +1542,10 @@ impl Agent {
                 .element(now.id)
                 .filter(|_| !reach.used.contains(&use_of_it) && may_be_theirs());
             if follow::is_done(&movement, planned, now) {
+                // Half a letter is nothing to go on with.
+                if matches!(movement, Move::TypeText(_)) && now.focused {
+                    session.until_they_have_typed(follow::THINKING).await;
+                }
                 session.with_input(|input| ((), follow::used_by(&movement, now, input)));
                 return After::worked("The person has already done this step.");
             }
@@ -1573,8 +1591,8 @@ impl Agent {
             Box::pin(async move { self.has_doubts(&task, &description, &place).await })
         });
 
-        let presses = |event: &UserEvent| matches!(event.input, UserInput::KeyDown { .. });
-        let only_clicked = !session.with_input(|input| (input.iter().any(presses), 0));
+        // Asked before the keys are forgotten.
+        let left_by_a_key = session.with_input(|input| (follow::may_have_left_by_a_key(input), 0));
         if !check.follows {
             session.forget_keys();
         }
@@ -1601,7 +1619,7 @@ impl Agent {
             session,
             here: &mut reach.here,
             says_so: &mut reach.says_so,
-            only_clicked,
+            left_by_a_key,
         };
         let after = self.until_done(led, doubt).await;
         reach.typed |= matches!(step.action, Action::Fill { .. });
@@ -1632,6 +1650,12 @@ impl Agent {
         {
             sleep(LOOK_AGAIN).await;
             self.until_they_are_back(here, check.session).await;
+            // It may have ended because nobody comes back.
+            if check.session.has_instructions()
+                || check.session.alone_for() >= self.settings.patience
+            {
+                break;
+            }
             match self.desktop.observe().await {
                 // Unless they have left in this very moment.
                 Ok(now) if now.in_front().is_none_or(|front| here.knows(&front)) => {
@@ -1657,7 +1681,7 @@ impl Agent {
             session,
             here,
             says_so,
-            only_clicked,
+            left_by_a_key,
         } = led;
         let mut pauses = session.pauses();
         // Otherwise it is shown once they go on.
@@ -1684,7 +1708,7 @@ impl Agent {
         let mut front = self.keep_up(&mut follow, here, session).await;
         if follow.is_away() {
             let done_at = session.with_input(|input| {
-                let done = only_clicked && follow.has_led_away(input);
+                let done = !left_by_a_key && follow.has_led_away(input);
                 (input.last().filter(|_| done).map(|event| event.at), 0)
             });
             let has_led_away = match done_at {
@@ -1700,6 +1724,8 @@ impl Agent {
         }
         // Nobody knows what has happened in the meantime.
         let mut was_paused = false;
+        // Since when they have been in another app, and whether they were told.
+        let mut away: Option<(Instant, bool)> = None;
 
         loop {
             match &mut doubt {
@@ -1734,7 +1760,11 @@ impl Agent {
             if session.takes_did_it(shown) {
                 *says_so = true;
                 here.step_is_over(None);
-                return After::worked("The person says that this step is done. Check the effect.");
+                return After::worked(if follow.is_away() {
+                    "The person says to go on in the app that is in front now. Look whether this step was done."
+                } else {
+                    "The person says that this step is done. Check the effect."
+                });
             }
             let mut until = now();
             let followed = session.with_input(|input| match follow.look(input, now()) {
@@ -1765,6 +1795,22 @@ impl Agent {
 
             front = self.keep_up(&mut follow, here, session).await;
             session.set_elsewhere(follow.is_away());
+            // On the way to an app, they are at the taskbar for a moment. And the
+            // step may have led there, and is over once it has settled.
+            let is_elsewhere =
+                follow.is_away() && !session.with_input(|input| (follow.is_settling(input), 0));
+            away = match away {
+                _ if session.is_paused() => None,
+                Some((_, true)) if !follow.is_away() => {
+                    self.person.tell(Event::Back);
+                    None
+                }
+                Some((since, false)) if is_elsewhere && now() >= since + TIME_TO_BE_AWAY => {
+                    self.person.tell(Event::Away);
+                    Some((since, true))
+                }
+                known => is_elsewhere.then(|| known.unwrap_or((now(), false))),
+            };
             // While the bar has the keyboard, nobody knows what is behind it.
             let is_back = was_paused && front.is_some();
             if (is_back || followed == Some(false)) && !follow.is_away() {

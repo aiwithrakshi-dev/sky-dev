@@ -30,7 +30,7 @@ use crate::{
 const SETTLED: Duration = Duration::from_millis(700);
 /// After typing, because people stop to think while they write. Also after
 /// something else that has led somewhere else.
-const THINKING: Duration = Duration::from_millis(2500);
+pub(crate) const THINKING: Duration = Duration::from_millis(2500);
 /// After something else, while the step can still be done. Most likely the user
 /// is on the way to it.
 const DETOUR: Duration = Duration::from_secs(8);
@@ -216,11 +216,12 @@ impl Follow {
     }
 
     /// The step before has brought up this app, so this one can be done there as
-    /// well. Another window of the same app is something else: it may be a dialog
-    /// that nobody wanted.
+    /// well. Another window of the app that the step is in is something else: it
+    /// may be a dialog that nobody wanted.
     pub fn goes_on_in(&mut self, window: &OpenWindow) {
-        let is_known = |known: &OpenWindow| are_of_one_app(known, window);
-        if !self.windows.is_empty() && !self.windows.iter().any(is_known) {
+        let is_there = self.windows.iter().any(|known| known.id == window.id);
+        let its_own = self.windows.first();
+        if its_own.is_some_and(|its_own| !is_there && !are_of_one_app(its_own, window)) {
             self.windows.push(window.clone());
         }
     }
@@ -258,6 +259,13 @@ impl Follow {
                 .iter()
                 .filter(|event| begins_something(event))
                 .all(is_the_step)
+    }
+
+    /// Whether the step is done and has led to the app in front, and only has to
+    /// settle.
+    pub fn is_settling(&mut self, input: &[UserEvent]) -> bool {
+        let done = self.completed_by(input);
+        done.is_some() && self.led_there(input, done)
     }
 
     /// What became of the control and the window. Call after
@@ -606,6 +614,15 @@ pub(crate) fn may_have_done(step: &Move, control: &Element, input: &[UserEvent])
     })
 }
 
+/// Whether a key may have led the user to another app: one that is for that, or
+/// any after their last click.
+pub(crate) fn may_have_left_by_a_key(input: &[UserEvent]) -> bool {
+    let clicked = input.iter().rposition(is_button_down);
+    let mut after = input.iter().skip(clicked.map_or(0, |click| click + 1));
+    input.iter().any(switches)
+        || after.any(|event| matches!(event.input, UserInput::KeyDown { .. }))
+}
+
 /// How many of the events were a step that turned out to be done before it was
 /// shown. They must not count for the step after it.
 pub(crate) fn used_by(step: &Move, control: &Element, input: &[UserEvent]) -> usize {
@@ -727,15 +744,25 @@ fn dragged(input: &[UserEvent], from: Rect, to: Option<Rect>) -> Option<usize> {
     None
 }
 
-/// Whether two windows are of the same app. Many of Windows' own modern apps
-/// are shown by one program, and have nothing to do with each other. The Start
-/// menu is shown by one, and what is found in it by another.
+/// Whether the second window belongs to the app of the first. Many of Windows'
+/// own modern apps are shown by one program, and have nothing to do with each
+/// other. The Start menu is shown by one, and what is found in it by another.
+/// Whoever clicks the desktop or the taskbar has not come back to a folder.
 pub(crate) fn are_of_one_app(one: &OpenWindow, other: &OpenWindow) -> bool {
     const HOST: &str = "ApplicationFrameHost";
     let is_start = |window: &OpenWindow| is_any(&window.app, START_MENUS);
     one.id == other.id
-        || one.app == other.app && !one.app.eq_ignore_ascii_case(HOST)
+        || one.app == other.app
+            && !one.app.eq_ignore_ascii_case(HOST)
+            && (is_desktop(one) || !is_desktop(other))
         || is_start(one) && is_start(other)
+}
+
+/// The desktop and the taskbar belong to the file manager. It is always there,
+/// and nothing of it is open.
+fn is_desktop(window: &OpenWindow) -> bool {
+    ["explorer", "Finder"].contains(&window.app.as_str())
+        && ["", "Program Manager"].contains(&window.title.as_str())
 }
 
 /// Whether the first text has all the words of the second, one after the other.
@@ -759,10 +786,7 @@ fn is_called(window: &OpenWindow, title: &str) -> bool {
 /// them by other names than people do, but they put their own at the end of
 /// the title: "WINWORD" shows "Letter - Word".
 fn is_app(window: &OpenWindow, name: &str) -> bool {
-    // The desktop and the taskbar belong to the file manager. It is always
-    // there, and nothing of it is open.
-    let is_file_manager = ["explorer", "Finder"].contains(&window.app.as_str());
-    if is_file_manager && ["", "Program Manager"].contains(&window.title.as_str()) {
+    if is_desktop(window) {
         return false;
     }
     let title = window.title.replace(['–', '—'], "-");

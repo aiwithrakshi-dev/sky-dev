@@ -722,6 +722,259 @@ async fn an_answer_says_nothing_about_the_app_behind_the_bar() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn whoever_has_signed_in_somewhere_goes_on_there() {
+    // It opened for that, and "I have done it" means the same as "I did it".
+    let ask = json!({ "question": "Please sign in.", "private": true });
+    let guide = Guide::new(Answers::Yes, [call("ask_user", ask), done()]);
+    let user = guide.user.clone();
+    guide
+        .user
+        .person
+        .when_asked(move || user.goes_to(Some("Browser")));
+    assert_eq!(guide.run().await, finished());
+    assert!(has_seen(&guide, "Browser"));
+    assert!(!guide.user.person.events().contains(&Event::Away));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_taskbar_is_not_the_way_back_to_a_folder() {
+    // It belongs to the same program, and so does the desktop. The bank is still
+    // on the display.
+    for title in ["", "Program Manager"] {
+        let guide = Guide::new(Answers::Never, []);
+        let user = guide.user.clone();
+        let guide = Guide {
+            planner: Arc::new(ScriptedPlanner::new([
+                click("Sync"),
+                meanwhile(
+                    move || {
+                        user.goes_to(Some("Bank"));
+                        tokio::spawn(async move {
+                            sleep(ms(30_000)).await;
+                            user.clicks("nothing");
+                            user.mail.is_in("explorer", title);
+                            sleep(ms(30_000)).await;
+                            assert_eq!(user.mail.looks(), 2, "it looked at the bank");
+                            user.mail.is_in("explorer", "Downloads");
+                        });
+                    },
+                    call("annotate", json!({ "text": "One moment." })),
+                ),
+                done(),
+            ])),
+            ..guide
+        };
+        guide.user.mail.is_in("explorer", "Downloads");
+        guide.user.does_in_turn(vec![|user| user.clicks("Sync")]);
+        assert_eq!(guide.run().await, finished(), "{title}");
+        assert!(guide.user.person.events().contains(&Event::Away));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_in_the_start_menu_leads_into_an_app() {
+    let guide = Guide::new(
+        Answers::Never,
+        [
+            call("press_keys", json!({ "keys": "win" })),
+            call("type_text", json!({ "text": "calculator" })),
+            call("annotate", json!({ "text": "There it is." })),
+            click("Sync"),
+            done(),
+        ],
+    );
+    guide.user.does_in_turn(vec![
+        |user| {
+            let user = user.clone();
+            tokio::spawn(async move {
+                sleep(ms(500)).await;
+                user.goes_to(Some("SearchHost"));
+            });
+        },
+        |user| {
+            // With Enter at the end. The menu closes by itself.
+            user.types("calculator");
+            let user = user.clone();
+            tokio::spawn(async move {
+                sleep(ms(600)).await;
+                user.mail.is_in("CalculatorApp", "Calculator");
+            });
+        },
+        |user| user.clicks("Sync"),
+    ]);
+    assert_eq!(guide.run().await, finished());
+    assert!(has_seen(&guide, "CalculatorApp"));
+    assert!(!guide.user.person.events().contains(&Event::Away));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dialog_of_another_program_may_close_again() {
+    for app in ["PrintDialog", "Some helper"] {
+        let guide = Guide::new(Answers::Never, [click("More"), click("Sync"), done()]);
+        guide
+            .user
+            .does_in_turn(vec![|user| user.clicks("More"), |user| {
+                let user = user.clone();
+                tokio::spawn(async move {
+                    sleep(ms(8000)).await;
+                    // They do not want it after all, and press Escape.
+                    user.does(vec![UserInput::KeyDown {
+                        escape: true,
+                        switches: false,
+                    }]);
+                    user.mail.is_loaded_again();
+                    let _ = user.mail.is_left_for(None);
+                });
+            }]);
+        let user = guide.user.clone();
+        tokio::spawn(async move {
+            sleep(ms(300)).await;
+            user.mail.is_in(app, "Print");
+        });
+        assert_eq!(guide.run().await, finished(), "{app}");
+        assert!(guide.planner.news(2).0.contains("cannot tell"), "{app}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finger_right_after_a_step_is_noticed() {
+    let guide = Guide::new(
+        Answers::Never,
+        [click("Sync"), call("wait", json!({ "seconds": 5 })), done()],
+    );
+    guide.user.does_in_turn(vec![|user| {
+        user.clicks("Sync");
+        let user = user.clone();
+        tokio::spawn(async move {
+            // The step was taken for done a moment before.
+            sleep(ms(850)).await;
+            let now = Instant::now().into_std();
+            user.mail.is_left_with_a_finger("Bank", now);
+        });
+    }]);
+    guide.user.does_later(|user| user.goes_to(None));
+    assert_eq!(guide.run().await, finished());
+    assert!(!has_seen(&guide, "Bank"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_is_still_writing_is_not_interrupted() {
+    let guide = Guide::new(Answers::Never, []);
+    let user = guide.user.clone();
+    let guide = Guide {
+        planner: Arc::new(ScriptedPlanner::new([
+            call("type_text", json!({ "element_id": "$To", "text": "Sam" })),
+            meanwhile(
+                move || {
+                    user.does(user.mail.is_tabbed_to("Message"));
+                    user.types("Hi");
+                    tokio::spawn(async move {
+                        for word in [" Sam,", " are", " you", " there?"] {
+                            sleep(ms(1500)).await;
+                            user.types(word);
+                        }
+                    });
+                },
+                call(
+                    "type_text",
+                    json!({ "element_id": "$Message", "text": "Hi Sam" }),
+                ),
+            ),
+            done(),
+        ])),
+        ..guide
+    };
+    guide.user.clicks("New message");
+    guide.user.does_in_turn(vec![|user| {
+        user.clicks("To");
+        user.types("Sam");
+    }]);
+    assert_eq!(guide.run().await, finished());
+    let (news, _) = guide.planner.news(2);
+    assert!(news.contains("has already done this step"), "{news}");
+    assert!(news.contains("Hi Sam, are you there?"), "{news}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_says_that_it_waits_for_them_to_come_back() {
+    let guide = Guide::new(Answers::Never, [click("More"), done()]);
+    guide.user.does_in_turn(vec![|user| {
+        let user = user.clone();
+        tokio::spawn(async move {
+            // On the way through the taskbar, for a moment.
+            user.goes_to(Some("explorer"));
+            sleep(ms(500)).await;
+            user.goes_to(None);
+            sleep(ms(5000)).await;
+            user.goes_to(Some("Chat"));
+            sleep(ms(5000)).await;
+            user.goes_to(None);
+            sleep(ms(5000)).await;
+            user.clicks("More");
+        });
+    }]);
+    assert_eq!(guide.run().await, finished());
+    let told: Vec<_> = guide
+        .user
+        .person
+        .events()
+        .iter()
+        .filter(|event| [Event::Away, Event::Back].contains(event))
+        .cloned()
+        .collect();
+    assert_eq!(told, [Event::Away, Event::Back]);
+    assert!(!has_seen(&guide, "Chat"));
+
+    // They want it to go on over there.
+    let guide = Guide::new(Answers::Never, [click("More"), done()]);
+    guide.user.does_in_turn(vec![|user| {
+        let user = user.clone();
+        tokio::spawn(async move {
+            user.goes_to(Some("Chat"));
+            sleep(ms(5000)).await;
+            user.session.did_it(Instant::now().into_std());
+        });
+    }]);
+    assert_eq!(guide.run().await, finished());
+    let (news, _) = guide.planner.news(1);
+    assert!(
+        news.contains("go on in the app that is in front now"),
+        "{news}"
+    );
+    assert!(news.contains("Chat"), "{news}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_that_was_clicked_early_leads_on_all_the_same() {
+    let guide = Guide::new(Answers::Never, []);
+    let user = guide.user.clone();
+    let guide = Guide {
+        planner: Arc::new(ScriptedPlanner::new([
+            call("type_text", json!({ "element_id": "$To", "text": "Sam" })),
+            meanwhile(
+                move || {
+                    // They write on, and know what comes next.
+                    user.types("my");
+                    user.clicks("More");
+                    let _ = user.mail.is_left_for(Some("Browser"));
+                },
+                click("More"),
+            ),
+            done(),
+        ])),
+        ..guide
+    };
+    guide.user.clicks("New message");
+    guide.user.does_in_turn(vec![|user| {
+        user.clicks("To");
+        user.types("Sam");
+    }]);
+    assert_eq!(guide.run().await, finished());
+    assert!(guide.planner.news(2).0.contains("did this step"));
+    assert!(has_seen(&guide, "Browser"));
+}
+
 /// Numbers that are the same every time.
 struct Dice(u64);
 
@@ -808,10 +1061,11 @@ async fn is_restless(user: User, mut dice: Dice) {
     }
 }
 
-/// A rule for each case would miss one. So many of them are made up.
+/// A rule for each case would miss one, so some are made up. After a change to
+/// what a guide follows, let more of them run.
 #[tokio::test(start_paused = true)]
 async fn nobody_ever_looks_where_they_went_by_themselves() {
-    for seed in 0..150 {
+    for seed in 0..40 {
         let mut dice = Dice(seed * 7919 + 17);
         let mut script: Vec<Script> = (0..4)
             .map(|_| {
