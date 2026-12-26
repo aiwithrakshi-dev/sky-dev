@@ -436,8 +436,11 @@ jobs:
           # microphone, and Sky-Dev must not take it for a request. It hears
           # others again when it is done.
           function Wait-Quiet {
-            foreach ($attempt in 1..50) {
-              if (-not ((Read-Window) -ceq 'Stop speaking')) { Start-Sleep 1; return }
+            # The words are shown a moment before the voice begins.
+            $quiet = 0
+            foreach ($attempt in 1..60) {
+              $quiet = if ((Read-Window) -ceq 'Stop speaking') { 0 } else { $quiet + 1 }
+              if ($quiet -eq 4) { Start-Sleep 1; return }
               Start-Sleep -Milliseconds 500
             }
             throw 'It does not stop speaking'
