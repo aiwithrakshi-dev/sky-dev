@@ -29,15 +29,18 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutput,
-    SCStreamOutputType, SCWindow,
+    SCContentFilter, SCRunningApplication, SCShareableContent, SCStream, SCStreamConfiguration,
+    SCStreamOutput, SCStreamOutputType, SCWindow,
 };
 use sky_platform::{
     Capture, Display, Frame, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, PlatformError, Rect, Result,
     WindowId, is_password_manager,
 };
 
-use crate::ax::{self, KnownWindow, KnownWindows, attribute};
+use crate::{
+    apps,
+    ax::{self, KnownWindow, KnownWindows, attribute},
+};
 
 const ACTION: &str = "Screen capture";
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -137,16 +140,28 @@ fn find(content: &SCShareableContent, known: &KnownWindow) -> Option<(Retained<S
             let close = |a: f64, b: f64| (a - b).abs() < 2.0;
             app.is_some_and(|app| {
                 // SAFETY: as above.
-                unsafe {
-                    app.processID() == known.process
-                        && !is_password_manager(&app.applicationName().to_string())
-                }
+                unsafe { app.processID() == known.process && !keeps_passwords(&app) }
             }) && close(frame.origin.x, bounds.x)
                 && close(frame.origin.y, bounds.y)
                 && close(frame.size.width, bounds.width)
                 && close(frame.size.height, bounds.height)
         })
         .map(|window| (window, bounds))
+}
+
+/// Whether an app shows passwords. The name that macOS gives here depends on the
+/// user's language, so the one on the disk counts as well.
+///
+/// # Safety
+///
+/// `app` has to be an object that macOS gave us.
+unsafe fn keeps_passwords(app: &SCRunningApplication) -> bool {
+    // SAFETY: plain reads.
+    let (shown, process) = unsafe { (app.applicationName().to_string(), app.processID()) };
+    let on_disk = apps::name_of(process).unwrap_or_default();
+    [shown, on_disk]
+        .iter()
+        .any(|name| is_password_manager(name))
 }
 
 fn describe(id: CGDirectDisplayID, number: usize) -> Display {
@@ -211,7 +226,7 @@ fn filter(content: &SCShareableContent, display: &Display) -> Result<Retained<SC
                         [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE]
                             .contains(&title.to_string().as_str())
                     });
-                ours || is_password_manager(&app.applicationName().to_string())
+                ours || keeps_passwords(&app)
             })
             .collect();
         Ok(SCContentFilter::initWithDisplay_excludingWindows(

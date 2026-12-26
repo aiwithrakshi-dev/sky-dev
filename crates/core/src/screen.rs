@@ -265,6 +265,10 @@ impl Observation {
             window,
             element,
             focused: self.elements().iter().find(|element| element.focused),
+            unfolded: self
+                .elements()
+                .iter()
+                .any(|element| element.role == "combo box" && element.on == Some(true)),
         }
     }
 

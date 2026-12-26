@@ -10,8 +10,8 @@ use sky_platform::{
 };
 use windows::{
     Win32::{
-        Foundation::HWND,
-        System::Com::CoTaskMemFree,
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        System::{Com::CoTaskMemFree, Threading::GetCurrentThreadId},
         UI::{
             Shell::{
                 BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
@@ -19,10 +19,11 @@ use windows::{
                 ShellExecuteW,
             },
             WindowsAndMessaging::{
-                GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
-                GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE,
-                SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-                SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindow,
+                CallNextHookEx, GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow,
+                GetGUIThreadInfo, GetWindowThreadProcessId, HCBT_ACTIVATE, HHOOK, HWND_TOPMOST,
+                IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow,
+                SetWindowPos, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, WH_CBT,
             },
         },
     },
@@ -118,6 +119,17 @@ impl Apps for SystemApps {
         Ok(())
     }
 
+    fn front_hides_drawings(&self) -> Result<bool> {
+        Ok(open_windows::is_over_everything(front()))
+    }
+
+    fn without_the_keyboard(&self, show: &mut dyn FnMut()) {
+        let stays = Stays::begin()
+            .inspect_err(|error| tracing::warn!(%error, "a window may take the keyboard"));
+        show();
+        drop(stays);
+    }
+
     fn may_take_the_keyboard(&self) -> Result<()> {
         input::nudge()
     }
@@ -208,10 +220,39 @@ impl Apps for SystemApps {
     }
 }
 
+/// While this exists, no window of this thread can come to the front. A program
+/// whose hot key was just pressed has the right to do that, and showing a window
+/// uses it.
+struct Stays(HHOOK);
+
+impl Stays {
+    fn begin() -> windows::core::Result<Self> {
+        unsafe extern "system" fn refuse(code: i32, what: WPARAM, more: LPARAM) -> LRESULT {
+            if u32::try_from(code) == Ok(HCBT_ACTIVATE) {
+                return LRESULT(1);
+            }
+            // SAFETY: passes on what Windows gave us.
+            unsafe { CallNextHookEx(None, code, what, more) }
+        }
+        // SAFETY: `refuse` has the right signature and lives as long as the
+        // program. It is only for this thread.
+        unsafe { SetWindowsHookExW(WH_CBT, Some(refuse), None, GetCurrentThreadId()) }.map(Self)
+    }
+}
+
+impl Drop for Stays {
+    fn drop(&mut self) {
+        // SAFETY: this type is the only owner of the hook.
+        if let Err(error) = unsafe { UnhookWindowsHookEx(self.0) } {
+            tracing::error!(%error, "Sky-Dev's windows can no longer take the keyboard");
+        }
+    }
+}
+
 fn describe(window: HWND) -> OpenWindow {
     OpenWindow {
         id: open_windows::id(window),
-        app: process::name(process::id_of(window)).unwrap_or_default(),
+        app: open_windows::app(window),
         title: open_windows::title(window),
     }
 }

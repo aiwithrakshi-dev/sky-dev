@@ -196,6 +196,8 @@ impl Planner for ScriptedPlanner {
 /// Always gives the same answer. `None` means it cannot be reached.
 pub struct ScriptedDecider {
     answer: Option<&'static str>,
+    /// How long it thinks about each question.
+    takes: Duration,
     questions: Mutex<Vec<Question>>,
 }
 
@@ -203,8 +205,15 @@ impl ScriptedDecider {
     pub fn new(answer: Option<&'static str>) -> Self {
         Self {
             answer,
+            takes: Duration::ZERO,
             questions: Mutex::default(),
         }
+    }
+
+    #[must_use]
+    pub fn slowly(mut self, takes: Duration) -> Self {
+        self.takes = takes;
+        self
     }
 
     pub fn questions(&self) -> MutexGuard<'_, Vec<Question>> {
@@ -221,6 +230,7 @@ impl Decider for ScriptedDecider {
         _cancel: &CancellationToken,
     ) -> Result<Decision> {
         self.questions().push(question.clone());
+        tokio::time::sleep(self.takes).await;
         Ok(Decision {
             answer: self.answer.ok_or(ProviderError::Unreachable)?,
             usage: Usage::default(),

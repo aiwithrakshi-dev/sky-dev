@@ -96,6 +96,8 @@ struct State {
     deleted: Vec<&'static str>,
     /// The page moves the keyboard to the password by itself, after the look.
     jumps_to_password: bool,
+    /// The user has gone to another desktop.
+    on_another_desktop: bool,
 }
 
 impl MailApp {
@@ -211,9 +213,22 @@ impl MailApp {
         self.state().bar_has_keyboard = has;
     }
 
+    /// The user swipes to another desktop, where this app fills the screen, or
+    /// back. Nothing tells of it.
+    pub fn is_left_with_a_swipe(&self, app: Option<&str>) {
+        self.is_left_for(app);
+        self.state().on_another_desktop = app.is_some();
+    }
+
     /// The user taps on another app with a finger. No event tells of it.
     pub fn is_left_with_a_finger(&self, app: &str, now: Instant) {
         self.is_left_for(Some(app));
+        self.state().touched = Some(now);
+    }
+
+    /// The system knows that somebody did something at this moment, and no
+    /// event told of it.
+    pub fn is_touched(&self, now: Instant) {
         self.state().touched = Some(now);
     }
 
@@ -313,7 +328,7 @@ impl State {
             focused: self.focused == Some(name),
             on: (role == "checkbox").then(|| self.chosen.contains(&name)),
             secure: name == PASSWORD,
-            postal: false,
+            ordinary: false,
         }
     }
 
@@ -518,10 +533,20 @@ impl Desktop for MailApp {
         Some(self.state().window())
     }
 
-    async fn open_windows(&self) -> Vec<WindowId> {
-        [WindowId(1)]
+    async fn open_windows(&self) -> Vec<OpenWindow> {
+        let state = self.state();
+        let mail = State::default().window();
+        let others = OPEN.map(|app| OpenWindow {
+            id: window_of(app),
+            app: app.to_owned(),
+            title: app.to_owned(),
+        });
+        [mail]
             .into_iter()
-            .chain(OPEN.map(window_of))
+            .chain(others)
+            // No system lists the windows of another desktop.
+            .filter(|_| !state.on_another_desktop)
+            .chain(state.elsewhere.clone())
             .collect()
     }
 

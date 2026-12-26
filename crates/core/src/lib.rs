@@ -11,6 +11,7 @@ mod agent;
 mod follow;
 mod gate;
 mod hands;
+mod here;
 mod look;
 mod names;
 mod prompt;
@@ -25,7 +26,7 @@ pub use agent::{
     Person, Refusal, Settings, StepReport, Taken,
 };
 pub use follow::Glance;
-pub use gate::{Caution, Risk, Target, Verdict, judge};
+pub use gate::{Caution, Risk, Target, Verdict, is_a_bare_secret, judge};
 pub use hands::{Access, BackgroundHands, ControlHands, HandedOver, leave_our_window};
 pub use look::{Secrets, look_at_focus, look_at_pointer, look_at_screen, look_at_window};
 pub use screen::{Observation, Shot};

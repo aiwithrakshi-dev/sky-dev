@@ -19,7 +19,7 @@ pub fn is_open(app: &AppHandle) -> bool {
 /// Out of the way while Sky-Dev works.
 pub fn hide(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL)
-        && let Err(error) = window.hide()
+        && let Err(error) = panel::put_away(&window)
     {
         tracing::error!(%error, "could not hide the settings");
     }
@@ -43,13 +43,41 @@ pub fn show_window(app: &AppHandle, label: &str) {
     }
 }
 
-/// Shows a window without asking for the keyboard.
+/// Whether the user is typing in the settings, or could be.
+pub fn has_the_keyboard(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL)
+        .is_some_and(|window| window.is_focused().unwrap_or(false))
+}
+
+/// Another window of ours has been shown. A Mac gives that one the keyboard.
+pub fn keep_the_keyboard(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL)
+        && !has_the_keyboard(app)
+        && let Err(error) = window.set_focus()
+    {
+        tracing::warn!(%error, "the settings have lost the keyboard");
+    }
+}
+
+/// Shows a window and leaves the keyboard where it is. Returns before it is
+/// there.
 pub fn show_quietly(app: &AppHandle, label: &str) {
     let Some(window) = app.get_webview_window(label) else {
         tracing::error!(label, "a window does not exist");
         return;
     };
-    if let Err(error) = panel::bring_back(app, &window).and_then(|()| window.show()) {
+    if let Err(error) = panel::bring_back(app, &window) {
+        tracing::warn!(%error, "a window may be out of sight");
+    }
+    let platform = System::platform(app);
+    let shown = window.clone().run_on_main_thread(move || {
+        platform.apps.without_the_keyboard(&mut || {
+            if let Err(error) = window.show() {
+                tracing::error!(%error, "could not show a window");
+            }
+        });
+    });
+    if let Err(error) = shown {
         tracing::error!(%error, "could not show a window");
     }
 }
@@ -60,7 +88,8 @@ pub fn hide_on_close(window: &Window, event: &WindowEvent) {
         && [LABEL, panel::LABEL].contains(&window.label())
     {
         api.prevent_close();
-        if let Err(error) = window.hide() {
+        let page = window.app_handle().get_webview_window(window.label());
+        if let Some(Err(error)) = page.map(|window| panel::put_away(&window)) {
             tracing::error!(%error, "could not hide a window");
         }
         if window.label() == panel::LABEL {

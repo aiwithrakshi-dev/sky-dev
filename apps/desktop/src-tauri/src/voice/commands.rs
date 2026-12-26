@@ -81,6 +81,8 @@ pub async fn set_voice_options(
     change(&app, |inner| {
         if !while_working {
             inner.for_task = false;
+            // Nor once the task goes on.
+            inner.paused = false;
         }
         if !speaks {
             inner.hush();

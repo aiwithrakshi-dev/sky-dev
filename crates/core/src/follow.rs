@@ -10,7 +10,10 @@
 //! nothing is over, so no picture is taken, unless the step itself has led
 //! there.
 
-use std::time::{Duration, Instant};
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
 
 use sky_platform::{
     Element, KNOWS_WHERE_CLICKS_GO, Key, MouseButton, OpenWindow, Point, Rect, UserEvent,
@@ -107,6 +110,8 @@ pub(crate) struct Follow {
     /// The control that was pointed out, as it was last seen, for as long as it
     /// can be followed.
     control: Option<Element>,
+    /// Whether it was looked at since the step is shown.
+    looked: bool,
     /// Where a click has to be. `None` while the control is out of sight.
     area: Option<Rect>,
     /// How often this step was shown in a row.
@@ -182,6 +187,7 @@ impl Follow {
         Self {
             sign,
             control: control.cloned(),
+            looked: false,
             area: control.map(|control| control.bounds).or(at.map(around)),
             times,
             since: now,
@@ -209,13 +215,19 @@ impl Follow {
         }
     }
 
-    /// This window has come up because of the step before, so the step can be
-    /// done there as well.
+    /// The step before has brought up this app, so this one can be done there as
+    /// well. Another window of the same app is something else: it may be a dialog
+    /// that nobody wanted.
     pub fn goes_on_in(&mut self, window: &OpenWindow) {
-        let is_known = self.windows.iter().any(|known| known.id == window.id);
-        if !self.windows.is_empty() && !is_known {
+        let is_known = |known: &OpenWindow| are_of_one_app(known, window);
+        if !self.windows.is_empty() && !self.windows.iter().any(is_known) {
             self.windows.push(window.clone());
         }
+    }
+
+    /// Where the step was, as far as it can be seen.
+    pub fn area(&self) -> Option<Rect> {
+        self.clicked_in.or(self.area)
     }
 
     /// Whether another app is in front, as far as was last seen.
@@ -267,13 +279,16 @@ impl Follow {
             return;
         };
         self.gone = None;
+        // The list of a window may have it in full, and a look at it by itself
+        // only what of it is in sight. That did not scroll.
+        let is_first = !mem::replace(&mut self.looked, true) && self.sign == Sign::Scroll;
         self.area = Some(control.bounds).filter(Rect::has_size);
         self.focused = control.focused.then(|| self.focused.unwrap_or(now));
         // Whether the user has done something to it shows once they are back.
         if self.is_away() {
             return;
         }
-        if self.shows_that_it_was_done(before, control) {
+        if !is_first && self.shows_that_it_was_done(before, control) {
             self.seen = Some(now);
         }
         self.control = Some(control.clone());
@@ -531,6 +546,13 @@ impl Follow {
                         return Some(index + 1);
                     }
                 }
+                // A spot without a control stays where it was when the page
+                // moves, and something else is there by now.
+                UserInput::Wheel
+                    if self.control.is_none() && !event.in_our_window && event.at >= self.since =>
+                {
+                    return None;
+                }
                 _ => {}
             }
         }
@@ -752,6 +774,8 @@ fn is_app(window: &OpenWindow, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use sky_platform::WindowId;
 
     use super::*;
@@ -963,6 +987,53 @@ mod tests {
         }
         // Nothing at all, for a minute.
         assert_eq!(follow(&single, 1, Vec::new()), None);
+    }
+
+    #[test]
+    fn a_spot_is_somewhere_else_once_the_page_has_moved() {
+        use Followed::{Did, Else};
+        let step = click(MouseButton::Left, 1);
+        let click_at = |ms| [(ms, Input(down(LEFT, IN))), (ms + 100, Input(up(LEFT, IN)))];
+        let scrolls_first = || {
+            iter::once((100, Input(WHEEL)))
+                .chain(click_at(500))
+                .collect()
+        };
+        assert_eq!(
+            follow_from(&step, None, 1, scrolls_first()),
+            Some((3100, Else))
+        );
+        // A control moves along, and tells where it is.
+        assert_eq!(follow(&step, 1, scrolls_first()), Some((1300, Did(3))));
+        // The bar has scrolled, and not the page.
+        let ours = iter::once((100, Ours(WHEEL)))
+            .chain(click_at(500))
+            .collect();
+        assert_eq!(follow_from(&step, None, 1, ours), Some((1300, Did(3))));
+    }
+
+    #[test]
+    fn a_list_that_is_partly_out_of_sight_has_not_been_scrolled() {
+        let step = Move::Scroll {
+            at: None,
+            element: None,
+            right: 0,
+            down: 3,
+        };
+        let cut = |y, height| {
+            Some(Element {
+                bounds: Rect::new(100.0, y, 80.0, height),
+                ..button(1)
+            })
+        };
+        // The first look at it alone shows less of it.
+        assert_eq!(follow(&step, 1, vec![(0, Control(cut(110.0, 10.0)))]), None);
+        // This is what scrolling looks like without an event.
+        let moved = vec![
+            (0, Control(cut(110.0, 10.0))),
+            (500, Control(cut(60.0, 20.0))),
+        ];
+        assert_eq!(follow(&step, 1, moved), Some((3000, Followed::Did(0))));
     }
 
     #[test]

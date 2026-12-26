@@ -2,7 +2,11 @@
 //! above other windows and is left out of what the agent sees.
 
 use std::{
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+    collections::HashMap,
+    sync::{
+        LazyLock, PoisonError,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -43,6 +47,9 @@ static IS_LOW: AtomicBool = AtomicBool::new(false);
 static ASKED_FOR: AtomicU32 = AtomicU32::new(0);
 /// Held while the bar is moved. Where it goes depends on where it is.
 static MOVING: Mutex<()> = Mutex::const_new(());
+/// The displays as they were when each window was put away, by its label.
+static ROOMS_THEN: LazyLock<std::sync::Mutex<HashMap<String, Vec<Rect>>>> =
+    LazyLock::new(std::sync::Mutex::default);
 
 /// Makes the bar, hidden until it is needed.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -78,6 +85,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             corner.y + PILL.margin,
         ))?;
     }
+    remember_rooms(&window);
     Ok(())
 }
 
@@ -117,22 +125,43 @@ fn rooms(window: &WebviewWindow) -> tauri::Result<Vec<Rect>> {
     Ok(monitors.iter().map(room).collect())
 }
 
+/// Hides a window that comes back in the same place.
+pub fn put_away(window: &WebviewWindow) -> tauri::Result<()> {
+    remember_rooms(window);
+    window.hide()
+}
+
+fn remember_rooms(window: &WebviewWindow) {
+    match rooms(window) {
+        Ok(rooms) => {
+            let mut then = ROOMS_THEN.lock().unwrap_or_else(PoisonError::into_inner);
+            then.insert(window.label().to_owned(), rooms);
+        }
+        Err(error) => tracing::warn!(%error, "could not tell where the displays are"),
+    }
+}
+
 /// Call before a window is shown. The display that it was on may have been
-/// unplugged since, and Windows only moves the windows that can be seen.
+/// unplugged since, or be a smaller one, and Windows only moves the windows that
+/// can be seen.
 pub fn bring_back(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     if window.is_visible()? {
         return Ok(());
     }
     let is_bar = window.label() == LABEL;
-    let Some(there) = brought_back(
-        area(window)?,
-        &rooms(window)?,
-        is_bar.then_some(PILL.margin),
-    ) else {
+    let (place, rooms) = (area(window)?, rooms(window)?);
+    let have_changed = ROOMS_THEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(window.label())
+        .is_some_and(|then| *then != rooms);
+    let top = is_bar.then_some(PILL.margin);
+    let Some(there) = brought_back(place, &rooms, top, have_changed) else {
         return Ok(());
     };
-    tracing::info!("a window was on a display that is gone");
+    tracing::info!("a window was on a display that is gone, or has changed");
     if is_bar {
+        // Whether it is near the bottom shows when the page asks for room.
         IS_LOW.store(false, Ordering::Relaxed);
         view::set_below(app, false);
     }
@@ -168,10 +197,17 @@ pub async fn show_beside(app: &AppHandle) {
         return;
     }
     let asked = ASKED_FOR.load(Ordering::Relaxed);
+    let in_settings = settings_window::has_the_keyboard(app);
     settings_window::show_quietly(app, LABEL);
     has_appeared(app);
     // The answer to this comes once the bar is there.
     let _ = place(app);
+    // They are ours as well, so the keyboard is not given to anyone else. What the
+    // user is typing there does not belong into the bar.
+    if in_settings {
+        settings_window::keep_the_keyboard(app);
+        return;
+    }
     // It should not have the keyboard now. Nobody knows that of every system, and
     // a Mac takes its time.
     let start = Instant::now();
@@ -405,7 +441,7 @@ pub async fn hide_panel(app: AppHandle, window: WebviewWindow) {
 }
 
 fn hide(window: &WebviewWindow) {
-    if let Err(error) = window.hide() {
+    if let Err(error) = put_away(window) {
         tracing::error!(%error, "could not hide the panel");
     }
     hidden(window.app_handle());
@@ -413,6 +449,7 @@ fn hide(window: &WebviewWindow) {
 
 /// Nobody is there to say anything to a bar that is put away.
 pub fn hidden(app: &AppHandle) {
+    agent::nothing_is_written();
     voice::pill_hidden(app);
     has_changed(app);
 }

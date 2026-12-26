@@ -96,14 +96,33 @@ impl Bar {
     }
 }
 
-/// Where a window goes that is on none of these displays any more: to the first
-/// one, in the middle, and `from_top` below its upper end if that is given. `None`
-/// if any of it can be seen where it is.
+/// Where a window goes that was put away, if it may not stay where it is. One
+/// that is on none of these displays any more goes to the first one, in the
+/// middle, and `from_top` below its upper end if that is given. `have_changed`
+/// says that the displays are others than they were then: one that is partly on
+/// a display goes onto all of it. Otherwise that is where the user wants it.
 #[must_use]
-pub fn brought_back(window: Rect, displays: &[Rect], from_top: Option<f64>) -> Option<Rect> {
+pub fn brought_back(
+    window: Rect,
+    displays: &[Rect],
+    from_top: Option<f64>,
+    have_changed: bool,
+) -> Option<Rect> {
     let main = displays.first()?;
-    if displays.iter().any(|display| overlap(window, *display)) {
-        return None;
+    let seen = |display: &&Rect| {
+        let part = window.within(display);
+        part.width * part.height
+    };
+    let on_it = displays.iter().filter(|display| overlap(window, **display));
+    if let Some(display) = on_it.max_by(|one, other| seen(one).total_cmp(&seen(other))) {
+        let onto =
+            |at: f64, length: f64, start: f64, room: f64| at.min(start + room - length).max(start);
+        let there = Rect {
+            x: onto(window.x, window.width, display.x, display.width),
+            y: onto(window.y, window.height, display.y, display.height),
+            ..window
+        };
+        return (have_changed && there != window).then_some(there);
     }
     let middle = |start: f64, room: f64, length: f64| start + (room - length).max(0.0) / 2.0;
     Some(Rect {
@@ -288,17 +307,23 @@ mod tests {
     fn a_window_comes_back_from_a_display_that_is_gone() {
         let left = Rect::new(-1280.0, 0.0, 1280.0, 720.0);
         let at = |x, y| Rect::new(x, y, 644.0, 84.0);
-        let back = |window, from_top| brought_back(window, &[DISPLAY, left], from_top);
+        let back = |window, from_top| brought_back(window, &[DISPLAY, left], from_top, true);
         for gone in [at(2558.0, 24.0), at(638.0, 1284.0), at(-2000.0, 100.0)] {
             assert_eq!(back(gone, Some(24.0)), Some(at(638.0, 24.0)));
             assert_eq!(back(gone, None), Some(at(638.0, 478.0)));
         }
-        // On another display, or half off one, it is where the user wants it.
+        // On another display, it is where the user wants it.
         assert_eq!(back(at(-900.0, 24.0), None), None);
-        assert_eq!(back(at(1800.0, 24.0), None), None);
+        // Half off one as well, unless that one was larger when it was put there.
+        let half = at(1800.0, 24.0);
+        assert_eq!(brought_back(half, &[DISPLAY], None, false), None);
+        assert_eq!(back(half, None), Some(at(1276.0, 24.0)));
+        assert_eq!(back(at(-1500.0, 700.0), None), Some(at(-1280.0, 636.0)));
+        // Most of it counts.
+        assert_eq!(back(at(-400.0, 24.0), None), Some(at(-644.0, 24.0)));
         // Something larger than the display begins at its beginning.
         let large = Rect::new(5000.0, 0.0, 4000.0, 2000.0);
         assert_eq!(back(large, None), Some(Rect::new(0.0, 0.0, 4000.0, 2000.0)));
-        assert_eq!(brought_back(large, &[], None), None);
+        assert_eq!(brought_back(large, &[], None, true), None);
     }
 }

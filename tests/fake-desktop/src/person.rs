@@ -11,6 +11,8 @@ use tokio::sync::Notify;
 pub enum Answers {
     Yes,
     No,
+    /// Yes, and what Sky-Dev takes for a password is none.
+    ItIsNoSecret,
     /// Has left the room.
     Never,
 }
@@ -81,7 +83,7 @@ impl Person for FakePerson {
             action();
         }
         match self.answers {
-            Answers::Yes => true,
+            Answers::Yes | Answers::ItIsNoSecret => true,
             Answers::No => false,
             Answers::Never => pending().await,
         }
@@ -94,7 +96,7 @@ impl Person for FakePerson {
             action();
         }
         match self.answers {
-            Answers::Yes => Some("To Sam".to_owned()),
+            Answers::Yes | Answers::ItIsNoSecret => Some("To Sam".to_owned()),
             Answers::No => None,
             Answers::Never => pending().await,
         }
@@ -110,6 +112,7 @@ impl Person for FakePerson {
         match self.answers {
             Answers::Yes => HandedBack::Done,
             Answers::No => HandedBack::No,
+            Answers::ItIsNoSecret => HandedBack::Answer("To Sam".to_owned()),
             Answers::Never => pending().await,
         }
     }

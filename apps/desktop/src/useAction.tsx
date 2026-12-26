@@ -24,7 +24,7 @@ export function useAction() {
       const message =
         typeof error === "string"
           ? error
-          : "Something went wrong. Quit Sky-Dev from its tray icon, then try again.";
+          : "Something went wrong. Quit Sky-Dev from its icon next to the clock, then try again.";
       setOutcome({ worked: false, message });
       return false;
     } finally {

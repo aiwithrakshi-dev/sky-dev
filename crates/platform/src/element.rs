@@ -5,8 +5,8 @@ use serde::Serialize;
 use crate::{
     Point, Rect, WindowId,
     secrets::{
-        is_only_called_code, is_secret_field, names_a_place, names_a_postal_code, speaks_of_a_code,
-        takes_text,
+        is_only_called_code, is_secret_field, may_be_another_code, names_a_place,
+        names_a_postal_code, speaks_of_a_code, speaks_of_another_code, takes_text,
     },
 };
 
@@ -76,15 +76,16 @@ pub struct Found<K> {
     pub focused: bool,
     pub on: Option<bool>,
     pub secure: bool,
-    /// For a postal code, whatever its name says. Only [`ElementIds`] knows.
-    pub postal: bool,
+    /// For a postal code, a discount or a booking, whatever its name says. Only
+    /// [`ElementIds`] knows.
+    pub ordinary: bool,
 }
 
 impl<K> Found<K> {
     /// Whether the system knows it as a field for a password, or its name says
     /// that it is one for a password or a code.
     fn is_secret(&self) -> bool {
-        self.secure || !self.postal && is_secret_field(self.role, &self.label)
+        self.secure || !self.ordinary && is_secret_field(self.role, &self.label)
     }
 
     /// Shortens long texts, and drops the value of a secret field.
@@ -137,6 +138,8 @@ pub fn meant_by_a_click<K>(at_point: impl IntoIterator<Item = Found<K>>) -> Opti
 /// Fields for passwords and codes that are remembered. The oldest are
 /// forgotten.
 const MOST_SECRETS: usize = 50;
+/// Boxes in a row that are for a code, if they have no name.
+const FEWEST_DIGITS: usize = 3;
 
 /// Gives controls short, stable numbers.
 #[derive(Debug)]
@@ -145,8 +148,9 @@ pub struct ElementIds<K> {
     /// These stay known, whatever the next snapshot has.
     kept: Vec<u32>,
     secrets: Vec<Secret<K>>,
-    /// Fields for a postal code in the window that was read last.
-    postal: Vec<K>,
+    /// Fields for a code that is nobody's secret. An address may be longer than
+    /// the window, so they stay known when the rest of it is out of sight.
+    ordinary: Vec<K>,
     last: u32,
 }
 
@@ -154,6 +158,8 @@ pub struct ElementIds<K> {
 #[derive(Debug)]
 struct Secret<K> {
     key: K,
+    /// The next page may ask for something else in the same place.
+    label: String,
     /// Where it was the last time that its window was read. `None` if it was
     /// not there.
     place: Option<Rect>,
@@ -165,7 +171,7 @@ impl<K> Default for ElementIds<K> {
             known: HashMap::new(),
             kept: Vec::new(),
             secrets: Vec::new(),
-            postal: Vec::new(),
+            ordinary: Vec::new(),
             last: 0,
         }
     }
@@ -177,23 +183,7 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
     /// some pages turn it into an ordinary one to show what was typed. Call
     /// with everything that was found, before [`snapshot`](Self::snapshot).
     pub fn secrets(&mut self, found: &mut [Found<K>]) -> Vec<Rect> {
-        // Beside a city and a state, a PIN code is what other countries call a
-        // postal code.
-        let fields = || found.iter().filter(|item| takes_text(item.role));
-        let is_an_address = fields().filter(|item| names_a_place(&item.label)).count() >= 2;
-        self.postal = fields()
-            .filter(|item| is_an_address && names_a_postal_code(&item.label))
-            .map(|item| item.key.clone())
-            .collect();
-        // Many pages say above it which code they want, and call the field only
-        // "Code". A shop calls one for a discount like that as well.
-        let is_open = |item: &Found<K>| takes_text(item.role) && is_only_called_code(&item.label);
-        let says_which = |item: &Found<K>| !takes_text(item.role) && speaks_of_a_code(&item.label);
-        if found.iter().any(is_open) && found.iter().any(says_which) {
-            for item in found.iter_mut().filter(|item| is_open(item)) {
-                item.secure = true;
-            }
-        }
+        self.look_around(found);
         for item in &mut *found {
             self.recognise(item);
         }
@@ -202,11 +192,71 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
             .filter(|item| item.is_secret())
             .map(|item| item.bounds)
             .collect();
+        // Some pages write the digits themselves, over a field that nobody sees.
+        let is_a_digit = |text: &str| {
+            let text = text.trim();
+            text.chars().count() == 1 || text.chars().all(|c| c.is_ascii_digit() || c == ' ')
+        };
+        for item in found.iter_mut().filter(|item| item.role == "text") {
+            let middle = item.bounds.center();
+            if is_a_digit(&item.label) && areas.iter().any(|area| area.contains(middle)) {
+                item.label.clear();
+                item.value = None;
+            }
+        }
         // Whatever comes to this place next has nothing to do with it.
         for secret in &mut self.secrets {
             secret.place = secret.place.filter(|place| areas.contains(place));
         }
         areas
+    }
+
+    /// Many fields do not say themselves what they are for. The rest of the
+    /// window does.
+    fn look_around(&mut self, found: &mut [Found<K>]) {
+        let fields = || found.iter().filter(|item| takes_text(item.role));
+        let texts = || found.iter().filter(|item| !takes_text(item.role));
+        // Many pages say above it which code they want, and call the field only
+        // "Code". A shop calls one for a discount like that as well.
+        let sends_codes = texts().any(|item| speaks_of_a_code(&item.label));
+        let has_others = !sends_codes && texts().any(|item| speaks_of_another_code(&item.label));
+        // Beside a city and a state, a PIN code is what other countries call a
+        // postal code.
+        let is_an_address = fields().filter(|item| names_a_place(&item.label)).count() >= 2;
+        let is_ordinary = |item: &Found<K>| {
+            is_an_address && names_a_postal_code(&item.label)
+                || has_others && may_be_another_code(&item.label)
+        };
+        for item in fields().filter(|item| is_ordinary(item)) {
+            if !self.ordinary.contains(&item.key) {
+                self.ordinary.push(item.key.clone());
+            }
+        }
+        let too_many = self.ordinary.len().saturating_sub(MOST_SECRETS);
+        self.ordinary.drain(..too_many);
+
+        if !sends_codes {
+            return;
+        }
+        for item in fields().filter(|item| may_be_another_code(&item.label)) {
+            self.ordinary.retain(|key| *key != item.key);
+        }
+        // Others have a box for each digit, often without any name.
+        let nameless: Vec<Rect> = fields()
+            .filter(|item| item.label.trim().is_empty())
+            .map(|item| item.bounds)
+            .collect();
+        let is_a_box = |bounds: &Rect| {
+            let near = |one: f64, other: f64| (one - other).abs() <= 2.0;
+            let is_beside =
+                |other: &&Rect| near(other.y, bounds.y) && near(other.width, bounds.width);
+            nameless.len() == 1 || nameless.iter().filter(is_beside).count() >= FEWEST_DIGITS
+        };
+        for item in found.iter_mut().filter(|item| takes_text(item.role)) {
+            let is_nameless = item.label.trim().is_empty();
+            item.secure |=
+                is_only_called_code(&item.label) || is_nameless && is_a_box(&item.bounds);
+        }
     }
 
     /// Knows a field for a password or a code again, by itself or because it
@@ -215,11 +265,12 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
         if !takes_text(item.role) {
             return;
         }
-        item.postal = self.postal.contains(&item.key);
-        item.secure |= self
-            .secrets
-            .iter()
-            .any(|secret| secret.key == item.key || secret.place == Some(item.bounds));
+        item.ordinary = self.ordinary.contains(&item.key);
+        item.secure |= !item.ordinary
+            && self.secrets.iter().any(|secret| {
+                secret.label == item.label
+                    && (secret.key == item.key || secret.place == Some(item.bounds))
+            });
         if !item.is_secret() {
             return;
         }
@@ -231,6 +282,7 @@ impl<K: Eq + Hash + Clone> ElementIds<K> {
         }
         self.secrets.push(Secret {
             key: item.key.clone(),
+            label: item.label.clone(),
             place,
         });
     }
@@ -379,7 +431,7 @@ mod tests {
             focused: false,
             on: None,
             secure: false,
-            postal: false,
+            ordinary: false,
         }
     }
 
@@ -501,6 +553,18 @@ mod tests {
                 "Wir haben Ihnen einen Bestätigungscode geschickt",
                 true,
             ),
+            ("Code", "We have sent a code to ana@example.com", true),
+            (
+                "Enter the code",
+                "We have sent a code to ana@example.com",
+                true,
+            ),
+            ("Digit 2", "We have sent a 6-digit code to your phone", true),
+            ("Confirmation code", "Manage your booking", false),
+            ("Confirmation code", "Confirm the transfer", true),
+            ("Enter code", "Add a gift card or promotion code", false),
+            ("Enter code", "Check your phone", true),
+            ("Digit 2", "Your lucky number", false),
             ("Code", "Do you have a coupon? Enter it here", false),
             // A shop with a place to sign in.
             ("Code", "Forgot your password?", false),
@@ -520,6 +584,113 @@ mod tests {
             let field = names.add(Some(found(2, "text field", label))).remove(0);
             assert_eq!(field.secure, is_secret, "{label}: {text}");
         }
+    }
+
+    #[test]
+    fn a_row_of_boxes_is_for_a_code_if_the_page_says_so() {
+        for (text, boxes, black) in [
+            ("We have sent a 6-digit code to your phone", 6, 6),
+            ("Enter OTP", 6, 6),
+            ("Choose your seats", 6, 0),
+            ("Enter OTP", 1, 1),
+            // Two fields without a name may be anything.
+            ("Enter OTP", 2, 0),
+        ] {
+            let field = |key: u32| Found {
+                value: Some("4".into()),
+                // Not all of them are exactly as wide.
+                bounds: Rect::new(f64::from(key) * 50.0, 40.0, 40.0 + f64::from(key % 2), 40.0),
+                ..found(key, "text field", "")
+            };
+            let mut page = vec![found(0, "text", text)];
+            page.extend((1..=boxes).map(field));
+            let areas = ElementIds::default().secrets(&mut page);
+            assert_eq!(areas.len(), black, "{text}: {boxes}");
+        }
+    }
+
+    #[test]
+    fn digits_that_a_page_draws_over_the_field_are_not_read() {
+        let at = |key: u32, label: &str, x, width| Found {
+            bounds: Rect::new(x, 40.0, width, 40.0),
+            ..found(key, "text", label)
+        };
+        let mut page = vec![
+            at(1, "Enter it here", 0.0, 300.0),
+            at(2, "4", 10.0, 20.0),
+            at(3, "829", 40.0, 60.0),
+            // Below the field.
+            Found {
+                bounds: Rect::new(10.0, 100.0, 20.0, 20.0),
+                ..found(4, "text", "5")
+            },
+            Found {
+                bounds: Rect::new(0.0, 40.0, 300.0, 40.0),
+                ..found(5, "text field", "One-time code")
+            },
+        ];
+        let mut names = ElementIds::default();
+        names.secrets(&mut page);
+        let labels: Vec<String> = names
+            .snapshot(page)
+            .into_iter()
+            .map(|element| element.label)
+            .collect();
+        assert_eq!(labels, ["Enter it here", "5", "One-time code"]);
+    }
+
+    #[test]
+    fn a_shop_may_ask_for_another_code_later() {
+        let mut names = ElementIds::default();
+        let mut look = |text: &str| {
+            let mut page = [
+                found(1, "text", text),
+                Found {
+                    bounds: Rect::new(0.0, 40.0, 200.0, 30.0),
+                    ..found(2, "text field", "Enter code")
+                },
+            ];
+            names.secrets(&mut page).len()
+        };
+        assert_eq!(look("Have a promo code?"), 0);
+        // The text is out of sight.
+        assert_eq!(look("Your cart"), 0);
+        assert_eq!(look("We have sent a code to your phone"), 1);
+    }
+
+    #[test]
+    fn an_address_may_be_longer_than_the_window() {
+        let at = |key: u32, label: &str, y| Found {
+            bounds: Rect::new(0.0, y, 200.0, 30.0),
+            ..found(key, "text field", label)
+        };
+        let mut names = ElementIds::default();
+        let mut look = |mut fields: Vec<Found<u32>>| names.secrets(&mut fields).len();
+        // The state is still below the window.
+        assert_eq!(
+            look(vec![at(1, "PIN code", 100.0), at(2, "City", 200.0)]),
+            1
+        );
+        let all = vec![
+            at(1, "PIN code", 40.0),
+            at(2, "City", 140.0),
+            at(3, "State", 240.0),
+        ];
+        assert_eq!(look(all), 0);
+        // And now the city is above it.
+        assert_eq!(look(vec![at(1, "PIN code", 10.0), at(3, "State", 90.0)]), 0);
+    }
+
+    #[test]
+    fn the_next_page_may_ask_for_something_else_in_the_same_place() {
+        let mut names = ElementIds::default();
+        let password = Found {
+            secure: true,
+            ..found(1, "text field", "Create a password")
+        };
+        assert_eq!(names.secrets(&mut [password]).len(), 1);
+        let mut next = [found(2, "text field", "First name")];
+        assert_eq!(names.secrets(&mut next).len(), 0);
     }
 
     #[test]

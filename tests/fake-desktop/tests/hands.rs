@@ -392,7 +392,7 @@ async fn the_mouse_continues_where_the_background_left_off() {
         Err(PlatformError::NeedsControl)
     );
 
-    let hands = HandedOver::new(background.clone());
+    let hands = HandedOver::new(background.clone(), Arc::new(test.control()));
     hands.act(&text).await.unwrap();
     assert!(!background.in_background());
     assert_eq!(test.done(), ["front 2"]);

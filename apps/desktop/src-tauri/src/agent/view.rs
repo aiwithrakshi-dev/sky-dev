@@ -3,13 +3,19 @@
 use std::{iter, sync::PoisonError};
 
 use serde::Serialize;
-use sky_core::{Deed, StepReport};
+use sky_core::{Deed, StepReport, is_a_bare_secret};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Current, drawing};
 use crate::{panel, preferences::ModeName};
 
 const EVENT: &str = "task";
+/// Why words are not passed on, and what to do instead.
+const NOT_HERE: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself, then press “I have done it” in the Sky-Dev bar.";
+const NOT_AT_THIS_STEP: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself. If you are stuck, press “I need help”.";
+const NOT_ALONE: &str = "That looks like a password or a code, so Sky-Dev does not take it. Enter it in the app itself. If it is something else, say what to do with it.";
+const NOT_IN_WORDS: &str =
+    "You can only allow this with a button. Press one of the two buttons in the bar.";
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,8 +23,9 @@ pub struct View {
     phase: Phase,
     /// A pause that ends when the user stops using the computer.
     continues_alone: bool,
-    /// The user has pressed Pause, and nothing waits for them until they go on.
-    held: bool,
+    /// The user is in another app. A guide waits until they are back, or until
+    /// they say that it goes on there.
+    away: bool,
     mode: ModeName,
     /// What the user asked for.
     request: String,
@@ -60,6 +67,9 @@ struct StepView {
     caution: Option<String>,
     /// What there is to do. `None` for something that is only explained.
     deed: Option<Deed>,
+    /// It is about a password or a code, which goes into the app and never in
+    /// here.
+    theirs: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,11 +101,9 @@ pub enum Words {
     Change,
     /// They answer the question with this number.
     Answer(u64),
-    /// They may be a password or a code, so nobody gets them.
-    Refused,
-    /// Sky-Dev waits for a yes or a no, and nobody can allow something by
-    /// saying or typing it.
-    NoPermission,
+    /// Nobody gets them, for this reason: they may be a password or a code, or
+    /// Sky-Dev waits for a yes, which nobody can say or type.
+    Refused(&'static str),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -145,18 +153,41 @@ impl View {
         }
     }
 
+    /// The same for a button. "I have done it" says nothing about the wish.
+    pub fn add_yes_or_no(&mut self, answer: &str) {
+        let question = self.question.as_ref();
+        if question.is_some_and(|open| open.theirs == Some(Theirs::Perhaps)) {
+            self.add_answer(answer);
+        }
+    }
+
     /// What words are for right now.
     pub fn takes_words_as(&self, words: &str) -> Words {
-        /// A "yes" is no longer than this in any language. More words are
-        /// something new.
-        const LONGEST_YES: (usize, usize) = (2, 16);
-        let is_short = words.split_whitespace().count() <= LONGEST_YES.0
-            && words.chars().count() <= LONGEST_YES.1;
         match &self.question {
-            Some(question) if question.theirs.is_some() => Words::Refused,
+            Some(question) if question.theirs.is_some() => Words::Refused(NOT_HERE),
             Some(question) if question.permission.is_none() => Words::Answer(question.id),
-            Some(_) if is_short => Words::NoPermission,
+            Some(_) if is_a_yes(words) => Words::Refused(NOT_IN_WORDS),
+            None if self.is_at_a_secret() => Words::Refused(NOT_AT_THIS_STEP),
+            _ if is_a_bare_secret(words) => Words::Refused(NOT_ALONE),
             _ => Words::Change,
+        }
+    }
+
+    /// Whether a guide waits for the user to enter a password or a code.
+    fn is_at_a_secret(&self) -> bool {
+        self.mode == ModeName::Guide
+            && [Phase::YourTurn, Phase::Paused].contains(&self.phase)
+            && self.steps.last().is_some_and(|step| step.theirs)
+    }
+
+    /// The user has said that a question is about no password and no code. Now
+    /// they can answer it.
+    pub fn is_no_secret(&mut self, id: u64) {
+        if let Some(open) = &mut self.question
+            && open.id == id
+            && open.theirs == Some(Theirs::Perhaps)
+        {
+            open.theirs = None;
         }
     }
 
@@ -174,6 +205,7 @@ impl View {
 
     pub fn end(&mut self, worked: bool, text: String) {
         self.phase = Phase::Ended;
+        self.away = false;
         self.activity.clear();
         self.question = None;
         self.result = Some(TaskResult { worked, text });
@@ -185,9 +217,17 @@ impl View {
 
     pub fn set_activity(&mut self, activity: &str) {
         activity.clone_into(&mut self.activity);
+        self.away = false;
         if self.phase == Phase::YourTurn {
             self.phase = Phase::Working;
         }
+    }
+
+    pub fn set_away(&mut self) {
+        self.set_activity(
+            "You are in another app. Sky-Dev waits until you go back. To go on where you are now, press “Go on here”.",
+        );
+        self.away = true;
     }
 
     /// The user can see the step and is to do it. Returns what is read out to
@@ -197,6 +237,7 @@ impl View {
             return None;
         }
         self.phase = Phase::YourTurn;
+        self.away = false;
         self.step_aloud()
     }
 
@@ -246,14 +287,7 @@ impl View {
         }
     }
 
-    /// The same because the user has asked for it.
-    pub fn hold(&mut self) {
-        self.held = true;
-        self.pause(false);
-    }
-
     pub fn resume(&mut self) {
-        self.held = false;
         if self.phase == Phase::Paused {
             self.phase = Phase::Working;
         }
@@ -293,6 +327,7 @@ impl View {
             purpose: explained.unwrap_or_else(|| report.purpose.clone()),
             caution: caution.clone(),
             deed: report.deed,
+            theirs: report.for_the_user,
         };
         match self.steps.last_mut() {
             Some(last)
@@ -308,6 +343,65 @@ impl View {
             }
         }
     }
+}
+
+/// Whether words are a yes, also with something behind it. "Yes, but send it to
+/// Bob" is something new.
+fn is_a_yes(words: &str) -> bool {
+    /// It is no longer than this in any language that is not listed here.
+    const LONGEST: (usize, usize) = (2, 16);
+    const YES: &[&str] = &[
+        "allow",
+        "evet",
+        "haan",
+        "ja",
+        "ok",
+        "okay",
+        "oui",
+        "sim",
+        "sure",
+        "sì",
+        "sí",
+        "tak",
+        "yeah",
+        "yep",
+        "yes",
+        "да",
+        "так",
+        "हां",
+        "हाँ",
+        "ಹೌದು",
+        "はい",
+        "好的",
+        "是的",
+        "네",
+        "نعم",
+    ];
+    const BUT: &[&str] = &[
+        "aber",
+        "ale",
+        "ama",
+        "but",
+        "ma",
+        "maar",
+        "mais",
+        "mas",
+        "pero",
+        "но",
+        "але",
+        "लेकिन",
+        "ಆದರೆ",
+    ];
+    let lower = words.to_lowercase();
+    let mut each = lower
+        .split(|letter: char| !letter.is_alphabetic())
+        .filter(|word| !word.is_empty() && *word != "please");
+    let first = each.next().unwrap_or_default();
+    let rest: Vec<&str> = each.collect();
+    let says_yes = YES.contains(&first) || first == "go" && rest.first() == Some(&"ahead");
+    let is_short =
+        words.split_whitespace().count() <= LONGEST.0 && words.chars().count() <= LONGEST.1;
+    is_short || says_yes && !rest.iter().any(|word| BUT.contains(word))
 }
 
 /// Whether there is something on the screen that the user can clear.
@@ -490,8 +584,12 @@ mod tests {
                 theirs: Some(theirs),
                 ..question.clone()
             });
-            assert_eq!(view.takes_words_as("yes"), Words::Refused);
+            assert_eq!(view.takes_words_as("yes"), Words::Refused(NOT_HERE));
             assert!(!view.is_asking() && view.needs_a_button());
+            // Only if it was never certain, the user can say that it is none.
+            view.is_no_secret(7);
+            let answers = theirs == Theirs::Perhaps;
+            assert_eq!(view.takes_words_as("Sam") == Words::Answer(7), answers);
         }
         // Nobody can allow something by saying anything.
         view.ask(Question {
@@ -503,18 +601,88 @@ mod tests {
             ..question
         });
         assert!(!view.is_asking() && view.needs_a_button());
-        for short in ["Yes", "Okay, allow!", "हाँ", "はい"] {
-            assert_eq!(view.takes_words_as(short), Words::NoPermission, "{short}");
+        for yes in [
+            "Yes",
+            "Okay, allow!",
+            "Yes, go ahead and send it.",
+            "Please go ahead with it",
+            "Ja, bitte schick die Mail ab",
+            "हाँ, भेज दो अभी",
+            "はい",
+        ] {
+            let refused = Words::Refused(NOT_IN_WORDS);
+            assert_eq!(view.takes_words_as(yes), refused, "{yes}");
         }
         // They want something else now, and the question goes away.
         for wish in [
             "No, send it to Bob",
+            "Yes, but send it to Bob instead",
+            "Da fehlt noch der Anhang",
             "先不要发送，改成给鲍勃发送那封邮件吧，谢谢",
         ] {
             assert_eq!(view.takes_words_as(wish), Words::Change, "{wish}");
         }
         view.answered(7);
         assert_eq!(view.takes_words_as("yes"), Words::Change);
+        // Somebody has typed the code into the wrong window.
+        assert_eq!(view.takes_words_as("482913"), Words::Refused(NOT_ALONE));
+    }
+
+    #[test]
+    fn a_password_is_not_taken_at_its_own_step() {
+        let mut view = View::default();
+        view.start("How do I sign in?", ModeName::Guide);
+        let password = StepReport {
+            for_the_user: true,
+            ..report(1, None)
+        };
+        view.add_step(&password);
+        view.your_turn();
+        let refused = Words::Refused(NOT_AT_THIS_STEP);
+        assert_eq!(view.takes_words_as("correct horse battery"), refused);
+        view.pause(false);
+        assert_eq!(view.takes_words_as("correct horse battery"), refused);
+        // The next one is planned already.
+        view.resume();
+        assert_eq!(view.takes_words_as("Where is it?"), Words::Change);
+        view.add_step(&report(2, None));
+        view.your_turn();
+        assert_eq!(view.takes_words_as("Where is it?"), Words::Change);
+    }
+
+    #[test]
+    fn a_yes_with_a_button_belongs_to_the_wish() {
+        let mut view = View::default();
+        view.start("Sign up for it", ModeName::Guide);
+        let question = Question {
+            id: 7,
+            text: "Should Chrome save the password?".to_owned(),
+            permission: None,
+            theirs: Some(Theirs::Perhaps),
+        };
+        view.ask(question.clone());
+        view.add_yes_or_no("No.");
+        let asked = "Sign up for it\n(Asked: Should Chrome save the password?) No.";
+        assert_eq!(view.wish(), asked);
+        view.ask(Question {
+            theirs: Some(Theirs::Surely),
+            ..question
+        });
+        view.add_yes_or_no("No.");
+        assert_eq!(view.wish(), asked);
+    }
+
+    #[test]
+    fn a_guide_that_waits_elsewhere_can_go_on_there() {
+        let mut view = View::default();
+        view.start("How do I send it?", ModeName::Guide);
+        view.set_away();
+        assert!(view.away && view.activity.contains("Go on here"));
+        view.set_activity("Looking at the screen…");
+        assert!(!view.away);
+        view.set_away();
+        view.end(false, "Stopped.".to_owned());
+        assert!(!view.away);
     }
 
     #[test]

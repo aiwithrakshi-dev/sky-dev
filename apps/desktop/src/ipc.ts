@@ -188,8 +188,11 @@ export interface Task {
   phase: "idle" | "working" | "yourTurn" | "paused" | "ended";
   /** This pause ends when the user stops using the computer. */
   continuesAlone: boolean;
-  /** The user has pressed Pause, and nothing waits for them until they go on. */
-  held: boolean;
+  /**
+   * The user is in another app. A guide waits until they are back, or until they
+   * say that it goes on there.
+   */
+  away: boolean;
   request: string;
   /** The same, with everything that the user has said about it since. */
   wish: string;
@@ -213,6 +216,8 @@ export interface Step {
   caution: string | null;
   /** `null` for something that is only explained. */
   deed: Deed | null;
+  /** It is about a password or a code, which goes into the app and never in here. */
+  theirs: boolean;
 }
 
 /** What there is to do at a step. */
@@ -261,6 +266,8 @@ export interface Drawing {
   caption: Note | null;
   /** At the bottom it would be in the way. */
   captionOnTop: boolean;
+  /** It belongs beside this instead: a window that lies over everything drawn. */
+  beside: Rect | null;
   /** What nothing should be written over, such as the bar. */
   avoid: Rect[];
 }
@@ -319,14 +326,13 @@ export const allowMicrophone = (allowed: boolean) => invoke("allow_microphone", 
 export const saveMode = (mode: Mode) => invoke("set_mode", { mode });
 export const setCaution = (caution: Caution) => invoke("set_caution", { caution });
 export const tellTask = (text: string) => invoke("tell_task", { text });
-/** `null` means no. */
-export const answer = async (id: number, text: string | null) => {
-  await invoke("answer", { id, text });
-};
+/** "noSecret" says that a question is about no password, so that it can be answered. */
+export const answer = (id: number, button: "no" | "yes" | "done" | "noSecret") =>
+  invoke("answer", { id, button });
 export const pauseTask = () => invoke("pause_task");
 export const continueTask = () => invoke("continue_task");
 export const stopTask = () => invoke("stop_task");
-/** The user has done the step of a guide, and Sky-Dev has not noticed. */
+/** The user has done the step of a guide, or wants it to go on where they are. */
 export const didIt = () => invoke("did_it");
 /** Draws the step of a guide once more, and says it aloud. */
 export const showAgain = () => invoke("show_again");

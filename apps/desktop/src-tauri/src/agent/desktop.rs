@@ -6,7 +6,7 @@ use sky_core::{
     BackgroundHands, Desktop, Glance, Observation, Secrets, Session, StepReport, leave_our_window,
     look_at_focus, look_at_pointer, look_at_screen, look_at_window,
 };
-use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents, WindowId};
+use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents};
 use tauri::AppHandle;
 use tokio::time::sleep;
 
@@ -54,16 +54,19 @@ impl Desktop for ScreenDesktop {
         let secrets = Arc::clone(&self.secrets);
         if self.in_background() {
             let background = Arc::clone(&self.background);
-            System::run(&self.app, move |platform| {
+            return System::run(&self.app, move |platform| {
                 look_at_window(platform, &background, &secrets)
             })
-            .await
-        } else {
-            System::run(&self.app, move |platform| {
-                look_at_screen(platform, &secrets)
-            })
-            .await
+            .await;
         }
+        let seen = System::run(&self.app, move |platform| {
+            look_at_screen(platform, &secrets)
+        })
+        .await?;
+        if let Some(window) = &seen.window {
+            marks::looked_at(&self.app, window);
+        }
+        Ok(seen)
     }
 
     async fn what_is_at(&self, at: Point) -> Result<WindowContents> {
@@ -117,14 +120,11 @@ impl Desktop for ScreenDesktop {
             .flatten()
     }
 
-    async fn open_windows(&self) -> Vec<WindowId> {
+    async fn open_windows(&self) -> Vec<OpenWindow> {
         System::run(&self.app, |platform| platform.apps.windows())
             .await
             .inspect_err(|error| tracing::warn!(%error, "could not list the windows"))
             .unwrap_or_default()
-            .iter()
-            .map(|window| window.id)
-            .collect()
     }
 
     async fn wipe(&self) {

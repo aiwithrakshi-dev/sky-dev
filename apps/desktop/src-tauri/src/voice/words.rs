@@ -754,10 +754,11 @@ pub fn decide(situation: Situation, said: Said, held: bool) -> Action {
         (Idle, Said::Stop | Said::Pause | Said::Continue)
         | (Stepping, Said::Pause | Said::Continue) => Action::Ignore(Why::Nothing),
         (Working | Paused | Stepping, Said::Stop) => Action::Stop,
-        (Working, Said::Pause) => Action::Pause,
+        // It may be paused only because the mouse was moved. Now they mean it.
+        (Working | Paused, Said::Pause) => Action::Pause,
         (Paused, Said::Continue) => Action::Resume,
-        // It is so already.
-        (Paused, Said::Pause) | (Working, Said::Continue) => Action::Ignore(Why::Nothing),
+        // It does so already.
+        (Working, Said::Continue) => Action::Ignore(Why::Nothing),
         // A step that was said is over in a moment, and the next thing waits
         // for that.
         (Idle | Stepping, Said::Request { text, words, step }) => {
@@ -1287,7 +1288,7 @@ mod tests {
             (Paused, Said::Stop, false, Action::Stop),
             (Working, Said::Stop, true, Action::Stop),
             (Working, Said::Pause, false, Action::Pause),
-            (Paused, Said::Pause, false, nothing.clone()),
+            (Paused, Said::Pause, false, Action::Pause),
             (Paused, Said::Continue, false, Action::Resume),
             (Working, Said::Continue, false, nothing.clone()),
             // A request starts a task only when nothing runs.

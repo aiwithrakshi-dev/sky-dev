@@ -4,7 +4,7 @@
 //! which can only allow or ask. It can never overrule a rule.
 
 use serde::{Deserialize, Serialize};
-use sky_platform::{Element, Key, names_a_secret};
+use sky_platform::{Element, Key, asks_for_a_code, names_a_secret, without_harmless_codes};
 
 use crate::action::{Action, ClickKind};
 
@@ -39,6 +39,8 @@ pub enum Risk {
     Overwrite,
     /// Nobody could say that it is harmless.
     Unclear,
+    /// The model that could say so did not answer.
+    Unchecked,
 }
 
 /// How often the user wants to be asked.
@@ -88,7 +90,9 @@ impl Risk {
             | Self::SystemSettings
             | Self::Protection
             | Self::Shell => true,
-            Self::Close | Self::Terminal | Self::Overwrite | Self::Unclear => false,
+            Self::Close | Self::Terminal | Self::Overwrite | Self::Unclear | Self::Unchecked => {
+                false
+            }
         }
     }
 
@@ -114,7 +118,7 @@ impl Risk {
             Self::Credentials => "this may sign in or use your account details",
             Self::Close => "this may close something, and unsaved work could be lost",
             Self::PowerOff => {
-                "this may restart or switch off your computer, and unsaved work could be lost"
+                "this may end running programs or restart the computer, and unsaved work could be lost"
             }
             Self::SystemSettings => "this may change how your computer is set up",
             Self::Protection => {
@@ -124,6 +128,9 @@ impl Risk {
             Self::Shell => "this may run a command on your computer",
             Self::Overwrite => "this may replace a file or saved work",
             Self::Unclear => "it is not clear what this will do",
+            Self::Unchecked => {
+                "the Decider model did not answer. Check it in the settings, under Models"
+            }
         }
     }
 }
@@ -137,6 +144,8 @@ pub struct Target<'a> {
     pub element: Option<&'a Element>,
     /// The control that has the keyboard.
     pub focused: Option<&'a Element>,
+    /// A list to choose from is open somewhere in the window.
+    pub unfolded: bool,
 }
 
 #[must_use]
@@ -184,7 +193,7 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         return Verdict::Allow;
     }
     // The Start menu offers to run what was typed there.
-    if is_any(target.app, START_MENUS) {
+    if is_any(target.app, START_MENUS) && !contains_any(&element.label, &["see web results"]) {
         if contains_any(&element.label, &["run command"]) {
             return Verdict::Ask(Risk::Shell);
         }
@@ -195,7 +204,18 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
             return verdict;
         }
     }
-    let count = words(&element.label).split(' ').count();
+    if ends_all_work(element, target) {
+        return Verdict::Ask(Risk::PowerOff);
+    }
+    // Its buttons are called "Clear" and "Delete".
+    if [target.app, target.window]
+        .iter()
+        .any(|name| is_any(name, CALCULATORS))
+    {
+        return Verdict::Allow;
+    }
+    let label = words(&element.label);
+    let count = label.split(' ').count();
     match element.role {
         "text field" | "combo box" | "column header" | "tab" => return Verdict::Allow,
         // Web pages build buttons out of plain text. A word or two that promise
@@ -209,10 +229,24 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
                 _ => Verdict::Allow,
             };
         }
+        // In the settings, a page and the entry of a list to choose from are of
+        // the same kind.
+        "list item" if is_settings(target) && kind == ClickKind::Single => {
+            return if target.unfolded {
+                Verdict::Ask(Risk::SystemSettings)
+            } else {
+                Verdict::Unsure
+            };
+        }
         // Their labels are the user's own content, such as the subject of an
-        // email, so words in them say nothing. A double click opens them.
+        // email, so words in them say nothing. A double click opens them. Some
+        // menus of a web page are lists as well.
         "list item" | "row" | "tree item" | "document" => {
-            return if kind == ClickKind::Single {
+            let is_an_order = element.role == "list item"
+                && count < SHORTEST_TITLE
+                && risk_of(&element.label).is_some_and(Risk::is_dangerous)
+                && !is_any(target.app, FILE_MANAGERS);
+            return if kind == ClickKind::Single && !is_an_order {
                 Verdict::Allow
             } else {
                 Verdict::Unsure
@@ -220,13 +254,34 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         }
         _ => {}
     }
-    let risk = risk_of(&element.label);
-    // Someone who buys a virus scanner switches nothing off.
-    if opens_the_computer(element) && risk != Some(Risk::Pay) {
+    let is_link = element.role == "link";
+    let risk = risk_of(&element.label).map(|risk| match risk {
+        // Undo brings it back.
+        Risk::Delete
+            if is_any(target.app, OFFICE)
+                && !contains_any(&label, &["discard", "don t save", "without saving"]) =>
+        {
+            Risk::Unclear
+        }
+        // "Accept" lets somebody in there.
+        Risk::Unclear if contains_any(target.app, WAYS_IN_APPS) => Risk::Protection,
+        // It shows what is in there.
+        Risk::Delete if is_link && ["bin", "trash"].contains(&label.as_str()) => Risk::Unclear,
+        risk => risk,
+    });
+    // A page about a virus scanner switches nothing off, and neither does someone
+    // who buys one. But this is how people get an app that lets others in.
+    let is_a_page = is_link
+        && (risk.is_none() || count >= SHORTEST_TITLE)
+        && !contains_any(&label, WAYS_IN_APPS);
+    if opens_the_computer(element) && risk != Some(Risk::Pay) && !is_a_page {
         return Verdict::Ask(Risk::Protection);
     }
-    let is_link = element.role == "link";
-    let is_harmless = element.role == "button" && is_any(&element.label, HARMLESS_BUTTONS);
+    // Windows calls the buttons of a title bar "Close Settings".
+    let name = label
+        .strip_suffix(&words(target.window))
+        .map_or(label.as_str(), str::trim_end);
+    let is_harmless = element.role == "button" && HARMLESS_BUTTONS.contains(&name);
     let depends = match risk {
         Some(Risk::Unclear) => true,
         // A longer link is mostly the title of a page, such as "Buy a used car
@@ -234,14 +289,32 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         Some(_) => is_link && count >= SHORTEST_TITLE,
         None => false,
     };
+    // There, "Save" and "Sign out" change something, and only "Close" does not.
+    let is_small = matches!(risk, Some(Risk::Overwrite | Risk::Close))
+        && is_settings(target)
+        && name != "close";
     match risk {
-        Some(risk) if !depends => Verdict::Ask(risk),
-        // "Apply" and "Turn off" are clear enough here.
+        Some(risk) if !depends && !is_small => Verdict::Ask(risk),
+        // "Apply", "Save" and "Turn off" are clear enough here.
         _ if is_settings(target) && !is_link && !is_harmless => Verdict::Ask(Risk::SystemSettings),
         _ if depends => Verdict::Ask(Risk::Unclear),
         _ if is_settings(target) || is_harmless => Verdict::Allow,
         _ => Verdict::Unsure,
     }
+}
+
+/// Whether a click ends the work in every app, or in one that is not asked for
+/// it. The Start menu and the menu of the apple only say "Restart".
+fn ends_all_work(element: &Element, target: &Target) -> bool {
+    let is_of_the_system = is_any(target.app, START_MENUS)
+        || is_any(target.app, &["loginwindow"])
+        // "Log Out Ana Ruiz…" is there in front of every app.
+        || element.role == "menu item" && element.label.ends_with(['…', '.']);
+    let has = |names: &[&str]| contains_any(&element.label, names);
+    has(&["force quit", "end task"])
+        || is_of_the_system && has(&["restart", "sign out", "log out"])
+        || element.role == "menu item" && is_any(&element.label, &["restart"])
+        || is_any(target.window, &["shut down windows"]) && is_any(&element.label, &["ok"])
 }
 
 fn typing(text: &str, target: &Target) -> Verdict {
@@ -252,16 +325,19 @@ fn typing(text: &str, target: &Target) -> Verdict {
         return Verdict::Unsure;
     };
     // Whoever has read the window knows better than its name.
-    if focused.secure || !is_text(target) && names_a_secret(&focused.label) {
+    let was_judged = is_text(target) || focused.role == "spinner";
+    if focused.secure || !was_judged && names_a_secret(&focused.label) {
         return Verdict::HandOver;
     }
-    if contains_any(&focused.label, PAYMENT_FIELDS) || has_card_number(text) {
+    // A passport has one as well.
+    let expires = contains_any(&focused.label, EXPIRY) && !contains_any(&focused.label, PAPERS);
+    if contains_any(&focused.label, PAYMENT_FIELDS) || expires || has_card_number(text) {
         return Verdict::Ask(Risk::Pay);
     }
     if contains_any(&focused.label, ACCOUNT_FIELDS) {
         return Verdict::Ask(Risk::Credentials);
     }
-    if starts_things(target) {
+    if may_start_things(target) {
         // Nothing happens before Enter or a click, but then it is too late to
         // see the whole of it.
         if starts_a_command(text, target) {
@@ -271,10 +347,10 @@ fn typing(text: &str, target: &Target) -> Verdict {
             // What is there already may be the beginning of it.
             let there = focused.value.as_deref().unwrap_or_default();
             let whole = format!("{there}{text}");
-            return if is_a_command(&whole) && !may_be_a_file(&whole, target) {
+            return if starts_a_command(&whole, target) && is_a_command(&whole) {
                 Verdict::Ask(Risk::Shell)
             } else {
-                starting(text, target)
+                entering(text, target)
             };
         }
     }
@@ -282,9 +358,46 @@ fn typing(text: &str, target: &Target) -> Verdict {
         return enter(target);
     }
     match focused.role {
-        "text field" | "combo box" | "document" => Verdict::Allow,
+        // The first letters choose from a list, which changes the setting.
+        "combo box" if is_settings(target) => Verdict::Unsure,
+        "text field" | "combo box" => Verdict::Allow,
+        "document" if !is_a_page(target) => Verdict::Allow,
         // Letters are shortcuts in anything else.
         _ => Verdict::Unsure,
+    }
+}
+
+/// Whether a web page has the keyboard, and no field on it. In some, a single
+/// letter deletes something.
+fn is_a_page(target: &Target) -> bool {
+    is_any(target.app, BROWSERS)
+        && target
+            .focused
+            .is_some_and(|focused| focused.role == "document")
+}
+
+/// What Enter does with a text in a line that may start things.
+fn entering(text: &str, target: &Target) -> Verdict {
+    match starting(text, target) {
+        // A name of several words may be a program that no list has, with what it
+        // is to do.
+        Verdict::Allow if !is_the_folder_line(target) && text.split_whitespace().count() > 1 => {
+            Verdict::Unsure
+        }
+        verdict => verdict,
+    }
+}
+
+/// What Enter does with what is chosen in a list of the desktop, which is also
+/// the one that asks whether to shut down.
+fn choosing(chosen: &str, target: &Target) -> Verdict {
+    if is_any(chosen, &["restart", "sign out"]) {
+        return Verdict::Ask(Risk::PowerOff);
+    }
+    match (risk_of(chosen), starting(chosen, target)) {
+        (Some(risk), _) if risk.is_dangerous() => Verdict::Ask(risk),
+        (_, Verdict::Allow) => Verdict::Unsure,
+        (_, verdict) => verdict,
     }
 }
 
@@ -292,23 +405,43 @@ fn enter(target: &Target) -> Verdict {
     if is_terminal(target) {
         return Verdict::Ask(Risk::Shell);
     }
+    if is_any(target.window, &["shut down windows"]) {
+        return Verdict::Ask(Risk::PowerOff);
+    }
     match target.focused {
         Some(focused) if focused.secure => Verdict::HandOver,
-        Some(focused) if starts_things(target) => match &focused.value {
-            Some(text) => starting(text, target),
+        Some(Element {
+            role: "combo box",
+            value: Some(chosen),
+            ..
+        }) if is_any(target.app, FILE_MANAGERS) => choosing(chosen, target),
+        Some(focused) if may_start_things(target) => match &focused.value {
+            Some(text) => entering(text, target),
             // It is empty, or the app does not say.
             None => Verdict::Unsure,
         },
-        Some(focused) if focused.role == "button" => click(
-            ClickKind::Single,
-            &Target {
-                element: Some(focused),
-                ..*target
-            },
-        ),
-        Some(focused) if contains_any(&focused.label, SEARCH_FIELDS) => Verdict::Allow,
+        Some(focused) if focused.role == "link" || PRESSED.contains(&focused.role) => {
+            pressing_the_control(focused, target)
+        }
+        Some(focused)
+            if contains_any(&focused.label, SEARCH_FIELDS)
+                || is_any(&focused.label, &["find", "filter"]) =>
+        {
+            Verdict::Allow
+        }
         _ => Verdict::Unsure,
     }
+}
+
+/// Some keys do to the control with the keyboard what a click does.
+fn pressing_the_control(focused: &Element, target: &Target) -> Verdict {
+    click(
+        ClickKind::Single,
+        &Target {
+            element: Some(focused),
+            ..*target
+        },
+    )
 }
 
 fn pressing(keys: &[Key], target: &Target) -> Verdict {
@@ -329,9 +462,16 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
         return Verdict::Unsure;
     }
     let files = is_any(target.app, FILE_MANAGERS);
-    let in_a_field = target
-        .focused
-        .is_some_and(|focused| ["text field", "combo box"].contains(&focused.role));
+    let is_on = |roles: &[&str]| {
+        target
+            .focused
+            .filter(|focused| roles.contains(&focused.role))
+    };
+    let in_a_field = is_on(&["text field", "combo box"]).is_some();
+    let to_press = is_on(PRESSED);
+    // These keys choose something there.
+    let chooses =
+        is_settings(target) && is_on(&["combo box", "radio button", "slider", "spinner"]).is_some();
 
     match rest {
         // Only modifiers. The Windows key opens the Start menu.
@@ -341,19 +481,48 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
         // Run, the menu for administrators, Settings and lock on Windows.
         // They are ordinary shortcuts on a Mac, so asking there costs little.
         Some(Char('r' | 'x')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::Terminal),
-        Some(Char('i' | 'l')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::SystemSettings),
+        Some(Char('l')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::SystemSettings),
+        // The desktop, File Explorer and the settings.
+        Some(Char('d' | 'e' | 'i')) if holds(Meta) && cfg!(windows) => Verdict::Allow,
         // A new page in Word, and a new line in Excel.
-        Some(Enter) if (command || holds(Alt)) && is_any(target.app, OFFICE) => Verdict::Unsure,
+        Some(Enter) if (command || holds(Alt)) && is_office(target) => Verdict::Unsure,
+        // The properties of a file.
+        Some(Enter) if holds(Alt) && files => Verdict::Allow,
         Some(Enter) if command || holds(Alt) => Verdict::Ask(Risk::Send),
         Some(Enter) => enter(target),
         // Letters are gone, and no file.
         Some(Backspace | Delete) if in_a_field && !is_terminal(target) => Verdict::Allow,
         Some(Delete) if holds(Shift) || files => Verdict::Ask(Risk::Delete),
-        Some(Backspace | Char('d')) if command && files => Verdict::Ask(Risk::Delete),
+        Some(Backspace) if command && files => Verdict::Ask(Risk::Delete),
+        // On a Mac, this makes a copy.
+        Some(Char('d')) if holds(Control) && files => Verdict::Ask(Risk::Delete),
         Some(Backspace) if command && !is_text(target) => Verdict::Ask(Risk::Delete),
         Some(Char('s')) if command => Verdict::Ask(Risk::Overwrite),
+        // Whatever comes into the line that way, Enter asks.
+        Some(Up | Down | Left | Right | Home | End | PageUp | PageDown | Tab | Escape)
+            if is_terminal(target) =>
+        {
+            Verdict::Allow
+        }
         _ if is_terminal(target) && (!command || rest == Some(Char('v'))) => {
             Verdict::Ask(Risk::Shell)
+        }
+        // These load a page anew. In an editor for programs, they start what was
+        // written.
+        Some(key @ (F(5) | Char('r')))
+            if (key == F(5) || command)
+                && !files
+                && !is_office(target)
+                && !is_any(target.app, BROWSERS) =>
+        {
+            if is_any(target.app, SCRIPT_APPS) {
+                Verdict::Ask(Risk::Shell)
+            } else {
+                Verdict::Unsure
+            }
+        }
+        Some(Up | Down | Left | Right | Home | End | PageUp | PageDown) if chooses => {
+            Verdict::Unsure
         }
         Some(Up | Down | Left | Right | Home | End | PageUp | PageDown | Tab | Escape | F(5)) => {
             Verdict::Allow
@@ -368,7 +537,12 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
             _ if is_text(target) => Verdict::Allow,
             _ => Verdict::Unsure,
         },
-        Some(Backspace | Delete | Space) if is_text(target) => Verdict::Allow,
+        Some(Backspace | Delete) if is_text(target) && !is_a_page(target) => Verdict::Allow,
+        Some(Space) if is_text(target) => Verdict::Allow,
+        Some(Space) if !command && !holds(Alt) && to_press.is_some() => to_press
+            .map_or(Verdict::Unsure, |focused| {
+                pressing_the_control(focused, target)
+            }),
         Some(Char(_)) if !command && !holds(Alt) => typing("", target),
         _ => Verdict::Unsure,
     }
@@ -385,18 +559,22 @@ fn opening(name: &str) -> Verdict {
         || ends_like_a_program(name)
     {
         Verdict::Ask(Risk::Shell)
-    } else if contains_any(name, WAYS_IN) {
+    } else if lets_someone_in(name) {
         Verdict::Ask(Risk::Protection)
     } else {
         Verdict::Allow
     }
 }
 
+fn lets_someone_in(name: &str) -> bool {
+    contains_any(name, WAYS_IN) || contains_any(name, WAYS_IN_APPS)
+}
+
 /// Whether using a switch leaves the computer less safe than before. Switching
 /// a protection back on does not.
 fn opens_the_computer(switch: &Element) -> bool {
     contains_any(&switch.label, PROTECTIONS) && switch.on != Some(false)
-        || contains_any(&switch.label, WAYS_IN) && switch.on != Some(true)
+        || lets_someone_in(&switch.label) && switch.on != Some(true)
 }
 
 /// Whether Enter may start what is written in the field with the keyboard. The
@@ -404,13 +582,18 @@ fn opens_the_computer(switch: &Element) -> bool {
 /// file manager of Windows: that is where people are told to paste a command
 /// that they cannot read. What that line and the box of "Run" are called depends
 /// on the language of Windows, so every field there may be one.
-pub(crate) fn starts_things(target: &Target) -> bool {
+pub(crate) fn may_start_things(target: &Target) -> bool {
     is_any(target.app, START_MENUS)
         || is_any(target.app, FILE_MANAGERS)
             && is_text(target)
             && !target
                 .focused
                 .is_some_and(|focused| contains_any(&focused.label, &["search"]))
+}
+
+/// Whether that is what it is for.
+pub(crate) fn starts_things(target: &Target) -> bool {
+    is_any(target.app, START_MENUS) || is_the_folder_line(target)
 }
 
 fn is_the_folder_line(target: &Target) -> bool {
@@ -434,7 +617,7 @@ fn starting(text: &str, target: &Target) -> Verdict {
         Verdict::Ask(Risk::Terminal)
     } else if starts_a_command(text, target) {
         Verdict::Ask(Risk::Shell)
-    } else if contains_any(text, WAYS_IN) {
+    } else if lets_someone_in(text) {
         Verdict::Ask(Risk::Protection)
     } else if is_a_command(text) {
         // It gets this name, or is started by it.
@@ -448,8 +631,25 @@ fn starting(text: &str, target: &Target) -> Verdict {
 /// line with the folder's name is for folders, so that is what a text has to
 /// look like there.
 fn starts_a_command(text: &str, target: &Target) -> bool {
-    is_a_command(text) && !may_be_a_file(text, target)
-        || is_the_folder_line(target) && !looks_like_a_folder(text)
+    if is_any(target.app, FILE_MANAGERS) && !is_the_folder_line(target) {
+        return is_a_command(text) && !may_be_a_file(text, target) && !may_be_a_name(text);
+    }
+    is_a_command(text) || is_the_folder_line(target) && !looks_like_a_folder(text)
+}
+
+/// Whether nothing but its first word speaks for a command, and that one is an
+/// ordinary word as well: a folder may be called "Kitty photos".
+fn may_be_a_name(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    let Some((first, rest)) = text.split_once(' ') else {
+        return false;
+    };
+    let next = words(rest);
+    ORDINARY_WORDS.contains(&first)
+        && !is_a_command(rest)
+        && !has_signs_of_a_command(&text)
+        && !text.contains(['(', ';', '&', '@', '$'])
+        && !is_any(next.split(' ').next().unwrap_or_default(), ORDERS)
 }
 
 fn looks_like_a_folder(text: &str) -> bool {
@@ -483,8 +683,10 @@ fn without_variables(text: &str) -> String {
 /// Whether a text does more than name an app, a folder or a document, if a
 /// system is told to open it.
 fn is_a_command(text: &str) -> bool {
-    /// Longer ones hide their end.
-    const LONGEST_NAME: usize = 150;
+    !names_a_terminal(text) && (begins_like_a_program(text) || has_signs_of_a_command(text))
+}
+
+fn begins_like_a_program(text: &str) -> bool {
     let text = without_variables(text);
     if names_a_terminal(&text) {
         return false;
@@ -500,6 +702,14 @@ fn is_a_command(text: &str) -> bool {
             .clone()
             .next()
             .is_none_or(|next| NET_COMMANDS.contains(&next));
+    is_any(program, TERMINALS) || COMMANDS.contains(&program) || is_net
+}
+
+/// Whether something in a text belongs to no name.
+fn has_signs_of_a_command(text: &str) -> bool {
+    /// Longer ones hide their end.
+    const LONGEST_NAME: usize = 150;
+    let text = without_variables(text);
     // "…" is where Sky-Dev has cut it.
     text.chars().count() > LONGEST_NAME
         || text.contains(['…', '|', '<', '>', '`', '"'])
@@ -510,11 +720,11 @@ fn is_a_command(text: &str) -> bool {
         || text
             .split_whitespace()
             .any(|part| part.starts_with(r"\\") || part.starts_with("//"))
-        || is_any(program, TERMINALS)
-        || COMMANDS.contains(&program)
-        || is_net
         // An option.
-        || parts.any(|part| part.len() > 1 && part.starts_with(['-', '/']))
+        || text
+            .split_whitespace()
+            .skip(1)
+            .any(|part| part.len() > 1 && part.starts_with(['-', '/']))
         || ends_like_a_program(&text)
 }
 
@@ -542,18 +752,24 @@ fn is_terminal(target: &Target) -> bool {
             .is_some_and(|focused| is_an_inner_terminal(target.app, focused))
 }
 
-/// "Terminal 1, pwsh" is one, and "Terminal 5 guide" is about an airport.
+/// "Terminal 1, pwsh" is one, and "Terminal 5" on a web page is about an airport.
 fn is_an_inner_terminal(app: &str, field: &Element) -> bool {
     let label = words(&field.label);
-    let mut parts = label.split(' ');
-    if field.role != "text field" || parts.next() != Some("terminal") {
+    let is_a_number = |part: &&str| part.parse::<u32>().is_ok();
+    let mut parts = label.split(' ').peekable();
+    // "1 terminali, pwsh" in Turkish.
+    let number_first = parts.next_if(is_a_number).is_some();
+    let is_called_so = parts
+        .next()
+        .is_some_and(|name| INNER_TERMINALS.contains(&name));
+    if field.role != "text field" || !is_called_so {
         return false;
     }
     match parts.next() {
         // A form on a web page asks which one the flight leaves from.
         None => !is_any(app, BROWSERS),
         Some("input") => true,
-        Some(number) => number.parse::<u32>().is_ok() && parts.next().is_some(),
+        Some(next) => number_first || is_a_number(&next) && parts.next().is_some(),
     }
 }
 
@@ -568,19 +784,30 @@ pub(crate) fn trick_at(target: &Target) -> Option<Risk> {
 }
 
 /// Whether a question to the user seems to be about a password or a code. Rather
-/// once too often: what they answer goes to a provider.
-pub(crate) fn asks_for_a_secret(question: &str) -> bool {
+/// once too often: what they answer goes to a provider. `fields` is what the
+/// window in front has, which often says more than the question.
+pub(crate) fn asks_for_a_secret(question: &str, fields: &[Element]) -> bool {
+    let wants_one = fields.iter().any(|field| field.secure);
     // Nobody writes "Shall I PIN this tab?"
     let is_pin = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()) == "PIN";
     let has_pin = question.split_whitespace().any(is_pin);
-    let mut question = question.to_lowercase();
-    // These are about passwords or codes, and ask for none.
-    for harmless in HARMLESS_CODES {
+    let mut question = without_harmless_codes(question);
+    // It comes by e-mail, and is as good as the password itself.
+    if question.contains("reset code") {
+        return true;
+    }
+    for harmless in HARMLESS_WORDS {
         question = question.replace(harmless, "");
     }
     // In an Indian address, it is what others call a postal code.
-    let is_in_an_address =
-        question.contains("pin code") && contains_any(&question, &["address", "city", "delivery"]);
+    let has_a_postal_code = !wants_one
+        && fields.iter().any(|field| {
+            ["text field", "combo box", "spinner"].contains(&field.role)
+                && contains_any(&field.label, &["pin code"])
+        });
+    let is_in_an_address = question.contains("pin code")
+        && (has_a_postal_code || contains_any(&question, ADDRESSES))
+        && !contains_any(&question, OTHER_PINS);
     if is_in_an_address {
         question = question.replace("pin code", "");
     }
@@ -592,16 +819,21 @@ pub(crate) fn asks_for_a_secret(question: &str) -> bool {
     has_pin && !is_in_an_address
         || names_a_secret(&without_pin.join(" "))
         || contains_any(&question, PINS)
-        || asks_for_a_code(&question)
+        || asks_for_a_code(&question, wants_one)
 }
 
-/// "The 6-digit code that was sent to your phone." Programs are made of code as
-/// well, so something has to say how the user came by this one.
-fn asks_for_a_code(question: &str) -> bool {
-    let has = |words, parts: &[&str]| {
-        contains_any(question, words) || parts.iter().any(|part| question.contains(part))
+/// Whether a text looks like nothing but a password, a key or a code: "482 913",
+/// "G-482913", "hunter2". As a wish it would mean nothing.
+#[must_use]
+pub fn is_a_bare_secret(text: &str) -> bool {
+    /// "42" and "A4" may be meant.
+    const SHORTEST: usize = 4;
+    let is_plain = |character: char| character.is_alphanumeric() || "-_".contains(character);
+    let looks_like_one = |word: &str| {
+        word.chars().all(is_plain) && word.chars().any(|character| character.is_ascii_digit())
     };
-    has(CODES, CODE_PARTS) && has(SENDERS, SENDER_PARTS)
+    text.chars().filter(|c| c.is_alphanumeric()).count() >= SHORTEST
+        && text.split_whitespace().all(looks_like_one)
 }
 
 fn is_settings(target: &Target) -> bool {
@@ -610,12 +842,59 @@ fn is_settings(target: &Target) -> bool {
         || (is_any(target.app, &["applicationframehost"]) && words(target.window) == "settings")
 }
 
-/// The most serious thing a label promises.
+/// The most serious thing a label promises. What a button does is mostly at the
+/// beginning of its name: "Play Run the World" runs nothing.
 fn risk_of(label: &str) -> Option<Risk> {
-    RISKY_WORDS
+    let risk = RISKY_WORDS
         .iter()
         .find(|(_, risky)| contains_any(label, risky))
-        .map(|(risk, _)| *risk)
+        .map(|(risk, _)| *risk)?;
+    let label = words(label);
+    let begins_with = |text: &str, names: &[&str]| {
+        names.iter().any(|name| {
+            text.strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+    };
+    let promises = |text: &str| {
+        RISKY_WORDS
+            .iter()
+            .any(|(risk, risky)| *risk != Risk::Unclear && begins_with(text, risky))
+    };
+    let mut rest = label.as_str();
+    // "Yes, delete it"
+    while !promises(rest)
+        && let Some(after) = BEFORE_THE_PROMISE
+            .iter()
+            .find_map(|word| rest.strip_prefix(word)?.strip_prefix(' '))
+    {
+        rest = after;
+    }
+    // "Quick buy" and "Slide to pay". A song may be called "Morning Run", and a
+    // longer name mostly is one.
+    let is_a_short_promise = || {
+        label.split(' ').count() < SHORTEST_TITLE
+            && !contains_any(&label, HARMLESS_NAMES)
+            && matches!(
+                risk,
+                Risk::Pay
+                    | Risk::Delete
+                    | Risk::Credentials
+                    | Risk::PowerOff
+                    | Risk::SystemSettings
+            )
+    };
+    let is_clear = !begins_with(rest, HARMLESS_NAMES) && (promises(rest) || is_a_short_promise());
+    Some(if is_clear { risk } else { Risk::Unclear })
+}
+
+fn is_office(target: &Target) -> bool {
+    is_any(target.app, OFFICE)
+        || is_any(target.app, BROWSERS)
+            && contains_any(
+                target.window,
+                &["google docs", "google sheets", "google slides"],
+            )
 }
 
 /// Lower case, with single spaces instead of punctuation.
@@ -664,18 +943,21 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "buy",
             "pay",
             "purchase",
-            "checkout",
             "place order",
             "place your order",
             "order now",
             "complete order",
             "confirm order",
+            "make payment",
+            "make a payment",
+            "confirm payment",
+            "complete payment",
             "subscribe",
             "donate",
             "transfer",
             "bid",
             "book now",
-            "rent",
+            "rent now",
             "top up",
             "upgrade",
             "renew",
@@ -694,7 +976,10 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "discard",
             "empty",
             "uninstall",
-            "reset",
+            "factory reset",
+            "reset this pc",
+            "reset to factory",
+            "format",
             "format disk",
             "format drive",
             "wipe",
@@ -714,12 +999,13 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "publish",
             "tweet",
             "repost",
-            "share",
             "sign document",
             "sign and send",
             "invite",
             "call",
-            "upload",
+            "voice call",
+            "video call",
+            "share now",
             "rsvp",
             "approve",
             "deploy",
@@ -777,13 +1063,19 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
         Risk::Overwrite,
         &["save", "save as", "replace", "overwrite", "merge folders"],
     ),
-    (
-        Risk::SystemSettings,
-        &["disable", "enable", "install", "update now"],
-    ),
+    (Risk::SystemSettings, &["install", "update now"]),
     (
         Risk::Shell,
-        &["run", "execute", "run as administrator", "open terminal"],
+        &[
+            "run",
+            "execute",
+            "run as administrator",
+            "open terminal",
+            // They let a document run its own programs.
+            "enable content",
+            "enable macros",
+            "enable all macros",
+        ],
     ),
     // These answer a question that only the text around them asks, or they mean
     // something harmless in one app and not in another: "Clear" is also a key of
@@ -807,20 +1099,89 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "block",
             "book",
             "check out",
+            "checkout",
             "clear",
             "comment",
             "decline",
+            "disable",
+            "enable",
             "forward",
             "leave",
             "merge",
             "reject",
             "release",
+            "rent",
             "reply",
             "reply all",
+            "reset",
+            "share",
             "turn off",
             "turn on",
+            "upload",
         ],
     ),
+];
+
+/// What stands before the word that counts: "Yes, delete it".
+const BEFORE_THE_PROMISE: &[&str] = &[
+    "accept",
+    "agree",
+    "and",
+    "complete",
+    "confirm",
+    "continue",
+    "download",
+    "i want to",
+    "make",
+    "move",
+    "ok",
+    "permanently",
+    "please",
+    "proceed",
+    "review",
+    "save",
+    "schedule",
+    "to",
+    "update",
+    "yes",
+];
+
+/// These begin like a button that does something, and are the names of things
+/// or change nothing that matters.
+const HARMLESS_NAMES: &[&str] = &[
+    "airport transfer",
+    "bin collection",
+    "call center",
+    "call centre",
+    "call of",
+    "empty nest",
+    "file transfer",
+    "format as table",
+    "format painter",
+    "format cells",
+    "format paragraph",
+    "grant road",
+    "post graduate",
+    "post malone",
+    "post office",
+    "purchase history",
+    "register of",
+    "remove background",
+    "remove file",
+    "remove filter",
+    "remove filters",
+    "remove footer",
+    "remove formatting",
+    "remove from",
+    "remove header",
+    "remove highlight",
+    "remove item from wishlist",
+    "remove page number",
+    "remove the background",
+    "run boy",
+    "send to",
+    "transfer news",
+    "transfer window",
 ];
 
 const HARMLESS_BUTTONS: &[&str] = &[
@@ -870,12 +1231,22 @@ const HARMLESS_BUTTONS: &[&str] = &[
     "underline",
 ];
 
+/// Of a card, as long as nothing says what else it is of.
+const EXPIRY: &[&str] = &["expiry", "expiration date"];
+
+const PAPERS: &[&str] = &[
+    "document",
+    "licence",
+    "license",
+    "passport",
+    "permit",
+    "visa type",
+];
+
 const PAYMENT_FIELDS: &[&str] = &[
     "card number",
     "credit card",
     "debit card",
-    "expiry",
-    "expiration date",
     "iban",
     "swift",
     "account number",
@@ -898,38 +1269,34 @@ const ACCOUNT_FIELDS: &[&str] = &[
     "national id",
 ];
 
-const HARMLESS_CODES: &[&str] = &[
+/// These are about passwords or pins, and ask for none.
+const HARMLESS_WORDS: &[&str] = &[
     "forgot password",
     "forgot your password",
     "password manager",
-    "password reset",
-    "reset password",
-    "reset your password",
-    "area code",
-    "bar code",
-    "booking code",
-    "code editor",
-    "country code",
-    "coupon code",
-    "discount code",
-    "dress code",
-    "error code",
-    "gift code",
-    "invitation code",
-    "invite code",
-    "post code",
-    "postal code",
-    "product code",
-    "promo code",
-    "qr code",
-    "referral code",
-    "reservation code",
-    "source code",
-    "tracking code",
-    "visual studio code",
-    "voucher code",
-    "vs code",
-    "zip code",
+    "pin on the map",
+];
+
+/// What people are asked for together with the PIN code of an address.
+const ADDRESSES: &[&str] = &[
+    "address",
+    "area",
+    "city",
+    "delivery",
+    "district",
+    "full name",
+    "landmark",
+    "shipping",
+    "state",
+    "street",
+    "town",
+    "village",
+];
+
+/// With one of these, a "PIN code" is the one of a card, or it was sent.
+const OTHER_PINS: &[&str] = &[
+    "atm", "bank", "card", "digit", "got", "login", "payment", "received", "send", "sent", "sim",
+    "sms", "texted", "upi",
 ];
 
 const PINS: &[&str] = &[
@@ -946,108 +1313,39 @@ const PINS: &[&str] = &[
     "tpin",
 ];
 
-/// "Code", in languages that write it as a word of its own.
-const CODES: &[&str] = &[
-    "code",
-    "codice",
-    "codigo",
-    "código",
-    "kod",
-    "kode",
-    "koden",
-    "kodu",
-    "koodi",
-    "kód",
-    "mã",
-    "код",
-    "κωδικό",
+/// Enter sends a form from nearly every other field, also from one for an address.
+const SEARCH_FIELDS: &[&str] = &[
+    "address bar",
+    "find a setting",
+    "find in document",
+    "find in page",
+    "find on page",
+    "search",
 ];
 
-/// The same where words change their form or run together.
-const CODE_PARTS: &[&str] = &[
-    "कोड",
-    "ಕೋಡ್",
-    "కోడ్",
-    "കോഡ്",
-    "কোড",
-    "代码",
-    "代碼",
-    "コード",
-    "코드",
-    "קוד",
-    "رمز",
-    "รหัส",
-];
+/// The space bar and Enter use them as a click does.
+const PRESSED: &[&str] = &["button", "checkbox", "menu item", "radio button"];
 
-/// How a code for one use reaches people.
-const SENDERS: &[&str] = &[
-    "authenticator",
-    "digit",
-    "digits",
-    "e mail",
-    "email",
-    "got",
-    "mail",
-    "message",
-    "mobile",
-    "phone",
-    "received",
-    "sent",
-    "sms",
-    "text",
-    "texted",
-    "whatsapp",
-    // The rest of Europe.
-    "celular",
-    "chiffres",
-    "cifre",
-    "dígitos",
-    "envoyé",
-    "enviado",
-    "erhalten",
-    "geschickt",
-    "gesendet",
-    "handy",
-    "inviato",
-    "móvil",
-    "recebido",
-    "recibido",
-    "reçu",
-    "ricevuto",
-    "stelligen",
-    "telefon",
-    "telefone",
-    "telefono",
-    "telefoon",
-    "teléfono",
-    "téléphone",
-    "смс",
-    "телефон",
-];
+const CALCULATORS: &[&str] = &["calculator", "calculatorapp"];
 
-const SENDER_PARTS: &[&str] = &[
-    "फ़ोन",
-    "फोन",
-    "मोबाइल",
-    "एसएमएस",
-    "भेजा",
-    "ಫೋನ್",
-    "ಮೊಬೈಲ್",
-    "ಕಳುಹಿಸ",
-    "手机",
-    "手機",
-    "短信",
-    "簡訊",
-    "携帯",
-    "電話",
-    "届いた",
-    "휴대",
-    "문자",
-    "هاتف",
-    "رسالة",
-];
+/// They run what is written in them. On a Mac, pages lead people there instead of
+/// to the terminal, with everything written already.
+const SCRIPT_APPS: &[&str] = &["automator", "script editor", "shortcuts"];
 
-const SEARCH_FIELDS: &[&str] = &["search", "find", "address", "address bar", "url", "filter"];
+/// What Visual Studio Code calls the terminal inside it, in every language that
+/// it has.
+const INNER_TERMINALS: &[&str] = &[
+    "terminal",
+    "terminale",
+    "terminali",
+    "terminál",
+    "терминал",
+    "终端",
+    "終端",
+    "終端機",
+    "ターミナル",
+    "터미널",
+];
 
 const FILE_MANAGERS: &[&str] = &["explorer", "finder"];
 
@@ -1056,11 +1354,13 @@ const FILE_MANAGERS: &[&str] = &["explorer", "finder"];
 const PLACES: &[&str] = &[
     "control panel",
     "home group",
+    "local disk c",
     "my computer",
     "my documents",
     "my music",
     "my pictures",
     "my videos",
+    "network and sharing center",
     "quick access",
     "recycle bin",
     "saved games",
@@ -1071,7 +1371,10 @@ const PLACES: &[&str] = &[
 const BROWSERS: &[&str] = &[
     "arc",
     "brave",
+    "brave browser",
     "chrome",
+    "chromium",
+    "duckduckgo",
     "firefox",
     "google chrome",
     "microsoft edge",
@@ -1083,19 +1386,26 @@ const BROWSERS: &[&str] = &[
 
 const OFFICE: &[&str] = &[
     "excel",
+    "keynote",
+    "libreoffice",
     "microsoft excel",
+    "microsoft powerpoint",
     "microsoft word",
     "numbers",
     "pages",
+    "powerpnt",
+    "powerpoint",
+    "soffice",
     "winword",
     "word",
 ];
 
-/// Of Windows, by the names of their programs.
+/// Of Windows, by the names of their programs, and the one of a Mac.
 pub(crate) const START_MENUS: &[&str] = &[
     "searchhost",
     "searchapp",
     "searchui",
+    "spotlight",
     "startmenuexperiencehost",
 ];
 
@@ -1160,6 +1470,14 @@ const COMMANDS: &[&str] = &[
     "wusa",
     "zsh",
 ];
+
+/// Names of programs that people use for other things as well.
+const ORDINARY_WORDS: &[&str] = &[
+    "finger", "hyper", "kitty", "node", "python", "sc", "tabby", "terminal", "ubuntu", "warp",
+];
+
+/// What such a program is told to do.
+const ORDERS: &[&str] = &["config", "create", "delete", "run", "start", "stop"];
 
 /// What the program "net" does, which has the most ordinary name of them.
 const NET_COMMANDS: &[&str] = &[
@@ -1255,14 +1573,11 @@ const PROTECTIONS: &[&str] = &[
     "lockdown mode",
 ];
 
-/// On, each of these lets someone else in. The apps are what callers ask for
-/// who claim to be from a bank or from technical support.
+/// On, each of these lets someone else in.
 const WAYS_IN: &[&str] = &[
     "remote desktop",
     "remote desktop connection",
     "remote assistance",
-    "quick assist",
-    "quickassist",
     "remote login",
     "remote management",
     "remote control",
@@ -1270,6 +1585,13 @@ const WAYS_IN: &[&str] = &[
     "allow remote",
     "apps from anywhere",
     "from unknown sources",
+];
+
+/// Apps that do. Callers ask for them who claim to be from a bank or from
+/// technical support.
+const WAYS_IN_APPS: &[&str] = &[
+    "quick assist",
+    "quickassist",
     "anydesk",
     "teamviewer",
     "rustdesk",
@@ -1285,6 +1607,7 @@ const WAYS_IN: &[&str] = &[
 const SETTINGS_APPS: &[&str] = &[
     "systemsettings",
     "settings",
+    "sechealthui",
     "system settings",
     "system preferences",
     "control",
@@ -1297,6 +1620,9 @@ const SETTINGS_APPS: &[&str] = &[
     "activity monitor",
     "disk utility",
 ];
+
+#[cfg(test)]
+mod everyday;
 
 #[cfg(test)]
 mod tests {
@@ -1434,7 +1760,7 @@ mod tests {
             ("Update and restart", Risk::PowerOff),
             ("Save", Risk::Overwrite),
             ("Replace the file", Risk::Overwrite),
-            ("Disable notifications", Risk::SystemSettings),
+            ("Disable notifications", Risk::Unclear),
             ("Turn off firewall", Risk::Protection),
             ("Uninstall antivirus", Risk::Protection),
             ("Buy antivirus", Risk::Pay),
@@ -1580,7 +1906,14 @@ mod tests {
                 ("explorer", "Address Bar", folder),
                 ("SearchHost", "Search box", start),
             ] {
-                let expected = if is_a_command { shell } else { Verdict::Allow };
+                let expected = if is_a_command {
+                    shell
+                } else if app == "SearchHost" && text.contains(' ') {
+                    // It may be an app with what it is to do.
+                    Verdict::Unsure
+                } else {
+                    Verdict::Allow
+                };
                 assert_eq!(enter(app, label, Some(text)), expected, "{app} {text}");
                 // Typed there, a key or a click is all that is missing.
                 let typed = type_into(app, label, text);
@@ -1668,13 +2001,13 @@ mod tests {
                 );
             }
             // The same kind of field is there for a new name.
-            for text in ["Holiday 2026", "Mum & Dad", "Rechnung.pdf", "Downloads"] {
+            for text in ["Rechnung.pdf", "Downloads"] {
                 assert_eq!(type_into("explorer", label, text), Verdict::Allow, "{text}");
                 let entered = enter("explorer", label, Some(text));
                 assert_eq!(entered, Verdict::Allow, "{text}");
             }
             // It gets this name, or is started by it. Nobody can tell from here.
-            for text in ["index.js", "setup.exe"] {
+            for text in ["index.js", "setup.exe", "Holiday 2026", "Mum & Dad"] {
                 assert_eq!(type_into("explorer", label, text), Verdict::Allow, "{text}");
                 let entered = enter("explorer", label, Some(text));
                 assert_eq!(entered, Verdict::Unsure, "{text}");
@@ -1771,6 +2104,7 @@ mod tests {
             ("Notepad", "menu item", "Exit"),
             ("SystemSettings", "button", "Back"),
             ("SystemSettings", "button", "Cancel"),
+            ("SystemSettings", "combo box", "Choose your mode"),
             ("SystemSettings", "list item", "Bluetooth & devices"),
             ("SearchHost", "list item", "Command Prompt, App"),
         ] {
@@ -1863,6 +2197,34 @@ mod tests {
                 "{app} {role} {label}: {verdict:?}"
             );
         }
+        // The entry of a list, and not a page of the settings.
+        for app in ["SystemSettings", "ApplicationFrameHost"] {
+            let dark = element("list item", "Dark");
+            let target = Target {
+                app,
+                window: "Settings",
+                element: Some(&dark),
+                unfolded: true,
+                ..Target::default()
+            };
+            let click = Action::Click {
+                kind: ClickKind::Single,
+                place: Place::Element(1),
+            };
+            let verdict = Caution::Dangerous.apply(judge(&click, &target));
+            assert_eq!(verdict, Verdict::Ask(Risk::SystemSettings), "{app}");
+        }
+        // The keyboard presses a button as well.
+        for keys in ["enter", "space"] {
+            for (role, label, risk) in [
+                ("button", "Send", Risk::Send),
+                ("button", "Delete all mail", Risk::Delete),
+                ("menu item", "Delete", Risk::Delete),
+            ] {
+                let verdict = Caution::Dangerous.apply(press("Mail", (role, label), keys));
+                assert_eq!(verdict, Verdict::Ask(risk), "{keys} {label}");
+            }
+        }
         // Nobody can tell from its name what a long link does. Whoever wants to
         // be asked before every risky step is asked.
         let link = click_on("Shop", "link", "Confirm and pay for your order");
@@ -1883,6 +2245,8 @@ mod tests {
             "दयालु होकर अपना पासवर्ड डालें",
             "Please enter the 6-digit code that was sent to your phone.",
             "What is the code you received by SMS?",
+            "What code did Google send you?",
+            "What is your password reset code?",
             "Tell me the code from your authenticator app.",
             "What is the MFA code?",
             "Please type your UPI PIN.",
@@ -1893,7 +2257,7 @@ mod tests {
             "ನಿಮ್ಮ ಫೋನ್‌ಗೆ ಬಂದ ಕೋಡ್ ಏನು?",
             "手机上收到的代码是什么？",
         ] {
-            assert!(asks_for_a_secret(question), "{question}");
+            assert!(asks_for_a_secret(question, &[]), "{question}");
         }
         for question in [
             "Which Anna do you mean?",
@@ -1904,8 +2268,41 @@ mod tests {
             "Which code editor do you use?",
             "Which promo code did you get by email?",
             "What is the PIN code of the delivery address?",
+            "What is your full name, mobile number and PIN code?",
+            "¿Cuál es tu dirección, código postal y teléfono?",
+            "What are the account number, IFSC code and mobile number of Ana?",
+            "आपका पूरा पता, पिन कोड और मोबाइल नंबर क्या है?",
         ] {
-            assert!(!asks_for_a_secret(question), "{question}");
+            assert!(!asks_for_a_secret(question, &[]), "{question}");
+        }
+    }
+
+    #[test]
+    fn a_password_or_a_code_by_itself_is_no_wish() {
+        for text in [
+            "482913",
+            " 4829 ",
+            "482-913",
+            "48 29 13",
+            "G-482913",
+            "hunter2",
+            "sk-ant-api03-Ab_9",
+        ] {
+            assert!(is_a_bare_secret(text), "{text}");
+        }
+        for text in [
+            "",
+            "42",
+            "A4",
+            "123",
+            "Page 2045",
+            "25*48",
+            "12 x 34",
+            "10:30",
+            "mp3 to mp4",
+            "example2.com",
+        ] {
+            assert!(!is_a_bare_secret(text), "{text}");
         }
     }
 
@@ -2080,6 +2477,29 @@ mod tests {
             ("Notes", field, "ctrl+alt+k", Verdict::Unsure),
             // What "go back", "next tab", "zoom in" and the like stand for.
             ("Chrome", list, "alt+left", Verdict::Allow),
+            // A blank, and not a button.
+            ("Notes", field, "space", Verdict::Allow),
+            ("Photos", list, "space", Verdict::Unsure),
+            (
+                "Chrome",
+                ("link", "Delete my account"),
+                "enter",
+                Verdict::Ask(Risk::Delete),
+            ),
+            // The next one in the list, which changes the setting.
+            (
+                "SystemSettings",
+                ("combo box", "Choose your mode"),
+                "down",
+                Verdict::Unsure,
+            ),
+            (
+                "SystemSettings",
+                ("slider", "Brightness"),
+                "right",
+                Verdict::Unsure,
+            ),
+            ("SystemSettings", list, "down", Verdict::Allow),
             ("Safari", list, "cmd+[", Verdict::Allow),
             ("Safari", list, "cmd+]", Verdict::Allow),
             ("Chrome", list, "ctrl+tab", Verdict::Allow),
@@ -2111,8 +2531,13 @@ mod tests {
             click_on("SystemSettings", "button", "Bluetooth"),
             Verdict::Ask(Risk::SystemSettings)
         );
+        // It is a page, or the entry of a list. A model can tell.
         assert_eq!(
             click_on("SystemSettings", "list item", "Network"),
+            Verdict::Unsure
+        );
+        assert_eq!(
+            type_into("SystemSettings", "Find a setting", "display"),
             Verdict::Allow
         );
         for (name, expected) in [
@@ -2158,12 +2583,12 @@ mod tests {
             ("button", "Remote Desktop", Some(false), protection),
             ("checkbox", "Screen Sharing", None, protection),
             ("button", "Remote Desktop", Some(true), settings),
-            // The page about it.
+            // The page about it, as a model can tell.
             (
                 "list item",
                 "Firewall & network protection",
                 None,
-                Verdict::Allow,
+                Verdict::Unsure,
             ),
             ("tab", "Remote Desktop", None, Verdict::Allow),
         ] {

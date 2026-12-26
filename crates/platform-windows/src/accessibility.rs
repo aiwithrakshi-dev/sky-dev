@@ -243,7 +243,7 @@ impl Reader {
             return Err(PlatformError::OwnWindow);
         }
         let process = process::id_of(window);
-        let app = process::name(process).unwrap_or_default();
+        let app = open_windows::app(window);
         if is_password_manager(&app) {
             return Ok(WindowContents::withheld(open_windows::id(window), app));
         }
@@ -290,7 +290,7 @@ impl Reader {
         if window.is_invalid() {
             return Err(PlatformError::NoWindow);
         }
-        let app = process::name(process::id_of(window)).unwrap_or_default();
+        let app = open_windows::app(window);
         if is_password_manager(&app) {
             return Ok(Ok(WindowContents::withheld(open_windows::id(window), app)));
         }
@@ -588,7 +588,7 @@ unsafe fn control(element: &IUIAutomationElement) -> windows::core::Result<Found
             focused: element.CachedHasKeyboardFocus()?.as_bool(),
             on: is_on(element),
             secure,
-            postal: false,
+            ordinary: false,
         })
     }
 }

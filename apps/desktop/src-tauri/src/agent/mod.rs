@@ -18,10 +18,10 @@ use std::{
 };
 
 use sky_core::{
-    Access, Action, Agent, BackgroundHands, ControlHands, HandedOver, Hands, Mode, Outcome,
-    Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
+    Access, Action, Agent, BackgroundHands, Caution, ControlHands, HandedOver, Hands, Mode,
+    Outcome, Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
 };
-use sky_platform::{PlatformError, Point, UserEvent, Watching};
+use sky_platform::{PlatformError, Point, UserEvent, UserInput, Watching};
 use sky_providers::{Client, ProviderId};
 use tauri::{AppHandle, Manager};
 use tokio::time::sleep;
@@ -35,7 +35,7 @@ use crate::{
 };
 use aside::KeepsAside;
 use desktop::{By, ScreenDesktop, SpokenDesktop};
-use person::PanelPerson;
+use person::{Answer, PanelPerson};
 use view::{View, Words};
 
 pub use desktop::give_keyboard_back;
@@ -60,14 +60,21 @@ const TIME_TO_REPEAT: Duration = Duration::from_secs(20);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
 /// How the user sees a task in the list of usage.
 const LONGEST_NAME: usize = 60;
+const TOO_LATE: &str =
+    "That task has already ended. Type it again and press Play to start a new one.";
 const DOCTOR_IS_TESTING: &str = "Doctor is testing Sky-Dev right now. Try again when it is done.";
-const NOT_HERE: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself, then press “I have done it”.";
-const NOT_IN_WORDS: &str =
-    "Nothing is allowed by saying or typing it. Press one of the two buttons in the bar.";
 const NO_ESC: &str = "Sky-Dev cannot hear the Esc key, so it did not start in Control mode. Open Settings, then Doctor, and check the permissions.";
 /// The button "I need help" says this for the user. The model answers in the
 /// language it was asked in, and this is not it.
 const HELP: &str = "(I pressed the button \"I need help\".) I cannot find this or do not know how to do it. Explain it in another way, in the language I used before, and show me the step again.";
+
+/// The user has typed something into one of our windows, and it is not sent yet.
+static IS_WRITING: AtomicBool = AtomicBool::new(false);
+
+/// What was typed has been sent, or is out of sight.
+pub fn nothing_is_written() {
+    IS_WRITING.store(false, Ordering::Relaxed);
+}
 
 /// The task that is running, and what the panel shows.
 #[derive(Default)]
@@ -160,10 +167,10 @@ impl Task {
         tracing::info!("paused with the button");
         self.used_panel();
         self.takeover().held = true;
-        self.session.hold();
+        self.session.pause();
         // Somebody may have called.
         voice::hush(app);
-        view::update(app, View::hold);
+        view::update(app, |view| view.pause(false));
     }
 
     fn resume(&self, app: &AppHandle) {
@@ -215,6 +222,13 @@ pub fn resume(app: &AppHandle) {
     }
 }
 
+/// How often the user wants to be asked, from the next step on.
+pub fn set_caution(app: &AppHandle, caution: Caution) {
+    if let Some(task) = app.state::<Current>().task() {
+        task.session.set_caution(caution);
+    }
+}
+
 /// Something the user has typed, or said with the talk key held down.
 pub struct Told {
     pub text: String,
@@ -251,19 +265,18 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
         .state::<Current>()
         .task()
         .filter(|task| !task.over.load(Ordering::Relaxed))
-        .ok_or_else(|| ModelsError::Told("That task has already ended.".to_owned()))?;
+        .ok_or_else(|| ModelsError::Told(TOO_LATE.to_owned()))?;
     // A single step has no plan that could change.
     if task.single {
         return Err(ModelsError::Told(task.is_busy().to_owned()));
     }
     let words = view::read(app, |view| view.takes_words_as(&text));
-    let refusal = match words {
-        Words::Refused => Some(NOT_HERE),
-        Words::NoPermission => Some(NOT_IN_WORDS),
-        Words::Answer(_) | Words::Change => None,
-    };
-    if let Some(refusal) = refusal {
-        return Err(ModelsError::Told(refusal.to_owned()));
+    if let Words::Refused(reason) = words {
+        // "Continue" ends a pause, also while Sky-Dev waits for a button.
+        if needs_a_button(app) {
+            task.resume(app);
+        }
+        return Err(ModelsError::Told(reason.to_owned()));
     }
     task.person.set_spoken(told.spoken);
     // Whatever was being read out is about how it was before.
@@ -271,7 +284,7 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
     if let Words::Answer(question) = words {
         view::update(app, |view| view.add_answer(&text));
         task.resume(app);
-        task.person.receive(question, Some(text));
+        task.person.receive(question, Answer::Words(text));
         return Ok(());
     }
     view::update(app, |view| view.change(&text));
@@ -283,7 +296,7 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
 
 /// Starts a task the user asked for by voice, the way the bar is set.
 pub async fn start_spoken(app: &AppHandle, told: Told) -> Result<(), ModelsError> {
-    let text = commands::checked(&told.text)?;
+    let text = commands::checked_request(&told.text)?;
     after_step(app).await;
     let chosen = blocking(app, |models| Ok(Preferences::load(models)?.mode)).await?;
     let mode = voice::mode_for(&text, chosen);
@@ -867,11 +880,16 @@ fn mode(app: &AppHandle, task: &Task, can_stop: bool) -> Mode {
             let hands = if task.single { hands.at_once() } else { hands };
             Mode::Control(with_mouse(Arc::new(hands)))
         }
-        ModeName::Background => Mode::Background {
-            hands: task.background.clone(),
-            control: can_stop
-                .then(|| with_mouse(Arc::new(HandedOver::new(Arc::clone(&task.background))))),
-        },
+        ModeName::Background => {
+            let control = || -> Arc<dyn Hands> {
+                let hands = with_mouse(Arc::new(ControlHands::new(Arc::clone(&task.access))));
+                Arc::new(HandedOver::new(Arc::clone(&task.background), hands))
+            };
+            Mode::Background {
+                hands: task.background.clone(),
+                control: can_stop.then(control),
+            }
+        }
     }
 }
 
@@ -917,6 +935,9 @@ async fn watch(app: &AppHandle, task: &Task) -> Option<Arc<dyn Watching>> {
 
 /// Runs on the system's input thread, so it must be quick.
 fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
+    if event.in_our_window && matches!(event.input, UserInput::KeyDown { .. }) {
+        IS_WRITING.store(true, Ordering::Relaxed);
+    }
     if task.over.load(Ordering::Relaxed) {
         // The answer is still being read out, or is about to be.
         if task.takeover().watch.react(event) == Some(Reaction::Stop) {
@@ -928,6 +949,9 @@ fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
     }
     if task.mode == ModeName::Guide {
         task.session.notice(event);
+        if event.input == UserInput::Wheel {
+            marks::scrolled(app, event);
+        }
     }
     let mut takeover = task.takeover();
     match takeover.watch.react(event) {

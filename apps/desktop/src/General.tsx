@@ -27,13 +27,12 @@ export function General() {
     };
   }, []);
 
-  const place = state.status === "ready" && state.info.os === "macos" ? "menu bar" : "system tray";
   return (
     <>
       <h1 className="text-xl font-semibold">General</h1>
       <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-        Sky-Dev keeps running in the {place} when you close this window. Give it a task, and it
-        shows you what it would do, or does it for you.
+        Sky-Dev keeps running when you close this window. Its icon is next to the clock. Give it a
+        task, and it does it for you, or shows you how to do it.
       </p>
       <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
         To begin, open Models and connect your AI provider. Doctor tests whether Sky-Dev works on
@@ -46,7 +45,8 @@ export function General() {
       <VoiceSettings />
       {state.status === "failed" && (
         <p role="alert" className="mt-6 text-sm text-red-700 dark:text-red-400">
-          Sky-Dev could not read its version. Quit Sky-Dev from its tray icon, then open it again.
+          Sky-Dev could not read its version. Quit Sky-Dev from its icon next to the clock, then
+          open it again.
         </p>
       )}
       {state.status === "ready" && (

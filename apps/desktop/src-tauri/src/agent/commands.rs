@@ -1,12 +1,15 @@
 //! What the panel may ask for.
 
-use std::time::Instant;
+use std::{sync::atomic::Ordering, time::Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sky_core::is_a_bare_secret;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::{
-    Current, Told, give_keyboard_back, marks, ready,
+    Current, IS_WRITING, Told, give_keyboard_back, marks, nothing_is_written,
+    person::Answer,
+    ready,
     view::{self, View},
 };
 use crate::{
@@ -16,6 +19,7 @@ use crate::{
 };
 
 const LONGEST_REQUEST: usize = 4000;
+const NO_REQUEST: &str = "That looks like a password or a code, so Sky-Dev does not take it. If it is something else, say what to do with it.";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,7 +88,8 @@ pub async fn agree(app: AppHandle) -> Result<(), ModelsError> {
 /// Whoever asks to be shown something is guided, whichever mode is chosen.
 #[tauri::command]
 pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
-    let text = checked(&text)?;
+    nothing_is_written();
+    let text = checked_request(&text)?;
     blocking(&app, move |models| Preferences::choose(models, mode)).await?;
     let mode = voice::mode_for(&text, mode);
     super::start(&app, Told::typed(text), mode).await
@@ -93,17 +98,44 @@ pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<
 /// Changes the running task, or answers its question.
 #[tauri::command]
 pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> {
+    nothing_is_written();
     super::tell(&app, &Told::typed(text))
 }
 
-/// Answers a question or a request for permission. `None` means no.
+/// The buttons below a question or a request for permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Button {
+    No,
+    Yes,
+    /// "I have done it"
+    Done,
+    /// "It is no password or code". Now it can be answered.
+    NoSecret,
+}
+
 #[tauri::command]
-pub async fn answer(app: AppHandle, id: u64, text: Option<String>) {
-    if let Some(task) = app.state::<Current>().task() {
-        // First, because the next step may be shown at once.
-        task.resume(&app);
-        task.person.receive(id, text);
-    }
+pub async fn answer(app: AppHandle, id: u64, button: Button) {
+    let Some(task) = app.state::<Current>().task() else {
+        return;
+    };
+    let answer = match button {
+        Button::No => Answer::No,
+        Button::Yes => Answer::Yes,
+        Button::Done => Answer::Done,
+        Button::NoSecret => {
+            view::update(&app, |view| view.is_no_secret(id));
+            return;
+        }
+    };
+    view::update(&app, |view| match answer {
+        Answer::Yes => view.add_yes_or_no("Yes."),
+        Answer::No => view.add_yes_or_no("No."),
+        Answer::Done | Answer::Words(_) => {}
+    });
+    // First, because the next step may be shown at once.
+    task.resume(&app);
+    task.person.receive(id, answer);
 }
 
 #[tauri::command]
@@ -154,11 +186,22 @@ pub async fn do_it_for_me(app: AppHandle) -> Result<(), ModelsError> {
 #[tauri::command]
 pub async fn clear_marks(app: AppHandle, window: WebviewWindow) {
     marks::clear(&app);
-    // The next key is for the app that the user works in. A Mac brings Sky-Dev
-    // to the front even for a click on a window that cannot have the keyboard.
-    if marks::is_button(&window) || view::read(&app, View::is_their_turn) {
+    // The next key is for the app that the user works in, unless they are in the
+    // middle of a sentence to us. A Mac brings Sky-Dev to the front even for a
+    // click on a window that cannot have the keyboard.
+    let is_writing = IS_WRITING.load(Ordering::Relaxed);
+    if !is_writing && (marks::is_button(&window) || view::read(&app, View::is_their_turn)) {
         give_keyboard_back(&app).await;
     }
+}
+
+/// The same for something that begins a task.
+pub(super) fn checked_request(text: &str) -> Result<String, ModelsError> {
+    let text = checked(text)?;
+    if is_a_bare_secret(&text) {
+        return Err(ModelsError::Told(NO_REQUEST.to_owned()));
+    }
+    Ok(text)
 }
 
 pub(super) fn checked(text: &str) -> Result<String, ModelsError> {

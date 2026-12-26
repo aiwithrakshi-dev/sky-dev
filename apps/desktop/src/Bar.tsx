@@ -24,7 +24,7 @@ import {
   type Task,
   type Voice,
 } from "./ipc";
-import { isRunning } from "./task";
+import { currentStep, isRunning } from "./task";
 
 /** Typed again in a moment. */
 const SHORT = 16;
@@ -65,11 +65,16 @@ export function Bar({
   const guides = running && task.mode === "guide";
   const listening = voice.state !== "off";
   const { question } = task;
+  const asksInWords = question !== null && question.permission === null;
   // What is typed now may be a password, and nobody is to get that.
-  const isTheirs = question !== null && question.theirs !== null;
+  const isAtASecret =
+    guides &&
+    (task.phase === "yourTurn" || task.phase === "paused") &&
+    currentStep(task).step?.theirs === true;
+  const isTheirs = question ? question.theirs !== null : isAtASecret;
   let label = "What should Sky-Dev do?";
-  if (isTheirs) label = "Do this in the app first";
-  else if (question && !question.permission) label = "Your answer";
+  if (isTheirs) label = question ? "Do this in the app first" : "Type it in the app, not here";
+  else if (asksInWords) label = "Your answer";
   else if (guides) label = "Ask about this step";
   else if (running) label = "Change the task";
   const canSend = text.trim() !== "" && !busy && !blocked && !isTheirs;
@@ -83,6 +88,13 @@ export function Bar({
       window.removeEventListener("focus", focus);
     };
   }, []);
+
+  // Sky-Dev would go on clicking while the user types, and the next word would
+  // land in another app. Nor does the time for a yes run out meanwhile.
+  const holdOn = () => {
+    const uses = task.mode === "control" || task.mode === "background" || question !== null;
+    if (task.phase === "working" && uses && !asksInWords) void pauseTask();
+  };
 
   const send = () => {
     if (!canSend) return;
@@ -133,8 +145,10 @@ export function Bar({
           // keys should not be heard as one. During a task Sky-Dev goes on
           // listening for "stop".
           if (text === "" && typed !== "" && listening && !running) void stopListening();
+          if (typed !== "") holdOn();
           setText(typed);
         }}
+        onPointerDown={holdOn}
         onKeyDown={(event) => {
           // Enter also confirms a word in Japanese and Chinese input.
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -164,11 +178,13 @@ export function Bar({
             // looking.
             <button
               type="button"
-              disabled={task.phase !== "yourTurn"}
+              title={task.away ? "Go on where you are now" : undefined}
+              disabled={task.phase !== "yourTurn" && !(task.away && task.phase === "working")}
               className="flex h-10 shrink-0 items-center gap-1 rounded-full bg-teal-700 pr-3.5 pl-2.5 font-medium text-white transition-colors hover:bg-teal-800 disabled:bg-neutral-200 disabled:text-neutral-500 dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
               onClick={() => void didIt()}
             >
-              <CheckIcon />I did it
+              <CheckIcon />
+              {task.away ? "Go on here" : "I did it"}
             </button>
           )}
           {task.phase === "paused" ? (
@@ -228,6 +244,7 @@ function State({ task, voice }: { task: Task; voice: Voice }) {
   else if (task.phase === "paused") shown = ["Paused", "bg-amber-500"];
   // It may stay like this for minutes, so nothing moves.
   else if (task.phase === "yourTurn") shown = ["Your turn", "bg-amber-500"];
+  else if (task.away) shown = ["Waiting", "bg-amber-500"];
   else if (task.phase === "working") shown = ["Working", PULSE];
   else if (voice.speaking) shown = ["Speaking", "bg-indigo-500 motion-safe:animate-pulse"];
   else shown = HEARING[voice.state];

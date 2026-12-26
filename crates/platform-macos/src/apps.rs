@@ -22,7 +22,7 @@ use objc2_core_graphics::{
     CGDisplayBounds, CGMainDisplayID, CGWindowID, CGWindowListCopyWindowInfo, CGWindowListOption,
     kCGWindowOwnerPID,
 };
-use objc2_foundation::NSPoint;
+use objc2_foundation::{NSPoint, NSString};
 use sky_platform::{
     Apps, MARKS_TITLE, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId,
     is_password_manager,
@@ -96,7 +96,8 @@ impl Apps for SystemApps {
     }
 
     fn front(&self) -> Result<Option<OpenWindow>> {
-        Ok(front()
+        Ok(spotlight()
+            .or_else(front)
             .filter(|app| !is_ours(app))
             .map(|app| self.window_of(&app)))
     }
@@ -280,14 +281,37 @@ pub fn front() -> Option<Retained<NSRunningApplication>> {
     NSWorkspace::sharedWorkspace().frontmostApplication()
 }
 
+/// Spotlight, while it is open. It lies over the app in front, and macOS goes on
+/// calling that one the one in front, although the keyboard is here.
+pub fn spotlight() -> Option<Retained<NSRunningApplication>> {
+    let name = NSString::from_str("com.apple.Spotlight");
+    let app = NSRunningApplication::runningApplicationsWithBundleIdentifier(&name).firstObject()?;
+    let process = app.processIdentifier();
+    attribute(&connect(process), "AXFocusedWindow")?;
+    // SAFETY: takes no arguments.
+    let system = unsafe { AXUIElement::new_system_wide() };
+    let focused = ax::element(attribute(&system, "AXFocusedUIElement"))?;
+    (ax::process(&focused) == Some(process)).then_some(app)
+}
+
 pub fn is_ours(app: &NSRunningApplication) -> bool {
     u32::try_from(app.processIdentifier()) == Ok(std::process::id())
 }
 
+/// The name that an app has on the disk, such as "Passwords". The one that people
+/// see depends on their language, and no rule could compare it.
 pub fn name(app: &NSRunningApplication) -> String {
-    app.localizedName()
+    app.bundleURL()
+        .and_then(|bundle| bundle.URLByDeletingPathExtension())
+        .and_then(|bundle| bundle.lastPathComponent())
+        .or_else(|| app.localizedName())
         .map(|name| name.to_string())
         .unwrap_or_default()
+}
+
+/// The same for a process.
+pub fn name_of(process: i32) -> Option<String> {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(process).map(|app| name(&app))
 }
 
 /// The accessibility side of an app. Asking the app itself waits half a second

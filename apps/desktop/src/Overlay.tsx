@@ -20,6 +20,7 @@ const NOTHING: Drawing = {
   marks: [],
   caption: null,
   captionOnTop: false,
+  beside: null,
   avoid: [],
 };
 /** Between a mark and what it is around. */
@@ -42,7 +43,7 @@ export function Overlay() {
   const [captionAt, setCaptionAt] = useState<Rect | null>(null);
   const cards = useRef(new Map<number, HTMLElement>());
   const captionCard = useRef<HTMLDivElement>(null);
-  const { pointer, marks, caption, captionOnTop, avoid } = drawing;
+  const { pointer, marks, caption, captionOnTop, beside, avoid } = drawing;
 
   useEffect(() => {
     // Only this display's drawing: `listen` from the event module hears all.
@@ -88,13 +89,17 @@ export function Overlay() {
       const size = { width: words.offsetWidth, height: words.offsetHeight };
       const marked = marks.map(({ area }) => grown(area, 2 * ROOM));
       const others = [...marked, ...ways, ...suggestions, ...(arrow ? [arrow] : [])];
-      const place = placeCaption(size, page, captionOnTop, avoid, others);
-      setCaptionAt(place);
-      seen.push(place);
+      const [place] = beside
+        ? placeNotes([{ about: beside, size, gap: GAP }], page, avoid)
+        : [placeCaption(size, page, captionOnTop, avoid, others)];
+      if (place) {
+        setCaptionAt(place);
+        seen.push(place);
+      }
     }
     const found = placeNotes(noted, page, seen);
     setPlaces(new Map(found.map((place, index) => [noted[index]?.id ?? 0, place])));
-  }, [marks, pointer, avoid, caption, captionOnTop]);
+  }, [marks, pointer, avoid, caption, captionOnTop, beside]);
 
   return (
     <main
@@ -140,7 +145,7 @@ export function Overlay() {
       {caption && (
         <div
           ref={captionCard}
-          className={`${sheet} absolute flex w-max max-w-[min(42rem,calc(100vw-2rem))] gap-3 rounded-2xl px-4 py-3 text-base ${captionAt ? "" : "invisible"}`}
+          className={`${sheet} absolute flex w-max gap-3 rounded-2xl px-4 py-3 text-base ${beside ? "max-w-80" : "max-w-[min(42rem,calc(100vw-2rem))]"} ${captionAt ? "" : "invisible"}`}
           style={{ left: captionAt?.x ?? 0, top: captionAt?.y ?? 0 }}
         >
           <span className="mt-0.5 text-teal-700 dark:text-teal-400">

@@ -3,7 +3,7 @@
 
 use std::{thread, time::Duration};
 
-use sky_platform::{OpenWindow, Platform, PlatformError, Which};
+use sky_platform::{Key, OpenWindow, Platform, PlatformError, Which};
 
 use crate::tasks::{EDITOR, expect};
 
@@ -79,4 +79,55 @@ pub fn check(platform: &Platform) -> Result<(), String> {
     to_front(editor)?;
     expect(in_sight()?.is_some(), "the page is not found again")?;
     controls.keep(&[]).map_err(text)
+}
+
+pub const SEARCH: &str = "Look into the search of the system";
+
+/// The Start menu and Spotlight lie over the app in front. A Mac goes on calling
+/// that app the one in front, and Windows draws nothing over the Start menu.
+pub fn check_search(platform: &Platform) -> Result<(), String> {
+    const MAC: bool = cfg!(target_os = "macos");
+    let text = |error: PlatformError| error.to_string();
+    let keys: &[Key] = if MAC {
+        &[Key::Meta, Key::Space]
+    } else {
+        &[Key::Meta]
+    };
+    let looks = || -> Result<(String, bool, bool), String> {
+        thread::sleep(3 * SETTLE);
+        let front = platform.apps.front().map_err(text)?;
+        let hides = platform.apps.front_hides_drawings().map_err(text)?;
+        let seen = platform.accessibility.read(Which::InFront).map_err(text)?;
+        let field = seen.elements.iter().find(|element| element.focused);
+        println!("  in front: {front:?}, hides drawings: {hides}");
+        println!("  read: {} {:?}, keyboard: {field:?}", seen.app, seen.title);
+        let app = front.map(|front| front.app).unwrap_or_default();
+        expect(
+            app == seen.app,
+            format!("{app} is in front, and {} was read", seen.app),
+        )?;
+        Ok((
+            app,
+            hides,
+            field.is_some_and(|field| field.role == "text field"),
+        ))
+    };
+    let (before, hides, _) = looks()?;
+    expect(!hides, format!("{before} hides what is drawn"))?;
+    platform.input.press_keys(keys).map_err(text)?;
+    let opened = looks();
+    platform.input.press_keys(&[Key::Escape]).map_err(text)?;
+    let (after, _, _) = looks()?;
+    let (search, hides, can_type) = opened?;
+    let is_it = if MAC {
+        search == "Spotlight" && can_type
+    } else {
+        ["SearchHost", "StartMenuExperienceHost"].contains(&search.as_str())
+    };
+    expect(is_it, format!("{search} came up"))?;
+    expect(
+        hides != MAC,
+        format!("{search} hides what is drawn: {hides}"),
+    )?;
+    expect(after != search, format!("{search} is still there"))
 }

@@ -117,6 +117,14 @@ pub fn is_busy(app: &AXUIElement) -> bool {
     status == AXError::CannotComplete
 }
 
+/// The process that something belongs to.
+pub fn process(element: &AXUIElement) -> Option<i32> {
+    let mut process = 0;
+    // SAFETY: `process` outlives the call.
+    let status = unsafe { element.pid(NonNull::from(&mut process)) };
+    (status == AXError::Success).then_some(process)
+}
+
 pub fn set(element: &AXUIElement, name: &'static str, value: &CFType) -> AXError {
     // SAFETY: macOS checks the type of the value itself.
     unsafe { element.set_attribute_value(&CFString::from_static_str(name), value) }

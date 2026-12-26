@@ -98,7 +98,8 @@ impl Accessibility for WindowReader {
                 .ok_or(PlatformError::NoWindow)?;
             (app, known.element.0, None)
         } else {
-            let app = apps::front()
+            let app = apps::spotlight()
+                .or_else(apps::front)
                 .filter(|app| which == Which::InFront || !apps::is_ours(app))
                 // Sky-Dev has no menu bar of its own, so while its panel is in
                 // use the bar still belongs to the app behind it.
@@ -533,7 +534,7 @@ impl Values {
             focused: flag(self.get(7)).unwrap_or(false),
             on: self.is_on(role, &element),
             secure,
-            postal: false,
+            ordinary: false,
             key: Control(element),
         })
     }

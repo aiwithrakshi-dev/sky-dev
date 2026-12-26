@@ -559,7 +559,8 @@ pub fn task_ended(app: &AppHandle) {
 /// microphone.
 pub fn task_paused(app: &AppHandle) {
     change(app, |inner| {
-        inner.paused = mem::take(&mut inner.for_task);
+        // Some press it twice.
+        inner.paused |= mem::take(&mut inner.for_task);
         inner.by_user = false;
     });
 }
@@ -1036,7 +1037,7 @@ async fn understand(
     };
     let meant = words::understand(&transcript.text, &now);
     let mut action = words::decide(agent::situation(app), meant, held);
-    if held && agent::is_asking(app) {
+    if held && (agent::is_asking(app) || agent::needs_a_button(app)) {
         action = action.answering(&transcript.text);
     } else if !held && agent::is_elsewhere(app) {
         action = action.heard_elsewhere();

@@ -115,12 +115,18 @@ async fn run_all(platform: &Arc<Platform>, folder: &Path) -> usize {
         }
         failed += told(name, run_one(platform, folder, task).await);
     }
-    println!("\n=== {}", guide::NAME);
-    let platform = platform.clone();
-    let checked = tokio::task::spawn_blocking(move || guide::check(&platform))
-        .await
-        .unwrap();
-    failed + told(guide::NAME, checked)
+    type Check = fn(&Platform) -> Result<(), String>;
+    let checks: [(&str, Check); 2] = [
+        (guide::NAME, guide::check),
+        (guide::SEARCH, guide::check_search),
+    ];
+    for (name, check) in checks {
+        println!("\n=== {name}");
+        let platform = platform.clone();
+        let checked = tokio::task::spawn_blocking(move || check(&platform));
+        failed += told(name, checked.await.unwrap());
+    }
+    failed
 }
 
 /// Returns how many failed: one or none.
@@ -149,7 +155,10 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             let hands = Arc::new(BackgroundHands::new(access.clone()));
             let mode = Mode::Background {
                 hands: hands.clone(),
-                control: Some(Arc::new(HandedOver::new(hands.clone()))),
+                control: Some(Arc::new(HandedOver::new(
+                    hands.clone(),
+                    Arc::new(ControlHands::new(access.clone())),
+                ))),
             };
             (mode, Some(hands))
         }

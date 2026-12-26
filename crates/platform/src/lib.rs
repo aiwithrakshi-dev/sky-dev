@@ -29,7 +29,9 @@ pub use frame::{Frame, FrameMap, fit_within};
 pub use geometry::{Display, Point, Rect};
 pub use key::{Key, KeyError, MouseButton, parse_keys};
 pub use permission::{Access, Permission, PermissionStatus};
-pub use secrets::{is_password_manager, is_secret_field, names_a_secret};
+pub use secrets::{
+    asks_for_a_code, is_password_manager, is_secret_field, names_a_secret, without_harmless_codes,
+};
 pub use watch::{KNOWS_WHERE_CLICKS_GO, UserEvent, UserInput, Watch, Watching};
 
 /// Titles of the overlay, the command panel and the button that clears the

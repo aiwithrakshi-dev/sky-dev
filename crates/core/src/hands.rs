@@ -14,7 +14,7 @@ use sky_platform::{
 };
 use tokio::time::{Instant, sleep};
 
-use crate::{Hands, Move, Session};
+use crate::{Hands, Move, Session, names};
 
 /// For the app to show what a step did, before the next look at the screen.
 const SETTLE: Duration = Duration::from_millis(250);
@@ -84,14 +84,19 @@ impl Access {
 
     /// Opens an app or finds its window. `None` if it opened without one.
     async fn open(self: &Arc<Self>, name: &str, quietly: bool) -> Result<Option<WindowId>> {
-        let before = self.run(|platform| platform.apps.windows()).await?;
-        if let Some(open) = before
-            .iter()
-            .find(|window| words(&window.app) == words(name))
-        {
+        let (before, front) = self
+            .run(|platform| Ok((platform.apps.windows()?, platform.apps.front()?)))
+            .await?;
+        let wanted = words(name);
+        let is_named = |window: &&OpenWindow| {
+            let known = names::of_app(&window.app, &window.title);
+            [window.app.as_str(), known]
+                .iter()
+                .any(|name| words(name) == wanted)
+        };
+        if let Some(open) = before.iter().find(is_named) {
             return Ok(Some(open.id));
         }
-        let wanted = words(name);
         let is_it = |window: &&OpenWindow| {
             [&window.app, &window.title]
                 .iter()
@@ -103,7 +108,9 @@ impl Access {
         let start = Instant::now();
         while start.elapsed() < APP_START {
             sleep(LOOK_AGAIN).await;
-            let now = self.run(|platform| platform.apps.windows()).await?;
+            let (now, front_now) = self
+                .run(|platform| Ok((platform.apps.windows()?, platform.apps.front()?)))
+                .await?;
             let new: Vec<_> = now
                 .iter()
                 .filter(|window| !before.iter().any(|known| known.id == window.id))
@@ -111,6 +118,19 @@ impl Access {
             let others = !quietly || start.elapsed() >= STRANGER;
             let found = new.iter().copied().find(is_it);
             if let Some(window) = found.or_else(|| new.first().copied().filter(|_| others)) {
+                return Ok(Some(window.id));
+            }
+            // Many apps have one window only. If that is open already, the system
+            // brings it to the front, or does nothing if that is not wanted.
+            let came = front_now
+                .filter(|now| !quietly && front.as_ref().is_none_or(|before| before.id != now.id));
+            if came.is_some() {
+                return Ok(came.map(|window| window.id));
+            }
+            if quietly
+                && others
+                && let Some(window) = now.iter().find(is_it)
+            {
                 return Ok(Some(window.id));
             }
         }
@@ -283,7 +303,13 @@ impl ControlHands {
     async fn click(&self, at: Point, button: MouseButton, count: u8) -> Result<()> {
         self.move_to(at).await?;
         self.access
-            .run(move |platform| platform.input.click(button, count))
+            .run(move |platform| {
+                // The control may have moved under the bar.
+                if platform.apps.ours_at(at)? == Some(true) {
+                    return Err(PlatformError::OwnWindow);
+                }
+                platform.input.click(button, count)
+            })
             .await
     }
 
@@ -320,7 +346,9 @@ impl ControlHands {
             let piece = piece.to_owned();
             self.access
                 .run(move |platform| {
-                    // Every time, because typing can move to another field.
+                    // Every time, because typing can move to another field, and
+                    // the user may click into the bar to say something.
+                    refuse_our_window(platform)?;
                     refuse_secrets(platform)?;
                     platform.input.type_text(&piece)
                 })
@@ -333,6 +361,7 @@ impl ControlHands {
         let keys = keys.to_vec();
         self.access
             .run(move |platform| {
+                refuse_our_window(platform)?;
                 // These leave a password field alone.
                 if !keys.iter().any(|key| [Key::Tab, Key::Escape].contains(key)) {
                     refuse_secrets(platform)?;
@@ -354,6 +383,15 @@ impl ControlHands {
 /// for the window behind it. Blocks for a moment.
 pub fn leave_our_window(platform: &Platform) -> Result<()> {
     platform.apps.leave_ours()
+}
+
+/// Nothing that Sky-Dev writes belongs into its own bar. The user has gone there
+/// to say something.
+fn refuse_our_window(platform: &Platform) -> Result<()> {
+    if platform.apps.ours_in_front()? {
+        return Err(PlatformError::Interrupted);
+    }
+    Ok(())
 }
 
 /// The gate has already looked at the field the model meant. This looks at the
@@ -573,13 +611,13 @@ impl Hands for BackgroundHands {
 /// Continues a task from the background with the mouse and keyboard.
 pub struct HandedOver {
     background: Arc<BackgroundHands>,
-    control: ControlHands,
+    control: Arc<dyn Hands>,
 }
 
 impl HandedOver {
+    /// `control` uses the mouse and keyboard.
     #[must_use]
-    pub fn new(background: Arc<BackgroundHands>) -> Self {
-        let control = ControlHands::new(Arc::clone(&background.access));
+    pub fn new(background: Arc<BackgroundHands>, control: Arc<dyn Hands>) -> Self {
         Self {
             background,
             control,
@@ -597,17 +635,22 @@ impl Hands for HandedOver {
             first.then(|| (place.window, place.typing_into.take()))
         };
         if let Some((window, typing_into)) = first {
+            let access = &self.background.access;
             if let Some(window) = window {
-                self.control.show(window).await?;
+                access
+                    .run(move |platform| platform.apps.bring_to_front(window))
+                    .await?;
             }
             // So far this field only had the keyboard in our own books.
             if let (Move::TypeText(_) | Move::PressKeys(_), Some(field)) = (step, typing_into) {
-                let at = self
-                    .control
-                    .aim(field.bounds.center(), Some(&field))
-                    .await?;
-                self.control.click(at, MouseButton::Left, 1).await?;
-                sleep(HOVER).await;
+                let field = access.check(&field).await?;
+                let click = Move::Click {
+                    at: field.bounds.center(),
+                    element: Some(field),
+                    button: MouseButton::Left,
+                    count: 1,
+                };
+                self.control.act(&click).await?;
             }
         }
         self.control.act(step).await

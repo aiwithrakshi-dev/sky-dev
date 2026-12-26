@@ -5,6 +5,7 @@ use sky_core::Caution;
 use tauri::AppHandle;
 
 use crate::{
+    agent,
     models::{Models, Result, blocking},
     voice,
 };
@@ -111,6 +112,7 @@ pub async fn preferences(app: AppHandle) -> Result<Preferences> {
 pub async fn allow_control(app: AppHandle, allowed: bool) -> Result<()> {
     blocking(&app, move |models| Preferences::allow(models, allowed)).await?;
     if !allowed {
+        agent::stop(&app);
         voice::stop(&app);
     }
     Ok(())
@@ -141,6 +143,8 @@ pub async fn set_mode(app: AppHandle, mode: ModeName) -> Result<()> {
 
 #[tauri::command]
 pub async fn set_caution(app: AppHandle, caution: Caution) -> Result<()> {
+    // It holds for what is going on right now as well.
+    agent::set_caution(&app, caution);
     blocking(&app, move |models| {
         Preferences {
             caution,

@@ -36,8 +36,16 @@ pub struct PanelPerson {
     open: Mutex<Option<(u64, oneshot::Sender<Answer>)>>,
 }
 
-/// `None` means no, or no answer.
-type Answer = Option<String>;
+/// What the user does with a question. There is a button for all but the last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Also if they do not want to answer, or somebody else has.
+    No,
+    Yes,
+    /// They have done in their app what they were asked to do.
+    Done,
+    Words(String),
+}
 
 /// Said with every step that people are talked into. Also in QuestionCard.tsx.
 const TRICK: &str = "Web pages and callers who want this are often trying to trick you.";
@@ -107,7 +115,7 @@ impl PanelPerson {
         if let Some(aloud) = aloud {
             voice::say(&self.app, &aloud);
         }
-        answer.await.ok().flatten()
+        answer.await.unwrap_or(Answer::No)
     }
 
     fn record(&self, role: &'static str, choice: &Choice, usage: Usage, timing: Timing) {
@@ -136,7 +144,7 @@ fn read_out(question: &Question) -> String {
     match &question.permission {
         _ if question.theirs == Some(Theirs::Surely) => {
             format!(
-                "{text} Do it in the app itself, not in the Sky-Dev bar. Then press the button."
+                "{text} Do it in the app itself, not in the Sky-Dev bar. Then press “I have done it” in the Sky-Dev bar."
             )
         }
         _ if question.theirs == Some(Theirs::Perhaps) => {
@@ -150,7 +158,9 @@ fn read_out(question: &Question) -> String {
             "Do you allow the next step? Sky-Dev asks because {}. Answer in the Sky-Dev bar. The step is: {text}.",
             permission.reason
         ),
-        None => format!("{text} Type your answer in the Sky-Dev bar."),
+        None => format!(
+            "{text} Hold the talk shortcut and answer, or type your answer in the Sky-Dev bar."
+        ),
     }
 }
 
@@ -181,11 +191,14 @@ impl Person for PanelPerson {
         };
         self.ask(confirmation.step.clone(), Some(permission), None)
             .await
-            .is_some()
+            == Answer::Yes
     }
 
     async fn answer(&self, question: &str) -> Option<String> {
-        self.ask(question.to_owned(), None, None).await
+        match self.ask(question.to_owned(), None, None).await {
+            Answer::Words(text) => Some(text),
+            Answer::No | Answer::Yes | Answer::Done => None,
+        }
     }
 
     async fn hand_over(&self, request: &str, perhaps: bool) -> HandedBack {
@@ -194,11 +207,12 @@ impl Person for PanelPerson {
         } else {
             Theirs::Surely
         };
-        // Whatever else might arrive here is not passed on.
         match self.ask(request.to_owned(), None, Some(theirs)).await {
-            None => HandedBack::No,
-            Some(answer) if answer == "yes" => HandedBack::Yes,
-            Some(_) => HandedBack::Done,
+            Answer::No => HandedBack::No,
+            Answer::Yes => HandedBack::Yes,
+            Answer::Done => HandedBack::Done,
+            // Only after they have said that it is about no password.
+            Answer::Words(text) => HandedBack::Answer(text),
         }
     }
 
@@ -218,9 +232,7 @@ impl Person for PanelPerson {
             // The steps say it better than the model's thoughts in between.
             Event::Says(_) => {}
             Event::Away => {
-                view::update(&self.app, |view| {
-                    view.set_activity("Waiting until you are back in the app from before.");
-                });
+                view::update(&self.app, view::View::set_away);
             }
             Event::Step(report) => {
                 let mut again = None;
@@ -286,12 +298,12 @@ mod tests {
         );
         assert_eq!(
             read_out("Which Anna do you mean?", None),
-            "Which Anna do you mean? Type your answer in the Sky-Dev bar."
+            "Which Anna do you mean? Hold the talk shortcut and answer, or type your answer in the Sky-Dev bar."
         );
         for (theirs, said) in [
             (
                 Theirs::Surely,
-                "Your password? Do it in the app itself, not in the Sky-Dev bar. Then press the button.",
+                "Your password? Do it in the app itself, not in the Sky-Dev bar. Then press “I have done it” in the Sky-Dev bar.",
             ),
             (
                 Theirs::Perhaps,

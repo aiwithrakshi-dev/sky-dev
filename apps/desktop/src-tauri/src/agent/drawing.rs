@@ -24,6 +24,9 @@ pub struct Drawing {
     caption: Option<Note>,
     /// The caption would be in the way at the bottom.
     caption_on_top: bool,
+    /// It belongs beside this instead: a window that lies over everything that
+    /// is drawn, such as the Start menu.
+    beside: Option<Rect>,
     /// What nothing should be written over, such as the bar.
     avoid: Vec<Rect>,
 }
@@ -147,6 +150,17 @@ impl Mark {
             self.step.is_some() && place.hidden && place.hidden_for >= LOOKS_WITHOUT
         })
     }
+}
+
+/// What else is on the screen, in screen units.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Besides {
+    pub bar: Option<Rect>,
+    /// The button that clears the screen.
+    pub button: Option<Rect>,
+    /// A window that lies over everything that is drawn, and where in it there is
+    /// something, if that is known.
+    pub on_top: Option<Option<Rect>>,
 }
 
 /// Everything that Sky-Dev has drawn.
@@ -283,15 +297,20 @@ impl Drawings {
             let Some(place) = &mut mark.place else {
                 return true;
             };
-            let Some(known) = &mut place.control else {
-                return true;
-            };
-            let now = controls.iter().find(|control| control.id == known.id);
-            place.hidden = now.is_none_or(|now| !now.bounds.has_size());
+            let now = place.control.as_ref().map(|known| {
+                let mut controls = controls.iter();
+                controls.find(|control| control.id == known.id)
+            });
+            if let Some(now) = now {
+                place.hidden = now.is_none_or(|now| !now.bounds.has_size());
+            }
             place.hidden_for = if place.hidden && !is_away {
                 place.hidden_for.saturating_add(1)
             } else {
                 0
+            };
+            let (Some(known), Some(now)) = (&mut place.control, now) else {
+                return true;
             };
             if let Some(now) = now.filter(|_| !place.hidden) {
                 place.at = now.bounds.center();
@@ -300,6 +319,26 @@ impl Drawings {
             // The step waits on, in case its control was only built anew.
             now.is_some() || mark.step.is_some()
         });
+    }
+
+    /// The page may have moved. A control tells where it is now, and a spot in a
+    /// picture does not. Returns whether there is one.
+    pub fn scrolled(&mut self) -> bool {
+        let is_a_spot = |place: &Place| place.control.is_none() && !place.hidden;
+        let mut places = self.marks.iter().filter_map(|mark| mark.place.as_ref());
+        if !places.any(|place| is_a_spot(place) || place.from.is_some()) {
+            return false;
+        }
+        // The step goes on, and says what to do without a place.
+        self.marks.retain_mut(|mark| {
+            let Some(place) = &mut mark.place else {
+                return true;
+            };
+            place.from = None;
+            place.hidden |= place.control.is_none();
+            place.control.is_some() || mark.step.is_some()
+        });
+        true
     }
 
     /// Everything that the user has to see, also after they have cleared the
@@ -319,13 +358,13 @@ impl Drawings {
             .collect()
     }
 
-    /// What is said about no place in particular. An explanation without one
-    /// comes before the step.
-    fn caption(&self) -> Option<Note> {
+    /// What is said about no place in particular, or `all` that is said. An
+    /// explanation without a place comes before the step.
+    fn caption(&self, all: bool) -> Option<Note> {
         let mut notes = self
             .marks
             .iter()
-            .filter(|mark| mark.is_said())
+            .filter(|mark| all || mark.is_said())
             .filter_map(|mark| mark.note.clone());
         let mut caption = notes.next()?;
         for note in notes {
@@ -340,24 +379,20 @@ impl Drawings {
         Some(caption)
     }
 
-    /// What one display shows. `bar` is where the bar is, `button` where the
-    /// one is that clears the screen, and `says_captions` is true for the one
-    /// display that shows what has no place.
-    pub fn on(
-        &self,
-        page: &Page,
-        bar: Option<Rect>,
-        button: Option<Rect>,
-        says_captions: bool,
-    ) -> Drawing {
+    /// What one display shows. `says_captions` is true for the one display that
+    /// shows what has no place.
+    pub fn on(&self, page: &Page, besides: &Besides, says_captions: bool) -> Drawing {
         let here = |area: &Rect| page.shows(area.center());
-        let (bar, button) = (bar.filter(here), button.filter(here));
+        let (bar, button) = (besides.bar.filter(here), besides.button.filter(here));
         if self.wiped {
             return Drawing::default();
         }
+        // Nobody would see a frame below the Start menu. The words go beside it.
+        let is_below = besides.on_top.is_some();
         let marks = self
             .marks
             .iter()
+            .filter(|_| !is_below)
             .filter_map(|mark| {
                 let place = mark.place.as_ref().filter(|place| !place.hidden)?;
                 let area = place.control.as_ref().map(|control| control.bounds);
@@ -370,7 +405,7 @@ impl Drawings {
                 })
             })
             .collect();
-        let caption = self.caption().filter(|_| says_captions);
+        let caption = self.caption(is_below).filter(|_| says_captions);
         // Apps are opened at the bottom: from the Dock or the Start menu.
         let opens = caption
             .as_ref()
@@ -379,10 +414,15 @@ impl Drawings {
         Drawing {
             pointer: self
                 .pointer
-                .filter(|pointer| page.shows(*pointer))
+                .filter(|pointer| !is_below && page.shows(*pointer))
                 .map(|pointer| page.point(pointer)),
             marks,
             caption_on_top: caption.is_some() && (opens || bar_is_low),
+            beside: besides
+                .on_top
+                .flatten()
+                .filter(|area| caption.is_some() && here(area))
+                .map(|area| page.rect(area)),
             caption,
             avoid: bar
                 .into_iter()
@@ -434,7 +474,7 @@ fn note(report: &StepReport, mode: ModeName) -> Option<Note> {
 pub fn caution(report: &StepReport) -> Option<String> {
     if report.for_the_user {
         return Some(
-            "Passwords and codes are yours alone. Sky-Dev does not look at what you type here."
+            "Passwords and codes are yours alone. Type it in the app, never in the Sky-Dev bar. Sky-Dev does not look at it there."
                 .to_owned(),
         );
     }
@@ -448,6 +488,18 @@ mod tests {
     use super::*;
 
     const BAR: Rect = Rect::new(600.0, 24.0, 644.0, 84.0);
+    const ALONE: Besides = Besides {
+        bar: None,
+        button: None,
+        on_top: None,
+    };
+
+    fn with_bar(bar: Rect) -> Besides {
+        Besides {
+            bar: Some(bar),
+            ..ALONE
+        }
+    }
 
     fn button(id: u32, x: f64) -> Element {
         Element {
@@ -495,7 +547,7 @@ mod tests {
     }
 
     fn ids(drawings: &Drawings) -> Vec<u32> {
-        let drawing = drawings.on(&page(), None, None, true);
+        let drawing = drawings.on(&page(), &ALONE, true);
         drawing.marks.iter().map(|mark| mark.id).collect()
     }
 
@@ -546,7 +598,7 @@ mod tests {
         };
         assert!(drawings.add(&warns, ModeName::Guide));
         assert_eq!(ids(&drawings), [1, 2, 3]);
-        let drawing = drawings.on(&page(), None, None, true);
+        let drawing = drawings.on(&page(), &ALONE, true);
         assert_eq!(
             drawing.marks[2].note,
             Some(Note {
@@ -564,7 +616,7 @@ mod tests {
         }
         // What is explained next is about something new.
         drawings.add(&explains(None, "three"), ModeName::Guide);
-        let drawing = drawings.on(&page(), None, None, true);
+        let drawing = drawings.on(&page(), &ALONE, true);
         assert!(drawing.marks.is_empty());
         assert_eq!(drawing.caption.unwrap().text.unwrap(), "three");
     }
@@ -576,7 +628,7 @@ mod tests {
             drawings.add(&explains(None, text), ModeName::Guide);
         }
         drawings.add(&step(1, None), ModeName::Guide);
-        let caption = drawings.on(&page(), None, None, true).caption.unwrap();
+        let caption = drawings.on(&page(), &ALONE, true).caption.unwrap();
         assert_eq!(
             caption.text.unwrap(),
             "A firewall keeps others out.\nYours is on.\nSaves it"
@@ -597,7 +649,7 @@ mod tests {
             text: None,
         });
         drawings.add(&switch, ModeName::Guide);
-        let drawing = drawings.on(&page(), None, None, true);
+        let drawing = drawings.on(&page(), &ALONE, true);
         for mark in drawing.marks {
             let caution = mark.note.unwrap().caution.unwrap();
             assert_eq!(caution, "Careful: this may switch it off.");
@@ -613,7 +665,7 @@ mod tests {
             (ModeName::Guide, false),
         ] {
             drawings.add(&step(1, Some(button(1, 0.0))), mode);
-            let drawing = drawings.on(&page(), None, None, true);
+            let drawing = drawings.on(&page(), &ALONE, true);
             assert_eq!(drawing.pointer.is_some(), pointer, "{mode:?}");
         }
     }
@@ -628,7 +680,7 @@ mod tests {
             ..button(1, 0.0)
         };
         drawings.follow(&[scrolled_away, button(2, 300.0)], false);
-        let drawing = drawings.on(&page(), None, None, true);
+        let drawing = drawings.on(&page(), &ALONE, true);
         assert_eq!(drawing.marks.len(), 1);
         assert_eq!(drawing.marks[0].area.x, 300.0);
         // Back again.
@@ -657,7 +709,7 @@ mod tests {
         };
         let both = [covered(1), covered(2)];
         let caption = |drawings: &Drawings| {
-            let drawing = drawings.on(&page(), None, None, true);
+            let drawing = drawings.on(&page(), &ALONE, true);
             assert!(drawing.marks.is_empty());
             drawing.caption
         };
@@ -680,9 +732,9 @@ mod tests {
         for _ in 0..LOOKS_WITHOUT {
             drawings.follow(&[], false);
         }
-        assert!(drawings.on(&page(), None, None, true).caption.is_some());
+        assert!(drawings.on(&page(), &ALONE, true).caption.is_some());
         drawings.follow(&[button(2, 200.0)], false);
-        let drawing = drawings.on(&page(), None, None, true);
+        let drawing = drawings.on(&page(), &ALONE, true);
         assert_eq!((drawing.marks.len(), drawing.caption), (1, None));
     }
 
@@ -703,11 +755,11 @@ mod tests {
         ] {
             drawings.clear();
             drawings.add(&letter, mode);
-            let drawing = drawings.on(&page(), None, None, true);
+            let drawing = drawings.on(&page(), &ALONE, true);
             assert_eq!(drawing.caption.is_some(), is_told, "{mode:?}");
             // At its place it says what is done there.
             drawings.add(&step(2, Some(button(1, 0.0))), mode);
-            let drawing = drawings.on(&page(), None, None, true);
+            let drawing = drawings.on(&page(), &ALONE, true);
             assert!(drawing.marks[0].note.is_some(), "{mode:?}");
         }
     }
@@ -721,7 +773,7 @@ mod tests {
         drawings.wipe();
         // The step goes on, so nothing of ours may lie over its control.
         assert_eq!(drawings.areas().len(), 1);
-        let nothing = drawings.on(&page(), Some(BAR), None, true);
+        let nothing = drawings.on(&page(), &with_bar(BAR), true);
         assert_eq!(nothing, Drawing::default());
         assert!(!drawings.can_be_cleared(ModeName::Guide));
         assert_eq!(drawings.controls(), [1]);
@@ -753,8 +805,12 @@ mod tests {
         drawings.add(&explains(None, "both"), ModeName::Guide);
         let (first, second) = (page(), Page::new((1920, 0), (1920, 1080), 1.0, false));
         let clears = Rect::new(2796.0, 1000.0, 168.0, 60.0);
-        let one = drawings.on(&first, Some(BAR), Some(clears), true);
-        let two = drawings.on(&second, Some(BAR), Some(clears), false);
+        let besides = Besides {
+            button: Some(clears),
+            ..with_bar(BAR)
+        };
+        let one = drawings.on(&first, &besides, true);
+        let two = drawings.on(&second, &besides, false);
         assert_eq!((one.marks.len(), two.marks.len()), (1, 1));
         assert_eq!(two.marks[0].area.x, 100.0);
         // Words without a place are said once, and the bar is on one display.
@@ -776,14 +832,14 @@ mod tests {
             ..step(1, None)
         };
         for (report, bar, on_top) in [
-            (step(1, None), Some(BAR), false),
-            (step(1, None), Some(low), true),
+            (step(1, None), BAR, false),
+            (step(1, None), low, true),
             // The Start menu opens at the bottom.
-            (opens, Some(BAR), true),
+            (opens, BAR, true),
         ] {
             drawings.clear();
             drawings.add(&report, ModeName::Guide);
-            let drawing = drawings.on(&page(), bar, None, true);
+            let drawing = drawings.on(&page(), &with_bar(bar), true);
             assert!(drawing.caption.is_some());
             assert_eq!(drawing.caption_on_top, on_top);
         }
@@ -804,7 +860,7 @@ mod tests {
         drawings.add(&spot, ModeName::Guide);
         for scale in [1.0, 2.0] {
             let page = Page::new((0, 0), (3840, 2160), scale, false);
-            let mark = &drawings.on(&page, None, None, true).marks[0];
+            let mark = &drawings.on(&page, &ALONE, true).marks[0];
             assert_eq!((mark.shape, mark.area.width), (Shape::Circle, SPOT));
             assert_eq!(mark.area.center().x, 600.0 / scale);
         }
@@ -813,10 +869,82 @@ mod tests {
             ..spot
         };
         drawings.add(&drag, ModeName::Guide);
-        let mark = &drawings.on(&page(), None, None, true).marks[0];
+        let mark = &drawings.on(&page(), &ALONE, true).marks[0];
         assert_eq!((mark.shape, mark.from.is_some()), (Shape::Arrow, true));
         // Both ends have to be seen, and it is let go at the last.
         let ends: Vec<_> = drawings.areas().iter().map(|area| area.x).collect();
         assert_eq!(ends, [10.0, 600.0]);
+    }
+
+    #[test]
+    fn a_spot_is_no_longer_marked_once_the_page_was_scrolled() {
+        let spot = StepReport {
+            at: Some(Point::new(600.0, 400.0)),
+            ..step(1, None)
+        };
+        let shown = |drawings: &Drawings| {
+            let drawing = drawings.on(&page(), &ALONE, true);
+            (drawing.marks.len(), drawing.caption.is_some())
+        };
+        let mut drawings = Drawings::default();
+        let explained = StepReport {
+            at: spot.at,
+            ..explains(None, "one")
+        };
+        drawings.add(&explained, ModeName::Guide);
+        drawings.add(&spot, ModeName::Guide);
+        assert_eq!(shown(&drawings), (2, false));
+        assert!(drawings.scrolled());
+        // What was explained is about something that nobody can point at now.
+        assert_eq!(drawings.marks.len(), 1);
+        assert_eq!(shown(&drawings), (0, false));
+        assert!(drawings.areas().is_empty());
+        // Two fingers on a touchpad turn the wheel a hundred times.
+        assert!(!drawings.scrolled());
+        // The step is said without its place, as long as it waits.
+        for _ in 0..LOOKS_WITHOUT {
+            drawings.follow(&[], false);
+        }
+        assert_eq!(shown(&drawings), (0, true));
+        // Nothing has moved after all.
+        drawings.add(&spot, ModeName::Guide);
+        assert_eq!(shown(&drawings), (1, false));
+
+        // A control tells where it is, but not from where it is dragged there.
+        let drag = StepReport {
+            from: Some(Point::new(10.0, 10.0)),
+            ..step(2, Some(button(1, 100.0)))
+        };
+        drawings.add(&drag, ModeName::Guide);
+        assert!(drawings.scrolled());
+        let drawing = drawings.on(&page(), &ALONE, true);
+        assert_eq!((drawing.marks.len(), drawing.marks[0].from), (1, None));
+        assert!(!drawings.scrolled());
+    }
+
+    #[test]
+    fn words_are_beside_what_lies_over_everything() {
+        let mut drawings = Drawings::default();
+        drawings.add(&explains(Some(button(1, 100.0)), "Here."), ModeName::Guide);
+        drawings.add(&step(1, Some(button(2, 200.0))), ModeName::Guide);
+        let start = Rect::new(100.0, 200.0, 800.0, 880.0);
+        let besides = |area| Besides {
+            on_top: Some(area),
+            ..with_bar(BAR)
+        };
+        let page = Page::new((0, 0), (1920, 1080), 2.0, false);
+        let drawing = drawings.on(&page, &besides(Some(start)), true);
+        // Nobody would see a frame there.
+        assert!(drawing.marks.is_empty() && drawing.pointer.is_none());
+        let caption = drawing.caption.unwrap();
+        assert_eq!(caption.text.as_deref(), Some("Here.\nSaves it"));
+        assert_eq!(caption.number, Some(1));
+        assert_eq!(drawing.beside, Some(Rect::new(50.0, 100.0, 400.0, 440.0)));
+        // Nobody has looked into it yet.
+        let drawing = drawings.on(&page, &besides(None), true);
+        assert!(drawing.caption.is_some() && drawing.beside.is_none());
+        // The other displays have nothing to say.
+        let drawing = drawings.on(&page, &besides(Some(start)), false);
+        assert!(drawing.caption.is_none() && drawing.beside.is_none());
     }
 }

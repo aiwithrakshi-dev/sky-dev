@@ -11,12 +11,15 @@ use std::{
 };
 
 use sky_core::{Glance, StepReport};
-use sky_platform::{MARKS_TITLE, PlatformError, Point, Rect, UserEvent, UserInput, Watching};
+use sky_platform::{
+    Apps, MARKS_TITLE, PlatformError, Point, Rect, UserEvent, UserInput, Watching, WindowContents,
+    WindowId,
+};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 use tokio::time::sleep;
 
 use super::{
-    drawing::{Drawing, Drawings, Page},
+    drawing::{Besides, Drawing, Drawings, Page},
     view,
 };
 use crate::{
@@ -60,6 +63,11 @@ struct Inner {
     drawings: Drawings,
     /// Marked controls that something lies over.
     covered: Vec<u32>,
+    /// The window in front, if it lies over everything that is drawn.
+    on_top: Option<WindowId>,
+    /// The window that was looked at last, and where in it the controls are. The
+    /// Start menu says that it is as large as the display.
+    looked_at: Option<(WindowId, Rect)>,
     /// Whether what was drawn last stays long enough for its control to move.
     is_followed: bool,
     canvases: Vec<Canvas>,
@@ -81,6 +89,13 @@ impl Inner {
     fn wants_button(&self, bar_is_there: bool) -> bool {
         let guides = self.mode == ModeName::Guide && !self.canvases.is_empty();
         self.left.is_some() || guides && !bar_is_there && self.drawings.can_be_cleared(self.mode)
+    }
+
+    /// Where the window is that lies over everything drawn, if there is one.
+    fn on_top(&self) -> Option<Option<Rect>> {
+        let on_top = self.on_top?;
+        let looked_at = self.looked_at.filter(|(window, _)| *window == on_top);
+        Some(looked_at.map(|(_, area)| area))
     }
 
     /// On the display that has something on it, or else on the user's.
@@ -190,10 +205,16 @@ fn page(window: &WebviewWindow) -> tauri::Result<Page> {
 /// Draws a step or an explanation. `moves_bar` says that the bar may get out
 /// of the way for it. Call [`add`] first.
 pub async fn show(app: &AppHandle, moves_bar: bool) {
-    let pointer = pointer(app).await;
+    let (pointer, on_top) = System::run(app, |platform| {
+        let pointer = platform.input.pointer().ok();
+        Ok((pointer, on_top(platform.apps.as_ref())))
+    })
+    .await
+    .unwrap_or_default();
     let (controls, seen, in_background) = {
         let mut inner = lock(app);
         inner.pointer = pointer;
+        inner.on_top = on_top;
         (
             inner.is_followed.then(|| inner.drawings.controls()),
             inner.drawings.areas(),
@@ -219,6 +240,28 @@ pub async fn show(app: &AppHandle, moves_bar: bool) {
         lift(&app).await;
         settle_button(&app).await;
     });
+}
+
+/// The window in front, if it lies over everything that is drawn.
+fn on_top(apps: &dyn Apps) -> Option<WindowId> {
+    if !apps.front_hides_drawings().unwrap_or(false) {
+        return None;
+    }
+    apps.front().ok().flatten().map(|front| front.id)
+}
+
+/// Remembers where the controls of a window are. Something may have to be
+/// written beside them.
+pub fn looked_at(app: &AppHandle, window: &WindowContents) {
+    let around = |one: Rect, other: Rect| {
+        let (x, y) = (one.x.min(other.x), one.y.min(other.y));
+        let right = (one.x + one.width).max(other.x + other.width);
+        let bottom = (one.y + one.height).max(other.y + other.height);
+        Rect::new(x, y, right - x, bottom - y)
+    };
+    let areas = window.elements.iter().map(|element| element.bounds);
+    let area = areas.filter(Rect::has_size).reduce(around);
+    lock(app).looked_at = area.map(|area| (window.window, area));
 }
 
 /// Takes in what is to be drawn next. A step that is shown again stays where it
@@ -263,6 +306,7 @@ fn draw(app: &AppHandle) {
     let bar = panel::place(app);
     let can_be_cleared = {
         let mut inner = lock(app);
+        let on_top = inner.on_top();
         let Inner {
             mode,
             drawings,
@@ -273,14 +317,19 @@ fn draw(app: &AppHandle) {
         } = &mut *inner;
         // Words about no place in particular are said where the bar is, or
         // else where the user is.
-        let their_place = bar.map(|bar| bar.center()).or(*pointer);
+        let beside = on_top.flatten();
+        let their_place = beside.or(bar).map(|area| area.center()).or(*pointer);
         let says_captions = canvases
             .iter()
             .position(|canvas| their_place.is_some_and(|place| canvas.page.shows(place)))
             .unwrap_or(0);
-        let button = button.as_ref().map(|(_, area)| *area);
+        let besides = Besides {
+            bar,
+            button: button.as_ref().map(|(_, area)| *area),
+            on_top,
+        };
         for (index, canvas) in canvases.iter_mut().enumerate() {
-            let drawing = drawings.on(&canvas.page, bar, button, index == says_captions);
+            let drawing = drawings.on(&canvas.page, &besides, index == says_captions);
             if drawing == canvas.shown {
                 continue;
             }
@@ -343,10 +392,17 @@ pub async fn keep_up(app: &AppHandle, moves_bar: bool, is_away: bool) -> Glance 
             .input
             .idle_for()
             .and_then(|idle| Instant::now().checked_sub(idle));
-        Ok((controls, covered, platform.apps.front()?, last_input))
+        let on_top = on_top(platform.apps.as_ref());
+        Ok((
+            controls,
+            covered,
+            platform.apps.front()?,
+            on_top,
+            last_input,
+        ))
     })
     .await;
-    let (mut controls, covered, front, last_input) = match seen {
+    let (mut controls, covered, front, on_top, last_input) = match seen {
         Ok(seen) => seen,
         Err(error) => {
             tracing::debug!(%error, "could not follow what is marked");
@@ -368,6 +424,7 @@ pub async fn keep_up(app: &AppHandle, moves_bar: bool, is_away: bool) -> Glance 
         let mut inner = lock(app);
         if inner.turn == turn {
             inner.covered = covered;
+            inner.on_top = on_top;
             inner.drawings.follow(&controls, is_away);
         }
         inner.drawings.areas()
@@ -479,11 +536,20 @@ async fn stay(app: AppHandle, turn: u64) {
     }
 }
 
-/// The user did something after the task. The system waits for this, so it has
-/// to be quick.
+/// The user turned the wheel. The system waits for this, so it has to be quick.
+pub fn scrolled(app: &AppHandle, event: UserEvent) {
+    if event.in_our_window || !lock(app).drawings.scrolled() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { draw(&app) });
+}
+
+/// The user did something after the task. This has to be quick as well.
 pub fn touched(app: &AppHandle, event: UserEvent) {
-    // The wheel is not on the list: whoever scrolls is still reading.
     let at = match event.input {
+        // Whoever scrolls is still reading.
+        UserInput::Wheel => return scrolled(app, event),
         UserInput::KeyDown { .. } if !event.in_our_window => None,
         // Not every system knows at once whose window a click went to.
         UserInput::ButtonDown { at, .. } => Some(at),

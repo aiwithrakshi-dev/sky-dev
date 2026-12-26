@@ -5,7 +5,7 @@ import { muted, quietButton } from "./ui";
 
 interface Props {
   question: Question;
-  /** The user has pressed Pause. */
+  /** The task is paused. */
   held: boolean;
   /** The pill is below the card. */
   below: boolean;
@@ -14,7 +14,7 @@ interface Props {
 export function QuestionCard({ question, held, below }: Props) {
   // In sight as well if the display is too low for the whole card.
   const buttons = `sticky mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900 ${below ? "bottom-21" : "bottom-0"}`;
-  const reply = (text: string | null) => answer(question.id, text);
+  const reply = (button: Parameters<typeof answer>[1]) => () => void answer(question.id, button);
 
   if (question.permission) {
     const { reason, seconds, onlyShows } = question.permission;
@@ -37,10 +37,10 @@ export function QuestionCard({ question, held, below }: Props) {
         )}
         <Countdown seconds={seconds} held={held} />
         <div className={buttons}>
-          <button type="button" className={quietButton} onClick={() => void reply(null)}>
-            {onlyShows ? "Leave it out" : "Do not allow"}
+          <button type="button" className={quietButton} onClick={reply("no")}>
+            {onlyShows ? "Do not show it" : "Do not allow"}
           </button>
-          <button type="button" className={quietButton} onClick={() => void reply("yes")}>
+          <button type="button" className={quietButton} onClick={reply("yes")}>
             {onlyShows ? "Show me" : "Allow once"}
           </button>
         </div>
@@ -57,20 +57,25 @@ export function QuestionCard({ question, held, below }: Props) {
       <p className="mt-1">
         {theirs
           ? "Do it in the app itself. Sky-Dev does not take passwords or codes."
-          : "Type your answer in the bar."}
+          : "Type your answer in the bar, or hold the talk shortcut and say it."}
       </p>
       <div className={buttons}>
-        <button type="button" className={quietButton} onClick={() => void reply(null)}>
+        <button type="button" className={quietButton} onClick={reply("no")}>
           {theirs === "perhaps" ? "No" : "Skip"}
         </button>
         {theirs === "perhaps" && (
-          <button type="button" className={quietButton} onClick={() => void reply("yes")}>
+          <button type="button" className={quietButton} onClick={reply("yes")}>
             Yes
           </button>
         )}
         {theirs && (
-          <button type="button" className={quietButton} onClick={() => void reply("done")}>
+          <button type="button" className={quietButton} onClick={reply("done")}>
             I have done it
+          </button>
+        )}
+        {theirs === "perhaps" && (
+          <button type="button" className={quietButton} onClick={reply("noSecret")}>
+            It is no password or code
           </button>
         )}
       </div>
@@ -96,7 +101,7 @@ function Countdown({ seconds, held }: { seconds: number; held: boolean }) {
   return (
     <p className={`mt-1 tabular-nums ${muted}`}>
       {held
-        ? "Take your time. The question waits until you go on."
+        ? "Take your time. The question waits until you press Play."
         : `No answer in ${left.toString()} seconds means no.`}
     </p>
   );

@@ -62,10 +62,16 @@ jobs:
 
           $exe = "$env:LOCALAPPDATA\Sky-Dev\sky-dev.exe"
           $app = Start-Process $exe -PassThru
-          Start-Sleep 15
-          $app.Refresh()
-          if ($app.HasExited) { throw "The app closed by itself: $($app.ExitCode)" }
-          "Window title: '$($app.MainWindowTitle)'"
+          # The first start of a new program takes longest, on some machines more
+          # than 15 seconds.
+          foreach ($second in 1..60) {
+            Start-Sleep 1
+            $app.Refresh()
+            if ($app.HasExited) { throw "The app closed by itself: $($app.ExitCode)" }
+            if ($app.MainWindowTitle -eq 'Sky-Dev Settings') { break }
+          }
+          Start-Sleep 5
+          "Window title: '$($app.MainWindowTitle)', $second seconds after the start"
           if ($app.MainWindowTitle -ne 'Sky-Dev Settings') { throw 'The settings window did not open' }
 
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -734,6 +740,26 @@ jobs:
               Start-Sleep -Milliseconds 700
             }
           }
+          # The bar comes up while the talk shortcut is held down, and never has
+          # the keyboard for a moment: an open menu would close.
+          $app.Refresh()
+          "The bar can be seen: $([Win32.User]::IsWindowVisible($bar))"
+          foreach ($key in 0x11, 0x20) { [Win32.Keys]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
+          try {
+            $until = (Get-Date).AddSeconds(3)
+            while ((Get-Date) -lt $until) {
+              $front = [Win32.Find]::GetForegroundWindow()
+              if ($front -ne $notepad.MainWindowHandle) { throw "The bar took the keyboard from Notepad: $front is in front, and the bar is $bar" }
+            }
+            if (-not [Win32.User]::IsWindowVisible($bar)) { throw 'The talk shortcut did not show the bar' }
+          } finally {
+            foreach ($key in 0x20, 0x11) { [Win32.Keys]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
+          }
+          'Notepad kept the keyboard while the bar came up'
+          Press 'Hide'
+          Start-Sleep 1
+          [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($place.X + 40, $place.Y + 40)
+
           # The settings are open behind Notepad, and the bar lies over it. The
           # wheel has to reach what is in between.
           Say-Aloud 'Scroll down.'
@@ -820,8 +846,12 @@ jobs:
           Set-ItemProperty $setting TextScaleFactor 175 -Type DWord
           Start-Sleep 2
           $app = Start-Process $exe -PassThru
-          Start-Sleep 15
-          $handle = [Win32.Find]::FindWindowW([NullString]::Value, 'Ask Sky-Dev')
+          foreach ($second in 1..60) {
+            Start-Sleep 1
+            $handle = [Win32.Find]::FindWindowW([NullString]::Value, 'Ask Sky-Dev')
+            if ($handle -ne [IntPtr]::Zero) { break }
+          }
+          Start-Sleep 5
           $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
           Wait-ForName 'Hide'
           $bar = $window.Current.BoundingRectangle
@@ -916,8 +946,37 @@ jobs:
           wait $app || status=$?
           cat self-test.json
           exit $status
+      # A browser may fill the display, and macOS shows few other windows there.
+      # Informational as well, until it is known how that goes.
+      - name: The bar over an app that fills the display
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          cat > windows.swift <<'END'
+          import CoreGraphics
+          let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+          for window in all {
+            let owner = window[kCGWindowOwnerName as String] as? String ?? ""
+            guard ["Sky-Dev", "TextEdit"].contains(owner) else { continue }
+            print(owner, window[kCGWindowLayer as String] ?? "", window[kCGWindowBounds as String] ?? "")
+          }
+          END
+          swiftc windows.swift -o list-windows
+          press() { osascript -e "tell application \"System Events\" to key code $1 using $2 down" || true; }
+          open /Applications/Sky-Dev.app; sleep 10
+          open -a TextEdit; sleep 5
+          press 45 command; sleep 2
+          echo '--- before'; press 49 control; sleep 2; ./list-windows
+          osascript -e 'tell application "System Events" to tell process "TextEdit" to set value of attribute "AXFullScreen" of window 1 to true' || true
+          sleep 5
+          echo '--- TextEdit fills the display'; ./list-windows
+          press 49 control; sleep 2
+          echo '--- after the talk shortcut'; ./list-windows
+          screencapture -x macos-full.png
+          tail -5 ~/Library/Logs/com.aiwithrakshi.Sky-Dev/*.log
+          pkill -x sky-dev; pkill -x TextEdit
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshot-macos
-          path: macos.png
+          path: macos*.png

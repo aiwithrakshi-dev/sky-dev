@@ -1,18 +1,21 @@
 //! Finds windows and tells what they belong to.
 
+use std::{mem, sync::OnceLock};
+
 use sky_platform::{OVERLAY_TITLE, Point, Rect, Result, WindowId, is_password_manager};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
         UI::WindowsAndMessaging::{
-            EnumWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
-            GetShellWindow, GetWindowLongW, GetWindowRect, InternalGetWindowText, IsIconic,
-            IsWindowVisible, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_EX_NOACTIVATE,
+            EnumWindows, FindWindowExW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
+            GetClassNameW, GetShellWindow, GetWindowLongW, GetWindowRect, InternalGetWindowText,
+            IsIconic, IsWindowVisible, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_EX_NOACTIVATE,
             WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
         },
     },
-    core::BOOL,
+    core::{BOOL, PCWSTR, s, w},
 };
 
 use crate::{failed, last_front, process};
@@ -65,6 +68,58 @@ pub fn desktop() -> HWND {
 /// Windows sometimes puts another window behind the icons.
 pub fn is_desktop(window: HWND) -> bool {
     window == desktop() || class(window) == "WorkerW"
+}
+
+/// The program that a window is of. One program shows the windows of many of
+/// Windows' own modern apps, and only what is in them belongs to the app.
+pub fn app(window: HWND) -> String {
+    const HOST: &str = "ApplicationFrameHost";
+    let name = process::name(process::id_of(window)).unwrap_or_default();
+    if !name.eq_ignore_ascii_case(HOST) {
+        return name;
+    }
+    let kind = w!("Windows.UI.Core.CoreWindow");
+    // SAFETY: the text outlives the call, and an invalid window has nothing in
+    // it. While the app sleeps, there is none.
+    unsafe { FindWindowExW(Some(window), None, kind, PCWSTR::null()) }
+        .and_then(|inside| process::name(process::id_of(inside)))
+        .unwrap_or(name)
+}
+
+/// Whether a window lies over those of every ordinary program, also over the
+/// ones that always stay on top. Windows does that with the Start menu, its
+/// search and the quick settings, and has no documented way to ask. Without an
+/// answer, the name of the program tells.
+pub fn is_over_everything(window: HWND) -> bool {
+    type GetWindowBand = unsafe extern "system" fn(HWND, *mut u32) -> BOOL;
+    const ORDINARY: u32 = 1;
+    static ASK: OnceLock<Option<GetWindowBand>> = OnceLock::new();
+
+    let ask = ASK.get_or_init(|| {
+        // SAFETY: both texts end in zero, and every program with windows has this
+        // library. The function takes a window and writes one number.
+        unsafe {
+            let library = GetModuleHandleW(w!("user32.dll")).ok()?;
+            let function = GetProcAddress(library, s!("GetWindowBand"))?;
+            Some(mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                GetWindowBand,
+            >(function))
+        }
+    });
+    let mut band = 0;
+    // SAFETY: `band` outlives the call, and an invalid window makes it fail.
+    if ask.is_some_and(|ask| unsafe { ask(window, &raw mut band) }.as_bool()) {
+        return band > ORDINARY;
+    }
+    [
+        "searchhost",
+        "searchapp",
+        "shellexperiencehost",
+        "shellhost",
+        "startmenuexperiencehost",
+    ]
+    .contains(&app(window).to_lowercase().as_str())
 }
 
 /// Whether a window is one that people work in. Some programs keep others above

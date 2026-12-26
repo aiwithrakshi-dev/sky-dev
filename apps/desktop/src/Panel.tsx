@@ -253,7 +253,7 @@ export function Panel() {
             <QuestionCard
               key={task.question.id}
               question={task.question}
-              held={task.held}
+              held={task.phase === "paused"}
               below={task.below}
             />
           </div>
@@ -282,7 +282,7 @@ export function Panel() {
 
 function status(task: Task) {
   if (task.phase === "yourTurn") {
-    return "Do this step yourself. Sky-Dev notices when you have, and goes on.";
+    return "Do this step yourself. Sky-Dev sees when it is done, and shows the next one.";
   }
   if (task.phase === "paused") {
     return task.continuesAlone

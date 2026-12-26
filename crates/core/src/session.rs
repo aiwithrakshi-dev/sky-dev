@@ -4,17 +4,19 @@ use std::{
     collections::VecDeque,
     sync::{
         Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use sky_platform::{KNOWS_WHERE_CLICKS_GO, Point, UserEvent, UserInput};
+use sky_platform::{KNOWS_WHERE_CLICKS_GO, Point, Rect, UserEvent, UserInput};
 use sky_providers::CancellationToken;
 use tokio::{
     sync::{Notify, watch},
-    time::sleep,
+    time::timeout,
 };
+
+use crate::Caution;
 
 /// Of what the user does. Only the end of it says whether a step is over, so
 /// the oldest is forgotten first.
@@ -24,8 +26,6 @@ const MOST_INPUT: usize = 256;
 const TIME_TO_SEE_IT: Duration = Duration::from_millis(400);
 /// Events come this much later than the system knows of them, at most.
 const TIME_TO_TELL: Duration = Duration::from_millis(250);
-/// How often it is looked at whether the user holds the task.
-const TICK: Duration = Duration::from_millis(100);
 
 /// The same clock that events carry, as the task's timers see it: tests can
 /// make ten minutes pass at once.
@@ -38,12 +38,13 @@ pub(crate) fn now() -> Instant {
 pub struct Session {
     cancel: CancellationToken,
     paused: watch::Sender<bool>,
-    /// The user has paused it by themselves, and has something else to do.
-    held: AtomicBool,
     /// How often it was paused.
     pauses: AtomicU64,
     instructions: Mutex<VecDeque<String>>,
     arrived: Notify,
+    /// How often they want to be asked, if they have changed that since the task
+    /// began.
+    caution: Mutex<Option<Caution>>,
     /// Where the pointer was when they last said something, for "this" and
     /// "here".
     pointer: Mutex<Option<Point>>,
@@ -65,9 +66,18 @@ struct Guided {
     typed_to_us: bool,
     /// They are in another app than the one that the step is in.
     elsewhere: bool,
-    /// They clicked or pressed something in an app since the last look, or did
-    /// something that no event told of.
+    /// They clicked or pressed something in an app since the last step was over,
+    /// or did something that no event told of.
     begun: bool,
+    /// Where that step was. Whoever clicks there once more has no patience, and
+    /// has begun nothing else.
+    again: Option<Rect>,
+    /// When they last did something that no event told of, since the last step
+    /// was over: with a finger on the screen, for example.
+    unseen: Option<Instant>,
+    /// There was no window in front when that was last looked at: the system
+    /// itself asks for something, such as a permission.
+    hidden: bool,
 }
 
 impl Default for Guided {
@@ -80,6 +90,9 @@ impl Default for Guided {
             typed_to_us: false,
             elsewhere: false,
             begun: false,
+            again: None,
+            unseen: None,
+            hidden: false,
         }
     }
 }
@@ -89,10 +102,10 @@ impl Default for Session {
         Self {
             cancel: CancellationToken::new(),
             paused: watch::Sender::new(false),
-            held: AtomicBool::new(false),
             pauses: AtomicU64::new(0),
             instructions: Mutex::default(),
             arrived: Notify::new(),
+            caution: Mutex::default(),
             pointer: Mutex::default(),
             guided: Mutex::default(),
         }
@@ -106,21 +119,13 @@ impl Session {
     }
 
     /// Lets the current step finish thinking, but does nothing until
-    /// [`resume`](Self::resume).
+    /// [`resume`](Self::resume). Nothing runs out of time until then.
     pub fn pause(&self) {
         self.pauses.fetch_add(1, Ordering::Relaxed);
         self.paused.send_replace(true);
     }
 
-    /// The same because the user has asked for it. Until they go on, nothing
-    /// waits for an answer from them.
-    pub fn hold(&self) {
-        self.held.store(true, Ordering::Relaxed);
-        self.pause();
-    }
-
     pub fn resume(&self) {
-        self.held.store(false, Ordering::Relaxed);
         {
             let mut guided = self.guided();
             guided.last_sign = now();
@@ -155,6 +160,15 @@ impl Session {
         self.resume();
     }
 
+    /// From the next step on, the user is asked this often.
+    pub fn set_caution(&self, caution: Caution) {
+        *self.caution.lock().unwrap_or_else(PoisonError::into_inner) = Some(caution);
+    }
+
+    pub(crate) fn caution(&self) -> Option<Caution> {
+        *self.caution.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The pointer was here when the user said what comes next. By the time
     /// that it is understood, they may have moved it.
     pub fn pointed_at(&self, at: Option<Point>) {
@@ -185,8 +199,7 @@ impl Session {
                 }
                 // Whoever goes on in their app has nothing more to say to us.
                 guided.typed_to_us = event.in_our_window && (is_key || guided.typed_to_us);
-                // Not every system knows at once whose window a click went to.
-                guided.begun |= !event.in_our_window || !is_key && !KNOWS_WHERE_CLICKS_GO;
+                guided.begun |= begins_something_else(&event, guided.again);
             }
             UserInput::KeyUp { .. } if guided.talking => return,
             // Two fingers on a touchpad turn it a hundred times.
@@ -264,25 +277,52 @@ impl Session {
         !self.guided().input.is_empty()
     }
 
-    /// Whether they did something in an app since the last look. What comes up
-    /// without that has come up by itself.
+    /// Whether they did something in an app since the last step was over. What
+    /// comes up without that was brought up by the step.
     pub(crate) fn has_begun(&self) -> bool {
         self.guided().begun
     }
 
-    /// The screen is looked at once more, while what they did still counts for
-    /// the steps.
-    pub(crate) fn looks_again(&self) {
-        self.guided().begun = false;
+    /// A step is over, which was here until then, or the user has said that it
+    /// goes on where they are. What they did before that has led to nothing
+    /// else.
+    pub(crate) fn starts_over(&self, step: Option<Rect>, until: Instant) {
+        let mut guided = self.guided();
+        guided.unseen = guided.unseen.filter(|at| *at > until);
+        // The rest may be the next step already.
+        guided.begun = guided.unseen.is_some()
+            || guided
+                .input
+                .iter()
+                .any(|event| begins_something_else(event, step));
+        guided.again = step;
+    }
+
+    /// Whether they did something that no event told of, since the last step was
+    /// over or since `after`.
+    pub(crate) fn did_something_unseen(&self, after: Option<Instant>) -> bool {
+        let unseen = self.guided().unseen;
+        unseen.is_some_and(|at| after.is_none_or(|after| at > after))
+    }
+
+    /// Whatever comes up from now on, the step before has nothing to do with it.
+    pub(crate) fn has_gone_elsewhere(&self) {
+        self.guided().begun = true;
     }
 
     /// The system knows that somebody did something at this moment. If no event
-    /// told of it, nobody knows what it was.
-    pub(crate) fn last_used(&self, at: Option<Instant>) {
+    /// told of it, nobody knows what it was. `sees_a_window` if there is one in
+    /// front: while the system asks for a permission it hides everything, and
+    /// the answer belongs to the step that made it ask.
+    pub(crate) fn last_used(&self, at: Option<Instant>, sees_a_window: bool) {
         let mut guided = self.guided();
+        let was_hidden = std::mem::replace(&mut guided.hidden, !sees_a_window);
         if let Some(at) = at.filter(|at| *at > guided.last_sign + TIME_TO_TELL) {
             guided.last_sign = at;
-            guided.begun = true;
+            if sees_a_window && !was_hidden {
+                guided.unseen = Some(at);
+                guided.begun = true;
+            }
         }
     }
 
@@ -292,7 +332,6 @@ impl Session {
         let mut guided = self.guided();
         guided.input.clear();
         guided.typed_to_us = false;
-        guided.begun = false;
     }
 
     /// A step is about to be shown. Whoever clicked the right thing before it
@@ -346,21 +385,27 @@ impl Session {
         &self.cancel
     }
 
-    /// Returns when the user has had so much time to answer. None of it passes
-    /// while they hold the task: somebody may have called.
-    pub(crate) async fn until_time_is_up(&self, mut left: Duration) {
-        while !left.is_zero() {
-            let piece = left.min(TICK);
-            sleep(piece).await;
-            if !self.held.load(Ordering::Relaxed) {
-                left -= piece;
+    /// Returns when the task has run for so long, or has waited so long for an
+    /// answer. A pause does not count: somebody may have called.
+    pub(crate) async fn until_it_has_run_for(&self, mut left: Duration) {
+        loop {
+            self.until_running().await;
+            let since = now();
+            if timeout(left, self.until_paused()).await.is_err() {
+                return;
             }
+            left = left.saturating_sub(now().saturating_duration_since(since));
         }
     }
 
     pub(crate) async fn until_running(&self) {
         // Fails only if the sender is gone, which `self` owns.
         let _ = self.paused.subscribe().wait_for(|paused| !paused).await;
+    }
+
+    async fn until_paused(&self) {
+        // As above.
+        let _ = self.paused.subscribe().wait_for(|paused| *paused).await;
     }
 
     pub(crate) async fn until_instructed(&self) {
@@ -382,6 +427,19 @@ impl Session {
         self.instructions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether this is about something else than the step that was here.
+fn begins_something_else(event: &UserEvent, step: Option<Rect>) -> bool {
+    match event.input {
+        UserInput::KeyDown { .. } => !event.in_our_window,
+        // Not every system knows at once whose window a click went to.
+        UserInput::ButtonDown { at, .. } => {
+            (!event.in_our_window || !KNOWS_WHERE_CLICKS_GO)
+                && !step.is_some_and(|step| step.contains(at))
+        }
+        _ => false,
     }
 }
 

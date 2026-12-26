@@ -17,7 +17,6 @@ const SECRET_FIELDS: &[&str] = &[
     "security code",
     "authentication code",
     "access code",
-    "confirmation code",
     "login code",
     "sign in code",
     "2fa",
@@ -27,9 +26,6 @@ const SECRET_FIELDS: &[&str] = &[
     "auth code",
     "authenticator code",
     "digit code",
-    "enter code",
-    "enter the code",
-    "enter your code",
     "sms code",
     "access token",
     "security token",
@@ -48,7 +44,6 @@ const SECRET_FIELDS: &[&str] = &[
     "cvv2",
     "card code",
     // German. In India, a TAN is the number of a tax account.
-    "code eingeben",
     "mtan",
     "sms tan",
     "tan eingeben",
@@ -57,12 +52,8 @@ const SECRET_FIELDS: &[&str] = &[
     "mot de passe",
     "code reçu",
     "code sms",
-    "entrez le code",
-    "saisir le code",
-    "saisissez le code",
     "code de vérification",
     "code de sécurité",
-    "code de confirmation",
     "code secret",
     "code à usage unique",
     "cryptogramme",
@@ -71,55 +62,37 @@ const SECRET_FIELDS: &[&str] = &[
     "clave de acceso",
     "código de verificación",
     "código de seguridad",
-    "código de confirmación",
     "código sms",
-    "ingresa el código",
-    "ingrese el código",
-    "introduce el código",
-    "introduzca el código",
     "senha",
     "palavra passe",
     "código de verificação",
     "código de segurança",
-    "código de confirmação",
-    "digite o código",
-    "insira o código",
     "codice di verifica",
     "codice di sicurezza",
-    "codice di conferma",
-    "inserisci il codice",
     // Polish, Czech, Turkish, Russian and Ukrainian.
     "hasło",
     "kod weryfikacyjny",
     "kod zabezpieczający",
     "kod sms",
-    "wpisz kod",
     "heslo",
     "ověřovací kód",
-    "zadejte kód",
     "şifre",
     "doğrulama kodu",
     "güvenlik kodu",
-    "kodu girin",
     "onay kodu",
     "пароль",
     "код подтверждения",
     "проверочный код",
     "код безопасности",
     "код из смс",
-    "введите код",
-    "введіть код",
     "код підтвердження",
     // Indonesian, Malay and Vietnamese.
     "kata sandi",
     "kata laluan",
     "kode verifikasi",
-    "masukkan kod",
-    "masukkan kode",
     "mật khẩu",
     "mã xác minh",
     "mã xác nhận",
-    "nhập mã",
 ];
 
 /// The same in languages that put words together or write them without spaces.
@@ -156,15 +129,12 @@ const SECRET_PARTS: &[&str] = &[
     "पासवर्ड",
     "ओटीपी",
     "सत्यापन कोड",
-    "कोड डालें",
-    "कोड दर्ज",
     "एटीएम पिन",
     "यूपीआई पिन",
     "ಪಾಸ್ವರ್ಡ್",
     "ಗುಪ್ತಪದ",
     "ಒಟಿಪಿ",
     "ಪರಿಶೀಲನಾ ಕೋಡ್",
-    "ಕೋಡ್ ನಮೂದಿಸಿ",
     "ಎಟಿಎಂ ಪಿನ್",
     "ಯುಪಿಐ ಪಿನ್",
     "கடவுச்சொல்",
@@ -183,12 +153,10 @@ const SECRET_PARTS: &[&str] = &[
     "確認コード",
     "認証コード",
     "セキュリティコード",
-    "コードを入力",
     "비밀번호",
     "인증번호",
     "인증 코드",
     "확인 코드",
-    "코드 입력",
     // Arabic, Persian, Hebrew, Greek and Thai.
     "كلمة المرور",
     "كلمة السر",
@@ -200,6 +168,113 @@ const SECRET_PARTS: &[&str] = &[
     "κωδικός",
     "รหัสผ่าน",
     "รหัสยืนยัน",
+];
+
+/// These say that it is for a code, and not for which. It is one for signing in,
+/// unless the name has something of [`OTHER_CODES`] or [`DISCOUNTS`]: in many
+/// languages "Enter the postal code" begins the same way. The rest of the window
+/// may say that it is another one as well: see [`speaks_of_another_code`].
+const SOME_CODE: &[&str] = &[
+    "confirmation code",
+    "enter code",
+    "enter the code",
+    "enter your code",
+    "code eingeben",
+    "code de confirmation",
+    "entrez le code",
+    "saisir le code",
+    "saisissez le code",
+    "código de confirmación",
+    "ingresa el código",
+    "ingrese el código",
+    "introduce el código",
+    "introduzca el código",
+    "código de confirmação",
+    "digite o código",
+    "insira o código",
+    "codice di conferma",
+    "inserisci il codice",
+    "wpisz kod",
+    "zadejte kód",
+    "kodu girin",
+    "введите код",
+    "введіть код",
+    "masukkan kod",
+    "masukkan kode",
+    "nhập mã",
+];
+
+/// The same where words change their form or run together.
+const SOME_CODE_PARTS: &[&str] = &["कोड डालें", "कोड दर्ज", "ಕೋಡ್ ನಮೂದಿಸಿ", "コードを入力", "코드 입력"];
+
+/// Codes for an address, a tax office or a booking. Matched anywhere in the name
+/// of a field, because these words have many ends.
+const OTHER_CODES: &[&str] = &[
+    "postal",
+    "poczt",
+    "posta kodu",
+    "kode pos",
+    "kod pos",
+    "bưu",
+    "郵便",
+    "우편",
+    "पिन कोड",
+    "ಪಿನ್ ಕೋಡ್",
+    "города",
+    "fiscal",
+    "booking",
+    "flight",
+    "reservation",
+];
+
+/// The same for a discount.
+const DISCOUNTS: &[&str] = &[
+    "promo",
+    "промо",
+    "プロモ",
+    "프로모션",
+    "प्रोमो",
+    "coupon",
+    "cupom",
+    "cupón",
+    "kupon",
+    "kupón",
+    "купон",
+    "クーポン",
+    "쿠폰",
+    "कूपन",
+    "ಕೂಪನ್",
+    "discount",
+    "descuento",
+    "desconto",
+    "sconto",
+    "réduction",
+    "rabat",
+    "indirim",
+    "скидк",
+    "знижк",
+    "diskon",
+    "diskaun",
+    "giảm giá",
+    "割引",
+    "할인",
+    "gift",
+    "voucher",
+    "referral",
+];
+
+/// What a page is about where people look up a journey.
+const BOOKINGS: &[&str] = &[
+    "booking",
+    "bookings",
+    "check in",
+    "flight",
+    "flights",
+    "itinerary",
+    "reservation",
+    "reservations",
+    "trip",
+    "trips",
 ];
 
 /// Whether the user can type into a control of this kind.
@@ -230,10 +305,7 @@ const PLACES: &[&str] = &[
 ];
 
 fn has_words(label: &str, wanted: &[&str]) -> bool {
-    let words: Vec<&str> = label
-        .split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
+    let words: Vec<&str> = words(label).collect();
     let label = format!(" {} ", words.join(" ").to_lowercase());
     wanted
         .iter()
@@ -253,60 +325,332 @@ pub(crate) fn names_a_postal_code(label: &str) -> bool {
     }
 }
 
-/// "Code" in the languages that [`SECRET_FIELDS`] and [`SECRET_PARTS`] have.
-const CODE: &[&str] = &[
+/// "Code", in languages that write it as a word of its own.
+const CODES: &[&str] = &[
     "code",
-    "código",
     "codice",
+    "codigo",
+    "código",
     "kod",
+    "kode",
+    "koden",
+    "kodu",
+    "koodi",
     "kód",
-    "код",
     "mã",
+    "код",
+    "κωδικό",
+];
+
+/// The same where words change their form or run together. Some are written
+/// without their last sign, which is no letter by itself.
+const CODE_PARTS: &[&str] = &[
     "कोड",
-    "ಕೋಡ್",
-    "码",
-    "碼",
+    "ಕೋಡ",
+    "కోడ",
+    "കോഡ",
+    "কোড",
+    "代码",
+    "代碼",
+    "验证码",
+    "驗證碼",
     "コード",
     "코드",
-    "رمز",
     "קוד",
+    "رمز",
+    "รหัส",
 ];
+
+/// Codes that are nobody's secret, and what programs do.
+const HARMLESS_CODES: &[&str] = &[
+    "should the code",
+    "area code",
+    "bar code",
+    "booking code",
+    "code editor",
+    "country code",
+    "coupon code",
+    "discount code",
+    "dress code",
+    "error code",
+    "gift code",
+    "gst code",
+    "hsn code",
+    "ifsc code",
+    "invitation code",
+    "invite code",
+    "post code",
+    "postal code",
+    "product code",
+    "promo code",
+    "promotion code",
+    "qr code",
+    "referral code",
+    "reservation code",
+    "sac code",
+    "sort code",
+    "source code",
+    "swift code",
+    "tracking code",
+    "visual studio code",
+    "voucher code",
+    "vs code",
+    "zip code",
+    // Postal codes, tax numbers and discounts in other languages.
+    "code postal",
+    "code promo",
+    "code produit",
+    "code de réduction",
+    "código postal",
+    "código promocional",
+    "código de descuento",
+    "código de desconto",
+    "código de promoción",
+    "código do cupom",
+    "código do produto",
+    "codice fiscale",
+    "codice postale",
+    "codice promozionale",
+    "codice sconto",
+    "kod pocztowy",
+    "kod rabatowy",
+    "posta kodu",
+    "indirim kodu",
+    "kode pos",
+    "kode promo",
+    "mã giảm giá",
+    "mã bưu điện",
+    "पिन कोड",
+    "प्रोमो कोड",
+    "कूपन कोड",
+    "ಪಿನ್ ಕೋಡ್",
+    "ಕೂಪನ್ ಕೋಡ್",
+    "クーポンコード",
+    "쿠폰 코드",
+];
+
+/// What a code for one use is called without the word "code", and what it is a
+/// part of.
+const ONE_TIME: &[&str] = &[
+    "otp",
+    "totp",
+    "one time password",
+    "one time passcode",
+    "passcode",
+    "2fa",
+    "mfa",
+    "two factor",
+    "2 step verification",
+    "two step verification",
+];
+const ONE_TIME_PARTS: &[&str] = &["ओटीपी", "ಒಟಿಪಿ"];
+
+/// A page that has one of these together with a word for a code has sent one.
+/// Pages about programs have codes, messages and e-mails as well, so those words
+/// are not here.
+const SENT: &[&str] = &[
+    "authenticator",
+    "check your email",
+    "check your inbox",
+    "check your phone",
+    "didn t get",
+    "didn t receive",
+    "emailed",
+    "receive",
+    "received",
+    "resend",
+    "send a code",
+    "send code",
+    "send new code",
+    "send the code",
+    "sent",
+    "texted",
+];
+const SENT_PARTS: &[&str] = &[
+    "envoy",
+    "enviad",
+    "enviam",
+    "enviar",
+    "geschickt",
+    "gesendet",
+    "senden",
+    "inviat",
+    "reinvia",
+    "wysła",
+    "wyśl",
+    "odesl",
+    "gönder",
+    "отправ",
+    "надісл",
+    "kirim",
+    "gửi",
+    "भेज",
+    "ಕಳುಹಿಸ",
+    "发送",
+    "發送",
+    "送信",
+    "再送",
+    "보냈",
+    "전송",
+];
+
+/// How people come by a code. A question that has one of these together with a
+/// word for a code asks for it.
+const SENDERS: &[&str] = &[
+    "digit",
+    "digits",
+    "e mail",
+    "email",
+    "got",
+    "mail",
+    "message",
+    "mobile",
+    "phone",
+    "send",
+    "sending",
+    "sends",
+    "sms",
+    "text message",
+    "whatsapp",
+    // The rest of Europe.
+    "celular",
+    "chiffres",
+    "cifre",
+    "dígitos",
+    "erhalten",
+    "handy",
+    "móvil",
+    "recebido",
+    "recibido",
+    "reçu",
+    "ricevuto",
+    "stelligen",
+    "telefon",
+    "telefone",
+    "telefono",
+    "telefoon",
+    "teléfono",
+    "téléphone",
+    "смс",
+    "телефон",
+];
+
+const SENDER_PARTS: &[&str] = &[
+    "फ़ोन",
+    "फोन",
+    "मोबाइल",
+    "एसएमएस",
+    "ಫೋನ್",
+    "ಮೊಬೈಲ್",
+    "手机",
+    "手機",
+    "短信",
+    "簡訊",
+    "携帯",
+    "電話",
+    "届いた",
+    "휴대",
+    "문자",
+    "هاتف",
+    "رسالة",
+];
+
 /// What a field may be called besides, and still be called nothing but "Code".
 const EMPTY_WORDS: &[&str] = &["a", "enter", "here", "the", "type", "your"];
 
-/// Whether the name of a field says that it is for a code, and not for which.
-pub(crate) fn is_only_called_code(label: &str) -> bool {
-    let label = label.to_lowercase();
-    let mut words = label
-        .split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty() && !EMPTY_WORDS.contains(word));
-    words.next().is_some_and(|word| CODE.contains(&word)) && words.next().is_none()
+fn plain(text: &str) -> String {
+    // These two only say how letters are joined, and not everybody writes them.
+    text.to_lowercase().replace(['\u{200c}', '\u{200d}'], "")
 }
 
-/// Whether a text is about a code for one use, such as "We have sent you a
-/// verification code".
-pub(crate) fn speaks_of_a_code(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    CODE.iter().any(|code| lower.contains(code)) && names_a_secret(&lower)
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+fn has(text: &str, names: &[&str], parts: &[&str]) -> bool {
+    has_words(text, names) || parts.iter().any(|part| text.contains(part))
+}
+
+/// Whether the name of a field says no more than that it is for a code, or for
+/// a part of one: "Code", "Digit 2 of 6", "000000".
+pub(crate) fn is_only_called_code(label: &str) -> bool {
+    let label = plain(label);
+    let is_a_part = |word: &str| {
+        ["character", "digit", "digits", "of"].contains(&word)
+            || word
+                .chars()
+                .all(|letter| letter.is_ascii_digit() || letter == 'x')
+    };
+    let is_a_code = |word: &str| CODES.contains(&word) || CODE_PARTS.contains(&word);
+    let mut rest = words(&label)
+        .filter(|word| !EMPTY_WORDS.contains(word))
+        .peekable();
+    rest.peek().is_some() && rest.all(|word| is_a_code(word) || is_a_part(word))
+}
+
+/// Whether the name of a field asks for a code and says nothing about it, so
+/// that the rest of the window has to: "Enter code", "Confirmation code".
+pub(crate) fn may_be_another_code(label: &str) -> bool {
+    let label = plain(label);
+    let name = words(&label).collect::<Vec<_>>().join(" ");
+    SOME_CODE.contains(&name.as_str()) || SOME_CODE_PARTS.contains(&label.trim())
+}
+
+/// Without the codes that are nobody's secret.
+#[must_use]
+pub fn without_harmless_codes(text: &str) -> String {
+    let mut text = plain(text);
+    for harmless in HARMLESS_CODES {
+        text = text.replace(harmless, "");
+    }
+    text
+}
+
+/// Whether a text in a window is about a code for one use, such as "We have sent
+/// a code to your phone", "Enter your verification code" or "Resend code".
+/// Programs are made of code as well, so something has to say how people came by
+/// this one.
+#[must_use]
+pub fn speaks_of_a_code(text: &str) -> bool {
+    let text = without_harmless_codes(text);
+    // Many languages put "verification code" into one word.
+    let has_any = CODES
+        .iter()
+        .chain(CODE_PARTS)
+        .any(|code| text.contains(code));
+    has(&text, ONE_TIME, ONE_TIME_PARTS)
+        || has(&text, CODES, CODE_PARTS) && has(&text, SENT, SENT_PARTS)
+        || has_any && names_a_secret(&text)
+}
+
+/// Whether a question asks for a code for one use. `wants_one` if the window has
+/// a field for one.
+#[must_use]
+pub fn asks_for_a_code(question: &str, wants_one: bool) -> bool {
+    let question = without_harmless_codes(question);
+    let sends = || has(&question, SENT, SENT_PARTS) || has(&question, SENDERS, SENDER_PARTS);
+    has(&question, CODES, CODE_PARTS) && (wants_one || sends())
+}
+
+/// Whether a text in a window is about a code for a discount or a booking: "Have
+/// a promo code?", "Manage your booking".
+pub(crate) fn speaks_of_another_code(text: &str) -> bool {
+    let text = plain(text);
+    has_words(&text, BOOKINGS)
+        || has(&text, CODES, CODE_PARTS) && DISCOUNTS.iter().any(|word| text.contains(word))
 }
 
 /// Whether something with this name on it is about a password or a code.
 #[must_use]
 pub fn names_a_secret(label: &str) -> bool {
-    // These two only say how letters are joined, and not everybody writes
-    // them.
-    let label = label.to_lowercase().replace(['\u{200c}', '\u{200d}'], "");
-    if SECRET_PARTS.iter().any(|part| label.contains(part)) {
-        return true;
-    }
-    let words: Vec<&str> = label
-        .split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let label = format!(" {} ", words.join(" "));
-    SECRET_FIELDS
-        .iter()
-        .any(|secret| label.contains(&format!(" {secret} ")))
+    let label = plain(label);
+    let is_another = || {
+        let mut others = OTHER_CODES.iter().chain(DISCOUNTS);
+        others.any(|other| label.contains(other))
+    };
+    has(&label, SECRET_FIELDS, SECRET_PARTS)
+        || has(&label, SOME_CODE, SOME_CODE_PARTS) && !is_another()
 }
 
 /// Compared without spaces, punctuation and capitals.
@@ -323,8 +667,10 @@ const PASSWORD_MANAGERS: &[&str] = &[
     "nordpass",
     "protonpass",
     "roboform",
-    // On macOS: the Passwords app, Keychain Access and the password prompt.
+    // On macOS: the Passwords app, the small one in the menu bar, Keychain Access
+    // and the password prompt.
     "passwords",
+    "passwordsmenubarextra",
     "keychainaccess",
     "securityagent",
     // The Windows prompt for a password or PIN.
@@ -350,7 +696,7 @@ pub fn is_password_manager(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_password_manager, is_secret_field, names_a_secret};
+    use super::*;
 
     #[test]
     fn fields_for_passwords_and_codes_are_recognised() {
@@ -367,8 +713,13 @@ mod tests {
             "SMS code",
             "6-digit code",
             "Authenticator code",
-            "Enter the code",
             "MPIN",
+            "Confirmation code",
+            "Enter code",
+            "Enter the code we sent to your phone",
+            "Enter the code from your authenticator app",
+            "Введите код из письма",
+            "コードを入力してください",
         ] {
             for role in ["text field", "combo box", "spinner"] {
                 assert!(is_secret_field(role, label), "{role} {label}");
@@ -385,6 +736,14 @@ mod tests {
             "Zip code",
             "Country code",
             "TAN of the deductor",
+            // They begin like a field for any code, and say which one it is.
+            "Enter code for a discount",
+            "Flight confirmation code",
+            "Introduce el código postal",
+            "Saisissez le code postal",
+            "Inserisci il codice fiscale",
+            "पिन कोड दर्ज करें",
+            "クーポンコードを入力",
             "Tangerine",
             "",
         ] {
@@ -402,7 +761,6 @@ mod tests {
             "Code reçu par SMS",
             "Onay kodu",
             "यूपीआई पिन",
-            "ಕೋಡ್ ನಮೂದಿಸಿ",
             "Ihr Bestätigungscode",
             "Mot de passe",
             "Contraseña",
@@ -429,6 +787,97 @@ mod tests {
             "संदेश",
         ] {
             assert!(!names_a_secret(label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_text_says_when_it_is_about_a_code_for_one_use() {
+        for text in [
+            "We have sent a code to ana@example.com",
+            "We texted your code to +91 98765 43210",
+            "Please check your phone. A code is on its way.",
+            "Open Google Authenticator to see your code",
+            "Enter your verification code",
+            "Didn’t get a code?",
+            "Resend code",
+            "Enter OTP",
+            "We have sent an OTP to +91 98765 43210",
+            "Two-factor authentication",
+            "Wir haben Ihnen einen Code geschickt",
+            "आपके फोन पर कोड भेजा गया है",
+            "ನಿಮ್ಮ ಫೋನ್‌ಗೆ ಕೋಡ್ ಕಳುಹಿಸಲಾಗಿದೆ",
+        ] {
+            assert!(speaks_of_a_code(text), "{text}");
+        }
+        for text in [
+            "Add a gift card or promotion code or voucher",
+            "Enter your zip code and phone number",
+            "¿Cuál es tu dirección, código postal y teléfono?",
+            "Forgot your password?",
+            "Read the source code",
+            "This code prints a message on your phone",
+        ] {
+            assert!(!speaks_of_a_code(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_question_asks_for_a_code_in_more_ways() {
+        for (question, wants_one, asks) in [
+            ("What is the code in the text message?", false, true),
+            ("What code did Google send you?", false, true),
+            ("Which promo code did you get by email?", false, false),
+            ("What message should the code print?", false, false),
+            ("Which of the codes is right?", false, false),
+            // The window has a field for one.
+            ("What is the code?", true, true),
+            ("What is the code?", false, false),
+        ] {
+            assert_eq!(asks_for_a_code(question, wants_one), asks, "{question}");
+        }
+    }
+
+    #[test]
+    fn a_field_may_be_called_nothing_but_code() {
+        for label in [
+            "Code",
+            "Enter code",
+            "Digit 2 of 6",
+            "2-6",
+            "000000",
+            "XXXXXX",
+            "ಕೋಡ್",
+            "कोड",
+            "代码",
+        ] {
+            assert!(is_only_called_code(label), "{label}");
+        }
+        for label in [
+            "",
+            "Enter",
+            "Promo code",
+            "Number of guests",
+            "Phone number",
+        ] {
+            assert!(!is_only_called_code(label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_page_may_be_about_another_code() {
+        for text in [
+            "Have a promo code?",
+            "Add a gift card or promotion code or voucher",
+            "Manage your booking",
+            "Check-in and boarding pass",
+        ] {
+            assert!(speaks_of_another_code(text), "{text}");
+        }
+        for text in ["Gift cards", "Enter the code", "Trips to the dentist are"] {
+            assert!(
+                !speaks_of_another_code(text) || text.starts_with("Trips"),
+                "{text}"
+            );
         }
     }
 

@@ -79,6 +79,18 @@ pub trait Apps: Send + Sync {
         Ok(())
     }
 
+    /// Whether the window in front lies over everything that Sky-Dev can draw, as
+    /// the Start menu of Windows does.
+    fn front_hides_drawings(&self) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Runs `show`, which shows one of Sky-Dev's own windows, and leaves the
+    /// keyboard where it is. Call it on the thread that the window belongs to.
+    fn without_the_keyboard(&self, show: &mut dyn FnMut()) {
+        show();
+    }
+
     /// Call right before one of Sky-Dev's own windows is to take the keyboard.
     /// Windows only lets the program do that which sent the latest input. The
     /// window library would press Alt for it, and nobody could tell that from

@@ -117,7 +117,7 @@ function Check({ title, description, run, running, setRunning }: CheckProps) {
       setReport({
         passed: false,
         summary:
-          "This check stopped unexpectedly. Quit Sky-Dev from its tray icon, then try again.",
+          "This check stopped unexpectedly. Quit Sky-Dev from its icon next to the clock, then try again.",
         items: [],
         pictures: [],
       });
