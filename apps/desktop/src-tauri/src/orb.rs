@@ -17,11 +17,11 @@ use tokio::time::sleep;
 
 use crate::{
     agent::{
-        self, give_keyboard_back,
+        self, marks,
         view::{self, Click, View},
     },
-    overlay, panel,
-    places::{Flight, Room, Seat},
+    keyboard, overlay, panel,
+    places::{Flight, Moment, Room, Seat, room_of},
     platform::System,
     settings_window, tray,
     voice::{self, VoiceView, Woken},
@@ -51,7 +51,7 @@ pub struct Orb(Mutex<Inner>);
 struct Inner {
     /// Where it is, or is on its way to.
     seat: Seat,
-    /// The corner that it works from.
+    /// The corner that it works from, and sleeps in.
     corner: Seat,
     /// The display that it is on.
     room: Option<Room>,
@@ -135,17 +135,16 @@ fn is_near(one: Rect, other: Rect) -> bool {
 
 /// Where the agent should be. `None` if it is not to be seen.
 fn wanted(app: &AppHandle) -> Option<Seat> {
-    if view::read(app, View::is_at_work) {
-        return Some(lock(app).corner);
-    }
-    // It has shown something to somebody, and that is over.
-    lock(app).corner = Seat::default();
     let (is_awake, shows_asleep) = voice::is_seen(app);
-    if is_awake {
-        Some(Seat::Middle)
-    } else {
-        shows_asleep.then_some(Seat::default())
-    }
+    let now = Moment {
+        works: view::read(app, View::is_at_work),
+        explains: marks::are_left(app),
+        is_awake,
+        shows_asleep,
+    };
+    let mut inner = lock(app);
+    inner.corner = now.corner(inner.corner);
+    now.seat(inner.corner)
 }
 
 async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
@@ -167,13 +166,12 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
     } else {
         lock(app).room.filter(|room| rooms.contains(room))
     };
-    let here = match here.or_else(|| rooms.iter().copied().find(|room| is_on(&window, *room))) {
-        Some(room) => room,
-        None => match rooms.first() {
-            Some(main) => *main,
-            // There is no display while they sleep.
-            None => return Ok(()),
-        },
+    let here = here
+        .or_else(|| room_of(windows::area(&window).ok()?, &rooms))
+        .or_else(|| rooms.first().copied());
+    let Some(here) = here else {
+        // There is no display while they sleep.
+        return Ok(());
     };
     let there = seat.agent(here);
     {
@@ -186,6 +184,8 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
     if !was_shown {
         appear(app, &window, here)?;
     }
+    // The small button does not stand where it lands.
+    marks::move_button(app);
 
     let from = windows::area(&window)?;
     let is_large = seat.is_large();
@@ -198,11 +198,9 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
         return Ok(());
     }
     let time = if is_still { Duration::ZERO } else { FLIGHT };
-    // Its upper left corner stays where it is while the window grows. The page draws the
-    // same picture before and after.
-    let (side, unit) = (Seat::Middle.side(), here.unit);
+    // The page draws the same picture before and after.
     if is_large && !was_large {
-        windows::put(&window, Rect::new(from.x, from.y, side * unit, side * unit))?;
+        windows::put(&window, seat.grown(from, &rooms, here))?;
         lock(app).is_large = true;
     }
     if was_drawn_large != is_large {
@@ -281,26 +279,36 @@ fn distance(area: Rect, (x, y): (f64, f64)) -> f64 {
     off(x, area.x, area.width).hypot(off(y, area.y, area.height))
 }
 
-fn is_on(window: &WebviewWindow, room: Room) -> bool {
-    windows::area(window).is_ok_and(|area| room.area.contains(area.center()))
-}
-
 /// Where a card of this size belongs. `None` before the agent has appeared.
 pub fn place_for_card(app: &AppHandle, size: (f64, f64)) -> Option<Rect> {
     let inner = lock(app);
     Some(inner.seat.card(size, inner.room?))
 }
 
-/// The part of the screen that the agent and its card take up. `None` while neither can
-/// be seen.
-pub fn area(app: &AppHandle) -> Option<Rect> {
+/// Where the agent and its card are right now, if they can be seen.
+fn areas(app: &AppHandle) -> impl Iterator<Item = Rect> {
     let seen = |label: &str| {
         let window = app.get_webview_window(label)?;
         let is_seen = window.is_visible().unwrap_or(false);
         is_seen.then(|| windows::area(&window).ok())?
     };
-    let both = [seen(LABEL), seen(panel::LABEL)];
-    both.into_iter().flatten().reduce(|one, other| {
+    [seen(LABEL), seen(panel::LABEL)].into_iter().flatten()
+}
+
+/// The same, and the place that the agent is on its way to.
+pub fn taken(app: &AppHandle) -> Vec<Rect> {
+    let lands = {
+        let inner = lock(app);
+        let room = inner.room.filter(|_| inner.is_shown);
+        room.map(|room| inner.seat.agent(room))
+    };
+    areas(app).chain(lands).collect()
+}
+
+/// The part of the screen that the agent and its card take up. `None` while neither can
+/// be seen.
+pub fn area(app: &AppHandle) -> Option<Rect> {
+    areas(app).reduce(|one, other| {
         let (x, y) = (one.x.min(other.x), one.y.min(other.y));
         let right = (one.x + one.width).max(other.x + other.width);
         let bottom = (one.y + one.height).max(other.y + other.height);
@@ -369,12 +377,13 @@ pub async fn orb_status(app: AppHandle, still: bool) -> OrbStatus {
 /// see pose.ts.
 #[tauri::command]
 pub async fn click_orb(app: AppHandle) {
+    let ours = keyboard::before_the_click();
     if voice::has_problem(&app) {
         voice::listen_again(&app);
     } else if let Some(click) = view::read(&app, View::after_a_click) {
         match click {
             Click::Pauses => agent::pause(&app),
-            Click::GoesOn => agent::resume(&app),
+            Click::GoesOn => agent::go_on(&app),
             Click::IsDone => agent::did_it(&app, Instant::now()),
         }
     } else if !voice::hush(&app) {
@@ -384,17 +393,14 @@ pub async fn click_orb(app: AppHandle) {
             voice::wake(&app, Woken::ByHand);
         }
     }
-    // A Mac brings Sky-Dev to the front even for a click on a window that cannot have
-    // the keyboard. The next key is for the app that the user works in.
-    if !agent::is_writing() {
-        give_keyboard_back(&app).await;
-    }
+    keyboard::goes_back(&app, ours).await;
 }
 
 /// What else there is, in a menu of the system.
 #[tauri::command]
 pub async fn open_orb_menu(app: AppHandle, window: WebviewWindow) {
-    let wants_keyboard = || (panel::times_asked(), settings_window::is_open(&app));
+    let ours = keyboard::before_the_click();
+    let wants_keyboard = || (panel::times_asked(), settings_window::times_asked());
     let before = wants_keyboard();
     // Returns when the menu is closed again.
     let opened = tray::agent_menu(&app).and_then(|menu| window.popup_menu(&menu));
@@ -404,7 +410,7 @@ pub async fn open_orb_menu(app: AppHandle, window: WebviewWindow) {
     // Windows gives the keyboard to whoever opens a menu. What was chosen may want it.
     sleep(TIME_TO_CHOOSE).await;
     if wants_keyboard() == before {
-        panel::pass_on_the_keyboard(&app).await;
+        keyboard::goes_back(&app, ours).await;
     }
 }
 

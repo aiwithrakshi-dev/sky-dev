@@ -144,8 +144,8 @@ pub(crate) struct Follow {
     clicked_in: Option<Rect>,
     /// When something without an event showed that it is done.
     seen: Option<Instant>,
-    /// Whether the system tells of clicks on our own windows. The bar may lie
-    /// over the control, and then it is the bar that gets the click.
+    /// Whether the system tells of clicks on our own windows. The card may lie
+    /// over the control, and then it is the card that gets the click.
     knows_where_clicks_go: bool,
 }
 
@@ -1058,7 +1058,7 @@ mod tests {
         );
         // A control moves along, and tells where it is.
         assert_eq!(follow(&step, 1, scrolls_first()), Some((1300, Did(3))));
-        // The bar has scrolled, and not the page.
+        // The card has scrolled, and not the page.
         let ours = iter::once((100, Ours(WHEEL)))
             .chain(click_at(500))
             .collect();
@@ -1090,7 +1090,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_our_own_bar_reaches_no_control() {
+    fn a_click_on_our_own_card_reaches_no_control() {
         let start = Instant::now();
         let spots = Surroundings::default();
         let single = click(MouseButton::Left, 1);
@@ -1104,7 +1104,7 @@ mod tests {
         // Windows knows which window was hit.
         follow.knows_where_clicks_go = true;
         assert_eq!(follow.look(&input, later), None);
-        // A Mac says this of every click after the bar had the keyboard.
+        // A Mac says this of every click after the card had the keyboard.
         follow.knows_where_clicks_go = false;
         assert_eq!(follow.look(&input, later), Some(Followed::Did(2)));
     }
@@ -1761,7 +1761,7 @@ mod tests {
                 Some((4050, Did(9))),
             ),
             (
-                "typing into our own bar",
+                "typing into our own card",
                 &text,
                 vec![(100, Ours(KEY)), (200, Ours(KEY))],
                 None,

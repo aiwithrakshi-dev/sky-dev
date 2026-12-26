@@ -91,7 +91,7 @@ export function Orb() {
   }, [pose, struck, question]);
 
   const { state, click } = pose
-    ? sentenceOf(pose, shortName(status.name))
+    ? sentenceOf(pose, shortName(status.name), status.task)
     : { state: "", click: "" };
   return (
     <main className="fixed inset-0 overflow-hidden select-none">

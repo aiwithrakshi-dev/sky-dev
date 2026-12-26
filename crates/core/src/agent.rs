@@ -85,7 +85,7 @@ pub trait Desktop: Send + Sync {
 
     /// The window that the user worked in before they used one of Sky-Dev's
     /// own. `None` if nobody knows.
-    async fn behind_the_bar(&self) -> Option<OpenWindow> {
+    async fn behind_ours(&self) -> Option<OpenWindow> {
         None
     }
 
@@ -668,7 +668,8 @@ impl Agent {
         tokio::select! {
             biased;
             () = session.cancel().cancelled() => Taken::Stopped,
-            () = sleep(self.settings.most_time) => {
+            // Whoever pauses it wants to think about its question.
+            () = session.until_it_has_run_for(self.settings.most_time) => {
                 Taken::NotDone(Refusal::Failed(PlatformError::TimedOut("That step")))
             }
             taken = self.take_one(step, said, asked, session) => taken,
@@ -1044,7 +1045,7 @@ impl Agent {
             let seen = seen?;
             let front = match seen.in_front() {
                 Some(front) => Some(front),
-                None => self.desktop.behind_the_bar().await,
+                None => self.desktop.behind_ours().await,
             };
             let is_right = says_so
                 || self.is_here(&mut reach.here, session).await
@@ -1090,10 +1091,10 @@ impl Agent {
         let glance = self.desktop.glance().await;
         session.last_used(glance.last_input, glance.front.is_some());
         here.sees_a_window(glance.front.is_some());
-        // While the bar has the keyboard, the window behind it counts.
+        // While the card has the keyboard, the window behind it counts.
         let front = match glance.front {
             Some(front) => Some(front),
-            None => self.desktop.behind_the_bar().await,
+            None => self.desktop.behind_ours().await,
         };
         match front {
             Some(front) => {
@@ -1173,7 +1174,7 @@ impl Agent {
             return None;
         }
         match self.desktop.what_is_at(screen.pointer?).await {
-            // They have just used the bar, and the pointer is still there.
+            // They have just used the agent or its card, and the pointer is still there.
             Err(PlatformError::OwnWindow) => None,
             there => screen.pointed_at(there.ok().as_ref()),
         }
@@ -1888,7 +1889,7 @@ impl Agent {
             }
 
             front = self.keep_up(&mut follow, here, session).await;
-            // While the bar has the keyboard, nobody knows what is behind it.
+            // While the card has the keyboard, nobody knows what is behind it.
             let is_back = was_paused && front.is_some();
             let is_quiet = is_back || followed == Some(false);
             if let Some(front) = front.as_ref().filter(|_| is_quiet)

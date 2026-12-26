@@ -42,11 +42,9 @@ impl KeepsAside {
         })
         .await
     }
-}
 
-#[async_trait::async_trait]
-impl Hands for KeepsAside {
-    async fn act(&self, step: &Move) -> Result<()> {
+    /// Carries out a step, through the agent and its card if one of them is there now.
+    async fn act_through_ours(&self, step: &Move) -> Result<()> {
         let points = match step {
             Move::Click { at, .. } | Move::Scroll { at: Some(at), .. } => vec![*at],
             Move::Drag { from, to } => vec![*from, *to],
@@ -94,6 +92,20 @@ impl Hands for KeepsAside {
                 sleep(ON_ITS_WAY).await;
                 drop(see_through);
             });
+        }
+        result
+    }
+}
+
+#[async_trait::async_trait]
+impl Hands for KeepsAside {
+    async fn act(&self, step: &Move) -> Result<()> {
+        let result = self.act_through_ours(step).await;
+        // The card comes up with the words of this very step, and after a yes the agent
+        // flies back to its corner. If one of them has come between, nothing was clicked,
+        // and the next look finds it there.
+        if result == Err(PlatformError::OwnWindow) {
+            return self.act_through_ours(step).await;
         }
         result
     }

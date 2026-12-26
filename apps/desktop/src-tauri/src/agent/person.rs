@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 use super::{
-    Ready,
+    Current, Ready,
     view::{self, Permission, Question, Theirs},
 };
 use crate::{
@@ -127,7 +127,19 @@ impl PanelPerson {
             id,
             aloud: aloud.is_some(),
         };
-        view::update(&self.app, |view| view.ask(question));
+        let is_paused = self.single
+            && self
+                .app
+                .state::<Current>()
+                .task()
+                .is_some_and(|task| task.session.is_paused());
+        view::update(&self.app, |view| {
+            view.ask(question);
+            // They have moved the mouse before it was clear that there is something to ask.
+            if is_paused {
+                view.pause(false);
+            }
+        });
         // It may have been closed while it worked.
         voice::wake(&self.app, Woken::ForAQuestion);
         panel::show_beside(&self.app).await;

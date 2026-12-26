@@ -8,6 +8,7 @@
 
 mod action;
 mod agent;
+mod digits;
 mod follow;
 mod gate;
 mod hands;
@@ -27,6 +28,7 @@ pub use agent::{
     Agent, Annotation, Confirmation, Deed, Desktop, Event, HandedBack, Hands, Mode, Move, Outcome,
     Person, Refusal, Settings, StepReport, Taken,
 };
+pub use digits::{digit_named, digits_in};
 pub use follow::Glance;
 pub use gate::{Caution, Risk, Target, Verdict, is_a_bare_secret, judge};
 pub use hands::{Access, BackgroundHands, ControlHands, HandedOver, leave_our_window};

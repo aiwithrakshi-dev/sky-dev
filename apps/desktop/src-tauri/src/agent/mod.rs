@@ -7,6 +7,7 @@ mod desktop;
 mod drawing;
 pub mod marks;
 mod person;
+mod takeover;
 pub mod talk;
 pub mod view;
 
@@ -20,7 +21,7 @@ use std::{
 
 use sky_core::{
     Access, Action, Agent, BackgroundHands, Caution, ControlHands, HandedOver, Hands, Manner, Mode,
-    Outcome, Pace, Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
+    Outcome, Pace, Reaction, Refusal, Session, Settings, Step, Taken,
 };
 use sky_platform::{PlatformError, Point, UserEvent, UserInput, Watching};
 use sky_providers::{Client, ProviderId};
@@ -38,6 +39,7 @@ use crate::{
 use aside::KeepsAside;
 use desktop::{By, ScreenDesktop, SpokenDesktop};
 use person::{Answer, PanelPerson};
+use takeover::Takeover;
 use view::{Theirs, View, Words};
 
 pub use desktop::give_keyboard_back;
@@ -78,7 +80,7 @@ pub fn nothing_is_written() {
     IS_WRITING.store(false, Ordering::Relaxed);
 }
 
-pub fn is_writing() -> bool {
+fn is_writing() -> bool {
     IS_WRITING.load(Ordering::Relaxed)
 }
 
@@ -106,16 +108,6 @@ struct Task {
     /// What the user does from now on is only about what is left on the
     /// screen.
     over: Arc<AtomicBool>,
-}
-
-#[derive(Default)]
-struct Takeover {
-    watch: TakeoverWatch,
-    /// When the user last did something in another app.
-    last_use: Option<Instant>,
-    /// The user pressed Pause.
-    held: bool,
-    stop_pressed: Option<Instant>,
 }
 
 impl Current {
@@ -174,7 +166,7 @@ impl Task {
     fn pause(&self, app: &AppHandle) {
         tracing::info!("paused by the user");
         self.used_panel();
-        self.takeover().held = true;
+        self.takeover().decides(true);
         self.session.pause();
         voice::hush(app);
         view::update(app, |view| view.pause(false));
@@ -183,7 +175,7 @@ impl Task {
     fn resume(&self, app: &AppHandle) {
         tracing::info!("resumed");
         self.used_panel();
-        self.takeover().held = false;
+        self.takeover().decides(false);
         self.session.resume();
         view::update(app, view::View::resume);
     }
@@ -226,6 +218,20 @@ pub fn pause(app: &AppHandle) {
 
 pub fn resume(app: &AppHandle) {
     if let Some(task) = app.state::<Current>().task() {
+        task.resume(app);
+    }
+}
+
+/// A click on the agent while the task is paused. It goes on then, unless it was only
+/// paused because the user has moved the mouse there to hold it.
+pub fn go_on(app: &AppHandle) {
+    let Some(task) = app.state::<Current>().task() else {
+        return;
+    };
+    let holds = task.takeover().came_to_hold_it(Instant::now());
+    if holds {
+        task.pause(app);
+    } else {
         task.resume(app);
     }
 }
@@ -304,9 +310,9 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
 
 /// Takes something that was said for the answer to a question that only a button answers
 /// otherwise. A yes counts only together with the number on the screen, and a no always
-/// does. `is_done` says that they have done something themselves. Returns whether it was
-/// an answer.
-pub fn answer_aloud(app: &AppHandle, text: &str, is_done: bool) -> bool {
+/// does. `is_done` says that they have done something themselves, and `called` that they
+/// have said its name. Returns whether it was an answer.
+pub fn answer_aloud(app: &AppHandle, text: &str, is_done: bool, called: bool) -> bool {
     let question = view::read(app, |view| view.question().cloned());
     let Some(question) = question.filter(|question| !question.is_for_words()) else {
         return false;
@@ -315,13 +321,17 @@ pub fn answer_aloud(app: &AppHandle, text: &str, is_done: bool) -> bool {
         .permission
         .as_ref()
         .and_then(|permission| permission.number.as_deref());
-    let button = if voice::allow::is_refused(text) {
+    let button = if voice::allow::is_refused(text, called) {
         commands::Button::No
     } else if number.is_some_and(|number| voice::allow::is_allowed(text, number)) {
         commands::Button::Yes
     } else if question.theirs.is_some() && is_done {
         commands::Button::Done
     } else {
+        if number.is_some_and(|number| voice::allow::is_a_guess(text, number)) {
+            tracing::warn!("a yes with other digits");
+            view::update(app, |view| view.takes_no_voice(question.id));
+        }
         return false;
     };
     tracing::info!(?button, "a question was answered aloud");
@@ -342,10 +352,11 @@ pub fn how_to_answer(app: &AppHandle) -> Option<&'static str> {
 }
 
 /// Whether something that began then belongs to the request for the task that runs: the
-/// user was still talking.
+/// user was still talking. Whoever has typed it was not.
 pub fn has_just_begun(app: &AppHandle, at: Instant) -> bool {
     let task = app.state::<Current>().task();
-    task.is_some_and(|task| !task.single && at < task.began + STILL_TALKING)
+    let task = task.filter(|task| !task.single && task.person.is_spoken());
+    task.is_some_and(|task| at < task.began + STILL_TALKING)
 }
 
 /// The user has done the step that a guide shows them. `at` is when they said
@@ -820,6 +831,10 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
 
     let app = app.clone();
     let pointer = spoken.pointer;
+    let by_pointer = matches!(
+        spoken.step.action,
+        Action::Click { .. } | Action::Scroll { .. }
+    );
     tauri::async_runtime::spawn(async move {
         let (taken, watching) = take(
             &app,
@@ -847,7 +862,10 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
                 Err(error) => (error.to_string(), true),
             }
         } else {
-            taken.map_or_else(|why| (why.to_owned(), true), |taken| explain(taken, chosen))
+            taken.map_or_else(
+                |why| (why.to_owned(), true),
+                |taken| explain(taken, chosen, by_pointer),
+            )
         };
         if !aloud || task.session.is_stopped() {
             voice::show_note(&app, note);
@@ -903,9 +921,10 @@ async fn take(
 }
 
 /// What came of a step that was said, and what to do about it. `chosen` is what is
-/// set in the settings. The second value says whether that is worth reading out:
-/// what happened as it was said, and what the user did themselves, is not.
-fn explain(taken: Taken, chosen: ModeName) -> (String, bool) {
+/// set in the settings, and `by_pointer` says that the step was for whatever is under the
+/// pointer. The second value says whether that is worth reading out: what happened as it
+/// was said, and what the user did themselves, is not.
+fn explain(taken: Taken, chosen: ModeName, by_pointer: bool) -> (String, bool) {
     let refusal = match taken {
         Taken::Done(description) => return (format!("Done: {description}."), false),
         Taken::Shown(report) if [ModeName::Preview, ModeName::Guide].contains(&chosen) => {
@@ -945,8 +964,11 @@ fn explain(taken: Taken, chosen: ModeName) -> (String, bool) {
         Refusal::Failed(PlatformError::Interrupted) => {
             "you moved the mouse or used the computer in the middle of it. Say it again."
         }
-        Refusal::Failed(PlatformError::OwnWindow) => {
+        Refusal::Failed(PlatformError::OwnWindow) if by_pointer => {
             "the pointer is on a window of Sky-Dev, which it leaves alone. Move it to the window you mean, then say it again."
+        }
+        Refusal::Failed(PlatformError::OwnWindow) => {
+            "you are in a window of Sky-Dev, which it leaves alone. Click the window you mean, then say it again."
         }
         Refusal::Failed(error) => return (error.to_string(), true),
         // A single step asks for no other way of working. For anything that is
@@ -1067,8 +1089,9 @@ fn on_event(app: &AppHandle, task: &Task, event: UserEvent) {
             hush_soon(app);
         }
         Some(Reaction::Pause) if !task.leaves_input_to_user() => {
-            takeover.last_use = Some(event.at);
-            if !task.session.is_paused() {
+            let is_paused = task.session.is_paused();
+            takeover.uses_the_computer(event, is_paused);
+            if !is_paused {
                 task.session.pause();
                 tauri::async_runtime::spawn(paused(app.clone(), task.clone()));
             }
@@ -1088,7 +1111,12 @@ async fn paused(app: AppHandle, task: Task) {
     // Two hands on one mouse do not go well, so otherwise the user says when
     // to go on.
     let continues_alone = task.mode == ModeName::Preview;
-    view::update(&app, |view| view.pause(continues_alone));
+    view::update(&app, |view| {
+        // By now they may have clicked the agent, or have said "continue".
+        if task.session.is_paused() {
+            view.pause(continues_alone && !task.takeover().held);
+        }
+    });
     if !continues_alone {
         return;
     }
@@ -1127,5 +1155,22 @@ fn shorten(text: &str) -> String {
     match text.char_indices().nth(LONGEST_NAME) {
         Some((end, _)) => format!("{}…", text[..end].trim_end()),
         None => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_for_our_own_window_says_how_to_choose_another_one() {
+        for (by_pointer, how) in [
+            (true, "Move it to the window you mean"),
+            (false, "Click the window you mean"),
+        ] {
+            let refused = Taken::NotDone(Refusal::Failed(PlatformError::OwnWindow));
+            let (said, aloud) = explain(refused, ModeName::Control, by_pointer);
+            assert!(said.contains(how) && aloud, "{said}");
+        }
     }
 }

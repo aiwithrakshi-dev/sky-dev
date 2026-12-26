@@ -5,7 +5,7 @@ import { muted, quietButton } from "./ui";
 
 interface Props {
   question: Question;
-  /** The task is paused. */
+  /** No time runs out: the task is paused, or the question waits by itself. */
   held: boolean;
   /** The line to type in is below the card, and stays in sight as well. */
   hasLine: boolean;
@@ -131,7 +131,7 @@ function Countdown({ seconds, held }: { seconds: number; held: boolean }) {
   return (
     <p className={`mt-1 tabular-nums ${muted}`}>
       {held
-        ? "Take your time. The question waits until the task goes on."
+        ? "Take your time. The question waits."
         : `No answer in ${left.toString()} seconds means no.`}
     </p>
   );

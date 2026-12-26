@@ -180,11 +180,11 @@ pub fn drawn_on<'a>(
         .focused(false)
         // Windows leaves protected windows out of every capture. On macOS the
         // capture filter does it.
-        .content_protected(false);
+        .content_protected(true);
     // Otherwise Windows offers it when the user switches between windows.
     #[cfg(windows)]
-    if let Some(bar) = app.get_webview_window(panel::LABEL) {
-        return window.owner(&bar);
+    if let Some(card) = app.get_webview_window(panel::LABEL) {
+        return window.owner(&card);
     }
     Ok(window)
 }

@@ -8,7 +8,7 @@ use tauri::{
 };
 
 use crate::{
-    agent, panel, settings_window, update,
+    agent, keyboard, panel, settings_window, update,
     voice::{self, Woken},
 };
 
@@ -79,6 +79,11 @@ impl TrayCommand {
         Self::ALL.into_iter().find(|command| command.id() == id)
     }
 
+    /// Whether the next key is for what it opens, and not for the app that the user is in.
+    const fn takes_the_keyboard(self) -> bool {
+        matches!(self, Self::Type | Self::OpenSettings | Self::Quit)
+    }
+
     fn run(self, app: &AppHandle) {
         match self {
             Self::Wake => voice::wake(app, Woken::ByHand),
@@ -89,6 +94,12 @@ impl TrayCommand {
             Self::OpenSettings => settings_window::show(app),
             Self::Sleep => voice::go_to_sleep(app),
             Self::Quit => app.exit(0),
+        }
+        // Windows gives the keyboard to a hidden window of ours for as long as the menu is
+        // open, and leaves it there.
+        if !IS_MACOS && !self.takes_the_keyboard() {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { panel::pass_on_the_keyboard(&app).await });
         }
     }
 }
@@ -192,7 +203,9 @@ fn on_click(tray: &TrayIcon, event: TrayIconEvent) {
         }
     );
     if left_button_released && !IS_MACOS {
-        voice::wake(tray.app_handle(), Woken::ByHand);
+        let app = tray.app_handle().clone();
+        voice::wake(&app, Woken::ByHand);
+        tauri::async_runtime::spawn(async move { keyboard::leaves_the_taskbar(&app).await });
     }
 }
 
@@ -205,6 +218,20 @@ mod tests {
         for command in TrayCommand::ALL {
             assert_eq!(TrayCommand::from_id(command.id()), Some(command));
         }
+    }
+
+    #[test]
+    fn only_what_is_for_typing_keeps_the_keyboard() {
+        let mut all = TrayCommand::ALL.to_vec();
+        all.retain(|command| command.takes_the_keyboard());
+        assert_eq!(
+            all,
+            [
+                TrayCommand::Type,
+                TrayCommand::OpenSettings,
+                TrayCommand::Quit
+            ]
+        );
     }
 
     #[test]

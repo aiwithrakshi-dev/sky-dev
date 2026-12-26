@@ -230,6 +230,22 @@ test("says that the models on this computer do not know Kannada", async () => {
   expect(await screen.findByText(/do not know it well enough/)).toBeTruthy();
 });
 
+test("says that only the largest model on this computer knows some Hindi", async () => {
+  const { preferences, speech } = core({});
+  preferences.language = "hindi";
+  const warning = /only the largest of these models knows some of it/;
+  for (const model of [null, "tiny", "base"]) {
+    speech.model = model;
+    render(<Models onVoice={() => {}} />);
+    expect(await screen.findByText(warning)).toBeTruthy();
+    cleanup();
+  }
+  speech.model = "small";
+  render(<Models onVoice={() => {}} />);
+  await (await section("Speech on this computer")).findByText("148 MB");
+  expect(screen.queryByText(warning)).toBeNull();
+});
+
 test("says so when a provider has no models for speech", async () => {
   core({ list_models: () => [] });
   render(<Models onVoice={() => {}} />);

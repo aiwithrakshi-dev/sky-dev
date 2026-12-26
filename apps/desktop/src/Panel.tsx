@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Allow } from "./Allow";
-import { captionsOf, hasSteps, useCaptions } from "./useCaptions";
+import { captionsOf, hasSteps, readingTime, useCaptions } from "./useCaptions";
 import { Captions } from "./Captions";
 import { StepAloud } from "./GuideStep";
 import {
@@ -11,6 +11,7 @@ import {
   closeAgent,
   fitPanel,
   getPanelStatus,
+  leaveLine,
   openSettings,
   startTask,
   tellTask,
@@ -25,11 +26,12 @@ import { isDeaf } from "./pose";
 import { Progress } from "./Progress";
 import { QuestionCard } from "./QuestionCard";
 import { SystemPermissions } from "./SystemPermissions";
-import { isRunning } from "./task";
+import { isHeld, isRunning, wordsOf } from "./task";
 import { asksInWords, TypeLine } from "./TypeLine";
 import { button, muted, sheet } from "./ui";
 import { UpdateNotice } from "./UpdateNotice";
 import { OutcomeText, useAction } from "./useAction";
+import { useSigns } from "./useSigns";
 
 /** How often it looks whether the user has done something in the settings. */
 const LOOK_EVERY_MS = 2000;
@@ -176,6 +178,8 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
   const [pending, setPending] = useState<string | null>(null);
   /** The user has put the finished task away. */
   const [putAway, setPutAway] = useState(false);
+  /** The pointer is on it. */
+  const [isRead, setIsRead] = useState(false);
   /** The user has chosen the update in the menu of the icon. */
   const [updateAsked, setUpdateAsked] = useState(false);
   /** What was said about listening that the user has put away. */
@@ -207,6 +211,7 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
 
   const isSetUp = setup.missing === null && setup.allowed;
   const isOpen = awake || isAsked;
+  useSigns(awake);
 
   // The settings may have changed since it was open last.
   useEffect(() => {
@@ -255,7 +260,18 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
     reason = `question ${task.question.id.toString()}`;
   } else if (isSetUp && !running && awake && (cannotHear || problem !== null)) reason = "deaf";
   if (reason === null && notFor !== null) setNotFor(null);
-  const hasLine = (isAsked && setup.missing === null) || (reason !== null && reason !== notFor);
+  const isWanted = isAsked && setup.missing === null;
+  const hasLine = isWanted || (reason !== null && reason !== notFor);
+
+  // The card may stay when the line goes, or when a question is answered. What is typed
+  // next is for the app. If it only hears again, nobody was at the line.
+  const types = isWanted || (hasLine && reason !== "deaf");
+  const asks = task.question !== null;
+  const last = useRef({ types: false, asks: false });
+  useEffect(() => {
+    if (!types && (last.current.types || (last.current.asks && !asks))) void leaveLine();
+    last.current = { types, asks };
+  }, [types, asks]);
 
   // Out of the way, as a search bar goes. A task is never stopped by this.
   useEffect(() => {
@@ -304,6 +320,23 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
     });
 
   const isListed = hasSteps(task) && task.phase !== "idle" && !putAway;
+  // Nothing says that the pointer has left something that is gone.
+  if (!isListed && isRead) setIsRead(false);
+  // While it sleeps, nobody closes it to be rid of what a task has left. So that goes by
+  // itself, as the captions do. In a preview, the steps are what it is about.
+  const isLeft = isListed && !isOpen && !running && !voice.speaking && !isRead && !hasKeyboard;
+  const letters = [task.result?.text, ...(task.mode === "preview" ? task.steps.map(wordsOf) : [])];
+  const time = readingTime(letters.join("").length);
+  useEffect(() => {
+    if (!isLeft) return;
+    const timer = setTimeout(() => {
+      setPutAway(true);
+    }, time);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [isLeft, time]);
+
   const trouble = awake && problem && problem.text !== silenced ? problem : null;
   // An update can wait until there is no other card, so that it pushes none away.
   const canOffer =
@@ -349,6 +382,7 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
               receivers={setup.receivers}
               speech={setup.speech}
               speechHere={setup.speechHere}
+              voiceBy={setup.voiceBy}
               caution={setup.caution}
               pending={pending}
               busy={busy}
@@ -361,6 +395,7 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
           <Progress
             task={task}
             folded={running && task.mode === "guide" && !hasKeyboard && task.warning === null}
+            onTouch={setIsRead}
             onPutAway={() => {
               setPutAway(true);
               // What the answer was about goes with it.
@@ -375,7 +410,7 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
             <QuestionCard
               key={task.question.id}
               question={task.question}
-              held={task.phase === "paused"}
+              held={isHeld(task)}
               hasLine={hasLine}
             />
           </div>
@@ -417,6 +452,10 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
             task={task}
             text={text}
             onText={setText}
+            onUse={(isTyping) => {
+              // It hears again in a moment, and must not take the line out of their hands.
+              if (isTyping || reason === "deaf") setIsAsked(true);
+            }}
             busy={busy}
             asked={isAsked ? asked : 0}
             onSend={send}

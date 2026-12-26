@@ -14,6 +14,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
+    agent,
     models::{Models, ModelsError, Result, blocking},
     preferences::{Choices, ModeName, Preferences},
 };
@@ -144,6 +145,8 @@ pub async fn history(app: AppHandle) -> Result<Vec<PastTask>> {
 /// Takes away everything that says what the user has done.
 #[tauri::command]
 pub async fn wipe_history(app: AppHandle) -> Result<()> {
+    // What was said lately goes along with the next request, so it is a history too.
+    agent::talk::forget(&app);
     let pictures = pictures(&app).ok();
     blocking(&app, move |models| {
         models.database.wipe_tasks()?;

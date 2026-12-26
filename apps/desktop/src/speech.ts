@@ -14,4 +14,4 @@ export function whereSoundGoes(provider: string | null, here: boolean) {
 
 /** The one time when the microphone is on and nobody talks to Sky-Dev. */
 export const LISTENS_FOR_NAME =
-  "Once you switch on that it opens by its name, it also listens for that name all the time. That happens on this computer only.";
+  "Once you have given it a name, it also listens for that name all the time, until you switch that off. That happens on this computer only.";

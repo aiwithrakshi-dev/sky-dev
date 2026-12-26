@@ -1196,13 +1196,36 @@ async fn speaking_can_be_stopped_in_the_middle() {
         stopper.cancel();
     };
     let start = Instant::now();
+    let spoken = server
+        .elevenlabs()
+        .speak(VOICE, "en", "Hello", &mut on_sound, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(heard, [1, 2, 3]);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    // All of it has to be paid for.
+    assert!(spoken.usage.reported_cost > Some(0.0));
+}
+
+#[tokio::test]
+async fn nothing_is_said_or_paid_if_it_is_stopped_before_the_first_sound() {
+    let server = Server::start(vec![Answer {
+        hang: true,
+        ..answer(200, bytes(&[]))
+    }])
+    .await;
+    let cancel = CancellationToken::new();
+    let stopper = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        stopper.cancel();
+    });
+    let mut on_sound = |sound: Vec<i16>| panic!("{sound:?}");
     let error = server
         .elevenlabs()
         .speak(VOICE, "en", "Hello", &mut on_sound, &cancel)
         .await;
     assert_eq!(error, Err(ProviderError::Cancelled));
-    assert_eq!(heard, [1, 2, 3]);
-    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[tokio::test]

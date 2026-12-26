@@ -14,6 +14,10 @@ CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --keep-going
 cargo test --workspace
 ```
 
+The first build gets the ready-made libraries that hear the name. [README](README.md) says how
+to have them checked. What no machine can test, such as real voices, is in
+[tests/manual.md](../tests/manual.md).
+
 ## Rules
 
 - Do not copy code, names, icons, wording or layouts from ChatGPT or Skydive.
@@ -22,3 +26,6 @@ cargo test --workspace
 - No stubs or mocks in shipped code. `todo!`, `unwrap` and `panic!` fail CI.
 - Never log, commit or send to the webview anything secret.
 - An error shown to the user says what happened and what to do next.
+- What Sky-Dev says or understands by itself exists in English, Hindi and Kannada. Whoever
+  changes one of them changes all three, and asks somebody who grew up with the language.
+- Never log what somebody says, what they are answered, or the name that they gave Sky-Dev.

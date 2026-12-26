@@ -21,6 +21,7 @@ const IDLE: Task = {
   warning: null,
   steps: [],
   question: null,
+  questionWaits: false,
   result: null,
   marks: false,
 };
@@ -104,6 +105,8 @@ test("says what it does and what a click does", async () => {
   expect(screen.getByRole("status").textContent).toBe("Jarvis is listening.");
   await tell("task", { ...IDLE, phase: "paused" });
   expect(button().getAttribute("aria-label")).toBe("Jarvis is paused. Click to go on.");
+  await tell("task", { ...IDLE, phase: "paused", continuesAlone: true });
+  expect(button().getAttribute("aria-label")).toBe("Jarvis is paused. Click to keep it paused.");
 });
 
 test("two quick clicks are one, or the second would close it again", async () => {

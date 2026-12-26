@@ -97,7 +97,7 @@ test("words about no place in particular lie on nothing that is marked", () => {
   expect(at(false, [save])).toEqual(top);
   // Something in the middle at both ends.
   expect(at(true, [tab, save])).toEqual({ ...bottom, x: 12 });
-  // The bar may stand at either end, and stays readable.
+  // The agent or the small button may stand at either end, and stays readable.
   const [high, low] = [rect(318, 24, 644, 84), rect(318, 552, 644, 156)];
   expect(at(true, [], [high])).toEqual({ ...top, y: 120 });
   expect(at(false, [], [low])).toEqual({ ...bottom, y: 466 });

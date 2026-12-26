@@ -443,8 +443,11 @@ pub async fn keep_up(app: &AppHandle, moves_agent: bool, is_away: bool) -> Glanc
     };
     // It may have grown since, or the pointer has left it, or the control has
     // come under it.
-    if closely && moves_agent && !seen.is_empty() {
-        orb::make_way(app, &seen).await;
+    if closely && moves_agent {
+        if !seen.is_empty() {
+            orb::make_way(app, &seen).await;
+        }
+        // The words may be about no place at all, and the agent still comes and goes.
         move_button(app);
     }
     draw(app);
@@ -679,7 +682,7 @@ fn button(app: &AppHandle, over: &WebviewWindow) -> tauri::Result<(WebviewWindow
 }
 
 /// Moves the button that clears the screen off what is marked now, and off the agent.
-fn move_button(app: &AppHandle) {
+pub fn move_button(app: &AppHandle) {
     let (button, before, over, marked) = {
         let inner = lock(app);
         let Some((button, area)) = &inner.button else {
@@ -738,8 +741,9 @@ fn button_area(
         f64::from(room.size.height) / unit,
     );
     let size = (BUTTON.0 * page, BUTTON.1 * page);
-    // Nor does it stand on the agent, wherever that is on its way to.
-    let taken: Vec<Rect> = marked.iter().copied().chain(orb::area(app)).collect();
+    // Nor does it stand on the agent, or where that is on its way to.
+    let mut taken = orb::taken(app);
+    taken.extend_from_slice(marked);
     let there = places::for_button(display, size, MARGIN * page, &taken);
     let pixels = |length: f64| (length * unit).round();
     let area = Area {
@@ -753,6 +757,11 @@ fn button_area(
 /// Whether a window is the small button that clears the screen.
 pub fn is_button(window: &WebviewWindow) -> bool {
     window.label().starts_with(BUTTON_LABEL)
+}
+
+/// Whether something that a task has explained is still there after its end.
+pub fn are_left(app: &AppHandle) -> bool {
+    lock(app).left.is_some()
 }
 
 /// Whether there is something on the screen that the user can clear.

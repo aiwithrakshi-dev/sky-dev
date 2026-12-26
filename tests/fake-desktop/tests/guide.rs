@@ -524,9 +524,9 @@ async fn nobody_looks_at_the_app_that_they_went_to() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_click_into_the_bar_is_not_the_way_back() {
-    // They pause while the model plans, go to the bank and press Play there. Or
-    // they do not pause, and click into the bar to see what goes on.
+async fn a_click_into_the_card_is_not_the_way_back() {
+    // They pause while the model plans, go to the bank and click the agent there. Or
+    // they do not pause, and click into the card to see what goes on.
     for pauses in [true, false] {
         let guide = Guide::new(Answers::Never, []);
         let user = guide.user.clone();
@@ -548,12 +548,12 @@ async fn a_click_into_the_bar_is_not_the_way_back() {
         let user = guide.user.clone();
         let later = tokio::spawn(async move {
             sleep(ms(60_000)).await;
-            // The bar floats above the bank's window.
-            user.mail.bar_has_keyboard(true);
+            // The card floats above the bank's window.
+            user.mail.card_has_keyboard(true);
             user.session.resume();
             sleep(ms(60_000)).await;
             let there = (user.mail.looks(), user.session.is_elsewhere());
-            // It may also be the right app that is behind the bar.
+            // It may also be the right app that is behind the card.
             user.goes_to(None);
             there
         });
@@ -708,7 +708,7 @@ async fn what_they_did_early_did_not_lead_them_away() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_answer_says_nothing_about_the_app_behind_the_bar() {
+async fn an_answer_says_nothing_about_the_app_behind_the_card() {
     // Which Sam? They look it up in a chat, and answer from there.
     for says_so in [false, true] {
         let ask = call("ask_user", json!({ "question": "Which Sam?" }));
@@ -975,9 +975,9 @@ async fn an_app_may_wait_for_a_permission_of_the_system() {
         sleep(ms(5000)).await;
         user.clicks("Sync");
         user.mail.is_hidden_for(200);
-        user.mail.bar_has_keyboard(true);
+        user.mail.card_has_keyboard(true);
         sleep(ms(60_000)).await;
-        user.mail.bar_has_keyboard(false);
+        user.mail.card_has_keyboard(false);
         let _ = user.mail.is_left_for(Some("Setup"));
         sleep(ms(20_000)).await;
         user.clicks("More");
@@ -1714,12 +1714,12 @@ async fn what_comes_after_a_step_belongs_to_the_next() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_bar_makes_way_once_they_work_in_their_app_again() {
+async fn the_card_makes_way_once_they_work_in_their_app_again() {
     let guide = Guide::new(Answers::Never, [click("Sync"), click("More"), done()]);
     let user = guide.user.clone();
     guide.user.does_in_turn(vec![
         |user| {
-            // A letter in the bar, and they think better of it.
+            // A letter in the card, and they think better of it.
             user.session.notice(UserEvent {
                 input: UserInput::KeyDown {
                     escape: false,
@@ -2012,7 +2012,7 @@ async fn going_on_after_a_pause_does_not_look_at_another_app() {
     }]);
     let later = tokio::spawn(async move {
         sleep(Duration::from_secs(30)).await;
-        // The bar floats above the bank's window.
+        // The agent and its card float above the bank's window.
         user.session.resume();
         sleep(Duration::from_secs(60)).await;
         let looks = (user.mail.looks(), user.session.is_elsewhere());

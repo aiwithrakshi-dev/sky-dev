@@ -185,7 +185,9 @@ test("gives and takes back the one permission, and chooses when to be asked", as
   const usual = screen.getByRole("radio", { name: /Before dangerous steps/ });
   expect(usual).toHaveProperty("checked", true);
   const never = screen.getByRole("radio", { name: /^Never/ });
-  expect(screen.getByText(/cost you money or files/)).toBeTruthy();
+  expect(screen.getByText(/cost you money or files/).textContent).toContain(
+    "anybody who can speak to Sky-Dev can have it do everything",
+  );
   fireEvent.click(never);
   await vi.waitFor(() => {
     expect(never).toHaveProperty("checked", true);
@@ -258,7 +260,9 @@ test("another window can open a page, and one that is not there changes nothing"
 test("says that listening may also mean waiting for its name", async () => {
   answer({ app_info: INFO });
   render(<SettingsWindow />);
-  expect(await screen.findByText(/listens for that name all the time/)).toBeTruthy();
+  // Saving the first name is enough for that.
+  const name = /Once you have given it a name, it also listens for that name all the time/;
+  expect(await screen.findByText(name)).toBeTruthy();
 });
 
 test("lists permissions and asks for a missing one", async () => {
@@ -855,7 +859,7 @@ test("says that this is the newest version, and when it looked", async () => {
   const when = new Date(LOOKED_AT * 1000).toLocaleString(undefined, date);
   expect(about.getByText(/Last looked/).textContent).toBe(`Last looked: ${when}`);
 
-  // There was a newer one, and somebody has pressed Update in the bar.
+  // There was a newer one, and somebody has pressed Update on the card.
   await comeBack({ state: "none", checked: LOOKED_AT, refused: true });
   expect(about.queryByText("You have the newest version.")).toBeNull();
   expect(about.getByText(/refused a newer version, because its signature is wrong/)).toBeTruthy();

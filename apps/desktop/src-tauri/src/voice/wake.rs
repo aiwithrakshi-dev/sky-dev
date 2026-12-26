@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use sky_core::Language;
 use sky_voice::Spotters;
 use sky_wake::{Wake, WakeError};
@@ -17,10 +18,31 @@ const FOLDER: &str = "wake";
 /// It takes a moment to load, and is the same for every name.
 static WAKE: OnceCell<Arc<Wake>> = OnceCell::const_new();
 
+/// How easily it hears its name. These words are saved, and in ipc.ts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Ear {
+    Strict,
+    #[default]
+    Normal,
+    Keen,
+}
+
+impl From<Ear> for sky_wake::Ear {
+    fn from(ear: Ear) -> Self {
+        match ear {
+            Ear::Strict => Self::Strict,
+            Ear::Normal => Self::Normal,
+            Ear::Keen => Self::Keen,
+        }
+    }
+}
+
 /// What the microphone needs to find a few words by itself.
 #[derive(Default)]
 pub struct Ears {
     pub spotters: Spotters,
+    pub words: Vec<String>,
     /// How many of the words, counted from the first, are its name. The others end what
     /// it is saying.
     pub names: usize,
@@ -28,16 +50,38 @@ pub struct Ears {
     pub problem: Option<String>,
 }
 
-/// Whether a name is good for being called. The error says what to change about it.
-pub fn check(name: &str) -> Result<(), ModelsError> {
-    Wake::check(name).map_err(|error| ModelsError::Told(error.to_string()))
+/// The name that it can be called by. One that is too short to be told from other speech
+/// gets a "Hey" before it. The error says what to change about any other.
+pub fn callable(name: &str) -> Result<String, ModelsError> {
+    let callable = match Wake::check(name) {
+        Err(WakeError::TooShort) if names::without_greeting(name).is_none() => {
+            let longer = with_hey(name);
+            Wake::check(&longer).map(|()| longer)
+        }
+        checked => checked.map(|()| name.to_owned()),
+    };
+    callable.map_err(|error| ModelsError::Told(error.to_string()))
+}
+
+/// "Hey" before a name, in the letters of the name.
+fn with_hey(name: &str) -> String {
+    let hey = match name.chars().find(|letter| letter.is_alphabetic()) {
+        Some('\u{900}'..='\u{97F}') => "हे",
+        Some('\u{C80}'..='\u{CFF}') => "ಹೇ",
+        _ => "Hey",
+    };
+    format!("{hey} {name}")
 }
 
 pub async fn ears(app: &AppHandle) -> Ears {
-    let (name, language) = with(app, |inner| (inner.settings.name.clone(), inner.language));
+    let (name, ear, language) = with(app, |inner| {
+        let settings = &inner.settings;
+        (settings.name.clone(), settings.ear, inner.language)
+    });
     let made = async {
         let wake = Arc::clone(wake(app).await?);
-        let ears = tauri::async_runtime::spawn_blocking(move || made_for(&wake, &name, language));
+        let ears =
+            tauri::async_runtime::spawn_blocking(move || made_for(&wake, &name, ear, language));
         ears.await.map_err(|error| {
             tracing::error!(%error, "getting ready to hear the name was interrupted");
             WakeError::Broken
@@ -68,13 +112,13 @@ async fn wake(app: &AppHandle) -> Result<&'static Arc<Wake>, WakeError> {
     .await
 }
 
-fn made_for(wake: &Arc<Wake>, name: &str, language: Language) -> Ears {
+fn made_for(wake: &Arc<Wake>, name: &str, ear: Ear, language: Language) -> Ears {
     let mut words = ways_to_call(name);
     let mut problem = None;
     let name = if words.is_empty() {
         None
     } else {
-        wake.listen_for(&words)
+        wake.listen_for(&words, ear.into())
             .inspect_err(|error| problem = Some(error.to_string()))
             .ok()
     };
@@ -85,24 +129,29 @@ fn made_for(wake: &Arc<Wake>, name: &str, language: Language) -> Ears {
     words.extend(enough(language).iter().map(|&word| word.to_owned()));
     // Without this, only a click or the talk key ends what it is saying.
     let over = wake
-        .listen_for(&words)
+        .listen_for(&words, sky_wake::Ear::Normal)
         .inspect_err(|error| tracing::warn!(reason = ?error, "cannot listen while speaking"))
         .ok();
     Ears {
         spotters: Spotters { name, over },
+        words,
         names,
         problem,
     }
 }
 
-/// The name as the user has typed it. Whoever calls it "Hey Jarvis" may also say "Open
-/// Jarvis".
+/// The name as the user has typed it. "Open" works before each, and "Hey" before one
+/// that has none: a single word is much harder to find than two.
 fn ways_to_call(name: &str) -> Vec<String> {
-    let whole = (!name.is_empty()).then(|| name.to_owned());
-    let opened = names::without_greeting(name)
-        .filter(|bare| bare.is_ascii())
-        .map(|bare| format!("open {bare}"));
-    whole.into_iter().chain(opened).collect()
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let bare = names::without_greeting(name);
+    let greeted = bare.is_none().then(|| with_hey(name));
+    let bare = bare.unwrap_or(name);
+    let opened = bare.is_ascii().then(|| format!("open {bare}"));
+    let whole = [name.to_owned()].into_iter();
+    whole.chain(greeted).chain(opened).collect()
 }
 
 /// What ends whatever Sky-Dev is saying.
@@ -119,15 +168,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_name_with_a_greeting_can_also_be_opened() {
+    fn it_can_be_called_in_more_ways_than_one() {
         for (name, ways) in [
             ("Hey Jarvis", &["Hey Jarvis", "open Jarvis"][..]),
-            ("Jarvis", &["Jarvis"]),
-            ("जार्विस", &["जार्विस"]),
+            ("Jarvis", &["Jarvis", "Hey Jarvis", "open Jarvis"]),
+            ("जार्विस", &["जार्विस", "हे जार्विस"]),
             ("हे जार्विस", &["हे जार्विस"]),
+            ("ಜಾರ್ವಿಸ್", &["ಜಾರ್ವಿಸ್", "ಹೇ ಜಾರ್ವಿಸ್"]),
             ("", &[]),
         ] {
             assert_eq!(ways_to_call(name), ways, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_short_name_gets_a_greeting() {
+        for (typed, callable) in [
+            ("Jarvis", Some("Jarvis")),
+            ("Hey Jarvis", Some("Hey Jarvis")),
+            ("Veda", Some("Hey Veda")),
+            ("राजू", Some("हे राजू")),
+            ("ರಾಜು", Some("ಹೇ ರಾಜು")),
+            // Not even that helps.
+            ("Jo", None),
+            ("Hey Jo", None),
+            ("stop", None),
+            ("", None),
+        ] {
+            assert_eq!(super::callable(typed).ok().as_deref(), callable, "{typed}");
         }
     }
 }

@@ -4,6 +4,7 @@ mod agent;
 mod commands;
 mod doctor;
 mod history;
+mod keyboard;
 mod logging;
 mod models;
 mod orb;
@@ -63,6 +64,7 @@ pub fn run() -> tauri::Result<()> {
             Ok(())
         })
         .on_window_event(settings_window::hide_on_close)
+        .on_window_event(keyboard::follow)
         .invoke_handler(tauri::generate_handler![
             agent::commands::agree,
             agent::commands::answer,
@@ -113,6 +115,8 @@ pub fn run() -> tauri::Result<()> {
             overlay::overlay_painted,
             panel::close_agent,
             panel::fit_panel,
+            panel::leave_line,
+            panel::touch_card,
             preferences::allow_control,
             preferences::allow_microphone,
             preferences::open_apps,
@@ -132,6 +136,7 @@ pub fn run() -> tauri::Result<()> {
             voice::commands::listen,
             voice::commands::save_name,
             voice::commands::save_voice,
+            voice::commands::set_ear,
             voice::commands::set_talk_shortcut,
             voice::commands::set_voice_options,
             voice::commands::try_name,

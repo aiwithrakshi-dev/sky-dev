@@ -13,7 +13,8 @@ use tokio::{sync::oneshot, time::timeout};
 
 use super::{
     ChosenVoice, Inner, VoiceSettings, change, fall_asleep, language, short_name, shortcut, speak,
-    wake, with,
+    wake::{self, Ear},
+    with,
 };
 use crate::{
     models::{Models, ModelsError, Result, Role, blocking},
@@ -136,13 +137,13 @@ pub async fn set_voice_options(
 /// Gives Sky-Dev a name. The error says what to change about it.
 #[tauri::command]
 pub async fn save_name(app: AppHandle, name: String) -> Result<String> {
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.chars().count() > LONGEST_NAME {
+    let typed = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if typed.chars().count() > LONGEST_NAME {
         return Err(ModelsError::Told(
             "That name is too long. Choose one of a word or two.".to_owned(),
         ));
     }
-    wake::check(&name)?;
+    let name = wake::callable(&typed)?;
     let own = name.clone();
     set(&app, |inner| {
         // Whoever gives it a first name wants to call it.
@@ -158,7 +159,26 @@ pub async fn save_name(app: AppHandle, name: String) -> Result<String> {
         }
     })
     .await?;
-    Ok(format!("Saved. From now on, say “{name}” to open it."))
+    Ok(if name == typed {
+        format!("Saved. From now on, say “{name}” to open it.")
+    } else {
+        format!(
+            "Saved as “{name}”. “{typed}” alone is so short that it would open all the time. From now on, say “{name}”."
+        )
+    })
+}
+
+/// Sets how easily it hears its name.
+#[tauri::command]
+pub async fn set_ear(app: AppHandle, ear: Ear) -> Result<()> {
+    set(&app, |inner| {
+        inner.settings.ear = ear;
+        // The microphone is opened anew, and listens in the new way.
+        if inner.open.is_some() || inner.opening {
+            inner.close();
+        }
+    })
+    .await
 }
 
 /// Waits until somebody has said the name. That opens nothing: it only shows that it was
@@ -168,18 +188,13 @@ pub async fn try_name(app: AppHandle) -> Result<String> {
     // It listens for its name only while it sleeps.
     fall_asleep(&app, "its name is tried out");
     let (heard, called) = oneshot::channel();
-    let was_on = change(&app, |inner| {
+    change(&app, |inner| {
         inner.trial = Some(heard);
         inner.name_failed = None;
         inner.name_problem = None;
-        std::mem::replace(&mut inner.settings.hears_name, true)
     });
     let result = wait_for_name(&app, called).await;
-    change(&app, |inner| {
-        inner.trial = None;
-        // The switch stays as the user has set it.
-        inner.settings.hears_name = was_on;
-    });
+    change(&app, |inner| inner.trial = None);
     let name = with(&app, |inner| inner.settings.name.clone());
     result.map(|()| format!("It heard “{name}”."))
 }
@@ -234,7 +249,9 @@ fn explain(error: ProviderError) -> ModelsError {
 }
 
 /// "Save and test": lets the voice say a sentence, has that sentence turned back into
-/// text, and uses ElevenLabs for both from then on. Nothing is saved if it cannot speak.
+/// text, and lets ElevenLabs speak from then on. It also listens, unless something else
+/// does already: nobody who only wants another voice sends more sound anywhere. Nothing is
+/// saved if it cannot speak.
 #[tauri::command]
 pub async fn save_voice(app: AppHandle, id: String) -> Result<String> {
     let client = elevenlabs(&app).await?;
@@ -261,18 +278,11 @@ pub async fn save_voice(app: AppHandle, id: String) -> Result<String> {
         .map_err(explain)?;
     speak::record(&app, spoken.model, spoken.usage.nanodollars(None));
 
-    // The first of its models that hears is the best one.
-    let hears = match client.speech_models(&never).await {
-        Ok(models) => match models.into_iter().next() {
-            Some(model) => {
-                let heard = client
-                    .transcribe(&model.id, Some(language.code()), &as_wav(&sound), &never)
-                    .await;
-                heard.map(|_| model)
-            }
-            None => Err(ProviderError::NoSuchModel),
-        },
-        Err(error) => Err(error),
+    let listener = blocking(&app, move |models| Ok(models.listener(language).ok()));
+    let listener = listener.await?.filter(|listener| !listener.is_elevenlabs());
+    let hears = match &listener {
+        Some(_) => None,
+        None => Some(hears(&app, &client, language, &as_wav(&sound)).await),
     };
     let called = client.voice_name(&id, &never).await.ok().flatten();
     let voice = ChosenVoice {
@@ -286,22 +296,43 @@ pub async fn save_voice(app: AppHandle, id: String) -> Result<String> {
     };
     set(&app, |inner| inner.settings.voice = Some(voice)).await?;
     speak::forget_mouth().await;
-    match hears {
-        Ok(model) => {
+    let speaks = format!("Sky-Dev speaks {} with {whose}", language.name());
+    Ok(match (hears, listener) {
+        (Some(Ok(model)), _) => {
             use_for_hearing(&app, model).await?;
-            Ok(format!(
-                "It works. Sky-Dev speaks {} with {whose}, and ElevenLabs understands what you say.",
-                language.name()
-            ))
+            format!("It works. {speaks}, and ElevenLabs understands what you say.")
         }
-        Err(error) => {
+        (Some(Err(error)), _) => {
             let why = explain(error);
-            Ok(format!(
-                "Sky-Dev speaks {} with {whose}. ElevenLabs does not turn your speech into text yet: {why}",
-                language.name()
-            ))
+            format!("{speaks}. ElevenLabs does not turn your speech into text yet: {why}")
         }
-    }
+        (None, listener) => {
+            let by = listener.map_or("nobody", |listener| listener.name_in_a_sentence());
+            format!(
+                "It works. {speaks}. What you say is still turned into text by {by}. You can change that under Models."
+            )
+        }
+    })
+}
+
+/// Has ElevenLabs understand what one of its voices has said. The first of its models that
+/// hears is the best one.
+async fn hears(
+    app: &AppHandle,
+    client: &Client,
+    language: Language,
+    wav: &[u8],
+) -> std::result::Result<ModelInfo, ProviderError> {
+    let never = CancellationToken::new();
+    let models = client.speech_models(&never).await?;
+    let model = models
+        .into_iter()
+        .next()
+        .ok_or(ProviderError::NoSuchModel)?;
+    let heard = client.transcribe(&model.id, Some(language.code()), wav, &never);
+    let used = heard.await?.usage;
+    speak::record(app, &model.id, used.nanodollars(None));
+    Ok(model)
 }
 
 async fn use_for_hearing(app: &AppHandle, model: ModelInfo) -> Result<()> {

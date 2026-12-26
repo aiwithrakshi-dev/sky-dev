@@ -1,5 +1,6 @@
 //! What Sky-Dev says aloud: with a voice of ElevenLabs, if the user has chosen one, or
-//! else with the one of the computer. The second one sends nothing anywhere.
+//! else with the one of the computer. The second one sends nothing anywhere. Sky-Dev plays
+//! both itself, so that it falls silent at once and the microphone can leave it out.
 
 use std::{
     mem,
@@ -11,7 +12,7 @@ use std::{
 };
 
 use sky_core::{Language, SystemSpeaker, aloud};
-use sky_providers::{CancellationToken, Client, ProviderError, ProviderId, Speaker};
+use sky_providers::{CancellationToken, Client, ProviderError, ProviderId, Speaker, Spoken};
 use sky_store::UsageRecord;
 use sky_voice::{Player, VoiceError};
 use tauri::{AppHandle, Emitter, Manager};
@@ -29,10 +30,8 @@ use crate::{
 
 /// Tells the agent how loud its own voice is, many times a second.
 const LEVEL_EVENT: &str = "speech-level";
-/// How long its voice is in the room after the last word. Its own player tells when that
-/// has left the computer. The system only says that it is done.
+/// How long its voice is in the room after the last word has left the computer.
 const ECHO: Duration = Duration::from_millis(250);
-const ECHO_OF_SYSTEM: Duration = Duration::from_millis(700);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
 /// It waits until the user has finished, but not for a room that is never quiet.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -97,6 +96,8 @@ pub fn chime(app: &AppHandle, wakes: bool) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        // What was being said falls silent first, and takes along what waits behind it.
+        sleep(3 * LOOK_AGAIN).await;
         match player(&app).await {
             Ok(player) => player.play(sky_voice::chime(wakes)),
             Err(error) => tracing::debug!(%error, "no sound"),
@@ -165,12 +166,21 @@ async fn speak(
         };
         letters += text.chars().count();
         voiced.until_they_have_finished().await;
+        let player = match player(&app).await {
+            Ok(player) => player,
+            Err(error) => {
+                tracing::warn!(%error, "could not open the loudspeakers");
+                complain(&app, error.to_string());
+                break;
+            }
+        };
+        voiced.player = Some(Arc::clone(&player));
         if let Some(mouth) = mouth(&app).await
-            && voiced.with_elevenlabs(&mouth, &text).await
+            && voiced.with_elevenlabs(&player, &mouth, &text).await
         {
             continue;
         }
-        voiced.with_the_system(&text).await;
+        voiced.with_the_computer(&player, &text).await;
     }
     voiced.until_it_is_said().await;
     // What is said stays out of the log, like what is heard.
@@ -224,11 +234,21 @@ fn complain(app: &AppHandle, why: String) {
     }
 }
 
+/// Who turns a sentence into sound.
+enum By<'a> {
+    ElevenLabs(&'a Mouth),
+    Computer,
+}
+
 impl Voiced<'_> {
+    fn is_somebody_talking(&self) -> bool {
+        with(self.app, |inner| inner.hearing.is_some())
+    }
+
     /// Nobody is talked over.
     async fn until_they_have_finished(&self) {
         let start = Instant::now();
-        while with(self.app, |inner| inner.hearing.is_some())
+        while self.is_somebody_talking()
             && start.elapsed() < PATIENCE
             && !self.cancel.is_cancelled()
         {
@@ -238,47 +258,19 @@ impl Voiced<'_> {
 
     /// Returns whether it was said, or at least the beginning of it. The next sentence
     /// is fetched while this one is still being played.
-    async fn with_elevenlabs(&mut self, mouth: &Mouth, text: &str) -> bool {
-        let player = match player(self.app).await {
-            Ok(player) => player,
-            Err(error) => {
-                tracing::warn!(%error, "could not open the loudspeakers");
-                return false;
-            }
-        };
-        let is_left_out = self.app.state::<Voice>().echo.is_working();
-        let mut is_first = true;
-        let spoken = {
-            let mut play = |samples: Vec<i16>| {
-                if self.cancel.is_cancelled() {
-                    return;
-                }
-                if mem::take(&mut is_first) {
-                    self.begins(ECHO, is_left_out);
-                }
-                player.play(samples);
-            };
-            mouth
-                .client
-                .speak(
-                    &mouth.voice.id,
-                    self.language.code(),
-                    text,
-                    &mut play,
-                    self.cancel,
-                )
-                .await
-        };
-        self.player = Some(player);
+    async fn with_elevenlabs(&self, player: &Player, mouth: &Mouth, text: &str) -> bool {
+        let (has_begun, spoken) = self.play(player, By::ElevenLabs(mouth), text).await;
         match spoken {
             Ok(spoken) => {
-                tracing::info!(
-                    model = spoken.model,
-                    first_ms = spoken.timing.first.as_millis() as u64,
-                    "ElevenLabs spoke"
-                );
+                if let Some(spoken) = spoken {
+                    tracing::info!(
+                        model = spoken.model,
+                        first_ms = spoken.timing.first.as_millis() as u64,
+                        "ElevenLabs spoke"
+                    );
+                    record(self.app, spoken.model, spoken.usage.nanodollars(None));
+                }
                 HAS_COMPLAINED.store(false, Ordering::Relaxed);
-                record(self.app, spoken.model, spoken.usage.nanodollars(None));
                 true
             }
             Err(ProviderError::Cancelled) => true,
@@ -287,22 +279,14 @@ impl Voiced<'_> {
                 tracing::warn!(%error, "ElevenLabs could not speak");
                 let why = error.explain(ProviderId::ElevenLabs);
                 complain(self.app, format!("{why} Until then, your computer speaks."));
-                !is_first
+                has_begun
             }
         }
     }
 
-    async fn with_the_system(&mut self, text: &str) {
-        // Otherwise both would speak at once.
-        self.until_it_is_said().await;
-        if self.cancel.is_cancelled() {
-            return;
-        }
-        // Nobody tells how loud this voice is. The agent makes up a gentle wave.
-        self.begins(ECHO_OF_SYSTEM, false);
-        let speaker = SystemSpeaker::new(System::platform(self.app), self.language);
-        match speaker.speak(text, self.cancel).await {
-            Ok(()) => {}
+    async fn with_the_computer(&self, player: &Player, text: &str) {
+        match self.play(player, By::Computer, text).await.1 {
+            Ok(_) | Err(ProviderError::Cancelled) => {}
             Err(ProviderError::NoVoice(problem)) => {
                 tracing::warn!(problem, "could not speak");
                 complain(
@@ -316,11 +300,60 @@ impl Voiced<'_> {
         }
     }
 
+    /// Has a sentence turned into sound, and hands that to the loudspeakers as it comes.
+    /// Whoever has begun to talk meanwhile is heard out first. Returns whether anything of
+    /// it can be heard, and what it cost, if that is not nothing.
+    async fn play(
+        &self,
+        player: &Player,
+        by: By<'_>,
+        text: &str,
+    ) -> (bool, Result<Option<Spoken>, ProviderError>) {
+        let asked = Instant::now();
+        let mut has_begun = false;
+        let mut kept = Vec::new();
+        let mut on_sound = |samples: Vec<i16>| {
+            if self.cancel.is_cancelled() {
+                return;
+            }
+            kept.extend(samples);
+            if !has_begun && self.is_somebody_talking() && asked.elapsed() < PATIENCE {
+                return;
+            }
+            if !mem::replace(&mut has_begun, true) {
+                self.begins(text);
+            }
+            player.play(mem::take(&mut kept));
+        };
+        let made = match by {
+            By::ElevenLabs(Mouth { client, voice }) => {
+                let language = self.language.code();
+                let speaking = client.speak(&voice.id, language, text, &mut on_sound, self.cancel);
+                speaking.await.map(Some)
+            }
+            By::Computer => {
+                let speaker = SystemSpeaker::new(System::platform(self.app), self.language);
+                let speaking = speaker.speak(text, &mut on_sound, self.cancel);
+                speaking.await.map(|()| None)
+            }
+        };
+        if !kept.is_empty() {
+            self.until_they_have_finished().await;
+            if !self.cancel.is_cancelled() {
+                has_begun = true;
+                self.begins(text);
+                player.play(kept);
+            }
+        }
+        (has_begun, made)
+    }
+
     /// The first sound comes out of the loudspeakers in a moment.
-    fn begins(&self, echo: Duration, is_left_out: bool) {
+    fn begins(&self, text: &str) {
+        let is_left_out = self.app.state::<Voice>().echo.is_working();
         change(self.app, |inner| {
             if is_current(inner, self.id) {
-                inner.began_speaking(echo, is_left_out);
+                inner.began_speaking(ECHO, is_left_out, text);
             }
         });
     }
@@ -340,7 +373,7 @@ impl Voiced<'_> {
     }
 }
 
-pub fn record(app: &AppHandle, model: &'static str, nanodollars: Option<u64>) {
+pub fn record(app: &AppHandle, model: &str, nanodollars: Option<u64>) {
     let used = UsageRecord {
         task: TASK.to_owned(),
         task_id: None,

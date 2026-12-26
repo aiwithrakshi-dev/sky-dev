@@ -29,6 +29,7 @@ const IDLE: Task = {
   warning: null,
   steps: [],
   question: null,
+  questionWaits: false,
   result: null,
   marks: false,
 };
@@ -73,6 +74,7 @@ function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => 
     receivers: ["Anthropic"],
     speech: "OpenAI",
     speechHere: false,
+    voiceBy: null,
     voice: QUIET,
     shortcut: "Ctrl+Space",
     update: null,
@@ -112,8 +114,11 @@ const hear = (voice: Partial<Voice>) => act(() => emit("voice", { ...QUIET, ...v
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
-/** The core has answered, and the page is there. */
-const ready = () => screen.findByRole("heading", { level: 1 });
+/** The core has answered, and the page is there. It listens to the core a moment later. */
+const ready = async () => {
+  await screen.findByRole("heading", { level: 1 });
+  await act(() => new Promise((done) => setTimeout(done, 10)));
+};
 const askForLine = () => act(() => emit("type"));
 const line = () => screen.queryByRole("textbox");
 const enter = async () => {
@@ -226,6 +231,7 @@ test("asks for permission once, and then starts what was typed", async () => {
   expect(screen.getByText(/it also listens for that name all the time/)).toBeTruthy();
 
   // Nothing starts before the user allows it.
+  await ready();
   await askForLine();
   type("What should Sky-Dev do?", "Reply to Ana");
   await enter();
@@ -237,6 +243,20 @@ test("asks for permission once, and then starts what was typed", async () => {
     expect(calls).toContainEqual(["start_task", { text: "Reply to Ana" }]);
   });
   expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+});
+
+test("says who gets the text of what it says aloud", async () => {
+  const { answer } = core({ allowed: false });
+  render(<Panel />);
+  expect(await screen.findByText("Hear you")).toBeTruthy();
+  expect(screen.queryByText(/says aloud/)).toBeNull();
+  cleanup();
+  answer.voiceBy = "ElevenLabs";
+  render(<Panel />);
+  expect(await screen.findByText("Speak with a voice of ElevenLabs")).toBeTruthy();
+  expect(
+    screen.getByText(/^ElevenLabs gets the text of everything that it says aloud\./),
+  ).toBeTruthy();
 });
 
 test("whoever does not allow it closes the agent", async () => {
@@ -302,6 +322,58 @@ test("Escape puts the line away, and closes the agent unless a task runs", async
   expect(called("close_agent")).toBe(true);
 });
 
+test("the keyboard goes back to the app with the line, and with a question", async () => {
+  const { calls } = core();
+  render(<Panel />);
+  await ready();
+  const given = () => {
+    const count = calls.filter(([name]) => name === "leave_line").length;
+    calls.length = 0;
+    return count;
+  };
+  // Escape in a guide. The card stays, and the next key is for the step.
+  await show(GUIDING);
+  await askForLine();
+  expect(given()).toBe(0);
+  escape();
+  expect(given()).toBe(1);
+  // What was typed is sent, and Sky-Dev works in the background.
+  await show(IDLE);
+  await askForLine();
+  type("What should Sky-Dev do?", "Sort my downloads");
+  await enter();
+  expect(line()).toBeTruthy();
+  expect(given()).toBe(0);
+  await show({ ...WORKING, mode: "background" });
+  expect(given()).toBe(1);
+  // They have pressed a button of the card.
+  const permission = { reason: "this may cost money", seconds: 30, onlyShows: false, number: null };
+  const buy = { id: 8, text: "Click “Buy now”", permission, theirs: null, budget: null };
+  await show({ ...WORKING, question: buy });
+  expect(given()).toBe(0);
+  await show(WORKING);
+  expect(given()).toBe(1);
+  // They will say the answer, and go on in their app until then.
+  const which = { id: 9, text: "Which Ana?", permission: null, theirs: null, budget: null };
+  await show({ ...WORKING, question: which });
+  escape();
+  expect(line()).toBeNull();
+  expect(given()).toBe(1);
+  await show(WORKING);
+  expect(given()).toBe(1);
+  // They are typing something else, and it was answered aloud meanwhile.
+  await show({ ...WORKING, question: { ...which, id: 10 } });
+  type("Your answer", "Ana R");
+  await show(WORKING);
+  expect(screen.getByLabelText("Change the task")).toHaveProperty("value", "Ana R");
+  expect(given()).toBe(0);
+  // Whoever closes the agent goes on in their app as well.
+  await show(IDLE);
+  await askForLine();
+  escape();
+  expect(given()).toBe(1);
+});
+
 test("offers the line when it is awake and cannot hear", async () => {
   core();
   render(<Panel />);
@@ -328,6 +400,89 @@ test("offers the line when it is awake and cannot hear", async () => {
   escape();
   await pass(2000);
   expect(line()).toBeNull();
+});
+
+test("the line stays when it hears again, if somebody is about to type", async () => {
+  const { called } = core();
+  render(<Panel />);
+  await ready();
+  vi.useFakeTimers();
+  // Nobody has touched it, so it goes. The keyboard is somewhere else in the card.
+  screen.getByRole("main").focus();
+  await hear({ state: "off" });
+  await pass(1000);
+  expect(line()).toBeTruthy();
+  await hear({});
+  expect(line()).toBeNull();
+  expect(called("leave_line")).toBe(false);
+
+  // A key makes it listen again, and the next one is for the line as well.
+  for (const begin of [
+    () => {
+      screen.getByRole("textbox").focus();
+    },
+    () => {
+      type("What should Sky-Dev do?", "Reply");
+    },
+  ]) {
+    await hear({ state: "off" });
+    await pass(1000);
+    act(begin);
+    await hear({});
+    await pass(1000);
+    expect(line()).toBeTruthy();
+    escape();
+    await hear({ awake: false, state: "off" });
+    await hear({});
+    expect(line()).toBeNull();
+    screen.getByRole("main").focus();
+  }
+});
+
+test("tells the core now and then that somebody uses the card", async () => {
+  const { calls } = core();
+  render(<Panel />);
+  await ready();
+  vi.useFakeTimers();
+  const signs = () => calls.filter(([name]) => name === "touch_card").length;
+  const card = screen.getByRole("main");
+  const move = (screenX: number) => {
+    fireEvent.pointerMove(card, { screenX, screenY: 500 });
+  };
+  // The card has come up under a mouse that lies on a desk.
+  for (const x of [100, 100, 101, 99, 102]) {
+    move(x);
+    await pass(10_000);
+  }
+  expect(signs()).toBe(0);
+  move(110);
+  expect(signs()).toBe(1);
+  // Once every five seconds is enough.
+  for (const x of [200, 300, 400]) {
+    move(x);
+    await pass(1000);
+  }
+  expect(signs()).toBe(1);
+  await pass(2000);
+  for (const use of [
+    () => fireEvent.wheel(card),
+    () => fireEvent.keyDown(card, { key: "PageDown" }),
+    () => fireEvent.input(card),
+  ]) {
+    const before = signs();
+    use();
+    expect(signs()).toBe(before + 1);
+    await pass(5000);
+  }
+  // It left, and is somewhere else when the card comes back.
+  const before = signs();
+  fireEvent.pointerLeave(document.documentElement);
+  move(900);
+  expect(signs()).toBe(before);
+  // Nobody has to keep it awake while it sleeps.
+  await hear({ awake: false, state: "off" });
+  fireEvent.wheel(card);
+  expect(signs()).toBe(before);
 });
 
 test("shows what the user said and what Sky-Dev says, until there was time to read it", async () => {
@@ -522,6 +677,54 @@ test("a finished preview goes with the agent, and one that ends later is shown",
   await hear({ awake: false, state: "off" });
   await show(ended);
   expect(screen.getByText("Done.")).toBeTruthy();
+});
+
+test("what a task has left goes by itself, if the agent sleeps already", async () => {
+  core();
+  render(<Panel />);
+  await ready();
+  leave();
+  vi.useFakeTimers();
+  const asleep = { awake: false, state: "off" } as const;
+  const task = () => screen.queryByRole("region", { name: "Task" });
+  const text = "Stopped.";
+  const ended: Task = { ...GUIDING, phase: "ended", result: { worked: false, text } };
+  // "Bye Jarvis" in the middle of a guide: the agent goes first, and then the task ends.
+  await show(GUIDING);
+  await hear(asleep);
+  await show(ended);
+  const reading = 4000 + 60 * text.length;
+  await pass(reading - 100);
+  expect(task()).toBeTruthy();
+  await pass(200);
+  expect(task()).toBeNull();
+
+  // Not while it speaks, and not while the pointer or the keyboard is on it.
+  await show(GUIDING);
+  await show(ended);
+  const holds: [() => unknown, () => unknown][] = [
+    [() => hear({ ...asleep, speaking: true }), () => hear(asleep)],
+    [
+      () => fireEvent.pointerEnter(task() ?? document.body),
+      () => fireEvent.pointerLeave(task() ?? document.body),
+    ],
+    [comeBack, leave],
+  ];
+  for (const [begin, end] of holds) {
+    await begin();
+    await pass(60_000);
+    expect(task()).toBeTruthy();
+    await end();
+  }
+  await pass(reading + 100);
+  expect(task()).toBeNull();
+
+  // As long as it is awake, that is up to the user. Closing it puts that away.
+  await hear({});
+  await show(GUIDING);
+  await show(ended);
+  await pass(60_000);
+  expect(task()).toBeTruthy();
 });
 
 test("says why it cannot listen, and offers what helps", async () => {
@@ -759,6 +962,12 @@ test("asks for permission with a time limit, and nothing is allowed by accident"
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByText(/The question waits/)).toBeTruthy();
   await show({ ...WORKING, question });
+  expect(screen.getByText("No answer in 25 seconds means no.")).toBeTruthy();
+  // They click the agent, and it was a single step that was said. No task is paused then.
+  await show({ ...IDLE, question, questionWaits: true });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.getByText(/The question waits/)).toBeTruthy();
+  await show({ ...IDLE, question });
   expect(screen.getByText("No answer in 25 seconds means no.")).toBeTruthy();
 
   press("Do not allow");

@@ -82,7 +82,7 @@ const [HIGH, LOW] = [24, 144];
  * Finds a place for words about no place in particular: at the end of the
  * display that they are meant for, or at the other one, or at a side, wherever
  * they lie over the least of what someone has to see. Of what they are to
- * `avoid`, such as the bar, they keep to the inner side.
+ * `avoid`, such as the agent, they keep to the inner side.
  */
 export function placeCaption(
   size: Size,

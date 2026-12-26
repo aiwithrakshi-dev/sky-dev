@@ -88,7 +88,7 @@ what that is. The picture says what Sky-Dev does:
 | The sun rests at the right end | Waits until you have done a step yourself |
 | Two upright lines | Is paused |
 | An exclamation mark | Cannot listen. The card says why |
-| A line through everything | Does not hear you, or not even its name |
+| A line through the picture | Does not hear you. While it sleeps: not even its name |
 
 It asks before dangerous steps, such as paying, deleting or sending, and when it is not sure
 what a step does. More about that under [Allowing a step](#allowing-a-step).
@@ -125,9 +125,9 @@ long.
 
 ### Its name
 
-Under Voice you write down what you call it, with English, Hindi or Kannada letters. Take a
-name that you do not say otherwise. With "Hey" before it, it is heard more surely. **Try it**
-shows whether it hears you.
+Under Voice you type what you call it, in English, Hindi or Kannada letters. Take a name that
+you do not say otherwise. With "Hey" before it, it is heard more surely. **Try it** shows
+whether it hears you.
 
 - As long as it sleeps, it listens for this name and for nothing else, on your computer.
 - You can say what you want in the same breath: "Hey Jarvis, open my mail".
@@ -136,16 +136,18 @@ shows whether it hears you.
 - If you turn off **Open when I say its name**, the microphone is off while it sleeps.
 - While it listens for its name, your system shows that the microphone is in use. Music in a
   wireless headset can sound worse then.
+- While your computer is locked or its displays are off, the microphone is off too, and
+  Sky-Dev does not hear its name. So your computer can still go to sleep by itself.
 
 ### Its voice
 
-Without anything else, it speaks with the voice of your computer. For Hindi and Kannada, your
+Until you change that, it speaks with the voice of your computer. For Hindi and Kannada, your
 system needs a voice that knows the language. Microsoft has none for Kannada.
 
 With **ElevenLabs** it has a voice that sounds like a person. Under Voice, paste your key,
-write down the ID of a voice or choose one of yours, and press **Save and test**. You hear a
-sentence. From then on, ElevenLabs speaks, and also turns what you say into text. A voice
-from its Voice Library needs a paid plan there. If ElevenLabs does not work, the voice of
+type the ID of a voice or choose one of yours, and press **Save and test**. You hear a
+sentence. From then on, ElevenLabs speaks. If nothing turns what you say into text yet, it does
+that too. A voice from its Voice Library needs a paid plan there. If ElevenLabs does not work, the voice of
 your computer speaks, and the card says why.
 
 If you ask aloud, Sky-Dev answers aloud. What you type is answered on the card only. If the
@@ -159,16 +161,17 @@ aloud**.
 | It sleeps | Its name, if it has one. Otherwise the microphone is off |
 | It is open | Everything you say |
 | It works on a task | "stop", "pause" and "continue". In a guide also "next", "again", "help" and "do it for me". With its name first, everything |
+| It has asked you something | Your answer |
 | It speaks | Its name, and words such as "stop". Otherwise it would hear itself |
 | You hold the talk shortcut, in any app | Everything you say |
 
 You can change this under Voice:
 
 - **Open when I say its name**
-- **Keep listening while Sky-Dev works.** Without it, only its name and the talk shortcut
-  work during a task.
-- **Let me talk over it.** Then it stops speaking as soon as you talk. That needs a voice of
-  ElevenLabs. If it interrupts itself, turn it off again.
+- **Keep listening while Sky-Dev works.** Without it, only its name, the talk shortcut and
+  your answers work during a task.
+- **Let me talk over it.** Then it stops speaking as soon as you talk. If it interrupts
+  itself, turn it off again.
 - **Show it in the corner while it sleeps**
 
 A spoken "stop" is slower than Esc twice: during a task, Sky-Dev waits 0.4 seconds for the

@@ -26,6 +26,9 @@ pub struct View {
     /// The user is in another app. A guide waits until they are back, or until
     /// they say that it goes on there.
     away: bool,
+    /// They have talked about something else since it ended.
+    #[serde(skip)]
+    is_past: bool,
     mode: ModeName,
     /// What the user asked for.
     request: String,
@@ -36,6 +39,9 @@ pub struct View {
     warning: Option<String>,
     steps: Vec<StepView>,
     question: Option<Question>,
+    /// It is about a single step that was said, and its time stands still. A task is
+    /// paused then.
+    question_waits: bool,
     result: Option<TaskResult>,
     /// There is something on the screen that the user can clear.
     marks: bool,
@@ -246,13 +252,18 @@ impl View {
         matches!(self.phase, Phase::Working | Phase::YourTurn | Phase::Paused)
     }
 
-    /// What a click on the agent does to a task. `None` if there is none.
+    /// What a click on the agent does to a task, or to the question of a single step.
+    /// `None` if there is neither.
     pub fn after_a_click(&self) -> Option<Click> {
+        let asks = self.question.is_some();
         match self.phase {
-            Phase::Idle | Phase::Ended => None,
-            // They look at the question, and nothing happens until they answer.
+            // It would go on by itself in a moment, so that is not what they want.
+            Phase::Paused if self.continues_alone => Some(Click::Pauses),
             Phase::Paused => Some(Click::GoesOn),
-            _ if self.question.is_some() => Some(Click::Pauses),
+            // A single step has no phase of its own.
+            _ if asks && self.question_waits => Some(Click::GoesOn),
+            _ if asks => Some(Click::Pauses),
+            Phase::Idle | Phase::Ended => None,
             Phase::YourTurn => Some(Click::IsDone),
             Phase::Working if self.away => Some(Click::IsDone),
             Phase::Working => Some(Click::Pauses),
@@ -315,7 +326,20 @@ impl View {
 
     /// Whether this task is to show something, also if it is over.
     pub fn is_a_guide(&self) -> bool {
-        self.mode == ModeName::Guide && self.phase != Phase::Idle
+        self.mode == ModeName::Guide && self.phase != Phase::Idle && !self.is_past
+    }
+
+    /// The user talks about something else now.
+    pub const fn is_over_and_done(&mut self) {
+        self.is_past = true;
+    }
+
+    /// Nobody may guess the number of a permission. From here on, only a button counts.
+    pub fn takes_no_voice(&mut self, question: u64) {
+        let open = self.question.as_mut().filter(|open| open.id == question);
+        if let Some(permission) = open.and_then(|open| open.permission.as_mut()) {
+            permission.number = None;
+        }
     }
 
     /// Whether a guide is under way, and nothing else is asked of the user. It
@@ -353,14 +377,17 @@ impl View {
     }
 
     pub fn pause(&mut self, continues_alone: bool) {
-        // The task may have ended in the meantime.
-        if [Phase::Working, Phase::YourTurn, Phase::Paused].contains(&self.phase) {
+        if self.is_running() {
             self.phase = Phase::Paused;
             self.continues_alone = continues_alone;
+        } else {
+            // Without a question, the task has ended in the meantime.
+            self.question_waits = self.question.is_some();
         }
     }
 
     pub fn resume(&mut self) {
+        self.question_waits = false;
         if self.phase == Phase::Paused {
             self.phase = Phase::Working;
         }
@@ -368,12 +395,14 @@ impl View {
 
     pub fn ask(&mut self, question: Question) {
         self.question = Some(question);
+        self.question_waits = false;
     }
 
     /// Takes a question away, unless a newer one has replaced it.
     pub fn answered(&mut self, id: u64) {
         if self.question.as_ref().is_some_and(|open| open.id == id) {
             self.question = None;
+            self.question_waits = false;
         }
     }
 
@@ -481,26 +510,34 @@ fn is_a_yes(words: &str) -> bool {
 pub fn set_marks(app: &AppHandle, marks: bool) {
     if read(app, |view| view.marks) != marks {
         update(app, |view| view.marks = marks);
+        // The agent may have made way for them.
+        if !marks {
+            orb::settle(app);
+        }
     }
 }
 
 /// Changes what the agent and its card show.
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut View)) {
     let current = app.state::<Current>();
-    let (view, moves) = {
+    let asked = |view: &View| view.question.as_ref().map(|question| question.id);
+    let (view, moves, asks) = {
         let mut view = current.view.lock().unwrap_or_else(PoisonError::into_inner);
-        let was_at_work = view.is_at_work();
+        let (was_at_work, before) = (view.is_at_work(), asked(&view));
         change(&mut view);
-        (view.clone(), was_at_work != view.is_at_work())
+        let moves = was_at_work != view.is_at_work();
+        (view.clone(), moves, before != asked(&view))
     };
     for label in [orb::LABEL, panel::LABEL] {
         if let Err(error) = app.emit_to(label, EVENT, &view) {
             tracing::error!(%error, label, "could not show how the task goes");
         }
     }
+    if asks {
+        voice::asks(app, asked(&view));
+    }
     // It works from the corner, and talks in the middle.
     if moves {
-        voice::asks(app, view.question.is_some());
         orb::settle(app);
     }
 }
@@ -834,5 +871,53 @@ mod tests {
         assert_eq!(view.after_a_click(), None);
         // "Do it for me" is about this one.
         assert!(view.is_a_guide() && !view.is_at_work());
+    }
+
+    #[test]
+    fn a_click_keeps_a_pause_that_would_end_by_itself() {
+        let mut view = View::default();
+        start(&mut view, "Send it", ModeName::Preview);
+        // They have moved the mouse on their way to the agent.
+        view.pause(true);
+        assert_eq!(view.after_a_click(), Some(Click::Pauses));
+        view.pause(false);
+        assert_eq!(view.after_a_click(), Some(Click::GoesOn));
+    }
+
+    #[test]
+    fn the_question_of_a_single_step_can_wait_as_well() {
+        let question = |id| Question {
+            id,
+            text: "Press alt+f4 in Notepad".to_owned(),
+            permission: None,
+            theirs: None,
+            budget: None,
+        };
+        // The card may still show the task before it.
+        let mut over = View::default();
+        start(&mut over, "Send it", ModeName::Control);
+        over.end(true, "Done".to_owned());
+        for mut view in [View::default(), over] {
+            let phase = view.phase;
+            view.ask(question(1));
+            assert_eq!(view.after_a_click(), Some(Click::Pauses));
+            view.pause(false);
+            assert!(view.question_waits && view.phase == phase);
+            assert_eq!(view.after_a_click(), Some(Click::GoesOn));
+            view.resume();
+            assert_eq!(view.after_a_click(), Some(Click::Pauses));
+
+            // The next one has a time of its own.
+            view.pause(false);
+            view.ask(question(2));
+            assert!(!view.question_waits);
+            view.pause(false);
+            view.answered(2);
+            assert!(!view.question_waits);
+            assert_eq!(view.after_a_click(), None);
+            // The mouse was moved once more, and there is nothing left that could wait.
+            view.pause(false);
+            assert!(!view.question_waits);
+        }
     }
 }

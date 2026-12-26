@@ -14,7 +14,7 @@ use sky_core::{Exchange, Manner, Talk, Talked};
 use sky_providers::{CancellationToken, ProviderError};
 use tauri::{AppHandle, Manager};
 
-use super::{Told, after_step, commands::checked_request, name, prepare, start};
+use super::{Told, after_step, commands::checked_request, name, prepare, start, view};
 use crate::{
     history,
     models::{Models, ModelsError, blocking},
@@ -25,6 +25,7 @@ use crate::{
 /// that, the next thing begins a new conversation.
 const REMEMBERED: usize = 8;
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(10 * 60);
+const SPENT: &str = "Your budget for today is used up. You can change it in Settings, under Usage.";
 
 /// What was said lately, and what is being answered right now.
 #[derive(Default)]
@@ -40,6 +41,8 @@ struct Inner {
 struct Now {
     id: u64,
     said: String,
+    /// It was said aloud, and not typed.
+    spoken: bool,
     cancel: CancellationToken,
 }
 
@@ -76,12 +79,19 @@ impl Inner {
         exchanges.map(|(_, exchange)| exchange.clone()).collect()
     }
 
-    /// What is said now. Somebody who pauses to think goes on with the same sentence.
-    fn begins(&mut self, said: String, id: u64, has_begun: bool) -> (String, CancellationToken) {
+    /// What is said now. Somebody who pauses to think goes on with the same sentence. That
+    /// is only so for what is said aloud.
+    fn begins(
+        &mut self,
+        said: String,
+        spoken: bool,
+        id: u64,
+        has_begun: bool,
+    ) -> (String, CancellationToken) {
         let said = match self.now.take() {
             Some(before) => {
                 before.cancel.cancel();
-                if has_begun {
+                if has_begun || !(before.spoken && spoken) {
                     said
                 } else {
                     format!("{} {said}", before.said)
@@ -93,6 +103,7 @@ impl Inner {
         self.now = Some(Now {
             id,
             said: said.clone(),
+            spoken,
             cancel: cancel.clone(),
         });
         (said, cancel)
@@ -102,6 +113,19 @@ impl Inner {
     fn ends(&mut self, id: u64) -> bool {
         self.now.take_if(|now| now.id == id).is_some()
     }
+}
+
+/// Whether something is being answered that was typed. Whatever is said meanwhile was not
+/// meant to go with it.
+pub fn answers_in_writing(app: &AppHandle) -> bool {
+    with(app, |inner| {
+        inner.now.as_ref().is_some_and(|now| !now.spoken)
+    })
+}
+
+/// The next thing begins a new conversation.
+pub fn forget(app: &AppHandle) {
+    with(app, |inner| inner.before.clear());
 }
 
 /// Notes what was asked for and what came of it, for whatever is said next.
@@ -127,12 +151,14 @@ pub fn begin(app: &AppHandle, told: Told) -> Result<(), ModelsError> {
     let text = checked_request(&told.text)?;
     let id = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
     let has_begun = HAS_BEGUN.swap(false, Ordering::Relaxed);
-    let (text, cancel) = with(app, |inner| inner.begins(text, id, has_begun));
+    let spoken = told.spoken;
+    let (text, cancel) = with(app, |inner| inner.begins(text, spoken, id, has_begun));
+    // From here on, "do it" is no longer about the last guide.
+    view::update(app, view::View::is_over_and_done);
     voice::show_request(app, &text);
     voice::thinks(app, Some(cancel.clone()));
     let (app, told) = (app.clone(), Told { text, ..told });
     tauri::async_runtime::spawn(async move {
-        let spoken = told.spoken;
         let ended = answer(&app, told, &cancel).await;
         if !with(&app, |inner| inner.ends(id)) {
             // Something newer is being answered.
@@ -169,10 +195,14 @@ async fn answer(
         }
         start(app, told, mode, goes_on).await
     };
-    // Nobody has to be asked whether "open my mail" takes the computer. And whether more
-    // money may be spent is asked by a task.
-    if voice::is_surely_work(&told.text) || history::spent(app).await.is_some() {
+    // Nobody has to be asked whether "open my mail" takes the computer.
+    if voice::is_surely_work(&told.text) {
         return work(told, false).await;
+    }
+    // A task asks whether it may spend more. But it takes pictures before that, which
+    // nobody wants for a question.
+    if history::spent(app).await.is_some() {
+        return Err(ModelsError::Told(SPENT.to_owned()));
     }
 
     let (prepared, now) = blocking(app, |models| {
@@ -218,13 +248,18 @@ async fn answer(
         }
     };
     planner.log_speed("talk", timing);
-    let title = name(&told.text, &choices);
     let kept = match &talked {
         Talked::Answer(text) => {
             remember(app, &told.text, text);
             history::add_talk(app, &choices, &told.text, text).await
         }
         Talked::Work => None,
+    };
+    // What is not in the history leaves no words here either.
+    let title = if kept.is_some() {
+        name(&told.text, &choices)
+    } else {
+        String::new()
     };
     let own = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -275,7 +310,7 @@ mod tests {
     fn whoever_pauses_goes_on_with_the_same_sentence() {
         let mut inner = Inner::default();
         let begins = |inner: &mut Inner, said: &str, id, has_begun| {
-            inner.begins(said.to_owned(), id, has_begun)
+            inner.begins(said.to_owned(), true, id, has_begun)
         };
         let (said, first) = begins(&mut inner, "How far is it", 1, false);
         assert_eq!(said, "How far is it");
@@ -291,5 +326,15 @@ mod tests {
         assert!(second.is_cancelled());
         assert!(inner.ends(3) && !inner.ends(3));
         assert_eq!(begins(&mut inner, "Thanks", 4, false).0, "Thanks");
+    }
+    #[test]
+    fn what_was_typed_and_what_is_said_do_not_mix() {
+        for (typed_first, typed_then) in [(true, false), (false, true), (true, true)] {
+            let mut inner = Inner::default();
+            let (_, first) = inner.begins("Tell Ana".to_owned(), !typed_first, 1, false);
+            let (said, _) = inner.begins("we are closed".to_owned(), !typed_then, 2, false);
+            assert_eq!(said, "we are closed", "{typed_first} {typed_then}");
+            assert!(first.is_cancelled());
+        }
     }
 }

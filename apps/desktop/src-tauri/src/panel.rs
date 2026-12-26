@@ -10,14 +10,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_platform::PANEL_TITLE;
+use sky_platform::{Access, PANEL_TITLE};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::time::{sleep, timeout};
 
 use crate::{
     agent::{self, give_keyboard_back, marks},
+    keyboard,
+    models::blocking,
     orb,
     platform::System,
+    preferences::Preferences,
     settings_window,
     voice::{self, Woken},
     windows,
@@ -63,7 +66,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
-        .content_protected(false)
+        .content_protected(true)
         // A Mac uses up the first click on a window that is not in front, so a
         // button would take two.
         .accept_first_mouse(true)
@@ -136,7 +139,7 @@ async fn appear(app: &AppHandle) {
     // The settings are ours as well, so the keyboard is not given to anyone else. What
     // the user is typing there does not belong into the card.
     if in_settings {
-        settings_window::take_the_keyboard(app);
+        settings_window::take_the_keyboard(app, settings_window::LABEL);
         return;
     }
     // It should not have the keyboard now, and somebody else should. Nobody knows
@@ -158,10 +161,32 @@ pub fn is_there(app: &AppHandle) -> bool {
         .is_some_and(|window| window.is_visible().unwrap_or(false))
 }
 
-/// Whether the user is typing in the card, or could be.
-pub async fn has_the_keyboard(app: &AppHandle) -> bool {
+/// Whether the card can be seen, and waits for somebody who may take their time: they are
+/// typing in it, or could be, or nothing goes on before they have allowed something.
+pub async fn waits_for_them(app: &AppHandle) -> bool {
+    is_there(app) && (has_the_keyboard(app).await || asks_to_be_allowed(app).await)
+}
+
+async fn has_the_keyboard(app: &AppHandle) -> bool {
     let ours = System::run(app, |platform| platform.apps.ours_in_front());
-    is_there(app) && ours.await.unwrap_or(false)
+    // The settings are ours as well.
+    ours.await.unwrap_or(false) && !keyboard::is_in(settings_window::LABEL)
+}
+
+/// Whether the card asks for the one permission, or for one that the system has to give.
+async fn asks_to_be_allowed(app: &AppHandle) -> bool {
+    let is_allowed = blocking(app, |models| Ok(Preferences::load(models)?.allowed));
+    if !is_allowed.await.unwrap_or(true) {
+        // Without a model, it sends them to the settings first.
+        return agent::is_set_up(app);
+    }
+    let is_missing = System::run(app, |platform| {
+        let all = platform.permissions.list();
+        Ok(all
+            .iter()
+            .any(|one| one.required && one.access != Access::Granted))
+    });
+    is_missing.await.unwrap_or(false)
 }
 
 /// Puts the card where the agent is, or is on its way to.
@@ -204,6 +229,21 @@ pub async fn close_agent(app: AppHandle) {
     voice::go_to_sleep(&app);
 }
 
+/// There is nothing to type into any more, although the card may stay. The next key is for
+/// the app.
+#[tauri::command]
+pub async fn leave_line(app: AppHandle) {
+    agent::nothing_is_written();
+    pass_on_the_keyboard(&app).await;
+}
+
+/// Somebody types into the card, scrolls or moves the pointer over it. The page tells this
+/// every few seconds at most.
+#[tauri::command]
+pub async fn touch_card(app: AppHandle) {
+    voice::uses_the_card(&app);
+}
+
 /// The agent is above everything, so it would cover the settings. During a task it
 /// stays.
 pub fn make_room(app: &AppHandle) {
@@ -239,7 +279,7 @@ pub async fn pass_on_the_keyboard(app: &AppHandle) {
         Ok(platform.apps.ours_in_front()? && platform.apps.ours_is_next()?)
     });
     if settings_window::is_open(app) && to_settings.await.unwrap_or(false) {
-        settings_window::take_the_keyboard(app);
+        settings_window::take_the_keyboard(app, settings_window::LABEL);
     } else {
         give_keyboard_back(app).await;
     }

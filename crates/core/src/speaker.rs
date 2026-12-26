@@ -98,7 +98,7 @@ impl SystemSpeaker {
     }
 }
 
-/// Ends what is being said when nobody waits for it any more.
+/// Ends the work of the voice when nobody waits for it any more.
 struct Hush(Arc<AtomicBool>);
 
 impl Drop for Hush {
@@ -109,27 +109,28 @@ impl Drop for Hush {
 
 #[async_trait::async_trait]
 impl Speaker for SystemSpeaker {
-    async fn speak(&self, text: &str, cancel: &CancellationToken) -> sky_providers::Result<()> {
+    async fn speak(
+        &self,
+        text: &str,
+        on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
+        cancel: &CancellationToken,
+    ) -> sky_providers::Result<()> {
         let stop = Arc::new(AtomicBool::new(false));
         let _hush = Hush(Arc::clone(&stop));
         let (platform, text) = (Arc::clone(&self.platform), text.to_owned());
-        let saying = {
-            let (stop, language) = (Arc::clone(&stop), self.language.code());
-            tokio::task::spawn_blocking(move || platform.speech.say(&text, language, &stop))
-        };
-        tokio::pin!(saying);
-        let said = tokio::select! {
-            said = &mut saying => said,
-            () = cancel.cancelled() => {
-                stop.store(true, Ordering::Relaxed);
-                // The voice ends within a moment.
-                saying.await
+        let (language, stop) = (self.language.code(), Arc::clone(&stop));
+        let made = tokio::task::spawn_blocking(move || {
+            // All of it at once: the system does not take long for a sentence.
+            platform.speech.voice(&text, language, &stop)
+        });
+        match cancel.run_until_cancelled(made).await {
+            None => Err(ProviderError::Cancelled),
+            Some(Ok(Ok(sound))) => {
+                on_sound(sound);
+                Ok(())
             }
-        };
-        match said {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(ProviderError::NoVoice(error.to_string())),
-            Err(error) => {
+            Some(Ok(Err(error))) => Err(ProviderError::NoVoice(error.to_string())),
+            Some(Err(error)) => {
                 tracing::error!(%error, "speaking was interrupted");
                 Err(ProviderError::Interrupted)
             }

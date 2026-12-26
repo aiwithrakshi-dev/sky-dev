@@ -33,6 +33,38 @@ pub enum Seat {
     Middle,
 }
 
+/// What decides where the agent belongs.
+#[derive(Debug, Clone, Copy)]
+pub struct Moment {
+    /// A task runs, and does not ask anything.
+    pub works: bool,
+    /// What the last task has explained is still on the screen.
+    pub explains: bool,
+    pub is_awake: bool,
+    /// The user wants to see it while it sleeps.
+    pub shows_asleep: bool,
+}
+
+impl Moment {
+    /// The corner for the agent, if it was in this one until now. It may have made way for
+    /// what a task shows, or has left. Once that is gone, it goes back to its usual one.
+    pub fn corner(self, before: Seat) -> Seat {
+        if self.works == self.explains {
+            Seat::default()
+        } else {
+            before
+        }
+    }
+
+    /// Where the agent should be. `None` if it is not to be seen.
+    pub fn seat(self, corner: Seat) -> Option<Seat> {
+        if self.is_awake && !self.works {
+            return Some(Seat::Middle);
+        }
+        (self.works || self.shows_asleep).then_some(corner)
+    }
+}
+
 /// The part of a display that windows can use.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Room {
@@ -59,6 +91,16 @@ impl Seat {
 
     pub const fn side(self) -> f64 {
         if self.is_large() { LARGE } else { SMALL }
+    }
+
+    /// The window of the agent right before it flies to a seat on the display `to`: as
+    /// large as it is going to be, with its upper left corner still where it is. So its
+    /// size is in the unit of the display that it leaves. Windows changes that by itself
+    /// when it comes to one with other scaling.
+    pub fn grown(self, from: Rect, rooms: &[Room], to: Room) -> Rect {
+        let unit = room_of(from, rooms).unwrap_or(to).unit;
+        let side = self.side() * unit;
+        Rect::new(from.x, from.y, side, side)
     }
 
     /// The window of a card with this width and height, in units of its page. Its lower
@@ -113,6 +155,12 @@ impl Seat {
             self
         }
     }
+}
+
+/// The display that a window is on. `None` if that is gone.
+pub fn room_of(window: Rect, rooms: &[Room]) -> Option<Room> {
+    let is_on = |room: &&Room| room.area.contains(window.center());
+    rooms.iter().find(is_on).copied()
 }
 
 /// How the agent goes from one place to another.
@@ -364,6 +412,64 @@ mod tests {
     }
 
     #[test]
+    fn it_stays_out_of_the_way_for_as_long_as_there_is_something_to_see() {
+        use Seat::{Left, Middle, Right};
+        // It has made way to the left corner. What it does now: it works, something
+        // explained is still there, it is awake, and it is shown while it sleeps.
+        for (name, [works, explains, is_awake, shows_asleep], corner, seat) in [
+            ("works", [true, false, true, true], Left, Some(Left)),
+            (
+                "has explained",
+                [false, true, true, true],
+                Left,
+                Some(Middle),
+            ),
+            // The frame around that control stays for up to two minutes.
+            (
+                "falls asleep then",
+                [false, true, false, true],
+                Left,
+                Some(Left),
+            ),
+            ("is done", [false, false, false, true], Right, Some(Right)),
+            (
+                "asks something",
+                [false, false, true, true],
+                Right,
+                Some(Middle),
+            ),
+            // That one has nothing to do with what the last one has explained.
+            (
+                "begins the next task",
+                [true, true, true, true],
+                Right,
+                Some(Right),
+            ),
+            (
+                "sleeps out of sight",
+                [false, false, false, false],
+                Right,
+                None,
+            ),
+            (
+                "works out of its sleep",
+                [true, false, false, false],
+                Left,
+                Some(Left),
+            ),
+        ] {
+            let now = Moment {
+                works,
+                explains,
+                is_awake,
+                shows_asleep,
+            };
+            assert_eq!(now.corner(Left), corner, "{name}");
+            assert_eq!(now.seat(corner), seat, "{name}");
+        }
+    }
+
+    #[test]
     fn it_flies_fast_and_lands_softly() {
         let flight = Flight {
             from: Rect::new(1832.0, 952.0, 168.0, 168.0),
@@ -386,6 +492,34 @@ mod tests {
             ..flight
         };
         assert_eq!(still.at(Duration::ZERO), (876.0, 856.0));
+    }
+
+    #[test]
+    fn all_of_the_agent_is_seen_on_its_way_to_another_display() {
+        let at = |x: f64, width: f64, unit: f64| Room {
+            area: Rect::new(x, 0.0, width, 1000.0),
+            unit,
+        };
+        // A laptop at 200 percent, and a second display beside it at 100 percent.
+        let (laptop, second) = (at(0.0, 2880.0, 2.0), at(2880.0, 1920.0, 1.0));
+        let rooms = [laptop, second];
+        for (name, from, to, side) in [
+            // Windows makes 168 of it when it crosses over, which is right there.
+            ("to the one with smaller units", laptop, second, 336.0),
+            ("to the one with larger units", second, laptop, 168.0),
+            ("on the same one", laptop, laptop, 336.0),
+        ] {
+            let corner = Seat::Right.agent(from);
+            assert_eq!(
+                Seat::Middle.grown(corner, &rooms, to),
+                Rect::new(corner.x, corner.y, side, side),
+                "{name}"
+            );
+        }
+        // The one that it was on has just been unplugged.
+        let corner = Seat::Right.agent(at(9000.0, 1920.0, 1.0));
+        assert_eq!(room_of(corner, &rooms), None);
+        assert_eq!(Seat::Middle.grown(corner, &rooms, laptop).width, 336.0);
     }
 
     #[test]

@@ -310,6 +310,11 @@ export interface Task {
   warning: string | null;
   steps: Step[];
   question: Question | null;
+  /**
+   * The question is about a single step that was said, and its time stands still.
+   * A task is paused then.
+   */
+  questionWaits: boolean;
   result: { worked: boolean; text: string } | null;
   /** There is something on the screen that the user can clear. */
   marks: boolean;
@@ -372,6 +377,8 @@ export interface PanelStatus extends Preferences {
   speech: string | null;
   /** This computer turns speech into text, so nobody gets it. */
   speechHere: boolean;
+  /** Which provider gets the text of what Sky-Dev says aloud, if it is one. */
+  voiceBy: string | null;
   voice: Voice;
   /** The keys that are held down to talk, as they are printed on a keyboard. */
   shortcut: string;
@@ -449,6 +456,10 @@ export const clickOrb = () => invoke("click_orb");
 export const openOrbMenu = () => invoke("open_orb_menu");
 /** Sends the agent to sleep. A task goes on. */
 export const closeAgent = () => invoke("close_agent");
+/** There is nothing to type into any more, so the keyboard goes back to the app. */
+export const leaveLine = () => invoke("leave_line");
+/** Somebody uses the card, so the agent stays awake. */
+export const touchCard = () => invoke("touch_card");
 /** The card is this high. 0 puts it away. */
 export const fitPanel = (height: number) => invoke("fit_panel", { height });
 export const getPanelStatus = () => invoke<PanelStatus>("panel_status");

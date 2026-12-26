@@ -1,18 +1,19 @@
 //! What the card may ask for.
 
-use std::{sync::atomic::Ordering, time::Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use sky_core::is_a_bare_secret;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::{
-    Current, IS_WRITING, Told, give_keyboard_back, marks, nothing_is_written,
+    Current, Told, give_keyboard_back, is_writing, marks, nothing_is_written,
     person::Answer,
     ready, talk,
     view::{self, View},
 };
 use crate::{
+    keyboard,
     models::{ModelsError, Role, blocking},
     preferences::Preferences,
     update,
@@ -36,6 +37,8 @@ pub struct PanelStatus {
     speech: Option<&'static str>,
     /// This computer turns speech into text, so nobody gets it.
     speech_here: bool,
+    /// Which provider gets the text of what Sky-Dev says aloud, if it is one.
+    voice_by: Option<&'static str>,
     /// Whether Sky-Dev listens, and what it made of what it heard.
     voice: VoiceView,
     /// The keys that are held down to talk.
@@ -50,7 +53,7 @@ pub struct PanelStatus {
 pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
     let task = view::read(&app, View::clone);
     let (voice, shortcut, name) = (voice::view(&app), voice::shortcut(&app), voice::name(&app));
-    let update = update::offered(&app);
+    let (update, voice_by) = (update::offered(&app), voice::speaks_with(&app));
     blocking(&app, move |models| {
         let (missing, receivers) = match ready(models) {
             Err(ModelsError::Told(missing)) => (Some(missing), Vec::new()),
@@ -73,6 +76,7 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
             receivers,
             speech: transcriber.map(|choice| choice.provider.name()),
             speech_here,
+            voice_by,
             voice,
             shortcut,
             update,
@@ -182,12 +186,12 @@ pub async fn do_it_for_me(app: AppHandle) -> Result<(), ModelsError> {
 /// Takes everything off the screen that Sky-Dev has drawn.
 #[tauri::command]
 pub async fn clear_marks(app: AppHandle, window: WebviewWindow) {
+    let ours = keyboard::before_the_click();
     marks::clear(&app);
-    // The next key is for the app that the user works in, unless they are in the
-    // middle of a sentence to us. A Mac brings Sky-Dev to the front even for a
-    // click on a window that cannot have the keyboard.
-    let is_writing = IS_WRITING.load(Ordering::Relaxed);
-    if !is_writing && (marks::is_button(&window) || view::read(&app, View::is_their_turn)) {
+    if marks::is_button(&window) {
+        keyboard::goes_back(&app, ours).await;
+    } else if !is_writing() && view::read(&app, View::is_their_turn) {
+        // They have used the card, and their next key is for the step.
         give_keyboard_back(&app).await;
     }
 }

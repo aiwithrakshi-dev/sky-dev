@@ -5,7 +5,7 @@
 | What | Who gets it |
 |---|---|
 | The sound of what you say | Whoever turns it into text: this computer, or the provider of your Transcriber model |
-| What you say or type, as text | The provider of your Planner model. During a task also the one of your Decider model |
+| What you say or type, as text | The provider of your Planner model. If something is to be done, also the one of your Decider model |
 | Pictures of your screen | The provider of your Planner model, and only for a task |
 | The text of what Sky-Dev says aloud | ElevenLabs, if you use a voice of it. Otherwise nobody |
 | The sound in the room while Sky-Dev sleeps | Nobody. This computer looks for its name in it |
@@ -148,15 +148,18 @@ under General. Then Sky-Dev does not listen at all.
 | It sleeps | Its name, if you have given it one. Otherwise nothing: the microphone is off | Only this computer |
 | It is open | Everything that is said | This computer, or your Transcriber |
 | It works on a task, or is paused | Everything as well, to find "stop", "pause" and "continue" in it | This computer, or your Transcriber |
+| It has asked you something | Everything that is said, until there is an answer | This computer, or your Transcriber |
 | It speaks | Its name, and words such as "stop" | Only this computer |
 | You hold the talk shortcut | Everything that is said | This computer, or your Transcriber |
 
 Under Voice you can turn off the first (**Open when I say its name**) and the third (**Keep
 listening while Sky-Dev works**). Saving its first name turns the first one on. As long as the
 third is on, everything that is said near you during a task is turned into text. What is not
-for Sky-Dev is shown on the card for a moment, and that is all. Your system's own switch for
-the microphone still counts: a Mac asks you the first time, and Windows has it under Privacy in
-its settings.
+for Sky-Dev is shown on the card for a moment, and that is all. If you turn the third off, it
+only listens for its name during a task, and for your answer when it has asked something.
+
+Your system's own switch for the microphone still counts: a Mac asks you the first time, and
+Windows has it under Privacy in its settings.
 
 **While it sleeps**, a small model that comes with Sky-Dev looks for the sound of its name. It
 runs on this computer and needs no internet. While somebody talks, up to the last 20 seconds
@@ -165,10 +168,16 @@ When the name is found, what was said before it is dropped, and so is the name. 
 counts, also in the same breath. Your system shows all the time that the microphone is in use.
 
 **While it is open**, it takes everything for something that is said to it: also what people
-near you say, and what a video says. It cannot tell one voice from another. You see that it is
-open, because the agent is large and in the middle. If answers are said aloud, two short notes
-tell you as well when it opens and closes. It closes with a click, and by itself after 30
-seconds in which nobody speaks. A conversation next to it keeps it open.
+near you say, and what a video says. It cannot tell one voice from another. If a provider turns
+your speech into text, it gets all of that. You see that Sky-Dev is open, because the agent is
+large and in the middle. If answers are said aloud, two short notes tell you as well when it
+opens and closes. It closes with a click, and by itself after 30 seconds in which nobody
+speaks. A long answer gets the time to read it on top of that. While you type, the card stays
+open for longer, but after 30 quiet seconds the microphone listens for the name only. A
+conversation next to it keeps it open.
+
+**While your computer is locked**, or its displays are off, the microphone is off, and Sky-Dev
+does not hear its name.
 
 It may take something else for its name and open by mistake. Click it then. If that happens
 often, choose a longer name.
@@ -182,7 +191,7 @@ than a word. Each longer stretch, up to 30 seconds, is turned into text:
   never leaves this computer. That is so for every sound, also while a task runs.
 - **By the provider** of your Transcriber model, if you chose one instead. Sky-Dev
   sends it the recording, and it sends back the words. If you use **Save and test** for a
-  voice, ElevenLabs becomes your Transcriber.
+  voice and nothing else turns your speech into text yet, ElevenLabs becomes your Transcriber.
 
 If you change from one to the other, an open microphone closes first. What you were
 saying at that moment is dropped.
@@ -209,8 +218,9 @@ an answer may contain what is on your screen. You can turn this off under Voice.
 While Sky-Dev speaks, the microphone picks up its voice as well. So this computer only looks
 for its name and a few words such as "stop" meanwhile. Everything else is dropped here, and
 so is what is heard right after it, for less than a second. If you turn on **Let me talk over
-it**, Sky-Dev takes its own voice out of the sound instead, and what is left counts as
-something that you say.
+it**, Sky-Dev takes its own voice out of the sound, and what is left counts as something that
+you say. The voice of a Mac is a sound file in your folder for temporary files, until it was
+read a moment later.
 
 ## What ElevenLabs does with it
 

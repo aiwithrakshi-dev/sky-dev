@@ -165,7 +165,7 @@ impl Apps for SystemApps {
             CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
         // SAFETY: texts that are always there.
         let (layer, owner) = unsafe { (kCGWindowLayer, kCGWindowOwnerPID) };
-        // The bar, the Dock and open menus are in layers of their own.
+        // The agent and its card, the Dock and open menus are in layers of their own.
         let next = list(shown, kCGNullWindowID).and_then(|windows| {
             let window = windows
                 .iter()
@@ -193,7 +193,7 @@ impl Apps for SystemApps {
         while front().is_none_or(|app| app.processIdentifier() != process) {
             if start.elapsed() > RAISE_TIMEOUT {
                 return Err(PlatformError::system(
-                    "Leaving the bar",
+                    "Leaving the card",
                     "macOS did not allow it",
                 ));
             }

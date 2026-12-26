@@ -29,7 +29,7 @@ const LEVELS: { id: Caution; name: string; description: string }[] = [
     id: "never",
     name: "Never",
     description:
-      "Sky-Dev does everything without asking. A mistake, or a web page that tricks it, can then cost you money or files.",
+      "Sky-Dev does everything without asking. A mistake, or a web page that tricks it, can then cost you money or files. And anybody who can speak to Sky-Dev can have it do everything.",
   },
 ];
 

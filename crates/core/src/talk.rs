@@ -10,7 +10,8 @@ use std::{
 
 use serde_json::json;
 use sky_providers::{
-    CancellationToken, Input, Planner, Request, Result, Stop, Timing, Tool, Turn, Usage,
+    CancellationToken, Input, Planner, ProviderError, Request, Result, Stop, Timing, Tool, Turn,
+    Usage,
 };
 
 use crate::{Language, prompt};
@@ -79,7 +80,8 @@ pub struct Talk<'a> {
 impl Talk<'_> {
     /// Asks the model. `on_sentence` gets each sentence as soon as it is there, so that
     /// it can be said while the next one is written. Sentences in another language than
-    /// the chosen one are held back, and the model is asked once more.
+    /// the chosen one are held back, and the model is asked once more. So it is if it has
+    /// nothing to say.
     pub async fn go(
         &self,
         on_sentence: &(dyn Fn(String) + Send + Sync),
@@ -90,15 +92,17 @@ impl Talk<'_> {
             return Ok((talked, usage, timing));
         }
         let language = self.manner.language.name();
-        let again =
-            format!("\n\n(Your last reply was not in {language}. Answer in {language} only.)");
+        let again = format!(
+            "\n\n(Your last reply was empty or not in {language}. Answer in {language} only.)"
+        );
         let (second, more, _) = self.ask(&again, on_sentence, cancel).await?;
-        // A task tells the model once more, and shows what comes of it.
-        let talked = second.unwrap_or(Talked::Work);
+        // Not a task instead: that takes pictures of the screen, and nobody has said that
+        // there is something to see.
+        let talked = second.ok_or(ProviderError::Unreadable)?;
         Ok((talked, sum(usage, more), timing))
     }
 
-    /// `None` if the reply was in another language.
+    /// `None` if the reply was empty or in another language.
     async fn ask(
         &self,
         reminder: &str,
@@ -134,18 +138,13 @@ impl Talk<'_> {
             return Ok((Some(Talked::Work), reply.usage, reply.timing));
         }
         let answer = reply.text.trim();
-        if sentences.is_foreign() || !self.manner.language.fits(answer) {
+        if answer.is_empty() || sentences.is_foreign() || !self.manner.language.fits(answer) {
             return Ok((None, reply.usage, reply.timing));
         }
         if let Some(last) = sentences.rest() {
             on_sentence(last);
         }
-        let talked = if answer.is_empty() {
-            // It has nothing to say and does nothing, which helps nobody.
-            Talked::Work
-        } else {
-            Talked::Answer(answer.to_owned())
-        };
+        let talked = Talked::Answer(answer.to_owned());
         Ok((Some(talked), reply.usage, reply.timing))
     }
 }

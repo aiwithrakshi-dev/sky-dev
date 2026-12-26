@@ -233,6 +233,12 @@ impl Database {
              WHERE id NOT IN (SELECT id FROM task ORDER BY id DESC LIMIT ?1)",
             [MOST_TASKS - 1],
         )?;
+        // What it has cost stays, because the budget depends on it, but not what it was.
+        connection.execute(
+            "UPDATE usage SET task = '', task_id = NULL
+             WHERE task_id IS NOT NULL AND task_id NOT IN (SELECT id FROM task)",
+            [],
+        )?;
         connection.execute(
             "INSERT INTO task (request, mode) VALUES (?1, ?2)",
             [request, mode],
@@ -486,12 +492,34 @@ mod tests {
     #[test]
     fn the_oldest_tasks_make_room() {
         let database = database();
+        // Nothing in the history is about this one.
+        database.add_usage(&record("Voice", Some(1))).unwrap();
         for number in 0..MOST_TASKS + 5 {
-            database.begin_task(&number.to_string(), "preview").unwrap();
+            let request = number.to_string();
+            let used = UsageRecord {
+                task_id: Some(database.begin_task(&request, "preview").unwrap()),
+                ..record(&request, Some(1))
+            };
+            database.add_usage(&used).unwrap();
         }
         let tasks = database.tasks().unwrap();
         assert_eq!(tasks.len(), MOST_TASKS as usize);
         assert_eq!(tasks.last().unwrap().request, "5");
+
+        // Their beginnings are gone from the usage as well. What they have cost is not.
+        let used = database.usage_by_task(u32::MAX).unwrap();
+        let names: Vec<&str> = used.iter().map(|used| &*used.task).collect();
+        assert_eq!(names.len(), MOST_TASKS as usize + 2);
+        for gone in ["0", "1", "2", "3", "4"] {
+            assert!(!names.contains(&gone), "{gone}");
+        }
+        for kept in ["5", "Voice"] {
+            assert!(names.contains(&kept), "{kept}");
+        }
+        let nameless = used.iter().find(|used| used.task.is_empty()).unwrap();
+        assert_eq!(nameless.totals.requests, 5);
+        let everything = database.usage_today().unwrap();
+        assert_eq!(everything.requests, u64::from(MOST_TASKS) + 6);
     }
 
     #[test]

@@ -26,12 +26,14 @@ interface Props {
    * the card covers as little of it as it can.
    */
   folded: boolean;
+  /** The pointer has come, or has left. */
+  onTouch: (isTouched: boolean) => void;
   onPutAway: () => void;
   onTryAgain: () => void;
 }
 
 /** A guide or a preview, with its steps. */
-export function Progress({ task, folded, onPutAway, onTryAgain }: Props) {
+export function Progress({ task, folded, onTouch, onPutAway, onTryAgain }: Props) {
   const list = useRef<HTMLOListElement>(null);
   const [picked, setPicked] = useState<boolean | null>(null);
   // In a preview, the steps are what it is about.
@@ -48,6 +50,12 @@ export function Progress({ task, folded, onPutAway, onTryAgain }: Props) {
     <section
       aria-label="Task"
       className={`${sheet} ${guides ? "pb-2.5" : ""} ${folded ? "pt-2.5" : ""}`}
+      onPointerEnter={() => {
+        onTouch(true);
+      }}
+      onPointerLeave={() => {
+        onTouch(false);
+      }}
     >
       {!folded && (
         <div className="flex items-baseline gap-2">

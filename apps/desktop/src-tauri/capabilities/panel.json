@@ -16,6 +16,7 @@
     "allow-doctor-status",
     "allow-fit-panel",
     "allow-install-update",
+    "allow-leave-line",
     "allow-listen",
     "allow-need-help",
     "allow-open-settings",
@@ -26,6 +27,7 @@
     "allow-show-again",
     "allow-start-task",
     "allow-tell-task",
+    "allow-touch-card",
     "allow-update-status",
     "core:event:allow-listen",
     "core:event:allow-unlisten"

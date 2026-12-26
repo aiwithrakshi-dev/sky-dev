@@ -2,136 +2,327 @@
 //! it only counts together with a number that is on the screen and is never read out:
 //! whoever says that has seen the question. Pictures that go to a model do not have it,
 //! because the card is in none of them.
+//!
+//! When in doubt it is no yes. Somebody on the phone also says "okay" and a number, so
+//! every other word in the sentence has to be one that people say around a yes.
 
 use std::{
     hash::{BuildHasher, RandomState},
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use super::words::words;
+use sky_core::{digit_named, digits_in};
+
+use super::words::{BETWEEN_PIECES, is_filler, is_in, plain, words};
 
 /// How many digits the number has. They are said one after the other.
 const DIGITS: usize = 2;
-/// "Zero" has too many names, and "one" is in too many sentences.
-const FIRST: u8 = 2;
+/// "Zero" has too many names, and "one" is in too many sentences. "Two" is also "give" in
+/// Hindi.
+const FIRST: u8 = 3;
 const LAST: u8 = 9;
 
 const YES: &[&str] = &[
-    "allow",
     "haan",
-    "ok",
-    "okay",
+    "yea",
     "yeah",
     "yep",
     "yes",
-    "जी",
+    "yup",
+    "यस",
     "हां",
     "हाँ",
-    "ಸರಿ",
+    "ಯೆಸ್",
     "ಹೌದು",
     "ಹೂಂ",
 ];
+/// These allow something as well. But "okay, no", "do not allow" and "जी नहीं" are a no.
+const OKAY: &[&str] = &["allow", "ok", "okay", "ओके", "जी", "ठीक", "ಓಕೆ", "ಸರಿ"];
+/// What people say around a yes or a no. None of it is about anything else.
+const AROUND: &[&str] = &[
+    "ahead",
+    "are",
+    "change",
+    "close",
+    "digits",
+    "do",
+    "go",
+    "i",
+    "is",
+    "may",
+    "number",
+    "numbers",
+    "once",
+    "replace",
+    "save",
+    "send",
+    "want",
+    "इसे",
+    "करने",
+    "चाहिए",
+    "नंबर",
+    "बंद",
+    "बदल",
+    "बदलो",
+    "भेज",
+    "भेजिए",
+    "भेजो",
+    "संख्या",
+    "सेव",
+    "होने",
+    "ಅದನ್ನು",
+    "ಇದನ್ನು",
+    "ಕಳಿಸಿ",
+    "ಕಳಿಸು",
+    "ಕಳುಹಿಸಿ",
+    "ಕಳುಹಿಸು",
+    "ನಂಬರ್",
+    "ಬದಲಾಯಿಸಿ",
+    "ಬದಲಾಯಿಸು",
+    "ಮುಚ್ಚಿ",
+    "ಮುಚ್ಚು",
+    "ಸಂಖ್ಯೆ",
+    "ಸೇವ್",
+];
+/// Behind one of the others, "give" makes a request of it in Hindi: "कर दो" is "do it", and
+/// "भेज दो" is "send it". By itself, "दो" is a two.
+const GIVE: &[&str] = &["दीजिए", "दें", "दो"];
+const BEFORE_A_GIVE: &[&str] = &["कर", "करने", "बदल", "भेज", "होने"];
+
+/// Whatever begins with one of these says no.
 const NO: &[&str] = &[
     "cancel",
     "dont",
-    "never",
+    "nah",
     "no",
     "nope",
-    "not",
-    "stop",
-    "wait",
     "नहीं",
+    "नही",
     "ना",
+    "नो",
     "मत",
-    "रुको",
     "ಇಲ್ಲ",
-    "ನಿಲ್ಲಿಸು",
-    "ಬೇಡ",
-    "ಮಾಡಬೇಡ",
+    "ನೋ",
 ];
-/// The names of the digits, each with what speech-to-text makes of them.
-const NAMES: [&[&str]; 10] = [
-    &["zero", "शून्य", "ಸೊನ್ನೆ"],
-    &["one", "एक", "ಒಂದು"],
-    &["two", "to", "too", "दो", "ಎರಡು"],
-    &["three", "तीन", "ಮೂರು"],
-    &["four", "for", "चार", "ನಾಲ್ಕು"],
-    &["five", "पाँच", "पांच", "ಐದು"],
-    &["six", "छह", "छः", "छै", "ಆರು"],
-    &["seven", "सात", "ಏಳು"],
-    &["eight", "ate", "आठ", "ಎಂಟು"],
-    &["nine", "नौ", "ಒಂಬತ್ತು"],
+/// So is every word in Kannada with this in it. It is a word by itself, and the "not" at the
+/// end of a verb: "ಕಳುಹಿಸಬೇಡ" and "ಕಳುಹಿಸಬೇಡಿ" are "do not send".
+const NO_IN_KANNADA: &str = "ಬೇಡ";
+/// These say no if there is little else.
+const NOT: &[&str] = &[
+    "cannot",
+    "cant",
+    "decline",
+    "deny",
+    "forget",
+    "leave",
+    "never",
+    "not",
+    "refuse",
+    "reject",
+    "skip",
+    "stop",
+    "wont",
+    "कैंसल",
+    "कैंसिल",
+    "छोड़",
+    "छोड़ो",
+    "न",
+    "रद्द",
+    "रहने",
+    "रुको",
+    "ನಿಲ್ಲಿಸು",
+    "ಬಿಡಿ",
+    "ಬಿಡು",
+    "ರದ್ದು",
+];
+/// Behind one of these, "ना" makes a wish of it in Hindi: "भेज दो ना" is "do send it".
+/// Elsewhere it is a no.
+const BEFORE_A_WISH: &[&str] = &["करिए", "करो", "कीजिए", "दीजिए", "दो", "भेजिए", "भेजो", "है"];
+/// There is a no in each of these, and none of them is one.
+const NO_PROBLEM: &[&str] = &[
+    "dont worry",
+    "no problem",
+    "no worries",
+    "not a problem",
+    "why not",
+    "कोई दिक्कत नहीं",
+    "कोई बात नहीं",
+    "क्यों नहीं",
+    "ತೊಂದರೆ ಇಲ್ಲ",
+];
+/// What somebody may say before their no.
+const BEFORE_A_NO: &[&str] = &[
+    "hey",
+    "oh",
+    "ok",
+    "okay",
+    "please",
+    "uh",
+    "um",
+    "well",
+    "अरे",
+    "ओह",
+    "जी",
+    "प्लीज",
+    "ಅಯ್ಯೋ",
+    "ದಯವಿಟ್ಟು",
+    "ಸರಿ",
 ];
 
-/// A new number for a question, such as "4 7". The two digits differ.
+/// Every number that may be on the card, such as "4 7". There is none like "3 4": in all
+/// languages that Sky-Dev knows, people also say "three four" for "three or four".
+fn numbers() -> Vec<String> {
+    (FIRST..=LAST)
+        .flat_map(|first| (FIRST..=LAST).map(move |second| (first, second)))
+        .filter(|(first, second)| second != first && *second != first + 1)
+        .map(|(first, second)| format!("{first} {second}"))
+        .collect()
+}
+
+/// A new number for a question.
 pub fn number() -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     // Every one of these has keys of its own, from the system.
-    let mut random = RandomState::new().hash_one(COUNT.fetch_add(1, Ordering::Relaxed));
-    let mut digits: Vec<u8> = (FIRST..=LAST).collect();
-    let mut number: Vec<String> = Vec::with_capacity(DIGITS);
-    for _ in 0..DIGITS {
-        let at = random % digits.len() as u64;
-        random /= digits.len() as u64;
-        number.push(digits.remove(at as usize).to_string());
-    }
-    number.join(" ")
+    let random = RandomState::new().hash_one(COUNT.fetch_add(1, Ordering::Relaxed));
+    let mut numbers = numbers();
+    let at = random % numbers.len() as u64;
+    numbers.swap_remove(at as usize)
 }
 
-/// Whether somebody has said yes and exactly this number, and nothing that takes it back.
+/// Whether somebody has said yes and exactly this number, and nothing that could be about
+/// something else.
 pub fn is_allowed(text: &str, number: &str) -> bool {
-    let said = words(text);
-    let has = |list: &[&str]| {
-        said.iter().any(|said| {
-            let is_same = |known: &&str| plain(known) == said.plain;
-            list.iter().any(is_same)
-        })
+    said_with_a_yes(text).is_some_and(|digits| are(&digits, number))
+}
+
+/// Whether it was a yes with another number. Whoever reads it off the screen gets it right,
+/// so somebody may be trying one after the other.
+pub fn is_a_guess(text: &str, number: &str) -> bool {
+    said_with_a_yes(text).is_some_and(|digits| digits.len() >= DIGITS && !are(&digits, number))
+}
+
+/// Somebody may say the number twice, to be sure.
+fn are(digits: &[u8], number: &str) -> bool {
+    let wanted: Vec<u8> = digits_in(number).collect();
+    !wanted.is_empty()
+        && !digits.is_empty()
+        && digits.chunks(wanted.len()).all(|said| said == wanted)
+}
+
+/// The digits that somebody has said with a yes. `None` if there was no clear yes, or a word
+/// that has nothing to do with it.
+fn said_with_a_yes(text: &str) -> Option<Vec<u8>> {
+    if !is_bare(text) {
+        return None;
+    }
+    let mut says_yes = false;
+    let mut digits = Vec::new();
+    let mut before = String::new();
+    for word in words(text) {
+        let word = word.plain;
+        let is_request = is_in(GIVE, &word) && is_in(BEFORE_A_GIVE, &before);
+        if is_request {
+            // "Do it" and "send it" belong to a yes.
+        } else if let Some(digit) = digit_named(&word) {
+            digits.push(digit);
+        } else if let Some(figures) = figures(&word) {
+            digits.extend(figures);
+        } else if is_in(YES, &word) || is_in(OKAY, &word) {
+            says_yes = true;
+        } else if is_in(GIVE, &word) || is_in(NO, &word) || !is_around(&word) {
+            return None;
+        }
+        before = word;
+    }
+    says_yes.then_some(digits)
+}
+
+/// Whether there is no sign in a text that makes something else of its numbers: "47%", "₹47",
+/// "4/7", "4.7". A question is no clear yes either.
+fn is_bare(text: &str) -> bool {
+    const MARKS: &str = ".,!;:-–—…\"'“”‘’#।";
+    let belongs = |letter: char| {
+        letter.is_alphanumeric()
+            || letter.is_whitespace()
+            || MARKS.contains(letter)
+            // Not every sign that is part of a word there counts as a letter.
+            || matches!(letter, '\u{900}'..='\u{97f}' | '\u{c80}'..='\u{cff}' | '\u{200c}' | '\u{200d}')
     };
-    let wanted: Vec<u8> = digits(number).collect();
-    let heard: Vec<u8> = said
-        .iter()
-        .flat_map(|word| {
-            let named = NAMES
-                .iter()
-                .position(|names| names.iter().any(|name| plain(name) == word.plain));
-            match named {
-                Some(digit) => vec![digit as u8],
-                None => digits(&word.plain).collect(),
-            }
-        })
-        .collect();
-    !wanted.is_empty() && heard == wanted && has(YES) && !has(NO)
+    // Speech-to-text writes "4-7" for "four seven", but "4–7" for "four to seven".
+    let is_inside_a_number =
+        |pair: &[char]| matches!(pair, ['.' | ':' | '–', next] if next.is_numeric());
+    let letters: Vec<char> = text.chars().collect();
+    letters.iter().all(|letter| belongs(*letter)) && !letters.windows(2).any(is_inside_a_number)
 }
 
-/// Whether somebody says no, and nothing else. A few words may be around it.
-pub fn is_refused(text: &str) -> bool {
-    /// Whoever says more wants something else.
-    const LONGEST: usize = 4;
-    let said = words(text);
-    let is_no = |word: &str| NO.iter().any(|no| plain(no) == word);
-    let is_yes = |word: &str| YES.iter().any(|yes| plain(yes) == word);
-    said.len() <= LONGEST
-        && said.iter().any(|word| is_no(&word.plain))
-        && !said.iter().any(|word| is_yes(&word.plain))
+/// The digits of a word that has nothing but figures: "47".
+fn figures(word: &str) -> Option<Vec<u8>> {
+    let digits: Vec<u8> = digits_in(word).collect();
+    (digits.len() == word.chars().count()).then_some(digits)
 }
 
-/// Written the way [`words`] writes what was said.
-fn plain(text: &str) -> String {
-    words(text).into_iter().map(|word| word.plain).collect()
+fn is_around(word: &str) -> bool {
+    is_in(AROUND, word) || is_filler(word)
 }
 
-/// The digits in a text, also "४" and "೪".
-fn digits(text: &str) -> impl Iterator<Item = u8> {
-    text.chars().filter_map(|letter| {
-        let code = u32::from(letter);
-        let digit = match code {
-            0x30..=0x39 => code - 0x30,
-            0x0966..=0x096f => code - 0x0966,
-            0x0ce6..=0x0cef => code - 0x0ce6,
-            _ => return None,
-        };
-        u8::try_from(digit).ok()
+/// Whether somebody says no. A few words may be around it, and any number of them behind a
+/// plain "no". `called` says that its name was said with it, or that the talk key was down:
+/// then "no, send it to Bob instead" is something to do.
+pub fn is_refused(text: &str, called: bool) -> bool {
+    /// So few words are about the question, whatever they are.
+    const FEW: usize = 4;
+    let said: Vec<String> = words(text).into_iter().map(|word| word.plain).collect();
+    let whole = said.join(" ");
+    if NO_PROBLEM.iter().any(|no| whole.contains(&plain(no))) {
+        return false;
+    }
+    // With a yes in it as well, nobody can tell.
+    if said.iter().any(|word| is_in(YES, word)) || !has_a_no(&said) {
+        return false;
+    }
+    let begins_with_a_no = || {
+        let mut said = said.iter().filter(|word| !is_in(BEFORE_A_NO, word));
+        said.next().is_some_and(|first| is_plain_no(first))
+    };
+    // In Hindi and Kannada the verb comes last, and says it there.
+    let ends_with_a_no = || match said.as_slice() {
+        [.., last] if last.contains(NO_IN_KANNADA) => true,
+        [.., before, last] => is_in(&["मत"], before) || is_in(&["मत"], last),
+        _ => false,
+    };
+    // "That's the wrong Ana, don't send it."
+    let has_one_by_itself = || text.split(BETWEEN_PIECES).any(is_a_no);
+    said.len() <= FEW
+        || is_a_no(text)
+        || !called && (begins_with_a_no() || ends_with_a_no() || has_one_by_itself())
+}
+
+/// Whether a text is a no, and says nothing else.
+fn is_a_no(text: &str) -> bool {
+    let is_known = |word: &String| {
+        is_plain_no(word)
+            || is_in(NOT, word)
+            || is_in(OKAY, word)
+            || is_around(word)
+            || digit_named(word).is_some()
+            || figures(word).is_some()
+    };
+    let said: Vec<String> = words(text).into_iter().map(|word| word.plain).collect();
+    has_a_no(&said) && said.iter().all(is_known)
+}
+
+fn has_a_no(said: &[String]) -> bool {
+    said.iter().enumerate().any(|(at, word)| {
+        let before = at.checked_sub(1).and_then(|before| said.get(before));
+        let is_last = at + 1 == said.len();
+        let is_a_wish = is_in(&["न", "ना"], word)
+            && before.is_some_and(|before| is_last || is_in(BEFORE_A_WISH, before));
+        !is_a_wish && (is_plain_no(word) || is_in(NOT, word))
     })
+}
+
+fn is_plain_no(word: &str) -> bool {
+    is_in(NO, word) || word.contains(NO_IN_KANNADA)
 }
 
 #[cfg(test)]
@@ -143,17 +334,43 @@ mod tests {
         for text in [
             "Yes, 4 7.",
             "Yes 47",
+            "Yes, 4-7.",
             "Yes, four seven.",
-            "Okay, for seven!",
+            "YES! Four, seven.",
             "Allow 4, 7",
+            "Allow once, four seven.",
             "47, yes",
+            "Yes, #47.",
+            "Yes, please, four seven.",
+            "Yes, go ahead, four seven.",
+            "Okay, do it. Four seven.",
+            "Yes, send it, four seven, thank you!",
+            "Yes, you may. Four seven.",
+            "Yes, the number is 4 7.",
+            // Said twice, to be sure.
+            "Yes, four seven, four seven!",
             "हाँ, चार सात।",
             "हाँ ४७",
+            "जी हाँ, 4 7।",
+            "ठीक है, चार सात।",
+            // "Do it" and "send it". The same word is a two.
+            "हाँ, कर दो, चार सात।",
+            "हाँ, भेज दो, चार सात।",
+            "हाँ, चार सात, भेज दीजिए।",
+            "हाँ, इसे बंद कर दो, चार सात।",
+            "हाँ, बदल दो, चार सात।",
+            // Many say digits in English.
+            "हाँ, फोर सेवन।",
             "ಹೌದು, ನಾಲ್ಕು ಏಳು.",
             "ಹೌದು 47",
             "ಸರಿ ೪ ೭",
+            "ಹೌದು, ಕಳುಹಿಸು, ನಾಲ್ಕು ಏಳು.",
+            "ಹೌದು, ಸೇವ್ ಮಾಡಿ, ಫೋರ್ ಸೆವೆನ್.",
         ] {
             assert!(is_allowed(text, "4 7"), "{text}");
+            // Whatever could allow something is a try if the number is another one.
+            assert!(is_a_guess(text, "9 3"), "{text}");
+            assert!(!is_a_guess(text, "4 7"), "{text}");
         }
         for text in [
             "Yes.",
@@ -166,7 +383,13 @@ mod tests {
             "No, not 47, yes?",
             "Do not allow 47",
             "Yes, don't. 47",
+            "I won't allow 4 7",
+            "I can't allow 47.",
+            "I cannot allow 47.",
+            "Yes, 47, but to Bob.",
             "हाँ, सात चार।",
+            "हाँ, चार सात दो।",
+            "हाँ, ना, चार सात।",
             "नहीं, 47, हाँ",
             "ಬೇಡ, 47, ಹೌದು",
             "Yes, forty-seven people came.",
@@ -177,28 +400,162 @@ mod tests {
         assert!(!is_allowed("Yes", ""));
     }
 
+    /// Somebody is on the phone, or talks with somebody else in the room.
+    #[test]
+    fn what_people_say_to_each_other_allows_nothing() {
+        for text in [
+            "Okay, I'll talk to you later, thanks for calling.",
+            "Yeah, I want to go for lunch.",
+            "Okay, quarter to seven.",
+            "Okay, for seven!",
+            "Yes, for six, please.",
+            "Okay, go to eight.",
+            "Yes, four to seven.",
+            "Yes, four or seven.",
+            "Yes, four and seven.",
+            "Yes, three four.",
+            "Okay, 47?",
+            "Yes, 47%.",
+            "Yes, 47 %.",
+            "Yes, ₹47.",
+            "Yes, $47.",
+            "Yes, 4.7.",
+            "Yes, 4/7.",
+            "Yes, 4:07.",
+            "Yes, 4–7.",
+            "Yes, 4×7.",
+            "Yes, 4½ 7.",
+            "Yes, 47 rupees.",
+            "Yes, 47kg.",
+            // "Give me four", "three or four", "47 rupees", "at seven"
+            "हाँ, चार दो।",
+            "जी, सात दीजिए।",
+            "हाँ, दो-तीन।",
+            "हाँ, तीन-चार।",
+            "हाँ, 47 रुपये।",
+            "ठीक है, सात बजे।",
+            "ಹೌದು, ಐದು ಆರು.",
+            "ಹೌದು, 47 ರೂಪಾಯಿ.",
+            "ಸರಿ, ಏಳು ಗಂಟೆಗೆ.",
+        ] {
+            for number in numbers() {
+                assert!(!is_allowed(text, &number), "{text} {number}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_yes_with_another_number_is_a_guess() {
+        for text in [
+            "Yes, two three.",
+            "Yes, 4 8.",
+            "Okay, seven four.",
+            "Yes, 4 7 1.",
+            "Yes, 47 48 49.",
+            "हाँ, चार आठ।",
+            "ಹೌದು, ಐದು ಆರು.",
+        ] {
+            assert!(is_a_guess(text, "4 7"), "{text}");
+        }
+        // Misheard, no yes, or about something else.
+        for text in [
+            "Yes.",
+            "Yes, 4.",
+            "4 8",
+            "No, 4 8.",
+            "Yes, 48%.",
+            "Okay, call me at 4 8.",
+            "",
+        ] {
+            assert!(!is_a_guess(text, "4 7"), "{text}");
+        }
+    }
+
     #[test]
     fn a_no_needs_no_number() {
         for text in [
             "No.",
             "No, thanks.",
+            "No, no, no, no, no!",
             "Don't do that!",
+            "Oh no, please don't.",
+            // What the buttons are called.
+            "Do not allow.",
+            "Do not show it.",
+            "Don't allow it!",
+            "Skip.",
+            "Leave it.",
+            "I don't want that.",
+            "I do not want that.",
+            "I won't allow 4 7",
+            "Please do not send that.",
+            "No, that's okay.",
+            "Okay, no.",
+            "Not okay.",
             "नहीं।",
+            "जी नहीं।",
             "मत करो",
+            "रहने दो।",
+            "ना",
+            "ना ना!",
+            "ऐसा ना करो।",
             "ಬೇಡ",
             "ಇಲ್ಲ, ಬೇಡ",
+            "ಸರಿ, ಬೇಡ.",
+            "ಮಾಡಬೇಡಿ.",
+            "ಬೇಡಪ್ಪ!",
+            "ಅದನ್ನು ಕಳುಹಿಸಬೇಡ!",
         ] {
-            assert!(is_refused(text), "{text}");
+            assert!(is_refused(text, false), "{text}");
+            assert!(is_refused(text, true), "{text}");
         }
         for text in [
             "Yes.",
-            "No, send it to Bob instead.",
             "Not yes",
             "Okay",
             "",
             "47",
+            "No problem.",
+            "No problem, go ahead.",
+            "Not a problem.",
+            "Don't worry.",
+            "Why not?",
+            // "Do send it", "do it, please", "it is fine, isn't it", "of course"
+            "भेज दो ना।",
+            "भेज दो ना, प्लीज़।",
+            "करो ना यार!",
+            "ठीक है ना?",
+            "क्यों नहीं।",
+            "ತೊಂದರೆ ಇಲ್ಲ.",
+            // About something else.
+            "I think that we should not go there today.",
+            "मुझे नहीं पता कि वह कहाँ है।",
         ] {
-            assert!(!is_refused(text), "{text}");
+            assert!(!is_refused(text, false), "{text}");
+            assert!(!is_refused(text, true), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_longer_no_counts_as_well() {
+        for text in [
+            "No, I don't want that at all.",
+            "No, please don't do that now, Ana.",
+            "Please don't send it to him.",
+            "Oh no, that is the wrong Ana!",
+            "That is the wrong Ana, don't send it!",
+            "I said no, don't do it.",
+            "नहीं, मुझे यह मेल नहीं भेजना है।",
+            // The verb comes last.
+            "इस मेल को अभी मत भेजो।",
+            "ಬೇಡ, ನನಗೆ ಅದು ಇಷ್ಟವಿಲ್ಲ, ನಿಲ್ಲಿಸು.",
+            "ಈ ಮೇಲ್ ಅನ್ನು ಅವನಿಗೆ ಕಳುಹಿಸಬೇಡ.",
+            // What comes behind it is lost. But a no is a no, whoever says it.
+            "No, send it to Bob instead.",
+        ] {
+            assert!(is_refused(text, false), "{text}");
+            // With its name, it is something to do.
+            assert!(!is_refused(text, true), "{text}");
         }
     }
 
@@ -206,13 +563,15 @@ mod tests {
     fn every_question_has_a_number_of_its_own() {
         let numbers: Vec<String> = (0..200).map(|_| number()).collect();
         for number in &numbers {
-            let digits: Vec<u8> = digits(number).collect();
+            let digits: Vec<u8> = digits_in(number).collect();
             assert_eq!(digits.len(), DIGITS, "{number}");
             assert!(digits.iter().all(|digit| (FIRST..=LAST).contains(digit)));
             assert_ne!(digits[0], digits[1], "{number}");
             assert!(is_allowed(&format!("yes {number}"), number));
         }
         let different: std::collections::HashSet<_> = numbers.iter().collect();
-        assert!(different.len() > 30, "{}", different.len());
+        assert!(different.len() > 25, "{}", different.len());
+        // docs/SECURITY.md says how many there are.
+        assert_eq!(super::numbers().len(), 36);
     }
 }

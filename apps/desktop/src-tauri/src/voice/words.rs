@@ -187,6 +187,164 @@ const INDIAN_FILLERS: &[&str] = &[
     "ಸರಿ",
     "ಸ್ವಲ್ಪ",
 ];
+/// What people call to stop something. Somebody in a fright does not mind the language that
+/// they have chosen, and speech-to-text writes what it hears in the letters of that one.
+const STOPS: &[&str] = &[
+    "abort",
+    "cancel",
+    "halt",
+    "nillisi",
+    "nillisu",
+    "nillu",
+    "nilsu",
+    "roko",
+    "ruk",
+    "rukiye",
+    "ruko",
+    "stop",
+    "कैंसल",
+    "कैंसिल",
+    "रद्द",
+    "रुक",
+    "रुकिए",
+    "रुकें",
+    "रुको",
+    "रोक",
+    "रोकिए",
+    "रोकें",
+    "रोको",
+    "स्टाप",
+    "स्टॉप",
+    "ಕ್ಯಾನ್ಸಲ್",
+    "ನಿಲ್ಲಿ",
+    "ನಿಲ್ಲಿಸಿ",
+    "ನಿಲ್ಲಿಸು",
+    "ನಿಲ್ಲು",
+    "ನಿಲ್ಸಿ",
+    "ನಿಲ್ಸು",
+    "ರದ್ದು",
+    "ಸ್ಟಾಪ್",
+];
+/// What they call out with it, and with "wait" and "turn it off".
+const CRIES: &[&str] = &[
+    "all",
+    "arre",
+    "beda",
+    "bhai",
+    "everything",
+    "god",
+    "my",
+    "nahi",
+    "no",
+    "whoa",
+    "yaar",
+    "ओह",
+    "कुछ",
+    "नहीं",
+    "नही",
+    "नो",
+    "भाई",
+    "यार",
+    "सब",
+    "हाय",
+    "ಅಯ್ಯೋ",
+    "ಇಲ್ಲ",
+    "ಎಲ್ಲ",
+    "ಎಲ್ಲಾ",
+    "ನೋ",
+    "ಬಿಡಿ",
+    "ಬಿಡು",
+    "ಬೇಡ",
+];
+/// The rest of what they say beside a "stop". None of it names anything else that could be
+/// stopped, such as music.
+const AROUND_A_STOP: &[&str] = &[
+    "already",
+    "at",
+    "away",
+    "bas",
+    "clicking",
+    "deleting",
+    "doing",
+    "enough",
+    "for",
+    "have",
+    "here",
+    "i",
+    "immediately",
+    "isko",
+    "jao",
+    "karo",
+    "make",
+    "me",
+    "mouse",
+    "moving",
+    "must",
+    "need",
+    "of",
+    "once",
+    "right",
+    "saaku",
+    "said",
+    "scrolling",
+    "sending",
+    "thats",
+    "there",
+    "to",
+    "typing",
+    "wait",
+    "want",
+    "what",
+    "will",
+    "working",
+    "writing",
+    "wrong",
+    "youre",
+    "इट",
+    "इसको",
+    "इसे",
+    "उसे",
+    "एकदम",
+    "कहा",
+    "काम",
+    "गलत",
+    "जल्दी",
+    "जाइए",
+    "जाओ",
+    "टास्क",
+    "तुरंत",
+    "फौरन",
+    "बस",
+    "मैंने",
+    "यह",
+    "ये",
+    "वेट",
+    "ಅದನ್ನು",
+    "ಅದು",
+    "ಇಟ್",
+    "ಇದನ್ನು",
+    "ಇದು",
+    "ಇಲ್ಲಿ",
+    "ಈಗಲೇ",
+    "ಕೂಡಲೇ",
+    "ಕೆಲಸ",
+    "ಟಾಸ್ಕ್",
+    "ತಕ್ಷಣ",
+    "ತಡಿ",
+    "ತಪ್ಪು",
+    "ನಾನು",
+    "ಬೇಗ",
+    "ವೇಟ್",
+    "ಸಾಕು",
+    "ಹೇಳಿದೆ",
+];
+/// Right behind a "stop", these say not to: "रुको नहीं".
+const NOT_TO: &[&str] = &["नहीं", "नही"];
+/// Where one thing that somebody says ends and the next one begins.
+pub(super) const BETWEEN_PIECES: [char; 11] =
+    [',', '.', '!', '?', ';', ':', '…', '–', '—', '।', '\n'];
+/// The forms of "do" among the [`INDIAN_FILLERS`].
+const DOES: &[&str] = &["कर", "करिए", "करें", "करो", "कीजिए", "ಮಾಡಿ", "ಮಾಡು"];
 /// What the commands are called in Hindi and Kannada. They are compared without
 /// the [`INDIAN_FILLERS`] and without the marks that speech-to-text is not strict
 /// about.
@@ -203,6 +361,8 @@ const INDIAN_COMMANDS: &[(Command, &[&str])] = &[
             "रोक दो",
             "बस",
             "बस करो",
+            "बहुत हो गया",
+            "इतना काफी है",
             "चुप",
             "चुप रहो",
             "चुप हो जाओ",
@@ -216,6 +376,7 @@ const INDIAN_COMMANDS: &[(Command, &[&str])] = &[
             "ನಿಲ್ಲಿ",
             "ಸಾಕು",
             "ಸಾಕು ಮಾಡು",
+            "ಇಷ್ಟು ಸಾಕು",
             "ಸುಮ್ಮನಿರು",
             "ಸುಮ್ಮನಿರಿ",
             "ರದ್ದು ಮಾಡು",
@@ -679,6 +840,8 @@ pub enum Said {
         /// The one step these words stand for, if they are a command such as
         /// "scroll down" and nothing else. It needs no plan.
         step: Option<Step>,
+        /// "Stop" was one of the things that they said: "Stop! That's the wrong one!"
+        stops: bool,
     },
 }
 
@@ -725,11 +888,11 @@ pub enum Action {
 impl Action {
     /// The same for someone who is in another app and has not said the name. A
     /// guide would look at that app to go on, and the word may have come from a
-    /// video.
+    /// video. So would whoever takes over from the guide.
     #[must_use]
     pub fn heard_elsewhere(self) -> Self {
         match self {
-            Self::Next | Self::Help => Self::Ignore(Why::Elsewhere),
+            Self::Next | Self::Help | Self::DoIt => Self::Ignore(Why::Elsewhere),
             action => action,
         }
     }
@@ -739,6 +902,10 @@ impl Action {
     #[must_use]
     pub fn answering(self, text: &str) -> Self {
         match self {
+            // Nothing goes wrong while it waits, and a letter may have a "stop" in it.
+            Self::Stop if command_in(text) != Some(Command::Stop) => {
+                Self::Tell(text.trim().to_owned())
+            }
             Self::Stop | Self::Pause | Self::Close => self,
             _ if !is_noise(text) => Self::Tell(text.trim().to_owned()),
             action => action,
@@ -799,8 +966,13 @@ pub(super) fn words(text: &str) -> Vec<Word<'_>> {
 
 /// Written the way [`words`] writes what was said, with one space between two
 /// words.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     joined(&words(text))
+}
+
+/// Whether a word is one of these. The word is written the way [`words`] does it.
+pub(super) fn is_in(list: &[&str], word: &str) -> bool {
+    list.iter().any(|known| plain(known) == word)
 }
 
 fn joined(words: &[Word<'_>]) -> String {
@@ -817,9 +989,13 @@ fn core<'a>(all: &'a [Word<'_>]) -> Vec<(usize, &'a str)> {
         .collect()
 }
 
-fn is_filler(word: &str) -> bool {
-    FILLERS.contains(&word)
-        || !word.is_ascii() && INDIAN_FILLERS.iter().any(|filler| plain(filler) == word)
+/// The same words by themselves.
+fn meant<'a>(all: &'a [Word<'_>]) -> Vec<&'a str> {
+    core(all).into_iter().map(|(_, word)| word).collect()
+}
+
+pub(super) fn is_filler(word: &str) -> bool {
+    FILLERS.contains(&word) || !word.is_ascii() && is_in(INDIAN_FILLERS, word)
 }
 
 /// The one of these that has a phrase with the same words. What carries nothing is
@@ -835,8 +1011,7 @@ fn find<'a, T>(all: &[Word<'_>], plain: &[&str], list: &'a [(T, &[&str])]) -> Op
     has(&|phrase| self::plain(phrase) == whole).or_else(|| {
         has(&|phrase| {
             let phrase = words(phrase);
-            let words: Vec<&str> = self::core(&phrase).iter().map(|(_, word)| *word).collect();
-            words.join(" ") == core
+            meant(&phrase).join(" ") == core
         })
     })
 }
@@ -855,40 +1030,59 @@ fn is_noise(text: &str) -> bool {
 }
 
 fn is_a_subtitle(all: &[Word<'_>]) -> bool {
-    let core: Vec<&str> = core(all).iter().map(|(_, word)| *word).collect();
     let whole = joined(all);
-    SUBTITLES.contains(&core.as_slice())
+    SUBTITLES.contains(&meant(all).as_slice())
         || HINDI_SUBTITLES
             .iter()
             .any(|subtitle| plain(subtitle) == whole)
 }
 
+/// The command that a text is, if it is one and nothing else. Somebody may also cry it out.
+fn command_in(text: &str) -> Option<Command> {
+    let all = words(text);
+    command(&all, &meant(&all)).or_else(|| cried_out(text, &all))
+}
+
 /// The command that these words are, if they are one and nothing else. `plain` are
 /// the ones that carry meaning.
 fn command(all: &[Word<'_>], plain: &[&str]) -> Option<Command> {
-    let (first, count) = (plain.first()?, all.len());
+    let first = plain.first()?;
     // "Close it" is about something on the screen.
     let points = all.iter().any(|word| POINTS.contains(&&*word.plain));
-    // "Stop, stop!" is still one command.
-    let words = if plain.iter().all(|word| word == first) {
-        &plain[..1]
-    } else {
-        plain
-    };
-    if !first.is_ascii() && count <= LONGEST_INDIAN_COMMAND {
-        return find(all, words, INDIAN_COMMANDS).copied();
+    // "Stop, stop, stop!" is still one command, however often it is said.
+    let is_repeated = plain.len() > 1 && plain.iter().all(|word| word == first);
+    let words = if is_repeated { &plain[..1] } else { plain };
+    let is_short = |longest| is_repeated || all.len() <= longest;
+    if !first.is_ascii() && is_short(LONGEST_INDIAN_COMMAND) {
+        // "आप करो" is "you do it", and "आप?" is only "you?".
+        let says_do = || all.iter().any(|word| is_in(DOES, &word.plain));
+        return find(all, words, INDIAN_COMMANDS)
+            .copied()
+            .filter(|command| *command != Command::DoIt || says_do());
     }
-    if count > LONGEST_COMMAND {
+    if !is_short(LONGEST_COMMAND) {
         return None;
     }
     Some(match words {
         ["stop" | "cancel" | "abort" | "halt" | "enough" | "quiet" | "silence"]
         | ["thats", "enough"]
+        | ["thats", "enough", "for"]
+        | ["enough", "for" | "of"]
         | ["be", "quiet" | "silent"]
         | ["shut", "up"]
-        | ["stop", "talking"] => Command::Stop,
-        ["turn" | "switch", "off"] => Command::TurnOff,
-        ["pause" | "wait"] | ["hold", "on"] => Command::Pause,
+        | ["stop", "talking"]
+        // Hindi and Kannada in the letters of English.
+        | ["bas" | "chup" | "saaku" | "saku"]
+        | ["bas", "karo"]
+        | ["chup", "raho"] => Command::Stop,
+        ["turn" | "switch", "off"] | ["band" | "bandh", "karo"] => Command::TurnOff,
+        // "Is that enough?" is a question.
+        ["is", "enough"] if all.first().is_some_and(|word| word.plain != "is") => Command::Stop,
+        ["pause" | "wait" | "thehro"]
+        | ["hold" | "hang", "on"]
+        | ["wait", "a", "minute" | "moment" | "second"]
+        | ["hold", "on", "a", "minute" | "moment" | "second"]
+        | ["stop", "for", "a", "minute" | "moment" | "second"] => Command::Pause,
         ["continue" | "resume" | "play"] | ["go" | "carry", "on"] | ["go", "ahead"] => {
             Command::Continue
         }
@@ -910,7 +1104,7 @@ fn command(all: &[Word<'_>], plain: &[&str]) -> Option<Command> {
             "clear" | "remove" | "hide" | "erase",
             "notes" | "drawing" | "drawings" | "screen" | "everything",
         ] => Command::Clear,
-        ["close" | "exit" | "quit" | "dismiss"] if points => return None,
+        ["close" | "exit" | "quit" | "dismiss" | "open"] if points => return None,
         ["close" | "exit" | "quit" | "dismiss" | "bye" | "goodbye" | "sleep"]
         | ["good", "bye" | "night"]
         | ["go", "to", "sleep"]
@@ -922,14 +1116,53 @@ fn command(all: &[Word<'_>], plain: &[&str]) -> Option<Command> {
     })
 }
 
+/// The command that somebody cries out, with more words around it than one needs: "No, no,
+/// stop it!" One stop too many costs nothing, and one that is missed can cost a lot.
+fn cried_out(text: &str, all: &[Word<'_>]) -> Option<Command> {
+    if calls_to_stop(text) && all.iter().all(belongs_to_a_stop) {
+        return Some(Command::Stop);
+    }
+    // "No, turn it off!" and "No, wait!"
+    let mut rest = words(text);
+    rest.retain(|word| !is_in(CRIES, &word.plain));
+    let says_not_to =
+        |pair: &[Word<'_>]| !is_in(CRIES, &pair[0].plain) && is_in(NOT_TO, &pair[1].plain);
+    if rest.len() == all.len() || all.windows(2).any(says_not_to) {
+        return None;
+    }
+    let ends = [Command::Stop, Command::TurnOff, Command::Pause];
+    command(&rest, &meant(&rest)).filter(|command| ends.contains(command))
+}
+
+/// Whether one of the things that somebody says is a "stop" by itself, as in "Stop! That's
+/// the wrong one!" "Don't stop" and "stop the music" are none.
+fn calls_to_stop(text: &str) -> bool {
+    /// "Stop Jarvis stop": whoever says it twice may say a name in between.
+    const LONGEST_NAME: usize = 2;
+    text.split(BETWEEN_PIECES).any(|piece| {
+        let all = words(piece);
+        let is_at = |at: usize, list| all.get(at).is_some_and(|word| is_in(list, &word.plain));
+        let is_stop = |at: &usize| is_at(*at, STOPS) && !is_at(at + 1, NOT_TO);
+        let stops = (0..all.len()).filter(is_stop).count();
+        let others = all.iter().filter(|word| !belongs_to_a_stop(word)).count();
+        stops > 0 && others == 0 || stops > 1 && others <= LONGEST_NAME
+    })
+}
+
+fn belongs_to_a_stop(word: &Word<'_>) -> bool {
+    let is_one = |list| is_in(list, &word.plain);
+    is_one(STOPS) || is_one(CRIES) || is_one(AROUND_A_STOP) || is_filler(&word.plain)
+}
+
 /// Reads the text that speech-to-text made of an utterance.
 pub fn understand(text: &str, now: &Now) -> Said {
     let all = words(text);
     let core = core(&all);
-    let plain: Vec<&str> = core.iter().map(|(_, word)| *word).collect();
+    let plain = meant(&all);
     let request = |step| Said::Request {
         text: text.trim().to_owned(),
         step,
+        stops: calls_to_stop(text),
     };
     if is_a_subtitle(&all) {
         return Said::Nothing;
@@ -952,9 +1185,13 @@ pub fn understand(text: &str, now: &Now) -> Said {
     {
         return Said::Clear;
     }
-    match command(&all, &plain) {
+    // Nobody cries out if nothing goes on.
+    let cried_out = || cried_out(text, &all).filter(|_| now.busy);
+    match command(&all, &plain).or_else(cried_out) {
         Some(Command::Stop) => return Said::Stop,
         Some(Command::TurnOff) if now.busy => return Said::Stop,
+        // These may also be the answer to "shall I turn it off?" and "shall I open it?"
+        Some(Command::TurnOff | Command::Open) if now.asked => {}
         Some(Command::TurnOff | Command::Close) => return Said::Close,
         Some(Command::Open) => return Said::Nothing,
         Some(Command::Pause) => return Said::Pause,
@@ -966,7 +1203,8 @@ pub fn understand(text: &str, now: &Now) -> Said {
         Some(Command::Repeat) if now.guides => return Said::Repeat,
         Some(Command::Repeat) if now.last.is_some() => return request(now.last.clone()),
         Some(Command::Help) if now.guides => return Said::Help,
-        Some(Command::DoIt) if now.guided => return Said::DoIt,
+        // "Shall I write her a mail?" "Do it." That is not about the guide before it.
+        Some(Command::DoIt) if now.guided && (now.busy || !now.asked) => return Said::DoIt,
         // In these languages nothing else is meant by it.
         Some(Command::Clear) if now.drawn || !text.is_ascii() => return Said::Clear,
         _ => {}
@@ -989,10 +1227,7 @@ fn indian_step(all: &[Word<'_>], plain: &[&str], mac: bool) -> Option<sky_core::
 
 /// Whether somebody says that they have done what they were asked to do.
 pub fn says_done(text: &str) -> bool {
-    let all = words(text);
-    let core = core(&all);
-    let plain: Vec<&str> = core.iter().map(|(_, word)| *word).collect();
-    command(&all, &plain) == Some(Command::Next)
+    command_in(text) == Some(Command::Next)
 }
 
 /// Whether something was asked for that takes the computer for sure, so that
@@ -1272,6 +1507,8 @@ pub fn decide(situation: Situation, said: Said, called: bool) -> Action {
         (_, Said::Next) => Action::Next,
         (_, Said::Repeat) => Action::Repeat,
         (_, Said::Help) => Action::Help,
+        // Until they go on, nothing is looked at. Somebody else may have said it.
+        (Paused, Said::DoIt) if !called => Action::Ignore(Why::NeedsName),
         (_, Said::DoIt) => Action::DoIt,
         (_, Said::Clear) => Action::Clear,
         // Also if it only ends what Sky-Dev was about to say.
@@ -1280,17 +1517,19 @@ pub fn decide(situation: Situation, said: Said, called: bool) -> Action {
         // Somebody in the room may say goodbye to somebody else.
         (Working | Paused | Stepping, Said::Close) if called => Action::Close,
         (Working | Paused | Stepping, Said::Close) => Action::Ignore(Why::Nothing),
-        // There is nothing to pause or continue. A step that was said is over
-        // before it could be paused.
-        (Idle | Stepping, Said::Pause | Said::Continue) => Action::Ignore(Why::Nothing),
-        // It may be paused only because the mouse was moved. Now they mean it.
-        (Working | Paused, Said::Pause) => Action::Pause,
-        (Paused, Said::Continue) => Action::Resume,
+        // There is nothing to pause or continue.
+        (Idle, Said::Pause | Said::Continue) => Action::Ignore(Why::Nothing),
+        // It may be paused only because the mouse was moved. Now they mean it. A step
+        // that was said is over in a moment, unless it waits for an answer.
+        (Working | Paused | Stepping, Said::Pause) => Action::Pause,
+        (Paused | Stepping, Said::Continue) => Action::Resume,
         // It does so already.
         (Working, Said::Continue) => Action::Ignore(Why::Nothing),
+        // First of all it stops. Whatever they said with it can wait.
+        (Working | Paused | Stepping, Said::Request { stops: true, .. }) => Action::Stop,
         // A step that was said is over in a moment, and the next thing waits
         // for that.
-        (Idle | Stepping, Said::Request { text, step }) => {
+        (Idle | Stepping, Said::Request { text, step, .. }) => {
             step.map_or(Action::Start(text), Action::Take)
         }
         (Working | Paused, Said::Request { text, .. }) if called => Action::Tell(text),
@@ -1316,6 +1555,7 @@ mod tests {
         Said::Request {
             text: text.to_owned(),
             step: None,
+            stops: false,
         }
     }
 
@@ -1411,9 +1651,176 @@ mod tests {
             assert_eq!(understand(text, &on(false)), Said::Close, "{text}");
         }
         // These are about something on the screen, or an answer.
-        for text in ["Close it.", "Quit that.", "Go ahead.", "Play."] {
+        for text in ["Close it.", "Quit that.", "Open it.", "Go ahead.", "Play."] {
             let said = understand(text, &on(false));
             assert_eq!(said, request(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn stop_works_in_a_fright() {
+        for text in [
+            "No, stop!",
+            "Wait, stop!",
+            "No no no, stop!",
+            "Oh no, stop!",
+            "Oh my god, stop!",
+            "Hey, stop!",
+            "Stop, stop, stop, stop, stop!",
+            "Please, please stop it!",
+            "Stop it now!",
+            "Stop it right now, please!",
+            "Stop everything!",
+            "Stop right now!",
+            "Can you please stop that now?",
+            "I said stop!",
+            "Stop what you're doing!",
+            "Stop typing!",
+            "Stop moving the mouse!",
+            "Make it stop!",
+            "Will you stop!",
+            "Just stop already!",
+            "Stop, wrong!",
+            "Halt! Stop!",
+            "Cancel, cancel!",
+            "No, cancel that!",
+            "Enough!",
+            "No, that's enough!",
+            "That is enough.",
+            "Enough of that!",
+            "Enough, stop!",
+            "No, be quiet!",
+            "No, turn it off!",
+            "Stop! No, no!",
+            "रुको रुको!",
+            "अरे रुको!",
+            "नहीं, रुको!",
+            "नहीं नहीं, रुक जाओ!",
+            "रुको, रुको, रुको, रुको, रुको, रुको, रुको!",
+            "रुको, नहीं!",
+            "अरे यार, इसे रोको!",
+            "सब कुछ तुरंत रोक दो!",
+            "मैंने कहा रुको!",
+            "काम रोको।",
+            "बस, रुको!",
+            "नहीं, बस!",
+            "बस करो यार!",
+            "बहुत हो गया!",
+            "नहीं, बंद करो!",
+            "सब बंद करो!",
+            "ಬೇಡ, ನಿಲ್ಲಿಸು!",
+            "ಸಾಕು ನಿಲ್ಲಿಸು",
+            "ಸಾಕು, ಸಾಕು, ನಿಲ್ಲಿಸಿ!",
+            "ಅಯ್ಯೋ, ಇದನ್ನು ನಿಲ್ಲಿಸು!",
+            "ಇಲ್ಲ ಇಲ್ಲ, ಸಾಕು!",
+            "ಸಾಕು ಬಿಡು!",
+            "ಇಷ್ಟು ಸಾಕು.",
+            "ಬೇಡ ಬೇಡ, ನಿಲ್ಲಿಸು, ಬೇಡ!",
+            "ಕೆಲಸ ನಿಲ್ಲಿಸು.",
+            // English in other letters, and the other way round.
+            "स्टॉप!",
+            "नो नो, स्टॉप!",
+            "स्टॉप इट!",
+            "ಸ್ಟಾಪ್!",
+            "ನೋ, ಸ್ಟಾಪ್!",
+            "Ruko, ruko!",
+            "Ruko yaar!",
+            "Arre, ruk jao!",
+            "Bas karo!",
+            "Band karo!",
+            "Nillisu!",
+            // Two languages at once.
+            "रुको, stop!",
+            "Stop, ನಿಲ್ಲಿಸು!",
+        ] {
+            assert_eq!(understand(text, &busy()), Said::Stop, "{text}");
+        }
+        // With something else around it, it takes a task that could be stopped.
+        for text in [
+            "Stop! That's the wrong one!",
+            "Stop, don't send it!",
+            "That is the wrong Ana, stop!",
+            "What are you doing with my mail? Stop!",
+            "Don't! Stop!",
+            // Its name in the middle, without a mark around it.
+            "Stop Jarvis stop!",
+            "रुको जार्विस रुको!",
+            "Stop, send it to Bob instead.",
+            "रुको, यह गलत मेल है!",
+            "यह किसी और का है, रुको!",
+            "ನಿಲ್ಲಿಸು, ಅದು ಬೇರೆಯವರ ಮೇಲ್!",
+        ] {
+            for now in [on(false), busy()] {
+                let said = understand(text, &now);
+                for called in [false, true] {
+                    for situation in [Situation::Working, Situation::Paused, Situation::Stepping] {
+                        let action = decide(situation, said.clone(), called);
+                        assert_eq!(action, Action::Stop, "{text}");
+                    }
+                    // Nothing goes on, so somebody is talking.
+                    let action = decide(Situation::Idle, said.clone(), called);
+                    assert_eq!(action, Action::Start(text.to_owned()), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_only_sounds_like_a_stop_is_none() {
+        for text in [
+            "Don't stop!",
+            "No, don't stop.",
+            "Do not stop now.",
+            "Never stop.",
+            "Stop the music.",
+            "Stop Spotify.",
+            "Stop at the first link.",
+            "Stop sending mails to Bob.",
+            "Where is the next bus stop?",
+            "Is it a non-stop flight?",
+            "Is that enough?",
+            "Scroll down, but don't stop, please.",
+            "Cancel my subscription.",
+            "मत रुको!",
+            "रुको मत।",
+            "रुको नहीं।",
+            "अरे, रुको नहीं, चलो।",
+            "ठहरो नहीं।",
+            "इसे बंद करो।",
+            "रुकना नहीं।",
+            "गाना रोको।",
+            "ನಿಲ್ಲಿಸಬೇಡ!",
+            "ಹಾಡು ನಿಲ್ಲಿಸು.",
+        ] {
+            for now in [on(false), busy()] {
+                assert_eq!(understand(text, &now), request(text), "{text}");
+            }
+        }
+        // Nothing goes on that somebody could cry out about.
+        for text in ["I need to cancel it.", "No, turn it off."] {
+            let said = understand(text, &on(false));
+            let action = decide(Situation::Idle, said, false);
+            assert_eq!(action, Action::Start(text.to_owned()), "{text}");
+        }
+    }
+
+    #[test]
+    fn wait_works_in_a_fright_as_well() {
+        for text in [
+            "Wait a minute!",
+            "Hang on!",
+            "Hold on a second.",
+            "Stop for a moment.",
+            "No, wait!",
+            "Wait, no!",
+            "Oh no, wait, wait!",
+            "Wait, wait, wait, wait, wait!",
+            "No, hold on!",
+            "नहीं, ठहरो!",
+            "नहीं, एक मिनट रुको!",
+            "ಇಲ್ಲ, ತಡಿ!",
+        ] {
+            assert_eq!(understand(text, &busy()), Said::Pause, "{text}");
         }
     }
 
@@ -1555,11 +1962,53 @@ mod tests {
     }
 
     #[test]
+    fn do_it_is_about_the_guide_only_if_nothing_else_was_asked() {
+        let guided = Now {
+            guided: true,
+            ..Now::default()
+        };
+        let asked = Now {
+            asked: true,
+            ..guided.clone()
+        };
+        // It was asked before the guide began, which goes on.
+        let still_guides = Now {
+            busy: true,
+            ..asked.clone()
+        };
+        for text in [
+            "Do it.",
+            "Okay, do it.",
+            "You do it.",
+            "Can you do that?",
+            "Do it for me.",
+            "आप कर दो",
+            "तुम करो।",
+            "मेरे लिए कर दीजिए",
+            "ನೀವೇ ಮಾಡಿ.",
+        ] {
+            for now in [&guided, &still_guides] {
+                assert_eq!(understand(text, now), Said::DoIt, "{text}");
+            }
+            assert_eq!(understand(text, &asked), request(text), "{text}");
+        }
+        // Without a "do", these are only "you?", "for me" and "by yourself".
+        for text in ["आप?", "तुम", "मेरे लिए", "खुद", "ನೀನೇ", "ನನಗಾಗಿ"]
+        {
+            assert_eq!(understand(text, &guided), request(text), "{text}");
+        }
+    }
+
+    #[test]
     fn a_short_answer_to_a_question_counts() {
         let asked = Now {
             asked: true,
             ..Now::default()
         };
+        // "Shall I turn it off?", "Shall I open it or save it?"
+        for text in ["Turn it off.", "बंद करो", "Open.", "खोलो"] {
+            assert_eq!(understand(text, &asked), request(text), "{text}");
+        }
         for text in ["Okay.", "Okay, now.", "ठीक है।", "ಸರಿ."] {
             assert_eq!(understand(text, &asked), request(text), "{text}");
             assert_eq!(understand(text, &on(false)), Said::Nothing, "{text}");
@@ -1741,6 +2190,7 @@ mod tests {
                 Said::Request {
                     text: text.to_owned(),
                     step: Some(last.clone()),
+                    stops: false,
                 },
                 "{text}"
             );
@@ -1977,6 +2427,12 @@ mod tests {
             (Paused, open(), false, Action::Ignore(Why::NeedsName)),
             (Working, open(), true, tell("Open the mail")),
             (Paused, open(), true, tell("Open the mail")),
+            // Whoever has said "pause" does not want to be looked at. Taking over from
+            // the guide begins with a look.
+            (Working, Said::DoIt, false, Action::DoIt),
+            (Paused, Said::DoIt, false, Action::Ignore(Why::NeedsName)),
+            (Paused, Said::DoIt, true, Action::DoIt),
+            (Idle, Said::DoIt, false, Action::DoIt),
             // One step is taken at once.
             (Idle, said("Scroll down"), false, step("Scroll down")),
             (Idle, said("Copy"), false, step("Copy")),
@@ -1989,11 +2445,11 @@ mod tests {
                 Action::Ignore(Why::NeedsName),
             ),
             (Working, said("Scroll down"), true, tell("Scroll down")),
-            // A step that was said is over in a moment. It can be stopped
-            // while it waits for an answer, and what comes next is not lost.
+            // A step that was said is over in a moment. It can be stopped and
+            // paused while it waits for an answer, and what comes next is not lost.
             (Stepping, Said::Stop, false, Action::Stop),
-            (Stepping, Said::Pause, false, nothing.clone()),
-            (Stepping, Said::Continue, true, nothing.clone()),
+            (Stepping, Said::Pause, false, Action::Pause),
+            (Stepping, Said::Continue, true, Action::Resume),
             (Stepping, said("Scroll down"), false, step("Scroll down")),
             (Stepping, open(), false, start("Open the mail")),
         ] {
@@ -2067,7 +2523,7 @@ mod tests {
 
     #[test]
     fn a_word_from_another_app_leads_to_no_look_at_it() {
-        for action in [Action::Next, Action::Help] {
+        for action in [Action::Next, Action::Help, Action::DoIt] {
             assert_eq!(action.heard_elsewhere(), Action::Ignore(Why::Elsewhere));
         }
         for action in [Action::Stop, Action::Pause, Action::Repeat, Action::Clear] {
@@ -2093,7 +2549,14 @@ mod tests {
         }
         for (text, action) in [
             ("Stop.", Action::Stop),
+            ("No, stop it!", Action::Stop),
             ("Wait.", Action::Pause),
+            // Something to write down, and an answer to "shall I leave it on?"
+            (
+                "Tell him: stop, that is my chair.",
+                Action::Tell("Tell him: stop, that is my chair.".to_owned()),
+            ),
+            ("Turn it off.", Action::Tell("Turn it off.".to_owned())),
             ("…", Action::Ignore(Why::Nothing)),
             // Speech models write this when there was only noise.
             ("Thank you.", Action::Ignore(Why::Nothing)),

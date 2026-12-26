@@ -326,7 +326,7 @@ impl ControlHands {
         self.move_to(at).await?;
         self.access
             .run(move |platform| {
-                // The control may have moved under the bar.
+                // The control may have moved under the agent or its card.
                 if platform.apps.ours_at(at)? == Some(true) {
                     return Err(PlatformError::OwnWindow);
                 }
@@ -387,7 +387,7 @@ impl ControlHands {
         self.access
             .run(move |platform| {
                 // Every time, because typing can move to another field, and the
-                // user may click into the bar to say something.
+                // user may click into the card to say something.
                 refuse_our_window(platform)?;
                 refuse_secrets(platform)?;
                 platform.input.type_text(&piece)
@@ -423,7 +423,7 @@ pub fn leave_our_window(platform: &Platform) -> Result<()> {
     platform.apps.leave_ours()
 }
 
-/// Nothing that Sky-Dev writes belongs into its own bar. The user has gone there
+/// Nothing that Sky-Dev writes belongs into its own card. The user has gone there
 /// to say something.
 fn refuse_our_window(platform: &Platform) -> Result<()> {
     if platform.apps.ours_in_front()? {

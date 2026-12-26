@@ -1,12 +1,43 @@
 # Third-party notices
 
-No third-party source code has been copied into this repository.
+No third-party source code has been copied into this repository. It does hold a small
+model and a dictionary by others, in the folder
+[crates/wake/model](crates/wake/model/README.md). Sky-Dev hears its name with them, so the
+installer brings them along.
 
 The packages Sky-Dev depends on are listed in `Cargo.lock` and
 `apps/desktop/package-lock.json`. The licences of everything that is inside the
 installed app come with it: open the settings, then **General**, then
 **Open-source licences**. `apps/desktop/scripts/licences.mjs` puts them together
 for each build, and stops the build if it finds a licence that is not allowed.
+
+## Hearing the name
+
+The program contains [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), under the
+Apache License 2.0, and [ONNX Runtime](https://github.com/microsoft/onnxruntime) by
+Microsoft, under the MIT licence. Both come ready-made from the release of sherpa-onnx,
+and more than forty other parts are in them. The page in the app names each one with its
+licence. None is under the GPL.
+
+Two more things come along as files:
+
+- [sherpa-onnx-kws-zipformer-zh-en-3M](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models),
+  the model, under the Apache License 2.0
+- the [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) by Carnegie Mellon
+  University, under [its own licence](crates/wake/model/en.phone.licence.txt), which is like
+  the BSD licence with two conditions
+
+## Taking its own voice out of the microphone
+
+The program contains these two, both written in Rust:
+
+- [sonora](https://github.com/dignifiedquire/sonora), under the BSD licence with three
+  conditions. It is the echo canceller of Google's [WebRTC](https://webrtc.org), carried
+  over to Rust, and has parts of RNNoise, PFFFT and Takuya Ooura's FFT in it. WebRTC also
+  comes with a [grant of patents](https://webrtc.googlesource.com/src/+/refs/heads/main/PATENTS)
+  from Google.
+- [earshot](https://github.com/pykeio/earshot), which tells voices from other sound, under
+  the MIT licence. Its small model is part of the code.
 
 ## Speech to text on this computer
 

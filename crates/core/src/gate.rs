@@ -6,7 +6,10 @@
 use serde::{Deserialize, Serialize};
 use sky_platform::{Element, Key, asks_for_a_code, names_a_secret, without_harmless_codes};
 
-use crate::action::{Action, ClickKind};
+use crate::{
+    action::{Action, ClickKind},
+    digits::{digit_named, digits_in},
+};
 
 /// What the rules say about a step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,22 +102,20 @@ impl Risk {
 
     /// Whether a spoken yes can allow it, together with a number that only somebody at
     /// the screen can read. What cannot be undone, costs money, opens an account or
-    /// takes away protection needs a hand at the computer.
+    /// takes away protection needs a hand at the computer. So does what nobody can tell:
+    /// it may be one of these.
     pub(crate) const fn can_be_allowed_aloud(self) -> bool {
         match self {
-            Self::Send
-            | Self::Close
-            | Self::SystemSettings
-            | Self::Overwrite
-            | Self::Unclear
-            | Self::Unchecked => true,
+            Self::Send | Self::Close | Self::SystemSettings | Self::Overwrite => true,
             Self::Delete
             | Self::Pay
             | Self::Credentials
             | Self::PowerOff
             | Self::Protection
             | Self::Terminal
-            | Self::Shell => false,
+            | Self::Shell
+            | Self::Unclear
+            | Self::Unchecked => false,
         }
     }
 
@@ -320,6 +321,8 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         {
             Risk::Unclear
         }
+        // The last button of a purchase may only be called "Submit".
+        Risk::Send if contains_any(target.window, CHECKOUTS) => Risk::Pay,
         // "Accept" lets somebody in there.
         Risk::Unclear if contains_any(target.app, WAYS_IN_APPS) => Risk::Protection,
         // It shows what is in there.
@@ -892,26 +895,88 @@ pub(crate) fn asks_for_a_secret(question: &str, fields: &[Element]) -> bool {
 }
 
 /// Whether a text looks like nothing but a password, a key or a code: "482 913",
-/// "G-482913", "hunter2". As a wish it would mean nothing.
+/// "G-482913", "hunter2". As a wish it would mean nothing. It may also have been said:
+/// "Four, eight, two, nine, one, three."
 #[must_use]
 pub fn is_a_bare_secret(text: &str) -> bool {
     /// "42" and "A4" may be meant.
     const SHORTEST: usize = 4;
+    // Speech-to-text ends everything like a sentence, and writes a pause as a comma.
+    let parts: Vec<&str> = text
+        .split_whitespace()
+        .flat_map(one_by_one)
+        .map(|part| part.trim_matches(MARKS_AROUND_A_WORD))
+        .filter(|part| !part.is_empty())
+        .collect();
     let is_plain = |character: char| character.is_alphanumeric() || "-_".contains(character);
-    let looks_like_one = |word: &str| {
-        word.chars().all(is_plain) && word.chars().any(|character| character.is_ascii_digit())
+    let looks_like_one = |part: &str| {
+        part.chars().all(is_plain) && part.chars().any(char::is_numeric) && !is_an_amount(part)
+    };
+    let length_of = |part: &&str| {
+        if is_a_digit_said(part) {
+            1
+        } else {
+            part.chars().filter(|c| c.is_alphanumeric()).count()
+        }
+    };
+    let is_a_code = || {
+        parts
+            .iter()
+            .all(|part| is_a_digit_said(part) || looks_like_one(part))
+            // "Oh, oh, oh, oh!"
+            && parts
+                .iter()
+                .any(|part| digit_named(part).is_some() || looks_like_one(part))
+            && !is_a_time(&parts)
     };
     // Most sites want a sign in a password: "P@ssw0rd". Addresses have a dot.
     let is_one_with_a_sign = || {
-        let has = |kind: fn(char) -> bool| text.trim().chars().any(kind);
-        text.trim().chars().count() >= 8
+        let text = text.trim().trim_end_matches(['.', '।']);
+        let has = |kind: fn(char) -> bool| text.chars().any(kind);
+        text.chars().count() >= 8
             && has(char::is_alphabetic)
-            && has(|character| character.is_ascii_digit())
+            && has(char::is_numeric)
             && has(|character| "@#$%&!*?".contains(character))
             && !has(|character| character.is_whitespace() || character == '.')
     };
-    text.chars().filter(|c| c.is_alphanumeric()).count() >= SHORTEST
-        && (text.split_whitespace().all(looks_like_one) || is_one_with_a_sign())
+    parts.iter().map(length_of).sum::<usize>() >= SHORTEST && (is_a_code() || is_one_with_a_sign())
+}
+
+/// "4,8,2,9" and "four-eight-two-nine" are digits that somebody has said one after the other.
+/// "1,000" and "sk-ant" are not.
+fn one_by_one(word: &str) -> impl Iterator<Item = &str> {
+    const BETWEEN: [char; 2] = [',', '-'];
+    let is_one = |part: &str| {
+        let is_a_figure = part.chars().count() == 1 && digits_in(part).count() == 1;
+        part.is_empty() || is_a_figure || is_a_digit_said(part)
+    };
+    let are_digits = word.split(BETWEEN).all(is_one);
+    word.split(move |mark| are_digits && BETWEEN.contains(&mark))
+}
+
+/// Whether a word is the name of a digit, or is said in the middle of a code: "double four".
+fn is_a_digit_said(word: &str) -> bool {
+    digit_named(word).is_some() || BETWEEN_DIGITS.contains(&word.to_lowercase().as_str())
+}
+
+/// Whether a number is only the answer to "when" or "how much": "10th", "11pm", "50kg".
+fn is_an_amount(word: &str) -> bool {
+    /// A longer one is a code.
+    const LONGEST: usize = 4;
+    let number = word.trim_end_matches(char::is_alphabetic);
+    let unit = word.strip_prefix(number).unwrap_or_default();
+    (1..=LONGEST).contains(&number.chars().count())
+        && number.chars().all(char::is_numeric)
+        && BEHIND_A_NUMBER.contains(&unit.to_lowercase().as_str())
+}
+
+/// "10 30" is what somebody says for a time.
+fn is_a_time(parts: &[&str]) -> bool {
+    let is_below = |part: &str, limit: u8| part.parse::<u8>().is_ok_and(|number| number < limit);
+    matches!(parts, [hour, minute] if hour.len() <= 2
+        && minute.len() == 2
+        && is_below(hour, 24)
+        && is_below(minute, 60))
 }
 
 fn is_settings(target: &Target) -> bool {
@@ -923,6 +988,9 @@ fn is_settings(target: &Target) -> bool {
 /// The most serious thing a label promises. What a button does is mostly at the
 /// beginning of its name: "Play Run the World" runs nothing.
 fn risk_of(label: &str) -> Option<Risk> {
+    let sends_money = label.contains(['$', '€', '£', '₹'])
+        || contains_any(label, &["money", "order", "payment", "transaction"]);
+    let sends_a_secret = names_a_secret(label);
     let risk = RISKY_WORDS
         .iter()
         .find(|(_, risky)| contains_any(label, risky))
@@ -974,7 +1042,14 @@ fn risk_of(label: &str) -> Option<Risk> {
     let is_clear = is_a_window
         && !begins_with(rest, HARMLESS_NAMES)
         && (promises(rest) || is_a_short_promise());
-    Some(if is_clear { risk } else { Risk::Unclear })
+    Some(match risk {
+        _ if !is_clear => Risk::Unclear,
+        // "Send ₹500" and "Submit order"
+        Risk::Send if sends_money => Risk::Pay,
+        // "Submit OTP"
+        Risk::Send if sends_a_secret => Risk::Credentials,
+        risk => risk,
+    })
 }
 
 fn is_office(target: &Target) -> bool {
@@ -1055,6 +1130,8 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "exit all positions",
             "close position",
             "close all positions",
+            "approve payment",
+            "approve transaction",
         ],
     ),
     (
@@ -1106,7 +1183,6 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "video call",
             "share now",
             "rsvp",
-            "approve",
             "deploy",
         ],
     ),
@@ -1126,6 +1202,8 @@ const RISKY_WORDS: &[(Risk, &[&str])] = &[
             "grant access",
             "grant permission",
             "verify",
+            // Often a sign-in on another device.
+            "approve",
         ],
     ),
     (
@@ -1403,6 +1481,9 @@ const PAPERS: &[&str] = &[
     "visa type",
 ];
 
+/// What the last page of a purchase is called.
+const CHECKOUTS: &[&str] = &["billing", "checkout", "payment", "payments"];
+
 const PAYMENT_FIELDS: &[&str] = &[
     "card number",
     "credit card",
@@ -1457,6 +1538,21 @@ const ADDRESSES: &[&str] = &[
 const OTHER_PINS: &[&str] = &[
     "atm", "bank", "card", "digit", "got", "login", "payment", "received", "send", "sent", "sim",
     "sms", "texted", "upi",
+];
+
+/// What a sentence or a pause leaves on a word. A sign such as "₹" or "%" is not among them:
+/// it makes a number an amount.
+const MARKS_AROUND_A_WORD: [char; 14] = [
+    '.', ',', '!', '?', ';', ':', '…', '।', '"', '\'', '“', '”', '‘', '’',
+];
+
+/// What people say between the digits of a code: "double four, oh, seven".
+const BETWEEN_DIGITS: &[&str] = &["double", "oh", "triple", "ट्रिपल", "डबल", "ಟ್ರಿಪಲ್", "ಡಬಲ್"];
+
+/// What stands behind a number that is no code.
+const BEHIND_A_NUMBER: &[&str] = &[
+    "am", "cm", "g", "gb", "k", "kb", "kg", "km", "l", "m", "mb", "min", "ml", "mm", "nd", "p",
+    "pm", "rd", "st", "tb", "th",
 ];
 
 const PINS: &[&str] = &[
@@ -1887,6 +1983,71 @@ mod tests {
                 ..Target::default()
             },
         )
+    }
+
+    #[test]
+    fn a_voice_allows_nothing_that_may_cost_money_or_cannot_be_undone() {
+        let can_be_said = |app: &str, window: &str, label: &str| {
+            let element = element("button", label);
+            let target = Target {
+                app,
+                window,
+                element: Some(&element),
+                ..Target::default()
+            };
+            let click = Action::Click {
+                kind: ClickKind::Single,
+                place: Place::Element(1),
+            };
+            match judge(&click, &target) {
+                Verdict::Ask(risk) => risk.can_be_allowed_aloud(),
+                verdict => panic!("{label}: {verdict:?}"),
+            }
+        };
+        for (app, label) in [
+            ("Mail", "Send"),
+            ("Mail", "Send now"),
+            ("Chrome", "Post"),
+            ("Chrome", "Submit your application"),
+            ("Notepad", "Save"),
+            ("Notepad", "Replace the file"),
+            ("Notepad", "Close"),
+            ("SystemSettings", "Bluetooth"),
+        ] {
+            assert!(can_be_said(app, "", label), "{label}");
+        }
+        for label in [
+            "Delete",
+            "Pay now",
+            "Sign in",
+            "Shut down",
+            // The last button of a purchase or of a deletion is often called like this.
+            "Yes",
+            "OK",
+            "Confirm",
+            "Continue",
+            "Accept",
+            "Book",
+            "Checkout",
+            // These send as well.
+            "Send money",
+            "Send ₹500",
+            "Submit order",
+            "Submit your payment",
+            "Approve payment",
+            "Approve",
+            "Approve sign-in",
+            "Submit OTP",
+        ] {
+            assert!(!can_be_said("Chrome", "Shop", label), "{label}");
+        }
+        for window in ["Checkout - Shop", "Payment | Bank"] {
+            assert!(!can_be_said("Chrome", window, "Submit"), "{window}");
+        }
+        // Whatever only the Decider has doubts about, and whatever nobody could check.
+        for risk in [Risk::Unclear, Risk::Unchecked] {
+            assert!(!risk.can_be_allowed_aloud(), "{risk:?}");
+        }
     }
 
     #[test]
@@ -2447,6 +2608,28 @@ mod tests {
             "G-482913",
             "hunter2",
             "sk-ant-api03-Ab_9",
+            "P@ssw0rd",
+            // The same, said aloud.
+            "482913.",
+            "4, 8, 2, 9, 1, 3.",
+            "4,8,2,9,1,3",
+            "4. 8. 2. 9.",
+            "4-8-2-9.",
+            "48, 29, 13.",
+            "“482 913”",
+            "Hunter2.",
+            "four eight two nine one three",
+            "Four, eight, two, nine, one, three.",
+            "Four. Eight. Two. Nine.",
+            "four-eight-two-nine",
+            "Double four, oh, seven.",
+            "४८२९१३।",
+            "४८२ ९१३",
+            "चार, आठ, दो, नौ, एक, तीन।",
+            "फोर एट टू नाइन वन थ्री",
+            "೪೮೨೯೧೩.",
+            "ನಾಲ್ಕು ಎಂಟು ಎರಡು ಒಂಬತ್ತು ಒಂದು ಮೂರು.",
+            "ಡಬಲ್ ಫೋರ್ ಸೆವೆನ್ ಒನ್",
         ] {
             assert!(is_a_bare_secret(text), "{text}");
         }
@@ -2461,6 +2644,35 @@ mod tests {
             "10:30",
             "mp3 to mp4",
             "example2.com",
+            // Short answers, as they are said.
+            "42.",
+            "7 30",
+            "7 30.",
+            "10:30.",
+            "10 30.",
+            "In 1985.",
+            "10th.",
+            "The 25th.",
+            "11pm.",
+            "100km.",
+            "1080p",
+            "1,000.",
+            "10,00,000",
+            "₹5000",
+            "$4,829.",
+            "3.1415",
+            "24/7.",
+            "One, two, three.",
+            "Three or four.",
+            "Yes, four seven.",
+            "Ten thirty.",
+            "One time, two times.",
+            "Oh, oh, oh, oh!",
+            "दो-तीन।",
+            "एक, दो, तीन।",
+            "चार बजे।",
+            "ಎರಡು ಮೂರು.",
+            "ಹತ್ತು ಗಂಟೆಗೆ.",
         ] {
             assert!(!is_a_bare_secret(text), "{text}");
         }

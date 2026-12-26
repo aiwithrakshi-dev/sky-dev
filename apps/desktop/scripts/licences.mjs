@@ -38,8 +38,39 @@ const ALLOWED = [
 ];
 
 /**
- * What others wrote that is inside a Rust package, without a word about it there.
- * A new package with code in C may belong here too.
+ * What is in the app, but in no package: files that the installer brings along, as
+ * "resources" in tauri.conf.json says.
+ */
+export const FILES = [
+  {
+    name: "sherpa-onnx-kws-zipformer-zh-en-3M",
+    version: "2025-12-20",
+    licence: "Apache-2.0",
+    address: "https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models",
+    folder: path.join(ROOT, "crates/wake/model"),
+  },
+];
+
+/** What comes without the licence that its authors have put on it elsewhere. */
+const FORGOTTEN = {
+  earshot: () => usual("MIT", "2025-2026 pyke.io"),
+  "sherpa-onnx-kws-zipformer-zh-en-3M": () => usual("Apache-2.0"),
+  "sonora-aec3": () => usual("sonora"),
+};
+
+/** Parts with the Apache License. It names nobody, so all of them share one text. */
+const apache = (parts) =>
+  Object.entries(parts).map(([name, address]) => ({
+    name,
+    licence: "Apache-2.0",
+    address,
+    textIn: () => usual("Apache-2.0"),
+  }));
+
+/**
+ * What others made that is inside a package, without a word about it there. A new
+ * package with code in C may belong here too. Nobody compares these licences with
+ * ALLOWED, so read them before you add something.
  */
 const INSIDE = {
   "libsqlite3-sys": [
@@ -48,6 +79,283 @@ const INSIDE = {
       licence: "public domain",
       address: "https://sqlite.org",
       textIn: () => usual("SQLite"),
+    },
+  ],
+  "sherpa-onnx-kws-zipformer-zh-en-3M": [
+    {
+      name: "CMU Pronouncing Dictionary",
+      licence: "BSD-2-Clause",
+      address: "https://github.com/cmusphinx/cmudict",
+      textIn: (folder) => read(path.join(folder, "en.phone.licence.txt")),
+    },
+  ],
+  // Ready-made libraries in C++. What is in those of 2.0.4 is known from the names of the
+  // files in them, and from the source code of each part. Look again when there is a new
+  // version. Before 2.0.0 they had espeak-ng in them, which is under the GPL.
+  "sherpa-onnx-sys": [
+    ...apache({
+      Abseil: "https://github.com/abseil/abseil-cpp",
+      CATT: "https://github.com/abjadai/catt",
+      FlatBuffers: "https://github.com/google/flatbuffers",
+      "Hugging Face Transformers": "https://github.com/huggingface/transformers",
+      icefall: "https://github.com/k2-fsa/icefall",
+      k2: "https://github.com/k2-fsa/k2",
+      Kaldi: "https://github.com/kaldi-asr/kaldi",
+      "kaldi-decoder": "https://github.com/k2-fsa/kaldi-decoder",
+      "kaldi-hmm-gmm": "https://github.com/csukuangfj/kaldi-hmm-gmm",
+      "kaldi-native-fbank": "https://github.com/csukuangfj/kaldi-native-fbank",
+      kaldi_native_io: "https://github.com/csukuangfj/kaldi_native_io",
+      kaldifst: "https://github.com/k2-fsa/kaldifst",
+      // Its NOTICE is only about its packages for Python.
+      ONNX: "https://github.com/onnx/onnx",
+      OpenFst: "https://www.openfst.org",
+      "simple-sentencepiece": "https://github.com/pkufool/simple-sentencepiece",
+      TensorFlow: "https://github.com/tensorflow/tensorflow",
+    }),
+    // Libraries that sherpa-onnx is made with.
+    {
+      name: "Darts-clone",
+      licence: "BSD-2-Clause",
+      address: "https://github.com/s-yata/darts-clone",
+      textIn: () => usual("BSD-2-Clause", "2008-2014, Susumu Yata. All rights reserved."),
+    },
+    {
+      name: "hclust-cpp",
+      licence: "BSD-2-Clause",
+      address: "https://github.com/cdalitz/hclust-cpp",
+      textIn: () =>
+        usual("BSD-2-Clause", "2011 Daniel Müllner", "2018 Christoph Dalitz. All rights reserved."),
+    },
+    {
+      name: "KISS FFT",
+      licence: "BSD-3-Clause",
+      address: "https://github.com/mborgerding/kissfft",
+      textIn: () => usual("BSD-3-Clause", "2003-2010 Mark Borgerding. All rights reserved."),
+    },
+    {
+      name: "ThreadPool",
+      licence: "Zlib",
+      address: "https://github.com/progschj/ThreadPool",
+      textIn: () => usual("Zlib", "2012 Jakob Progsch, Václav Zeman"),
+    },
+    {
+      name: "Unicode data",
+      licence: "Unicode-DFS-2015",
+      address: "https://www.unicode.org/ucd/",
+      textIn: () => usual("Unicode-data"),
+    },
+    {
+      name: "utf8proc",
+      licence: "MIT",
+      address: "https://github.com/JuliaStrings/utf8proc",
+      textIn: () =>
+        usual(
+          "MIT",
+          "2014-2021 by Steven G. Johnson, Jiahao Chen, Tony Kelman, Jonas Fonseca, and other contributors listed in the git history",
+          "2009, 2013 Public Software Group e. V., Berlin, Germany",
+        ),
+    },
+    // ONNX Runtime, and libraries that it is made with. sherpa-onnx uses two of them itself.
+    {
+      name: "ONNX Runtime",
+      licence: "MIT",
+      address: "https://github.com/microsoft/onnxruntime",
+      // Its licence only names the first. The others wrote single files.
+      textIn: () =>
+        usual(
+          "MIT",
+          "Microsoft Corporation",
+          "2019, 2022, Oracle and/or its affiliates. All rights reserved.",
+          "Intel Corporation. All rights reserved.",
+          "2023 NVIDIA Corporation",
+          "2024 Arm Limited and/or its affiliates",
+        ),
+    },
+    {
+      name: "Boost.Mp11",
+      licence: "BSL-1.0",
+      address: "https://github.com/boostorg/mp11",
+      textIn: () => usual("BSL-1.0"),
+    },
+    {
+      name: "cpuinfo",
+      licence: "BSD-2-Clause",
+      address: "https://github.com/pytorch/cpuinfo",
+      textIn: () =>
+        usual(
+          "BSD-2-Clause",
+          "2019 Google LLC",
+          "2017-2018 Facebook Inc.",
+          "2012-2017 Georgia Institute of Technology",
+          "2010-2012 Marat Dukhan. All rights reserved.",
+        ),
+    },
+    {
+      name: "date",
+      licence: "MIT",
+      address: "https://github.com/HowardHinnant/date",
+      textIn: () =>
+        usual(
+          "MIT",
+          "2015, 2016, 2017 Howard Hinnant",
+          "2016 Adrian Colomitchi",
+          "2017 Florian Dang",
+          "2017 Paul Thompson",
+          "2018, 2019 Tomasz Kamiński",
+          "2019 Jiangang Zhuang",
+        ),
+    },
+    {
+      name: "Eigen",
+      licence: "MPL-2.0",
+      address: "https://gitlab.com/libeigen/eigen",
+      textIn: () => usual("MPL-2.0"),
+    },
+    {
+      name: "GSL",
+      licence: "MIT",
+      address: "https://github.com/microsoft/GSL",
+      textIn: () => usual("MIT", "2015 Microsoft Corporation. All rights reserved."),
+    },
+    {
+      name: "JSON for Modern C++",
+      licence: "MIT",
+      address: "https://github.com/nlohmann/json",
+      textIn: () =>
+        usual(
+          "MIT",
+          "2013-2025 Niels Lohmann",
+          "2009 Florian Loitsch",
+          "2008-2009 Björn Hoehrmann",
+        ),
+    },
+    {
+      name: "Protocol Buffers",
+      licence: "BSD-3-Clause",
+      address: "https://github.com/protocolbuffers/protobuf",
+      textIn: () => usual("Protobuf"),
+    },
+    {
+      name: "RE2",
+      licence: "BSD-3-Clause AND dtoa",
+      address: "https://github.com/google/re2",
+      textIn: () => usual("RE2"),
+    },
+    {
+      name: "SafeInt",
+      licence: "MIT",
+      address: "https://github.com/dcleblanc/SafeInt",
+      textIn: () => usual("MIT", "2018 Microsoft"),
+    },
+    {
+      name: "Windows Implementation Libraries",
+      licence: "MIT",
+      address: "https://github.com/microsoft/wil",
+      textIn: () => usual("MIT", "Microsoft Corporation. All rights reserved."),
+    },
+    // Single files and functions that all of these have taken from elsewhere.
+    {
+      name: "Caffe2",
+      licence: "Apache-2.0",
+      address: "https://github.com/facebookarchive/caffe2",
+      // The Apache License asks to pass on a NOTICE.
+      textIn: async () => `${await usual("Apache-2.0")}\n\nNOTICE:\n\n${await usual("Caffe2")}`,
+    },
+    {
+      name: "dlfcn-win32",
+      licence: "MIT",
+      address: "https://github.com/dlfcn-win32/dlfcn-win32",
+      textIn: () =>
+        usual(
+          "MIT",
+          "2007 Ramiro Polla",
+          '2015 Tiancheng "Timothy" Gu',
+          "2019 Pali Rohár",
+          "2020 Ralf Habacker",
+        ),
+    },
+    {
+      name: "g3log",
+      licence: "Unlicense",
+      address: "https://github.com/KjellKod/g3log",
+      textIn: () => usual("Unlicense"),
+    },
+    {
+      name: "Half floats by Fabian Giesen",
+      licence: "BSD without conditions",
+      address: "https://gist.github.com/rygorous/2156668",
+      textIn: () => usual("Half-floats"),
+    },
+    {
+      name: "libc++",
+      licence: "MIT",
+      address: "https://github.com/llvm/llvm-project",
+      textIn: () => usual("MIT", "2009-2014 by the contributors listed in CREDITS.TXT"),
+    },
+    {
+      name: "LLVM",
+      licence: "NCSA",
+      address: "https://github.com/llvm/llvm-project",
+      textIn: () => usual("LLVM"),
+    },
+    {
+      name: "MurmurHash3 as in scikit-learn",
+      licence: "BSD-3-Clause",
+      address: "https://github.com/scikit-learn/scikit-learn",
+      textIn: () =>
+        usual("BSD-3-Clause", "2007-2026 The scikit-learn developers. All rights reserved."),
+    },
+    {
+      name: "Pillow",
+      licence: "HPND",
+      address: "https://github.com/python-pillow/Pillow",
+      textIn: () => usual("Pillow"),
+    },
+    {
+      name: "Supertonic",
+      licence: "MIT",
+      address: "https://github.com/supertone-inc/supertonic",
+      textIn: () => usual("MIT", "2025 Supertone Inc."),
+    },
+    {
+      name: "Whisper",
+      licence: "MIT",
+      address: "https://github.com/openai/whisper",
+      textIn: () => usual("MIT", "2022 OpenAI"),
+    },
+    {
+      name: "whisper.cpp and ggml",
+      licence: "MIT",
+      address: "https://github.com/ggml-org/whisper.cpp",
+      textIn: () => usual("MIT", "2023-2024 The ggml authors"),
+    },
+    {
+      name: "XNNPACK",
+      licence: "BSD-3-Clause",
+      address: "https://github.com/google/XNNPACK",
+      textIn: () => usual("XNNPACK"),
+    },
+  ],
+  "sonora-agc2": [
+    {
+      name: "RNNoise",
+      licence: "BSD-3-Clause AND BSD-2-Clause",
+      address: "https://github.com/xiph/rnnoise",
+      textIn: () => usual("RNNoise"),
+    },
+  ],
+  "sonora-fft": [
+    {
+      name: "Ooura FFT",
+      licence: "free for any purpose",
+      address: "https://www.kurims.kyoto-u.ac.jp/~ooura/fft.html",
+      textIn: () => usual("Ooura"),
+    },
+    {
+      name: "PFFFT",
+      licence: "NCL",
+      address: "https://bitbucket.org/jpommier/pffft",
+      textIn: () => usual("PFFFT"),
     },
   ],
   "webview2-com-sys": [
@@ -148,15 +456,16 @@ const read = async (file) =>
     .replace(/^\s*\n/, "")
     .trimEnd();
 
-/** The usual text of a licence, for something that comes without one. */
-async function usual(licence, holders) {
+/** The usual text of a licence, for something that comes without one. Each holder gets a line. */
+async function usual(licence, ...holders) {
   const file = path.join(import.meta.dirname, "licences", `${licence}.txt`);
   if (!existsSync(file)) {
     throw new Problem(
       `A package under ${licence} comes without the text of it. Put the text into scripts/licences/${licence}.txt.`,
     );
   }
-  return (await read(file)).replace("{holders}", holders);
+  const lines = (line) => holders.map((holder) => line.replace("{holders}", holder)).join("\n");
+  return (await read(file)).replace(/^.*\{holders\}.*$/m, lines).replace(/^\s*\n/, "");
 }
 
 /** Every file in a folder and further inside, such as "src/lib.rs". */
@@ -183,7 +492,7 @@ const shortNames = (expression) =>
 const words = (text) => text.replace(/\s+/g, " ");
 
 /** All that a package says about licences: its own, and those of code from others in it. */
-export async function textOf({ licence, address, folder, authors = [] }) {
+export async function textOf({ name, licence, address, folder, authors = [] }) {
   const files = (await filesIn(folder))
     .filter((file) => ABOUT_LICENCES.test(file) && !NO_TEXT.test(file))
     .sort();
@@ -199,8 +508,9 @@ export async function textOf({ licence, address, folder, authors = [] }) {
   // Some files only say "MIT OR Apache-2.0". Every real licence speaks of a warranty.
   if (!texts.some(({ text }) => /warrant/i.test(text))) {
     const names = authors.map((author) => author.replace(/ *<.*>/, "")).join(", ");
-    for (const name of chosen) {
-      texts.push({ title: name, text: await usual(name, names || `the authors of ${address}`) });
+    for (const one of chosen) {
+      const text = FORGOTTEN[name]?.() ?? usual(one, names || `the authors of ${address}`);
+      texts.push({ title: one, text: await text });
     }
   }
   texts.push(...(await Promise.all(files.filter((file) => !isOwn(file)).map(load))));
@@ -300,8 +610,8 @@ function rust(triple) {
   return { version: line("release"), packages: inProgram(JSON.parse(metadata)) };
 }
 
-/** A package with its text, and what others wrote inside it with theirs. */
-async function partsOf(one) {
+/** A package with its text, and what others made inside it with theirs. */
+export async function partsOf(one) {
   const inside = (INSIDE[one.name] ?? []).map(async ({ name, licence, address, textIn }) => ({
     name: `${name}, in ${one.name}`,
     version: one.version,
@@ -325,7 +635,7 @@ async function main() {
     return;
   }
 
-  const packages = [...program.packages, ...inPages()];
+  const packages = [...program.packages, ...inPages(), ...FILES];
   const objections = packages.map(objection).filter(Boolean);
   if (objections.length > 0) throw new Problem(objections.join("\n"));
 

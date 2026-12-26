@@ -17,6 +17,8 @@ import { OutcomeText, useAction } from "./useAction";
 
 /** How often it looks how far a download is. */
 const LOOK_EVERY_MS = 500;
+/** The largest model. It gets 38 of 100 words wrong, and the others all of them. */
+const KNOWS_SOME_HINDI = "small";
 
 /** Speech recognition on this computer: getting a model for it and using it. */
 export function SpeechHere({ onChange }: { onChange: () => Promise<unknown> }) {
@@ -103,6 +105,13 @@ export function SpeechHere({ onChange }: { onChange: () => Promise<unknown> }) {
         <p className="mt-3 text-sm">
           You talk to Sky-Dev in Kannada, and these models do not know it well enough. Use
           ElevenLabs under Voice, or a Transcriber below.
+        </p>
+      )}
+      {status?.problem === null && language === "hindi" && status.model !== KNOWS_SOME_HINDI && (
+        <p className="mt-3 text-sm">
+          You talk to Sky-Dev in Hindi, and only the largest of these models knows some of it. With
+          the other two, nearly every word is wrong. Use the largest one, ElevenLabs under Voice, or
+          a Transcriber below.
         </p>
       )}
       <OutcomeText outcome={download.outcome} />

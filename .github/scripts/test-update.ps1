@@ -97,7 +97,7 @@ Wait-For 'Sky-Dev has not looked for a newer version yet.'
 if ((Get-Switch 'Look for updates once a day').Current.ToggleState -ne 'On') {
   throw 'It does not look for updates by itself'
 }
-$setting = 'Listen as soon as the bar opens'
+$setting = 'Look for updates once a day'
 if ((Get-Switch $setting).Current.ToggleState -ne 'On') { throw 'There are old settings left' }
 (Get-Switch $setting).Toggle()
 

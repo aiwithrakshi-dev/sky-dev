@@ -67,10 +67,15 @@ pub trait Transcriber: Send + Sync {
     ) -> Result<Transcript>;
 }
 
-/// Says text aloud.
+/// Turns text into speech.
 #[async_trait::async_trait]
 pub trait Speaker: Send + Sync {
-    /// Returns when the text has been said. `cancel` ends it in the middle of
-    /// a word, which is not an error.
-    async fn speak(&self, text: &str, cancel: &CancellationToken) -> Result<()>;
+    /// `on_sound` gets the samples as they are made, one channel at 24 kHz. Returns when
+    /// all of them were handed over. After `cancel` there are no more.
+    async fn speak(
+        &self,
+        text: &str,
+        on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
+        cancel: &CancellationToken,
+    ) -> Result<()>;
 }

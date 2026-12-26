@@ -10,6 +10,8 @@ interface Props {
   task: Task;
   text: string;
   onText: (change: (text: string) => string) => void;
+  /** The keyboard is in the line now, or something has been typed there. */
+  onUse: (isTyping: boolean) => void;
   /** Something is on its way already. */
   busy: boolean;
   /** Grows each time that the user asks for the line. */
@@ -23,7 +25,7 @@ export const asksInWords = ({ question }: Task) =>
   question !== null && question.permission === null && question.budget === null;
 
 /** One line to type in. Enter sends it. */
-export function TypeLine({ task, text, onText, busy, asked, onSend }: Props) {
+export function TypeLine({ task, text, onText, onUse, busy, asked, onSend }: Props) {
   const box = useRef<HTMLTextAreaElement>(null);
   const running = isRunning(task);
   const guides = running && task.mode === "guide";
@@ -89,9 +91,15 @@ export function TypeLine({ task, text, onText, busy, asked, onSend }: Props) {
         disabled={isTheirs}
         className="field-sizing-content max-h-24 min-w-0 flex-1 resize-none rounded-2xl bg-transparent px-4 py-3 text-[15px] leading-5 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
         value={text}
+        onFocus={() => {
+          onUse(false);
+        }}
         onChange={(event) => {
           const typed = event.target.value;
-          if (typed !== "") holdOn();
+          if (typed !== "") {
+            holdOn();
+            onUse(true);
+          }
           onText(() => typed);
         }}
         onPointerDown={holdOn}

@@ -3,9 +3,13 @@
 pub enum WakeError {
     #[error("Type a name first, such as “Hey Jarvis”.")]
     Empty,
-    #[error("There are no letters in this name. Type one that people can say, such as “Hey Jarvis”.")]
+    #[error(
+        "There are no letters in this name. Type one that people can say, such as “Hey Jarvis”."
+    )]
     NoLetters,
-    #[error("Sky-Dev can only read names in English, Hindi or Kannada letters. Type it in one of these.")]
+    #[error(
+        "Sky-Dev can only read names in English, Hindi or Kannada letters. Type it in one of these."
+    )]
     Script,
     #[error(
         "This name is so short that Sky-Dev would hear it all the time. Put “Hey” before it, or choose a longer one."
@@ -21,7 +25,9 @@ pub enum WakeError {
         "Sky-Dev cannot listen for its name on this kind of computer. Click it or use the talk shortcut instead."
     )]
     WrongSystem,
-    #[error("The files that Sky-Dev needs to hear its name are missing or damaged. Install Sky-Dev again.")]
+    #[error(
+        "The files that Sky-Dev needs to hear its name are missing or damaged. Install Sky-Dev again."
+    )]
     Files,
     #[error("Sky-Dev could not start to listen for its name. Restart Sky-Dev, then try again.")]
     Broken,

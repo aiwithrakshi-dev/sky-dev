@@ -222,7 +222,8 @@ impl Client {
     /// Says a text in `language`, which is "en", "hi" or "kn". The text has to
     /// be in that language already. `on_sound` gets the samples as they
     /// arrive, one channel at 24 kHz. After an error, it may have got the
-    /// beginning. Only for ElevenLabs.
+    /// beginning. If `cancel` comes after that, it is no error, because the text
+    /// has to be paid for all the same. Only for ElevenLabs.
     ///
     /// Keep the client: it remembers which model the account can use.
     pub async fn speak(
@@ -236,7 +237,7 @@ impl Client {
         self.only_elevenlabs()?;
         let path = elevenlabs::speak_path(voice)?;
         let text = elevenlabs::without_directions(text);
-        or_cancelled(cancel, self.say(&path, language, &text, on_sound)).await
+        self.say(&path, language, &text, on_sound, cancel).await
     }
 
     /// Goes through the models until one speaks.
@@ -246,6 +247,7 @@ impl Client {
         language: &str,
         text: &str,
         on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
+        cancel: &CancellationToken,
     ) -> Result<Spoken> {
         let known = self.speaker.load(Ordering::Relaxed);
         for (place, model) in elevenlabs::SPEAKING.iter().enumerate().skip(known) {
@@ -265,10 +267,11 @@ impl Client {
             }
             let start = Instant::now();
             let body = elevenlabs::speak_body(model, language, text);
-            match before_silence(self.send(path, Content::Json(&body))).await {
+            let sent = before_silence(self.send(path, Content::Json(&body)));
+            match or_cancelled(cancel, sent).await {
                 Ok(response) => {
                     self.speaker.store(place, Ordering::Relaxed);
-                    return play(response, model, text, start, on_sound).await;
+                    return play(response, model, text, start, on_sound, cancel).await;
                 }
                 Err(error) if elevenlabs::refuses_model(&error, model) => {
                     tracing::warn!(model = model.id, %error, "trying the next model that speaks");
@@ -560,13 +563,14 @@ const NO_VOICES: &str =
     "Only ElevenLabs has voices for Sky-Dev. Add its key in Settings, under Voice.";
 const NO_SPEAKER: &str = "Your ElevenLabs account cannot use any of the models that speak this language. Look at your plan on ElevenLabs' website, or choose your computer's voice in Settings, under Voice.";
 
-/// Hands on what is said while it arrives.
+/// Hands on what is said while it arrives, until nobody wants to hear it.
 async fn play(
     mut response: Response,
     model: &elevenlabs::SpeakingModel,
     text: &str,
     start: Instant,
     on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
+    cancel: &CancellationToken,
 ) -> Result<Spoken> {
     let header = |name: &str| response.headers().get(name)?.to_str().ok();
     if !elevenlabs::is_sound(header(CONTENT_TYPE.as_str())) {
@@ -577,9 +581,14 @@ async fn play(
     let mut first = None;
     let mut samples = elevenlabs::Samples::default();
     // Not sent again from here on: the user may have heard part of it.
-    while let Some(bytes) =
-        before_silence(async { response.chunk().await.map_err(cut_off) }).await?
-    {
+    loop {
+        let next = before_silence(async { response.chunk().await.map_err(cut_off) });
+        let bytes = match or_cancelled(cancel, next).await {
+            Ok(Some(bytes)) => bytes,
+            Err(ProviderError::Cancelled) if first.is_some() => break,
+            Ok(None) => break,
+            Err(error) => return Err(error),
+        };
         let sound = samples.join(&bytes);
         if !sound.is_empty() {
             first.get_or_insert_with(|| start.elapsed());

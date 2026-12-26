@@ -42,6 +42,7 @@
     "allow-save-name",
     "allow-save-voice",
     "allow-set-caution",
+    "allow-set-ear",
     "allow-set-mode",
     "allow-set-role",
     "allow-set-server-address",

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use sky_core::Language;
 use sky_providers::{
-    CancellationToken, Client, ProviderError, Timing, Transcriber, Transcript, Usage,
+    CancellationToken, Client, ProviderError, ProviderId, Timing, Transcriber, Transcript, Usage,
 };
 use sky_store::UsageRecord;
 use sky_whisper::{LocalTranscriber, WhisperError};
@@ -14,8 +14,12 @@ use super::{Choice, Models, ModelsError, Result, Role, log_speed};
 /// What this computer is called in the list of usage.
 const HERE: &str = "This computer";
 const NOBODY: &str = "Nothing turns what you say into text yet. Paste a key of ElevenLabs in Settings, under Voice, or choose a model under Models.";
-/// The small models that a computer runs by itself get nearly every word of it wrong.
+/// The models that a computer runs by itself get nearly every word of Kannada wrong, and
+/// the smaller ones of Hindi too: 100 of 100 words in the test that Whisper's authors
+/// published. The largest gets 38 of 100 wrong.
+const BEST_HERE: &str = "small";
 const NOT_KANNADA: &str = "The speech models for this computer do not know Kannada well enough. Paste a key of ElevenLabs in Settings, under Voice, or choose a Transcriber under Models.";
+const NOT_THIS_HINDI: &str = "Only the largest speech model for this computer knows enough Hindi. Choose that one in Settings, under Models, or paste a key of ElevenLabs under Voice.";
 
 pub enum Listener {
     Provider {
@@ -32,10 +36,21 @@ impl Models {
     /// Who turns speech in this language into text. The error says what is missing.
     pub fn listener(&self, language: Language) -> Result<Listener> {
         if let Some(listener) = self.listener_here()? {
-            if language == Language::Kannada {
-                return Err(ModelsError::Told(NOT_KANNADA.to_owned()));
-            }
-            return Ok(listener);
+            let is_best = matches!(
+                listener,
+                Listener::Here {
+                    model: BEST_HERE,
+                    ..
+                }
+            );
+            let missing = match language {
+                Language::Kannada => Some(NOT_KANNADA),
+                Language::Hindi if !is_best => Some(NOT_THIS_HINDI),
+                Language::Hindi | Language::English => None,
+            };
+            return missing.map_or(Ok(listener), |missing| {
+                Err(ModelsError::Told(missing.to_owned()))
+            });
         }
         let choice = self
             .choice(Role::Transcriber)?
@@ -95,6 +110,10 @@ impl Listener {
         {
             tracing::warn!(reason = ?error, "the speech model is not ready");
         }
+    }
+
+    pub const fn is_elevenlabs(&self) -> bool {
+        matches!(self, Self::Provider { choice, .. } if matches!(choice.provider, ProviderId::ElevenLabs))
     }
 
     /// For the log and the list of usage.

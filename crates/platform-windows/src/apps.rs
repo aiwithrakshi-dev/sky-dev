@@ -113,7 +113,7 @@ impl Apps for SystemApps {
                     0,
                     0,
                     0,
-                    // The bar owns these windows, and stays where it is.
+                    // The card owns these windows, and stays where it is.
                     SWP_ASYNCWINDOWPOS
                         | SWP_NOACTIVATE
                         | SWP_NOMOVE

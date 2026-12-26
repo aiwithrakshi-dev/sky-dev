@@ -1,5 +1,5 @@
 import type { Task, Voice } from "./ipc";
-import { isRunning } from "./task";
+import { isHeld, isRunning } from "./task";
 
 /** What the agent shows. Each can be told apart without colour and motion. */
 export type Pose =
@@ -20,12 +20,16 @@ type VoiceNow = Pick<
 >;
 type TaskNow = Pick<Task, "phase" | "question" | "away">;
 
+/** Whether trying once more could help, as in voice/mod.rs. The card says what else would. */
+const isATry = ({ help }: NonNullable<Voice["problem"]>) =>
+  help === "retry" || help === "microphone";
+
 /**
  * What matters most comes first: what is wrong, then what waits for the user,
  * then what Sky-Dev does.
  */
 export function poseOf(voice: VoiceNow, task: TaskNow): Pose {
-  if (voice.awake && voice.problem) return "wrong";
+  if (voice.awake && voice.problem && isATry(voice.problem)) return "wrong";
   if (task.question) return "asks";
   if (task.phase === "paused") return "paused";
   if (task.phase === "yourTurn" || (task.phase === "working" && task.away)) return "yourTurn";
@@ -61,7 +65,15 @@ const WORDS: Record<Pose, [string, string]> = {
   wrong: ["cannot listen", "Click to try again."],
 };
 
-export function sentenceOf(pose: Pose, name: string) {
-  const [state, click] = WORDS[pose];
+type Clicked = Pick<Task, "phase" | "questionWaits" | "continuesAlone">;
+
+export function sentenceOf(pose: Pose, name: string, task: Clicked) {
+  const [state, usual] = WORDS[pose];
+  let click = usual;
+  if (pose === "asks" || pose === "paused") {
+    // This one would go on by itself in a moment.
+    if (task.phase === "paused" && task.continuesAlone) click = "Click to keep it paused.";
+    else if (isHeld(task)) click = WORDS.paused[1];
+  }
   return { state: `${name} ${state}.`, click };
 }
