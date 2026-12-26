@@ -233,6 +233,18 @@ What voice cannot do:
 - On Windows, apps that run as administrator cannot be controlled. Sky-Dev does not
   ask for those rights.
 
+## Private mode and hidden apps
+
+- One function decides what may be seen (`is_hidden` in `crates/platform/src/privacy.rs`).
+  Pictures, lists of controls, lists of windows and single clicks all ask it. Password
+  managers are always hidden, whatever you choose.
+- Sky-Dev does nothing in an app that it may not see: a click, a key or a text there is
+  refused before the safety gate is asked. Opening another app is possible.
+- If your choice cannot be read, Sky-Dev sees no app at all.
+- Your instructions are part of what the model is told. They cannot switch off the safety
+  gate, which does not read them. A line that looks like a password is not saved.
+- The budget is no safety rule. If the numbers cannot be read, a task goes on.
+
 ## Reporting a problem
 
 Contact MyDesignNexus privately. Please do not open a public issue.

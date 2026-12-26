@@ -17,7 +17,7 @@ use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
     says, together,
 };
-use sky_platform::{PlatformError, parse_keys};
+use sky_platform::{HIDDEN, PlatformError, parse_keys};
 use sky_providers::ProviderError;
 use tokio::time::{sleep, timeout};
 
@@ -1422,4 +1422,69 @@ async fn a_model_that_needs_many_replies_is_cut_off() {
     test.settings.most_steps = 3;
     assert_eq!(test.run().await, Outcome::TooManySteps(2));
     assert_eq!(test.planner.requests().len(), 6);
+}
+
+#[tokio::test]
+async fn a_budget_ends_a_task_before_the_next_request() {
+    let test = Test::new(Answers::Yes, email());
+    *test.person.spends.lock().unwrap() = Some(2);
+    assert_eq!(test.run().await, Outcome::BudgetSpent);
+    assert_eq!(test.planner.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn the_planner_gets_what_the_user_always_wants() {
+    let mut test = Test::new(Answers::Yes, [call("done", json!({ "summary": "x" }))]);
+    assert_eq!(test.run().await, finished("x"));
+    let plain = test.planner.requests()[0].system.clone();
+    assert!(!plain.contains("Private mode") && !plain.contains("for every task"));
+
+    test = Test::new(Answers::Yes, [call("done", json!({ "summary": "x" }))]);
+    test.settings.instructions = "Write in British English.".into();
+    test.settings.only_app = Some("Mail".into());
+    test.settings.pace = Pace::Careful;
+    assert_eq!(test.run().await, finished("x"));
+    let system = test.planner.requests()[0].system.clone();
+    assert!(system.starts_with(&plain));
+    assert!(system.contains("Private mode is on: you only see the app \"Mail\""));
+    assert!(system.contains("call only one tool in each reply"));
+    assert!(system.ends_with("break:\nWrite in British English."));
+}
+
+#[tokio::test]
+async fn a_careful_pace_looks_after_every_step() {
+    let both = || {
+        together(vec![
+            ("click", json!({ "element_id": "$New message" })),
+            ("click", json!({ "element_id": "$Sync" })),
+        ])
+    };
+    for (pace, clicked) in [(Pace::Fast, 2), (Pace::Careful, 1)] {
+        let mut test = Test::new(
+            Answers::Yes,
+            [both(), call("done", json!({ "summary": "x" }))],
+        );
+        test.settings.pace = pace;
+        assert_eq!(test.run().await, finished("x"));
+        assert_eq!(test.mail.moves().len(), clicked, "{pace:?}");
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_done_in_an_app_that_is_hidden() {
+    let steps = [
+        call("type_text", json!({ "text": "hello" })),
+        call("press_keys", json!({ "keys": "ctrl+a" })),
+        call("open_app", json!({ "name": "Mail" })),
+        call("done", json!({ "summary": "x" })),
+    ];
+    let test = Test::new(Answers::Yes, steps);
+    test.mail.is_in(HIDDEN, HIDDEN);
+    assert_eq!(test.run().await, finished("x"));
+    // Leaving it is possible.
+    assert_eq!(test.mail.moves(), [Move::OpenApp("Mail".into())]);
+    for request in 1..3 {
+        let news = test.planner.news(request).0;
+        assert!(news.contains("Not done"), "{news}");
+    }
 }

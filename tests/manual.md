@@ -161,6 +161,24 @@ with **Speech on this computer**.
 | Look at **Usage** afterwards | There is a row called Voice. On this computer it costs nothing |
 | Search the log for a word you said | It is not there |
 
+## Settings, history and budget
+
+| Do | Then |
+|---|---|
+| Turn on private mode for Notepad (TextEdit). Turn on the pictures under History. Give a task with other windows open, also over Notepad | In the kept pictures everything but Notepad is black, the taskbar or the Dock too |
+| Let a chat message come in over Notepad during that task | It is black in the pictures |
+| In private mode, ask for something in another app | Sky-Dev says that it cannot see it |
+| Hide your chat app, and give a task while it is open | Its window is black, and the model is not told its name |
+| Change what may be seen in the middle of a task | The next picture follows it |
+| Write "Always answer in Hindi" into the instructions, and ask something | The answer is in Hindi |
+| Set the pace to Careful, then to Fast, and give task 3 each time | One step at a time, with a pause. Then as quick as it can |
+| Set the limit to 5 steps, and give a long task | It ends after five steps and says so |
+| Set a budget of $0.10 and work until it is used up | The task waits, and the bar asks. **Go on** goes on, **Stop here** ends it |
+| Look at **History** afterwards | Each task is there with its steps and its cost |
+| Turn the history off, and give a task | It is not in the history, and Usage does not say what it was |
+| Press **Delete the history**, then **Delete** | Nothing is left, and the folder with pictures is gone |
+| Turn on starting at login, sign out and in again | Its icon is there, and no window opens |
+
 ## Results
 
 Add a row for each run. Leave out nothing that failed.

@@ -61,6 +61,27 @@ rest of the window. Where such fields are goes along as `WindowContents::secrets
   and crashes if that is not the main one. So `who_is_at` finds the owner of a place
   first, and only the app that owns it is asked.
 
+## What may be seen
+
+`Sight` in `crates/platform/src/privacy.rs` is what the user has chosen: hidden apps, and
+in private mode the only one that is not. `set_sight` holds for everything from the next
+look on, so a change needs no new task. Apps go by the name that the system has for them:
+the program file on Windows, the bundle on a Mac. `names.rs` knows what people call them.
+
+- **Hidden apps** are painted black where their windows are, whatever lies over them.
+- **Private mode** goes the other way. On Windows, `open_windows::layers` gives all
+  windows from back to front, and `Frame::keep_only` leaves what belongs to the app and is
+  not covered. It is asked before and after the picture was taken. On a Mac the system
+  leaves out the other windows itself.
+- `WindowContents::withheld` stands for a window that must not be read, and has no name.
+
+## History and budget
+
+`history.rs` in the app begins and ends a task in the store, and keeps its pictures if
+the user wants that. Usage is linked to the task by its number. Before each request to the
+Planner the loop asks `Person::may_spend`. If the money for today is used up, that is a
+question in the bar, and it waits. A yes allows the same amount once more for that day.
+
 ## Running a task
 
 `Agent` in `sky-core` repeats: look, plan, check, act. It knows no operating

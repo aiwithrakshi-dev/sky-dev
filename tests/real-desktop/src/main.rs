@@ -116,9 +116,10 @@ async fn run_all(platform: &Arc<Platform>, folder: &Path) -> usize {
         failed += told(name, run_one(platform, folder, task).await);
     }
     type Check = fn(&Platform) -> Result<(), String>;
-    let checks: [(&str, Check); 3] = [
+    let checks: [(&str, Check); 4] = [
         (guide::NAME, guide::check),
         (guide::SEARCH, guide::check_search),
+        (guide::PRIVATE, guide::check_private),
         (guide::DESKTOPS, guide::check_desktops),
     ];
     for (name, check) in checks {

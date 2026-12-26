@@ -310,6 +310,7 @@ mod tests {
                 text: text.to_owned(),
                 permission: permission.cloned(),
                 theirs: None,
+                budget: None,
             })
         };
         let permission = Permission {
@@ -349,6 +350,7 @@ mod tests {
                 text: "Your password?".to_owned(),
                 permission: None,
                 theirs: Some(theirs),
+                budget: None,
             };
             assert_eq!(super::read_out(&question), said);
         }

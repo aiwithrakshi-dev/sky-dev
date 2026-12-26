@@ -3,7 +3,9 @@
 
 use std::{thread, time::Duration};
 
-use sky_platform::{Key, OpenWindow, Platform, PlatformError, Which};
+use sky_platform::{
+    HIDDEN, Key, OpenWindow, Platform, PlatformError, Point, Sight, Which, set_sight,
+};
 
 use crate::tasks::{EDITOR, expect};
 
@@ -190,4 +192,107 @@ pub fn check_desktops(platform: &Platform) -> Result<(), String> {
         &[Key::Alt, Key::F(4)]
     })?;
     expect(looks()? == (false, false), "it was not closed")
+}
+
+pub const PRIVATE: &str = "See one app only, and never a hidden one";
+
+/// Private mode and the list of hidden apps, in real pictures. Expects the editor
+/// to be open, and something else as well.
+pub fn check_private(platform: &Platform) -> Result<(), String> {
+    let checked = check_sight(platform);
+    set_sight(Sight::default());
+    checked
+}
+
+fn check_sight(platform: &Platform) -> Result<(), String> {
+    let (apps, controls) = (&platform.apps, &platform.accessibility);
+    let text = |error: PlatformError| error.to_string();
+    let to_front = |window: &OpenWindow| {
+        apps.bring_to_front(window.id).map_err(text)?;
+        thread::sleep(SETTLE);
+        Ok::<(), String>(())
+    };
+    let windows = apps.windows().map_err(text)?;
+    let is_editor = |window: &&OpenWindow| {
+        [&window.app, &window.title]
+            .iter()
+            .any(|name| name.to_lowercase().contains(&EDITOR.to_lowercase()))
+    };
+    let editor = windows.iter().find(is_editor);
+    let editor = editor.ok_or("the editor is not open")?;
+    let other = windows.iter().find(|window| window.app != editor.app);
+    let other = other.ok_or("nothing else is open")?;
+    let open = apps.open_apps().map_err(text)?;
+    println!("  to choose from: {open:?}");
+    expect(open.contains(&editor.app), "the editor cannot be chosen")?;
+
+    to_front(editor)?;
+    let seen = controls.read(Which::InFront).map_err(text)?;
+    let page = seen
+        .elements
+        .iter()
+        .find(|element| ["document", "text field"].contains(&element.role))
+        .ok_or("the editor has no page")?;
+    let displays = platform.capture.displays().map_err(text)?;
+    let display = displays
+        .iter()
+        .find(|display| display.bounds.contains(page.bounds.center()))
+        .ok_or("the page is on no display")?;
+    // How much of the picture is black, and whether the page is.
+    let looks = |sight: Sight| -> Result<(f64, bool), String> {
+        set_sight(sight);
+        let picture = platform.capture.capture(display).map_err(text)?;
+        let is_black = |x, y| picture.pixel(x, y) == Some([0; 3]);
+        let (width, height) = picture.size();
+        let some = (0..height)
+            .step_by(7)
+            .flat_map(|y| (0..width).step_by(7).map(move |x| (x, y)));
+        let (black, all) = some.fold((0_u32, 0_u32), |(black, all), (x, y)| {
+            (black + u32::from(is_black(x, y)), all + 1)
+        });
+        // Beside the text, and not on a letter.
+        let bounds = page.bounds;
+        let place = Point::new(
+            bounds.x + bounds.width * 0.9,
+            bounds.y + bounds.height * 0.7,
+        );
+        let there = picture
+            .map()
+            .to_frame(place)
+            .ok_or("the page is not in the picture")?;
+        let share = f64::from(black) / f64::from(all);
+        println!("  black: {:.0} percent", share * 100.0);
+        Ok((share, is_black(there.x as u32, there.y as u32)))
+    };
+    let only = |app: &str| Sight {
+        only: Some(app.to_owned()),
+        ..Sight::default()
+    };
+    let hidden = Sight {
+        hidden: vec![editor.app.clone()],
+        ..Sight::default()
+    };
+    let (all, is_page_black) = looks(Sight::default())?;
+    expect(!is_page_black, "the page is black without private mode")?;
+    let (most, is_page_black) = looks(only(&editor.app))?;
+    expect(!is_page_black, "the only app is black")?;
+    expect(most > all + 0.1, "the rest can still be seen")?;
+    // The taskbar and the Dock tell what else is open.
+    expect(looks(hidden)?.1, "a hidden app can be seen")?;
+
+    // Nothing of the others is read or listed either.
+    set_sight(only(&editor.app));
+    let listed = apps.windows().map_err(text)?;
+    println!("  listed: {listed:?}");
+    expect(
+        !listed.is_empty() && listed.iter().all(|window| window.app == editor.app),
+        "another app is listed",
+    )?;
+    to_front(other)?;
+    let there = controls.read(Which::InFront).map_err(text)?;
+    println!("  read in front: {:?} {:?}", there.app, there.title);
+    expect(
+        there.app == HIDDEN && there.title == HIDDEN && there.elements.is_empty(),
+        "another app was read",
+    )
 }
