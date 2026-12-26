@@ -10,22 +10,22 @@ use std::{
 
 use sky_platform::{
     Element, Gesture, Key, MouseButton, OpenWindow, Platform, PlatformError, Point, Result,
-    WindowContents, WindowId,
+    WindowContents, WindowId, app_in_words,
 };
 use tokio::time::{Instant, sleep};
 
 use crate::{
-    Hands, Move, Session,
+    Hands, Move, Pace, Session,
     follow::{has_words, is_app},
-    names,
 };
 
-/// For the app to show what a step did, before the next look at the screen.
-const SETTLE: Duration = Duration::from_millis(250);
 /// Between moving the pointer and pressing, so that the app notices it first.
 const HOVER: Duration = Duration::from_millis(40);
 const DRAG_STEPS: u32 = 12;
 const DRAG_PACE: Duration = Duration::from_millis(15);
+/// Address bars and search fields complete what is typed. An Enter that comes too
+/// early opens what they have guessed before.
+const TIME_TO_COMPLETE: Duration = Duration::from_millis(150);
 /// Characters typed in one piece.
 const PIECE: usize = 20;
 const APP_START: Duration = Duration::from_secs(10);
@@ -93,7 +93,7 @@ impl Access {
             .await?;
         let wanted = words(name);
         let is_named = |window: &&OpenWindow| {
-            let known = names::of_app(&window.app, &window.title);
+            let known = app_in_words(&window.app, &window.title);
             [window.app.as_str(), known]
                 .iter()
                 .any(|name| words(name) == wanted)
@@ -148,7 +148,7 @@ impl Access {
         let found = [
             |window: &OpenWindow, wanted: &str| words(&window.title) == wanted,
             |window: &OpenWindow, wanted: &str| {
-                words(names::of_app(&window.app, &window.title)) == wanted
+                words(app_in_words(&window.app, &window.title)) == wanted
             },
             // By whole words, as above. Only a longer title may be cut off.
             |window: &OpenWindow, wanted: &str| has_words(&window.title, wanted),
@@ -215,8 +215,15 @@ impl ControlHands {
     pub fn new(access: Arc<Access>) -> Self {
         Self {
             access,
-            settle: SETTLE,
+            settle: Pace::Normal.settle(),
         }
+    }
+
+    /// Waits after each step as long as the user wants it to.
+    #[must_use]
+    pub const fn at(mut self, pace: Pace) -> Self {
+        self.settle = pace.settle();
+        self
     }
 
     /// Returns as soon as a step is done. For a step that nothing looks at
@@ -354,19 +361,31 @@ impl ControlHands {
     }
 
     async fn type_text(&self, text: &str) -> Result<()> {
+        let (text, enter) = match text.strip_suffix('\n') {
+            Some(before) if !before.is_empty() => (before, Some("\n")),
+            _ => (text, None),
+        };
         for piece in pieces(text) {
-            let piece = piece.to_owned();
-            self.access
-                .run(move |platform| {
-                    // Every time, because typing can move to another field, and
-                    // the user may click into the bar to say something.
-                    refuse_our_window(platform)?;
-                    refuse_secrets(platform)?;
-                    platform.input.type_text(&piece)
-                })
-                .await?;
+            self.type_piece(piece).await?;
+        }
+        if let Some(enter) = enter {
+            sleep(TIME_TO_COMPLETE).await;
+            self.type_piece(enter).await?;
         }
         Ok(())
+    }
+
+    async fn type_piece(&self, piece: &str) -> Result<()> {
+        let piece = piece.to_owned();
+        self.access
+            .run(move |platform| {
+                // Every time, because typing can move to another field, and the
+                // user may click into the bar to say something.
+                refuse_our_window(platform)?;
+                refuse_secrets(platform)?;
+                platform.input.type_text(&piece)
+            })
+            .await
     }
 
     async fn press_keys(&self, keys: &[Key]) -> Result<()> {
@@ -615,7 +634,7 @@ impl Hands for BackgroundHands {
             }
             _ => return Err(PlatformError::NeedsControl),
         }
-        sleep(SETTLE).await;
+        sleep(Pace::Normal.settle()).await;
         Ok(())
     }
 }

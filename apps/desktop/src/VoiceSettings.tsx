@@ -7,7 +7,7 @@ import {
   setVoiceOptions,
   type VoiceStatus,
 } from "./ipc";
-import { bad, card, field, muted, quietButton } from "./ui";
+import { bad, card, field, muted, quietButton, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 /** Keys that only count together with another one. */
@@ -137,7 +137,7 @@ export function VoiceSettings() {
     finish(event.key === "Escape" ? null : pressed(event, status?.keysByLabel ?? false));
   };
 
-  const box = "mt-1 accent-teal-700";
+  const box = `mt-0.5 ${tick}`;
   return (
     <section aria-labelledby={heading} className={`${card} mt-6 text-sm`}>
       <h2 id={heading} className="font-medium">

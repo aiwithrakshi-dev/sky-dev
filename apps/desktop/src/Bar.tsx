@@ -65,7 +65,7 @@ export function Bar({
   const guides = running && task.mode === "guide";
   const listening = voice.state !== "off";
   const { question } = task;
-  const asksInWords = question !== null && question.permission === null;
+  const asksInWords = question !== null && question.permission === null && question.budget === null;
   // What is typed now may be a password, and nobody is to get that.
   const isAtASecret =
     guides &&

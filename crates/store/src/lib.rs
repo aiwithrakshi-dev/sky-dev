@@ -1,12 +1,13 @@
 //! What Sky-Dev remembers between runs: API keys in the operating system's
-//! credential store, and settings and usage in a SQLite file.
+//! credential store, and settings, usage and the history of tasks in a SQLite
+//! file.
 //!
 //! Every method may block, so call them away from the UI thread.
 
 mod database;
 mod keys;
 
-pub use database::{Database, TaskTotal, Totals, UsageRecord};
+pub use database::{Database, PastTask, TaskTotal, Totals, UsageRecord};
 pub use keys::Keys;
 
 pub type Result<T> = std::result::Result<T, StoreError>;

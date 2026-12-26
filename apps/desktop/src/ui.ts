@@ -13,6 +13,9 @@ export const sheet =
 export const field =
   "rounded-md border border-neutral-400 bg-white px-2 py-1.5 text-sm dark:border-neutral-500 dark:bg-neutral-900";
 
+/** A box to tick, or a round one. A text at `pl-7` begins where its label does. */
+export const tick = "size-4 shrink-0 accent-teal-700";
+
 /** A button that is only words. */
 export const link = "shrink-0 underline text-neutral-600 dark:text-neutral-400";
 

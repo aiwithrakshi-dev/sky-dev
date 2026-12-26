@@ -810,6 +810,25 @@ jobs:
           Wait-For 'By task'
           Wait-ForName 'Voice'
           Photograph 'windows-usage.png'
+
+          # The history has the tasks from above. Deleting it leaves nothing of
+          # them in the file.
+          function Find-InData($text) {
+            $copy = Join-Path $env:RUNNER_TEMP 'copy.db'
+            Copy-Item "$env:APPDATA\com.aiwithrakshi.Sky-Dev\sky-dev.db" $copy -Force
+            [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($copy)).Contains($text)
+          }
+          Press 'History'
+          Wait-For 'Sign me in'
+          Photograph 'windows-history.png'
+          if (-not (Find-InData 'Sign me in')) { throw 'The history is not in the file' }
+          Press 'Delete the history'
+          Press 'Delete'
+          Wait-For 'The history is gone.'
+          if (Find-InData 'Sign me in') { throw 'Something of the history is left in the file' }
+          Press 'Privacy'
+          Wait-For 'Apps that are never seen'
+          Photograph 'windows-privacy.png'
           Stop-Process $server, $locked
 
           # MainWindowHandle is no use from here on: the window library keeps an
@@ -837,6 +856,22 @@ jobs:
           if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar did not hide' }
           $running = @(Get-Process sky-dev).Count
           if ($running -ne 1) { throw "Expected one copy of the app, found $running" }
+          $app.Kill()
+
+          # Started by the system when somebody signs in, it opens no window.
+          $app = Start-Process $exe '--at-login' -PassThru
+          foreach ($second in 1..60) {
+            Start-Sleep 1
+            $handle = [Win32.Find]::FindWindowW([NullString]::Value, 'Ask Sky-Dev')
+            if ($handle -ne [IntPtr]::Zero) { break }
+          }
+          Start-Sleep 5
+          if ($handle -eq [IntPtr]::Zero) { throw 'It did not start at login' }
+          foreach ($title in 'Ask Sky-Dev', 'Sky-Dev Settings') {
+            $handle = [Win32.Find]::FindWindowW([NullString]::Value, $title)
+            if ([Win32.User]::IsWindowVisible($handle)) { throw "$title opened at login" }
+          }
+          'Started at login, it opened no window'
           $app.Kill()
 
           # Windows makes our pages larger for someone who wants larger text.
@@ -876,7 +911,7 @@ jobs:
     # Intel machines, because Apple silicon runners are often full. The app is
     # built for both.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -890,6 +925,9 @@ jobs:
           rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The first build of a branch may take longer than allowed here.
+          cache-on-failure: true
       - working-directory: apps/desktop
         run: npm ci
       - name: Build installer
@@ -900,7 +938,7 @@ jobs:
         # Tauri lays out the disk image by remote-controlling Finder, which can
         # hang on a machine without a user. A plain one is made below.
         run: npm run tauri -- build --target universal-apple-darwin --bundles app
-        timeout-minutes: 40
+        timeout-minutes: 65
       - name: Make a disk image
         run: |
           mkdir image && cp -R target/universal-apple-darwin/release/bundle/macos/Sky-Dev.app image/

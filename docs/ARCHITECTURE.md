@@ -61,6 +61,37 @@ rest of the window. Where such fields are goes along as `WindowContents::secrets
   and crashes if that is not the main one. So `who_is_at` finds the owner of a place
   first, and only the app that owns it is asked.
 
+## What may be seen
+
+`Sight` in `crates/platform/src/privacy.rs` is what the user has chosen: hidden apps, and
+in private mode the only one that is not. `set_sight` holds for everything from the next
+look on, so a change needs no new task. Apps go by the name that the system has for them:
+the program file on Windows, the bundle on a Mac. `names.rs` knows what people call them,
+and that is what decides whether two of them are one app.
+
+- **`Scene`** in `crates/platform/src/scene.rs` works out what a picture may show in which
+  place, from the windows of the display from back to front. Each place shows the screen,
+  nothing, or the own picture of one window. `Frame::show_only` paints that.
+- **On Windows** a picture has everything in it that is on the display, so `Scene` is asked
+  before and after it was taken, and `Stage` remembers which windows have just come, gone
+  or moved, because they may still fade. `EnumWindows` leaves out what Windows shows above
+  every program, such as messages, the Start menu and the widgets. So `above_programs` goes
+  through all windows one by one, which takes less than a millisecond.
+- **On a Mac** the system leaves out whole apps itself, also a window that opens right
+  before the picture is taken. It would show what is behind them, so `Scene` makes those
+  places black.
+- **Overlays.** Many programs keep a window over all others that shows little or nothing.
+  Where one of them must not be seen, the picture shows the app behind it. Otherwise it
+  would have black holes that nobody can explain.
+- `WindowContents::withheld` stands for a window that must not be read, and has no name.
+
+## History and budget
+
+`history.rs` in the app begins and ends a task in the store, and keeps its pictures if
+the user wants that. Usage is linked to the task by its number. Before each request to the
+Planner the loop asks `Person::may_spend`. If the money for today is used up, that is a
+question in the bar, and it waits. A yes allows the same amount once more for that day.
+
 ## Running a task
 
 `Agent` in `sky-core` repeats: look, plan, check, act. It knows no operating

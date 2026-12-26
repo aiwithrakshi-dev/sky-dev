@@ -2,13 +2,13 @@
 //! Duplication when that is not available.
 
 use std::{
+    collections::{HashMap, HashSet},
     sync::mpsc,
+    thread,
     time::{Duration, Instant},
 };
 
-use sky_platform::{
-    Capture, Display, Frame, PlatformError, Rect, Result, WindowId, is_password_manager,
-};
+use sky_platform::{Capture, Display, Frame, PlatformError, Rect, Result, WindowId};
 use windows::{
     Foundation::TypedEventHandler,
     Graphics::{
@@ -50,7 +50,7 @@ use windows::{
     core::{BOOL, IInspectable, Interface, factory},
 };
 
-use crate::{failed, open_windows, process, worker::Worker};
+use crate::{failed, open_windows, worker::Worker};
 
 const ACTION: &str = "Screen capture";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
@@ -83,8 +83,13 @@ impl Capture for ScreenCapture {
         let id = display.id;
         // Its size may have changed since it was listed.
         let display = describe(handle(id))?;
-        // Looked up before and after, in case one opens or moves meanwhile.
-        let mut secrets = open_windows::secret_areas()?;
+        // Looked up before and after, in case a window opens or moves meanwhile.
+        let bounds = display.bounds;
+        let mut before = open_windows::scene(bounds)?;
+        if !before.wait.is_zero() {
+            thread::sleep(before.wait);
+            before = open_windows::scene(bounds)?;
+        }
         let mut frame = self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {
             let monitor = handle(id);
             match capture_with(gpu, Source::Display(monitor), &display) {
@@ -97,18 +102,25 @@ impl Capture for ScreenCapture {
                 }
             }
         })?;
-        secrets.extend(open_windows::secret_areas()?);
-        for area in secrets {
-            frame.black_out(area);
+        let after = open_windows::scene(bounds)?;
+        let windows: HashSet<_> = before.windows().chain(after.windows()).collect();
+        let mut pictures = HashMap::new();
+        for window in windows {
+            match self.capture_window(WindowId(window)) {
+                Ok(picture) => {
+                    pictures.insert(window, picture);
+                }
+                Err(error) => tracing::debug!(%error, "a part of the picture stays black"),
+            }
         }
+        // Only what may be seen both times is left.
+        frame.show_only(&before.parts, &pictures);
+        frame.show_only(&after.parts, &pictures);
         Ok(frame)
     }
 
     fn capture_window(&self, window: WindowId) -> Result<Frame> {
-        let secret = |window| {
-            process::name(process::id_of(window)).is_ok_and(|name| is_password_manager(&name))
-        };
-        if secret(open_windows::handle(window)) {
+        if open_windows::is_hidden(open_windows::handle(window)) {
             return Err(PlatformError::NoWindow);
         }
         self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {

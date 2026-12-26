@@ -1,8 +1,8 @@
-use std::time::SystemTime;
+use std::{collections::HashMap, ops::Range, time::SystemTime};
 
 use image::{RgbImage, codecs::jpeg::JpegEncoder, imageops};
 
-use crate::{Display, PlatformError, Point, Rect, Result};
+use crate::{Display, Part, PlatformError, Point, Rect, Result};
 
 /// One picture of one display.
 #[derive(Debug, Clone)]
@@ -55,20 +55,87 @@ impl Frame {
 
     /// Paints a part of the screen black.
     pub fn black_out(&mut self, area: Rect) {
-        let map = self.map();
-        let edge = |position: f64, start: f64, screen: f64, picture: u32| {
-            ((position - start) * f64::from(picture) / screen).clamp(0.0, f64::from(picture))
-        };
-        let bounds = map.bounds;
-        let left = edge(area.x, bounds.x, bounds.width, map.width).floor() as u32;
-        let right = edge(area.x + area.width, bounds.x, bounds.width, map.width).ceil() as u32;
-        let top = edge(area.y, bounds.y, bounds.height, map.height).floor() as u32;
-        let bottom = edge(area.y + area.height, bounds.y, bounds.height, map.height).ceil() as u32;
-        for y in top..bottom {
-            for x in left..right {
+        let (columns, rows) = self.pixels_of(area, true);
+        for y in rows {
+            for x in columns.clone() {
                 self.image.put_pixel(x, y, image::Rgb([0; 3]));
             }
         }
+    }
+
+    /// Paints over everything that must not be seen. `parts` are from back to
+    /// front, and `pictures` are the own ones of windows, by their numbers.
+    /// Without one, that part is black.
+    pub fn show_only(&mut self, parts: &[(Rect, Part)], pictures: &HashMap<u64, Self>) {
+        const BLACK: u8 = 0;
+        const SCREEN: u8 = 1;
+        let (width, height) = self.size();
+        let map = self.map();
+        let mut shown = vec![BLACK; width as usize * height as usize];
+        let mut own: Vec<&Self> = Vec::new();
+        for (area, part) in parts {
+            let source = match part {
+                Part::Screen => SCREEN,
+                Part::Black => BLACK,
+                Part::Window(window) => pictures
+                    .get(window)
+                    .and_then(|picture| {
+                        own.push(picture);
+                        u8::try_from(own.len()).ok()?.checked_add(SCREEN)
+                    })
+                    .unwrap_or(BLACK),
+            };
+            let (columns, rows) = self.pixels_of(*area, source != SCREEN);
+            for y in rows {
+                let row = y as usize * width as usize;
+                let place = row + columns.start as usize..row + columns.end as usize;
+                if let Some(place) = shown.get_mut(place) {
+                    place.fill(source);
+                }
+            }
+        }
+        for (y, row) in (0..height).zip(shown.chunks(width as usize)) {
+            for (x, source) in (0..width).zip(row).filter(|(_, source)| **source != SCREEN) {
+                let picture = source
+                    .checked_sub(SCREEN + 1)
+                    .and_then(|index| own.get(usize::from(index)));
+                let pixel = picture.and_then(|picture| {
+                    let there = map.to_screen(Point::new(x.into(), y.into()))?;
+                    let at = picture.map().to_frame(there)?;
+                    picture.pixel(at.x as u32, at.y as u32)
+                });
+                self.image
+                    .put_pixel(x, y, image::Rgb(pixel.unwrap_or_default()));
+            }
+        }
+    }
+
+    /// The columns and rows of the picture that show a part of the screen.
+    /// `whole` also takes in the pixels that show only a bit of it.
+    fn pixels_of(&self, area: Rect, whole: bool) -> (Range<u32>, Range<u32>) {
+        let map = self.map();
+        let range = |start: f64, end: f64, screen: (f64, f64), picture: u32| {
+            let edge = |position: f64| {
+                ((position - screen.0) * f64::from(picture) / screen.1)
+                    .clamp(0.0, f64::from(picture))
+            };
+            let (start, end) = if whole {
+                (edge(start).floor(), edge(end).ceil())
+            } else {
+                (edge(start).ceil(), edge(end).floor())
+            };
+            start as u32..end.max(start) as u32
+        };
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = map.bounds;
+        (
+            range(area.x, area.x + area.width, (x, width), map.width),
+            range(area.y, area.y + area.height, (y, height), map.height),
+        )
     }
 
     /// A copy whose longer edge is at most `longest_edge` pixels.
@@ -351,5 +418,60 @@ mod tests {
         assert!(Frame::from_bgra(screen(), 2, 2, 8, &[0; 8]).is_err());
         assert!(Frame::from_bgra(screen(), 2, 2, 4, &[0; 16]).is_err());
         assert!(Frame::from_bgra(screen(), 0, 0, 0, &[]).is_err());
+    }
+
+    #[test]
+    fn only_what_may_be_seen_stays_in_a_picture() {
+        const WHITE: [u8; 3] = [255; 3];
+        const GREY: [u8; 3] = [90; 3];
+        // Two pixels of the picture for each unit of the screen.
+        let screen = display(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0);
+        let picture = || Frame::from_bgra(screen.clone(), 20, 20, 80, &[255; 1600]).unwrap();
+        // The own picture of a window.
+        let window = display(Rect::new(2.0, 2.0, 6.0, 6.0), 2.0);
+        let own = Frame::from_bgra(window, 12, 12, 48, &[90; 576]).unwrap();
+        let pictures = HashMap::from([(7, own)]);
+
+        let mut frame = picture();
+        frame.show_only(
+            &[
+                (Rect::new(0.0, 0.0, 10.0, 10.0), Part::Black),
+                (Rect::new(2.0, 2.0, 6.0, 6.0), Part::Screen),
+                // A message comes in.
+                (Rect::new(6.0, 6.0, 4.0, 4.0), Part::Black),
+                // Something shines through these, and there is a picture of one.
+                (Rect::new(2.0, 2.0, 2.0, 2.0), Part::Window(7)),
+                (Rect::new(6.0, 2.0, 2.0, 2.0), Part::Window(8)),
+            ],
+            &pictures,
+        );
+        for (x, y, color) in [
+            (3, 3, [0; 3]),
+            (4, 4, GREY),
+            (7, 7, GREY),
+            (8, 8, WHITE),
+            (11, 11, WHITE),
+            (12, 12, [0; 3]),
+            (11, 4, WHITE),
+            (12, 4, [0; 3]),
+            (16, 8, [0; 3]),
+            (19, 19, [0; 3]),
+        ] {
+            assert_eq!(frame.pixel(x, y), Some(color), "{x}, {y}");
+        }
+
+        // Where the own picture of a window ends, there is nothing.
+        let mut frame = picture();
+        let all = Rect::new(0.0, 0.0, 10.0, 10.0);
+        frame.show_only(&[(all, Part::Window(7))], &pictures);
+        assert_eq!(frame.pixel(1, 1), Some([0; 3]));
+        assert_eq!(frame.pixel(10, 10), Some(GREY));
+
+        // Without anything that may be seen, it is black.
+        frame.show_only(&[], &HashMap::new());
+        assert!((0..20).all(|x| (0..20).all(|y| frame.pixel(x, y) == Some([0; 3]))));
+        let mut frame = picture();
+        frame.show_only(&[(all, Part::Screen)], &HashMap::new());
+        assert!((0..20).all(|x| (0..20).all(|y| frame.pixel(x, y) == Some(WHITE))));
     }
 }

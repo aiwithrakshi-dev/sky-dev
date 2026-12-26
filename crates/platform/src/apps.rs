@@ -79,6 +79,19 @@ pub trait Apps: Send + Sync {
         Ok(())
     }
 
+    /// The names of the apps that have a window open, also of those that must not
+    /// be seen: the user chooses from them.
+    fn open_apps(&self) -> Result<Vec<String>> {
+        let mut apps: Vec<_> = self
+            .windows()?
+            .into_iter()
+            .map(|window| window.app)
+            .collect();
+        apps.sort_unstable();
+        apps.dedup();
+        Ok(apps)
+    }
+
     /// Whether a window is still open, only on another desktop than the one that
     /// can be seen. One that was closed is not.
     fn is_on_another_desktop(&self, _window: WindowId) -> Result<bool> {

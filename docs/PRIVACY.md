@@ -42,11 +42,30 @@ Left out are:
   is read. [SECURITY](SECURITY.md) says more
 - the windows of known password managers, which are blacked out, whatever they are
   called in your language. The list is in
-  `crates/platform/src/secrets.rs`, and an app that is not on it is not left out
+  `crates/platform/src/secrets.rs`
+- the apps that you put on the list on the Privacy page. Where one of their windows can
+  be seen on your screen, the picture is black. They are not read or listed. As soon as
+  there is one app on the list, the messages that your system shows are left out as well,
+  because nobody can tell which app they are from
 - Sky-Dev's own panel and drawings
 
 Everything else on your displays can be in the pictures. Close what you do not
-want to share. Your own list of apps to leave out comes in Phase 7.
+want to share, or turn on **private mode**.
+
+### Private mode
+
+You choose one app on the Privacy page. Then nothing else is in the pictures. Other
+windows, the desktop and the taskbar or the Dock are black. Where a message comes in, or
+where another program only draws something over the app, the picture shows the app without
+it. The provider is not told which app it is that cannot be seen, only that one is hidden.
+Sky-Dev does nothing in it either. A menu or a dialog of the chosen app belongs to it.
+
+On Windows, a window with round corners shows a few pixels of what is behind it. If you
+choose File Explorer, its folders can be seen, and not the desktop or the taskbar. Two
+programs that people call by one name, such as the old and the new Outlook, are one app
+here.
+
+A change holds from the next picture on, also in the middle of a task.
 
 Fields are only found where an app tells what is in its window. On a Mac, Chrome and many
 other apps that are made of web pages say little about it. There, a field for a code may
@@ -90,8 +109,8 @@ After an answer, the drawings stay until your next click or key, for two minutes
 most. Until then Sky-Dev notices clicks and keys, and asks where the marked controls
 are. It takes no pictures.
 
-Pictures are kept in memory until the task ends and are never saved. The start of
-what you typed is saved on this computer as the task's name on the Usage page.
+Pictures are kept in memory until the task ends. They are only saved if you turn that on:
+see below.
 
 ## When it listens
 
@@ -132,8 +151,7 @@ while the microphone is open.
 A recording is held in memory until there is text, or an error. It is never saved.
 The words are shown in the bar when Sky-Dev did not simply do what they said.
 A request you say is then handled like one you type, whoever turned it into text:
-it goes to your Planner and Decider, and its start is saved as the task's name on
-the Usage page. A command that happens at once, such as "scroll down", is not sent
+it goes to your Planner and Decider, and is part of the history if you keep one. A command that happens at once, such as "scroll down", is not sent
 to your Planner. If the safety rules do not cover it, your Decider gets it.
 
 If more than 12 stretches of sound come within a minute, Sky-Dev stops listening
@@ -172,8 +190,21 @@ removes it. **Test** in that list sends nothing.
 Windows can keep a history of the clipboard. If yours is on, delete the key there
 after pasting it (Windows+V).
 
-Your choices and token counts are kept in a file on this computer. Keys are not in
-it: they are in your computer's password store.
+Your choices, token counts and the history are kept in a file on this computer. Keys are
+not in it: they are in your computer's password store.
+
+**The history** holds what you asked, the steps, how it ended and what it cost, for the
+last 500 tasks. A step can hold what was typed, such as a letter. Passwords and codes
+are not in it, because Sky-Dev never gets them. You can turn the history off on its page.
+Then the Usage page has only numbers. **Delete the history** takes all of it away, and
+overwrites it in the file. What was spent stays, without a name, because the budget needs
+it.
+
+**Pictures of tasks** are only kept if you turn that on under History. They are exactly
+what the model got, for the last 20 tasks, in a folder on this computer. They are
+deleted together with the history.
+
+**Your instructions** go to the provider of your Planner model with every task.
 
 Outside a task, Sky-Dev takes a picture of your screen only when you press a button
 in Doctor. It shows it to you and keeps it in memory until you close the page.

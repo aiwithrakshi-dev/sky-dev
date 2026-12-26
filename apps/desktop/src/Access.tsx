@@ -8,7 +8,7 @@ import {
   type Caution,
   type Preferences,
 } from "./ipc";
-import { card, muted } from "./ui";
+import { card, muted, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 const LEVELS: { id: Caution; name: string; description: string }[] = [
@@ -63,7 +63,7 @@ export function Access() {
       <label className="flex items-start gap-3">
         <input
           type="checkbox"
-          className="mt-1 accent-teal-700"
+          className={`mt-0.5 ${tick}`}
           checked={preferences?.allowed ?? false}
           disabled={preferences === null || busy}
           onChange={(event) => {
@@ -82,7 +82,7 @@ export function Access() {
       <label className="mt-4 flex items-start gap-3">
         <input
           type="checkbox"
-          className="mt-1 accent-teal-700"
+          className={`mt-0.5 ${tick}`}
           aria-describedby="about-listening"
           checked={preferences?.hears ?? false}
           // There is nothing to say to a Sky-Dev that may not do anything.
@@ -109,7 +109,7 @@ export function Access() {
                 <input
                   type="radio"
                   name="caution"
-                  className="accent-teal-700"
+                  className={tick}
                   aria-describedby={`about-${id}`}
                   checked={preferences?.caution === id}
                   disabled={preferences === null || busy}

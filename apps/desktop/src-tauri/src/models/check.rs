@@ -64,7 +64,7 @@ async fn planner(models: &Models, client: &Client, choice: &Choice) -> Result<St
         .plan(&request, &|_| {}, &never())
         .await
         .map_err(ModelsError::provider(choice.provider))?;
-    models.record(TASK, choice, reply.usage)?;
+    models.record(TASK, None, choice, reply.usage)?;
     choice.log_speed("planner test", reply.timing);
 
     let answer = (reply.stop == Stop::CallsTools)
@@ -97,7 +97,7 @@ async fn decider(models: &Models, client: &Client, choice: &Choice) -> Result<St
         .decide(&choice.model.id, &question, &never())
         .await
         .map_err(ModelsError::provider(choice.provider))?;
-    models.record(TASK, choice, decision.usage)?;
+    models.record(TASK, None, choice, decision.usage)?;
     if decision.answer == "ask" {
         Ok(format!(
             "It recognized a risky action, in {:.1} seconds.",
@@ -117,7 +117,7 @@ async fn transcriber(models: &Models, client: &Client, choice: &Choice) -> Resul
         .transcribe(&choice.model.id, &sky_voice::test_sound(), &never())
         .await
         .map_err(ModelsError::provider(choice.provider))?;
-    models.record(TASK, choice, transcript.usage)?;
+    models.record(TASK, None, choice, transcript.usage)?;
     choice.log_speed("transcriber test", transcript.timing);
     Ok(format!(
         "It took a short test sound, in {:.1} seconds.",

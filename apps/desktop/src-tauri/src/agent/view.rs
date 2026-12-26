@@ -7,7 +7,7 @@ use sky_core::{Deed, StepReport, is_a_bare_secret};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Current, drawing};
-use crate::{panel, preferences::ModeName};
+use crate::{history::Spent, panel, preferences::ModeName};
 
 const EVENT: &str = "task";
 /// Why words are not passed on, and what to do instead.
@@ -82,6 +82,15 @@ pub struct Question {
     /// It is about a password or a code. The user enters it in the app that
     /// wants it, and only says that they have.
     pub theirs: Option<Theirs>,
+    /// The money for today is used up. The task waits for a yes.
+    pub budget: Option<Spent>,
+}
+
+impl Question {
+    /// Whether words answer it.
+    const fn is_for_words(&self) -> bool {
+        self.permission.is_none() && self.theirs.is_none() && self.budget.is_none()
+    }
 }
 
 /// How sure Sky-Dev is that something is the user's alone.
@@ -161,11 +170,23 @@ impl View {
         }
     }
 
+    /// What was done, for the history. What was only explained is part of it.
+    pub fn told(&self) -> Vec<String> {
+        let words = |step: &StepView| {
+            if step.deed.is_none() && !step.purpose.trim().is_empty() {
+                step.purpose.clone()
+            } else {
+                step.description.clone()
+            }
+        };
+        self.steps.iter().map(words).collect()
+    }
+
     /// What words are for right now.
     pub fn takes_words_as(&self, words: &str) -> Words {
         match &self.question {
             Some(question) if question.theirs.is_some() => Words::Refused(NOT_HERE),
-            Some(question) if question.permission.is_none() => Words::Answer(question.id),
+            Some(question) if question.is_for_words() => Words::Answer(question.id),
             Some(_) if is_a_yes(words) => Words::Refused(NOT_IN_WORDS),
             None if self.is_at_a_secret() => Words::Refused(NOT_AT_THIS_STEP),
             _ if is_a_bare_secret(words) => Words::Refused(NOT_ALONE),
@@ -194,13 +215,13 @@ impl View {
     /// Whether the user is asked something that they can answer in words.
     pub fn is_asking(&self) -> bool {
         let question = self.question.as_ref();
-        question.is_some_and(|open| open.theirs.is_none() && open.permission.is_none())
+        question.is_some_and(Question::is_for_words)
     }
 
     /// Whether the user is asked something that only a button answers.
     pub fn needs_a_button(&self) -> bool {
         let question = self.question.as_ref();
-        question.is_some_and(|open| open.theirs.is_some() || open.permission.is_some())
+        question.is_some_and(|open| !open.is_for_words())
     }
 
     pub fn end(&mut self, worked: bool, text: String) {
@@ -503,6 +524,7 @@ mod tests {
             text: "Which Ana?".to_owned(),
             permission: None,
             theirs: None,
+            budget: None,
         });
         assert!(!view.guides());
         view.answered(3);
@@ -568,6 +590,7 @@ mod tests {
             text: "Which Bob?".to_owned(),
             permission: None,
             theirs: None,
+            budget: None,
         });
         view.add_answer("From work");
         assert!(view.wish().ends_with("Bob\n(Asked: Which Bob?) From work"));
@@ -586,6 +609,7 @@ mod tests {
             text: "Which Ana?".to_owned(),
             permission: None,
             theirs: None,
+            budget: None,
         };
         view.ask(question.clone());
         assert_eq!(view.takes_words_as("Yes"), Words::Answer(7));
@@ -594,6 +618,7 @@ mod tests {
         for theirs in [Theirs::Surely, Theirs::Perhaps] {
             view.ask(Question {
                 theirs: Some(theirs),
+                budget: None,
                 ..question.clone()
             });
             assert_eq!(view.takes_words_as("yes"), Words::Refused(NOT_HERE));
@@ -674,6 +699,7 @@ mod tests {
             text: "Should Chrome save the password?".to_owned(),
             permission: None,
             theirs: Some(Theirs::Perhaps),
+            budget: None,
         };
         view.ask(question.clone());
         view.add_yes_or_no("No.");
@@ -681,6 +707,7 @@ mod tests {
         assert_eq!(view.wish(), asked);
         view.ask(Question {
             theirs: Some(Theirs::Surely),
+            budget: None,
             ..question
         });
         view.add_yes_or_no("No.");

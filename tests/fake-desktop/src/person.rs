@@ -29,6 +29,9 @@ pub struct FakePerson {
     when_shown: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// What the user does when a guide waits for them.
     when_it_is_their_turn: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// How often they let Sky-Dev go on spending. Without one, as often as it
+    /// asks.
+    pub spends: Mutex<Option<u32>>,
     /// Signals every event and question.
     pub noticed: Notify,
 }
@@ -43,6 +46,7 @@ impl FakePerson {
             when_asked: Mutex::default(),
             when_shown: Mutex::default(),
             when_it_is_their_turn: Mutex::default(),
+            spends: Mutex::default(),
             noticed: Notify::new(),
         }
     }
@@ -114,6 +118,17 @@ impl Person for FakePerson {
             Answers::No => HandedBack::No,
             Answers::ItIsNoSecret => HandedBack::Answer("To Sam".to_owned()),
             Answers::Never => pending().await,
+        }
+    }
+
+    async fn may_spend(&self) -> bool {
+        match &mut *self.spends.lock().unwrap() {
+            Some(0) => false,
+            Some(times) => {
+                *times -= 1;
+                true
+            }
+            None => true,
         }
     }
 

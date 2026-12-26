@@ -4,6 +4,7 @@ import { Access } from "./Access";
 import { getAppInfo, openPanel, type AppInfo } from "./ipc";
 import { button } from "./ui";
 import { VoiceSettings } from "./VoiceSettings";
+import { Working } from "./Working";
 
 const OS_NAMES: Record<string, string> = { macos: "macOS", windows: "Windows" };
 
@@ -42,6 +43,7 @@ export function General() {
         Ask Sky-Dev
       </button>
       <Access />
+      <Working />
       <VoiceSettings />
       {state.status === "failed" && (
         <p role="alert" className="mt-6 text-sm text-red-700 dark:text-red-400">
