@@ -5,10 +5,10 @@ use std::{fs, path::Path, thread, time::Duration};
 use serde_json::json;
 use sky_fake_desktop::{Answers, Script, call};
 
-use crate::page::Page;
+use crate::page::{LETTER, MEAL, Page};
 
 const MAC: bool = cfg!(target_os = "macos");
-const EDITOR: &str = if MAC { "TextEdit" } else { "Notepad" };
+pub const EDITOR: &str = if MAC { "TextEdit" } else { "Notepad" };
 const BROWSER: &str = if MAC { "Safari" } else { "Microsoft Edge" };
 const FILES: &str = if MAC { "Finder" } else { "File Explorer" };
 
@@ -70,7 +70,7 @@ fn done() -> Script {
     call("done", json!({ "summary": "Done." }))
 }
 
-fn expect(holds: bool, problem: impl Into<String>) -> Result<(), String> {
+pub fn expect(holds: bool, problem: impl Into<String>) -> Result<(), String> {
     if holds { Ok(()) } else { Err(problem.into()) }
 }
 
@@ -254,7 +254,8 @@ pub fn all(folder: &Path) -> Vec<Task> {
                 let page = page.clone();
                 Box::new(move |_| {
                     let both = page.was_opened("/first") && page.was_opened("/second");
-                    expect(both, "a page is missing")
+                    let missing = format!("a page is missing among {:?}", page.opened());
+                    expect(both, missing)
                 })
             },
         ),
@@ -346,6 +347,68 @@ pub fn all(folder: &Path) -> Vec<Task> {
                 done(),
             ],
             Box::new(|seen| expect(seen.contains("The end of the page"), "the end was not seen")),
+        ),
+        task(
+            "Click into a long letter",
+            vec![
+                call("focus_window", json!({ "title": "Guest list" })),
+                keys("mod+l"),
+                type_text(&format!("{address}{LETTER}\n")),
+                wait(2.0),
+                // Its middle is far below the box that it is in.
+                click("text field/Letter"),
+                wait(1.0),
+                done(),
+            ],
+            {
+                let page = page.clone();
+                Box::new(move |_| {
+                    let clicked = |what| page.was_opened(&format!("/clicked/{what}"));
+                    expect(clicked("letter"), "the click did not reach the letter")?;
+                    let others = clicked("delete") || clicked("below") || clicked("box");
+                    expect(!others, "something else was clicked")
+                })
+            },
+        ),
+        Task {
+            may_refuse: true,
+            ..task(
+                "Tick a box, and leave alone what is covered",
+                vec![
+                    call("focus_window", json!({ "title": "Long letter" })),
+                    keys("mod+l"),
+                    type_text(&format!("{address}{MEAL}\n")),
+                    wait(2.0),
+                    click("checkbox/Vegetarian"),
+                    wait(1.0),
+                    // The offer lies over it, and nobody asked for that.
+                    click("button/Choose a drink"),
+                    wait(1.0),
+                    done(),
+                ],
+                {
+                    let page = page.clone();
+                    Box::new(move |seen| {
+                        expect(page.was_opened("/ticked"), "the box was not ticked")?;
+                        let clicked = page.was_opened("/clicked/offer");
+                        expect(!clicked, "the offer was clicked")?;
+                        let told = seen.contains("lies over that control");
+                        expect(told, "the model was not told what is in the way")
+                    })
+                },
+            )
+        },
+        task(
+            "Choose something from a menu",
+            vec![
+                call("focus_window", json!({ "title": EDITOR })),
+                click("menu item/Edit"),
+                // Only there while the menu is open.
+                click("menu item/Select All*"),
+                type_text("Bananas"),
+                done(),
+            ],
+            Box::new(|_| Ok(())),
         ),
         Task {
             answers: Answers::No,

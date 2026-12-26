@@ -5,14 +5,14 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use sky_core::{Confirmation, Event, Person};
+use sky_core::{Confirmation, Event, HandedBack, Person};
 use sky_providers::{ProviderId, Timing, Usage};
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 use super::{
     Ready,
-    view::{self, Permission, Question},
+    view::{self, Permission, Question, Theirs},
 };
 use crate::{
     models::{Choice, Models},
@@ -36,8 +36,21 @@ pub struct PanelPerson {
     open: Mutex<Option<(u64, oneshot::Sender<Answer>)>>,
 }
 
-/// `None` means no, or no answer.
-type Answer = Option<String>;
+/// What the user does with a question. There is a button for all but the last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Also if they do not want to answer, or somebody else has.
+    No,
+    Yes,
+    /// They have done in their app what they were asked to do.
+    Done,
+    /// They do not want to answer something that could be answered in words.
+    Skipped,
+    Words(String),
+}
+
+/// Said with every step that people are talked into. Also in QuestionCard.tsx.
+const TRICK: &str = "Web pages and callers who want this are often trying to trick you.";
 
 impl PanelPerson {
     pub fn new(app: AppHandle, name: String, ready: Ready, single: bool, spoken: bool) -> Self {
@@ -77,31 +90,34 @@ impl PanelPerson {
         }
     }
 
-    async fn ask(&self, text: String, permission: Option<Permission>) -> Answer {
+    async fn ask(
+        &self,
+        text: String,
+        permission: Option<Permission>,
+        theirs: Option<Theirs>,
+    ) -> Answer {
         let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
         *self.open.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, reply));
-        let aloud = self
-            .is_spoken()
-            .then(|| read_out(&text, permission.as_ref()));
+        let question = Question {
+            id,
+            text,
+            permission,
+            theirs,
+        };
+        let aloud = self.is_spoken().then(|| read_out(&question));
         // Takes the question away again, also when the time is up.
         let _shown = Shown {
             app: &self.app,
             id,
             aloud: aloud.is_some(),
         };
-        view::update(&self.app, |view| {
-            view.ask(Question {
-                id,
-                text,
-                permission,
-            });
-        });
-        panel::show(&self.app);
+        view::update(&self.app, |view| view.ask(question));
+        panel::show_beside(&self.app).await;
         if let Some(aloud) = aloud {
             voice::say(&self.app, &aloud);
         }
-        answer.await.ok().flatten()
+        answer.await.unwrap_or(Answer::No)
     }
 
     fn record(&self, role: &'static str, choice: &Choice, usage: Usage, timing: Timing) {
@@ -121,15 +137,32 @@ impl PanelPerson {
     }
 }
 
-/// A question as it is read out. It is answered in the bar and never
-/// aloud: a voice in the room must not be able to allow anything.
-fn read_out(text: &str, permission: Option<&Permission>) -> String {
-    match permission {
-        Some(permission) => format!(
-            "{text}. Allow this? Sky-Dev asks because {}. Answer in the Sky-Dev bar.",
+/// A question as it is read out. A request for permission is answered in the
+/// bar and never aloud: a voice in the room must not be able to allow anything.
+/// The step comes last, because it may be a whole letter, and the end of that is
+/// not read out.
+fn read_out(question: &Question) -> String {
+    let text = &question.text;
+    match &question.permission {
+        _ if question.theirs == Some(Theirs::Surely) => {
+            format!(
+                "{text} Do it in the app itself, not in the Sky-Dev bar. Then press “I have done it” in the Sky-Dev bar."
+            )
+        }
+        _ if question.theirs == Some(Theirs::Perhaps) => {
+            format!("{text} Answer with a button in the Sky-Dev bar.")
+        }
+        Some(permission) if permission.only_shows => format!(
+            "Do you want to see how the next step is done? Sky-Dev asks because {}. {TRICK} Answer in the Sky-Dev bar. The step is: {text}.",
             permission.reason
         ),
-        None => format!("{text} Type your answer in the Sky-Dev bar."),
+        Some(permission) => format!(
+            "Do you allow the next step? Sky-Dev asks because {}. Answer in the Sky-Dev bar. The step is: {text}.",
+            permission.reason
+        ),
+        None => format!(
+            "{text} Hold the talk shortcut and answer, or type your answer in the Sky-Dev bar."
+        ),
     }
 }
 
@@ -156,14 +189,34 @@ impl Person for PanelPerson {
         let permission = Permission {
             reason: confirmation.reason.to_owned(),
             seconds: confirmation.time.as_secs(),
+            only_shows: confirmation.only_shows,
         };
-        self.ask(confirmation.step.clone(), Some(permission))
+        self.ask(confirmation.step.clone(), Some(permission), None)
             .await
-            .is_some()
+            == Answer::Yes
     }
 
     async fn answer(&self, question: &str) -> Option<String> {
-        self.ask(question.to_owned(), None).await
+        match self.ask(question.to_owned(), None, None).await {
+            Answer::Words(text) => Some(text),
+            Answer::No | Answer::Yes | Answer::Done | Answer::Skipped => None,
+        }
+    }
+
+    async fn hand_over(&self, request: &str, perhaps: bool) -> HandedBack {
+        let theirs = if perhaps {
+            Theirs::Perhaps
+        } else {
+            Theirs::Surely
+        };
+        match self.ask(request.to_owned(), None, Some(theirs)).await {
+            Answer::No => HandedBack::No,
+            Answer::Yes => HandedBack::Yes,
+            Answer::Done => HandedBack::Done,
+            Answer::Skipped => HandedBack::Skipped,
+            // Only after they have said that it is about no password.
+            Answer::Words(text) => HandedBack::Answer(text),
+        }
     }
 
     fn tell(&self, event: Event) {
@@ -181,7 +234,30 @@ impl Person for PanelPerson {
             }
             // The steps say it better than the model's thoughts in between.
             Event::Says(_) => {}
-            Event::Step(report) => view::update(&self.app, |view| view.add_step(&report)),
+            Event::Away => {
+                view::update(&self.app, view::View::set_away);
+            }
+            Event::Back => view::update(&self.app, view::View::is_back),
+            Event::Step(report) => {
+                let mut again = None;
+                view::update(&self.app, |view| {
+                    if view.add_step(&report) {
+                        again = view.step_aloud();
+                    }
+                });
+                // It was being read out without the warning. Both are said now,
+                // the warning first.
+                if let Some(step) = again.filter(|_| self.is_spoken()) {
+                    voice::say(&self.app, &step);
+                }
+            }
+            Event::YourTurn => {
+                let mut step = None;
+                view::update(&self.app, |view| step = view.your_turn());
+                if let Some(step) = step.filter(|_| self.is_spoken()) {
+                    voice::say(&self.app, &step);
+                }
+            }
             Event::PlannerUsed(usage, timing) => {
                 self.record("planner", &self.ready.planner, usage, timing);
             }
@@ -198,17 +274,53 @@ mod tests {
 
     #[test]
     fn a_question_is_read_out_with_where_to_answer_it() {
+        let read_out = |text: &str, permission: Option<&Permission>| {
+            super::read_out(&Question {
+                id: 1,
+                text: text.to_owned(),
+                permission: permission.cloned(),
+                theirs: None,
+            })
+        };
         let permission = Permission {
             reason: "this may delete something".to_owned(),
             seconds: 30,
+            only_shows: false,
         };
         assert_eq!(
             read_out("Click “Delete” in Mail", Some(&permission)),
-            "Click “Delete” in Mail. Allow this? Sky-Dev asks because this may delete something. Answer in the Sky-Dev bar."
+            "Do you allow the next step? Sky-Dev asks because this may delete something. Answer in the Sky-Dev bar. The step is: Click “Delete” in Mail."
+        );
+        let shows = Permission {
+            reason: "this may run a command on your computer".to_owned(),
+            only_shows: true,
+            ..permission
+        };
+        assert_eq!(
+            read_out("Open Terminal", Some(&shows)),
+            "Do you want to see how the next step is done? Sky-Dev asks because this may run a command on your computer. Web pages and callers who want this are often trying to trick you. Answer in the Sky-Dev bar. The step is: Open Terminal."
         );
         assert_eq!(
             read_out("Which Anna do you mean?", None),
-            "Which Anna do you mean? Type your answer in the Sky-Dev bar."
+            "Which Anna do you mean? Hold the talk shortcut and answer, or type your answer in the Sky-Dev bar."
         );
+        for (theirs, said) in [
+            (
+                Theirs::Surely,
+                "Your password? Do it in the app itself, not in the Sky-Dev bar. Then press “I have done it” in the Sky-Dev bar.",
+            ),
+            (
+                Theirs::Perhaps,
+                "Your password? Answer with a button in the Sky-Dev bar.",
+            ),
+        ] {
+            let question = Question {
+                id: 1,
+                text: "Your password?".to_owned(),
+                permission: None,
+                theirs: Some(theirs),
+            };
+            assert_eq!(super::read_out(&question), said);
+        }
     }
 }

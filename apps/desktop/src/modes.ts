@@ -7,6 +7,11 @@ export const MODES: { id: Mode; name: string; description: string }[] = [
     description: "Clicks and types by itself. Touch the mouse to pause it.",
   },
   {
+    id: "guide",
+    name: "Guide",
+    description: "Shows you how, one step at a time. You click and type yourself.",
+  },
+  {
     id: "background",
     name: "Background",
     description: "Works in one window. Your mouse and keyboard stay yours.",

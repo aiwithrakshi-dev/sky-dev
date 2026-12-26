@@ -7,11 +7,11 @@ use std::{
 };
 
 use sky_core::{Hands, Move};
-use sky_platform::{PlatformError, Point, Rect, Result};
+use sky_platform::{PlatformError, Point, Result};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::time::sleep;
 
-use crate::{panel, platform::System};
+use crate::{overlay, panel, platform::System};
 
 /// How long the panel goes on letting clicks through after a step. The system
 /// only decides who gets a click or a turn of the wheel when the app behind the
@@ -55,16 +55,27 @@ impl Hands for KeepsAside {
             }
             _ => Vec::new(),
         };
+        // A click may go to another part of the control than was planned.
+        let control = match step {
+            Move::Click {
+                element: Some(element),
+                ..
+            } => Some(element.bounds),
+            _ => None,
+        };
         let mut see_through = None;
         let mut near_ours = false;
         for (label, window) in self.app.webview_windows() {
             // The overlay always lets clicks through.
-            if label.starts_with("overlay-") || !window.is_visible().unwrap_or(false) {
+            if label.starts_with(overlay::LABEL) || !window.is_visible().unwrap_or(false) {
                 continue;
             }
-            let area = area(&window)
+            let area = panel::area(&window)
                 .map_err(|error| PlatformError::system("Finding our own windows", error))?;
-            if points.iter().any(|point| area.contains(*point)) {
+            let is_over_it = control.is_some_and(|control| control.within(&area).has_size());
+            if points.iter().any(|point| area.contains(*point))
+                || is_over_it && label == panel::LABEL
+            {
                 if label == panel::LABEL {
                     see_through = Some(SeeThrough::new(window)?);
                 } else {
@@ -120,21 +131,4 @@ impl Drop for SeeThrough {
 
 fn needed() -> MutexGuard<'static, usize> {
     NEEDED.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Where a window is, in screen units.
-fn area(window: &WebviewWindow) -> tauri::Result<Rect> {
-    let (corner, size) = (window.outer_position()?, window.outer_size()?);
-    // Tauri counts in pixels. So does Windows, but macOS counts in points.
-    let unit = if cfg!(target_os = "macos") {
-        window.scale_factor()?
-    } else {
-        1.0
-    };
-    Ok(Rect::new(
-        f64::from(corner.x) / unit,
-        f64::from(corner.y) / unit,
-        f64::from(size.width) / unit,
-        f64::from(size.height) / unit,
-    ))
 }

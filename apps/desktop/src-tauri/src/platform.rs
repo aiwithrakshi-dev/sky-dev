@@ -16,6 +16,16 @@ impl System {
         Self(Arc::new(platform))
     }
 
+    /// How many pixels one unit of a page is, on a display with this scaling.
+    /// Windows also makes pages larger for people who want larger text.
+    pub fn page_scale(display: f64) -> f64 {
+        #[cfg(windows)]
+        let text = sky_platform_windows::text_scale();
+        #[cfg(not(windows))]
+        let text = 1.0;
+        display * text
+    }
+
     pub fn platform(app: &AppHandle) -> Arc<Platform> {
         Arc::clone(&app.state::<Self>().0)
     }

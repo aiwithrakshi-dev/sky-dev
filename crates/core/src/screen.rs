@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use sky_platform::{Element, Frame, FrameMap, Point, Result, WindowContents};
+use sky_platform::{Element, Frame, FrameMap, OpenWindow, Point, Result, WindowContents};
 
 use crate::{action::Place, gate::Target};
 
@@ -11,6 +11,11 @@ use crate::{action::Place, gate::Target};
 const GRID: (u32, u32) = (64, 36);
 /// How much one cell has to change, out of 255. A blinking cursor stays below.
 const NOTICEABLE: u8 = 16;
+/// What is called the same as a control is often only a part of it.
+const PARTS: &[&str] = &["text", "image", "group", "window"];
+/// About how much a model reads about the controls, on top of the pictures.
+/// Sky-Dev itself knows all of them.
+const LIST_TOKENS: usize = 2000;
 
 /// The picture of one display.
 #[derive(Debug, Clone)]
@@ -72,6 +77,8 @@ pub struct Observation {
     pub window: Option<WindowContents>,
     /// The pictures show only this window, which may be covered by others.
     pub one_window: bool,
+    /// Where the pointer was, in screen units. The pictures leave it out.
+    pub pointer: Option<Point>,
 }
 
 impl Observation {
@@ -87,12 +94,50 @@ impl Observation {
         })
     }
 
+    /// The window that was read, which is the one the user works in.
+    pub(crate) fn in_front(&self) -> Option<OpenWindow> {
+        self.window.as_ref().map(|window| OpenWindow {
+            id: window.window,
+            app: window.app.clone(),
+            title: window.title.clone(),
+        })
+    }
+
+    /// Whether anything looks different from an earlier observation, or a
+    /// control says something else: a number that goes up by one can hardly be
+    /// seen.
+    pub(crate) fn differs_from(&self, earlier: &Self) -> bool {
+        self.changed_since(Some(earlier)).next().is_some() || self.list() != earlier.list()
+    }
+
+    /// Whether something happened since an earlier look. Counts only on the
+    /// display with this position, if it is on one.
+    pub(crate) fn has_moved_on_from(&self, earlier: &Self, at: Option<Point>) -> bool {
+        let window = |screen: &Self| screen.window.as_ref().map(|window| window.window);
+        let shows = |shot: &Shot| at.is_some_and(|at| shot.map.bounds.contains(at));
+        let anywhere = !self.shots.iter().any(shows);
+        window(self) != window(earlier)
+            || self
+                .changed_since(Some(earlier))
+                .any(|shot| anywhere || shows(shot))
+    }
+
     fn shot(&self, number: u32) -> Option<&Shot> {
         self.shots.iter().find(|shot| shot.number == number)
     }
 
     pub(crate) fn element(&self, id: u32) -> Option<&Element> {
         self.elements().iter().find(|element| element.id == id)
+    }
+
+    /// The control that has taken the place of one that is gone: a page that
+    /// loads anew builds all of them anew.
+    pub(crate) fn same_as(&self, gone: &Element) -> Option<&Element> {
+        self.elements().iter().find(|element| {
+            element.role == gone.role
+                && element.label == gone.label
+                && element.bounds.contains(gone.bounds.center())
+        })
     }
 
     fn elements(&self) -> &[Element] {
@@ -112,27 +157,64 @@ impl Observation {
             })
     }
 
-    /// Where a place is on the screen, and the control there. The error is
-    /// written for the model.
+    /// The one control with exactly these words on it. Of several, it is the
+    /// one that was not there `before`. The error is written for the model.
+    fn named(&self, name: &str, before: Option<&Self>) -> std::result::Result<&Element, String> {
+        let mut found: Vec<_> = self
+            .elements()
+            .iter()
+            .filter(|element| is_called(&element.label, name))
+            .collect();
+        let is_part = |element: &&Element| PARTS.contains(&element.role);
+        if !found.iter().all(is_part) {
+            found.retain(|element| !is_part(element));
+        }
+        let new: Vec<_> = found
+            .iter()
+            .copied()
+            .filter(|element| before.is_some_and(|before| before.element(element.id).is_none()))
+            .collect();
+        let found = if new.len() == 1 { new } else { found };
+        match found.as_slice() {
+            [element] => Ok(element),
+            [] => Err(format!("no control in the window is called {name:?}")),
+            _ => Err(format!(
+                "several controls are called {name:?}. Use element_id"
+            )),
+        }
+    }
+
+    /// Where a place is on the screen, and the control there. `before` is what
+    /// the model saw when it planned the step, if others were taken since: what
+    /// it calls by its name was brought up by them, such as an item of a menu.
+    /// The error is written for the model.
     pub(crate) fn locate(
         &self,
-        place: Place,
+        place: &Place,
+        before: Option<&Self>,
     ) -> std::result::Result<(Point, Option<&Element>), String> {
         match place {
             Place::Element(id) => {
-                let element = self.element(id).ok_or_else(|| {
+                let element = self.element(*id).ok_or_else(|| {
                     format!("there is no control {id} in the latest list. It may have disappeared")
                 })?;
-                if !element.enabled {
-                    return Err(format!("control {id} is disabled"));
-                }
                 Ok((element.bounds.center(), Some(element)))
+            }
+            Place::Named(name) => {
+                let element = self.named(name, before)?;
+                Ok((element.bounds.center(), Some(element)))
+            }
+            Place::Pointer => {
+                let position = self
+                    .pointer
+                    .ok_or_else(|| "it is not known where the pointer is".to_owned())?;
+                Ok((position, self.element_at(position)))
             }
             Place::Pixel { display, x, y } => {
                 let shot = self
-                    .shot(display)
+                    .shot(*display)
                     .ok_or_else(|| format!("there is no display {display}"))?;
-                let position = shot.map.to_screen(Point::new(x, y)).ok_or_else(|| {
+                let position = shot.map.to_screen(Point::new(*x, *y)).ok_or_else(|| {
                     format!(
                         "({x}, {y}) is outside the picture of display {display}, which is {} by {}",
                         shot.map.width, shot.map.height
@@ -141,6 +223,36 @@ impl Observation {
                 Ok((position, self.element_at(position)))
             }
         }
+    }
+
+    /// Where the user points, so that a model knows what "this" is. `there` is
+    /// what a click would reach. `None` if no picture shows the place.
+    pub(crate) fn pointed_at(&self, there: Option<&WindowContents>) -> Option<String> {
+        let pointer = self.pointer?;
+        let (shot, pixel) = self
+            .shots
+            .iter()
+            .find_map(|shot| Some((shot, shot.map.to_frame(pointer)?)))?;
+        let mut text = format!(
+            "Their pointer is at {},{} on display {}",
+            pixel.x, pixel.y, shot.number
+        );
+        if let Some((window, element)) =
+            there.and_then(|window| Some((window, window.elements.first()?)))
+        {
+            // Writing to a string cannot fail.
+            let _ = if self.element(element.id).is_some() {
+                write!(text, ", on control {}", element.id)
+            } else {
+                write!(
+                    text,
+                    ", on the {} {:?} of the app {:?}, which is not in the list",
+                    element.role, element.label, window.app
+                )
+            };
+        }
+        text.push('.');
+        Some(text)
     }
 
     pub(crate) fn target<'a>(&'a self, element: Option<&'a Element>) -> Target<'a> {
@@ -153,13 +265,22 @@ impl Observation {
             window,
             element,
             focused: self.elements().iter().find(|element| element.focused),
+            unfolded: self
+                .elements()
+                .iter()
+                .any(|element| element.role == "combo box" && element.on == Some(true)),
         }
     }
 
     /// The controls as text for the model, with positions in its pictures.
     pub(crate) fn list(&self) -> String {
         let Some(window) = &self.window else {
-            return "No window could be read. Use the picture.".to_owned();
+            return if self.one_window {
+                "The window you work in cannot be read. It may be busy, or closed. Wait a moment, or choose one with focus_window or open_app."
+            } else {
+                "No window could be read. Use the picture."
+            }
+            .to_owned();
         };
         let kind = if self.one_window {
             "The window you work in"
@@ -170,6 +291,7 @@ impl Observation {
             "{kind}: {:?} of the app {:?}. Its controls:\n",
             window.title, window.app
         );
+        let mut tokens = 0;
         for element in &window.elements {
             let middle = element.bounds.center();
             let place = self
@@ -180,6 +302,14 @@ impl Observation {
             // that does not matter.
             if place.is_none() && !self.one_window {
                 continue;
+            }
+            // Roughly four characters to a token, plus the role, the number and
+            // the position.
+            let words = element.label.len() + element.value.as_ref().map_or(0, String::len);
+            tokens += 16 + words / 4;
+            if tokens > LIST_TOKENS {
+                text.push_str("(more were left out)\n");
+                break;
             }
             // Writing to a string cannot fail.
             let _ = write!(
@@ -197,6 +327,7 @@ impl Observation {
                 let _ = write!(text, ", contains {value:?}");
             }
             for (applies, note) in [
+                (element.on == Some(true), ", on"),
                 (element.focused, ", has the keyboard"),
                 (!element.enabled, ", disabled"),
                 (element.secure, ", password field for the user only"),
@@ -210,10 +341,49 @@ impl Observation {
         if window.elements.is_empty() {
             text.push_str("(none)\n");
         }
-        if window.truncated {
-            text.push_str("(more were left out)\n");
-        }
         text
+    }
+}
+
+/// Whether something can be done with a control. The error is written for the
+/// model.
+pub(crate) fn usable(element: &Element) -> std::result::Result<(), String> {
+    if element.enabled {
+        Ok(())
+    } else {
+        Err(format!("control {} is disabled", element.id))
+    }
+}
+
+/// Whether a control has exactly these words on it. Capitals and punctuation
+/// do not count: models write "Save As" where the menu says "Save As...".
+fn is_called(label: &str, name: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let wanted = words(name);
+    if wanted.is_empty() {
+        return label.trim() == name.trim();
+    }
+    words(label) == wanted || words(without_shortcut(label)) == wanted
+}
+
+/// Windows writes the shortcut behind the name of a menu item.
+fn without_shortcut(label: &str) -> &str {
+    let is_shortcut = |keys: &str| {
+        let combined = keys.contains('+') && keys.split('+').all(|key| !key.is_empty());
+        let function_key = keys
+            .strip_prefix('F')
+            .is_some_and(|number| number.parse::<u8>().is_ok());
+        combined || function_key || keys == "Del"
+    };
+    match label.rsplit_once(' ') {
+        Some((name, keys)) if is_shortcut(keys) => name,
+        _ => label,
     }
 }
 
@@ -251,6 +421,7 @@ mod tests {
             bounds,
             enabled: true,
             focused: false,
+            on: None,
             secure: false,
         }
     }
@@ -275,9 +446,10 @@ mod tests {
                         ..element(3, "Gone", Rect::new(2600.0, 10.0, 20.0, 20.0))
                     },
                 ],
-                truncated: true,
+                secrets: Vec::new(),
             }),
             one_window: false,
+            pointer: None,
         }
     }
 
@@ -310,28 +482,201 @@ mod tests {
     #[test]
     fn places_are_found_and_mistakes_explained() {
         let observation = observation();
-        let (position, found) = observation.locate(Place::Element(2)).unwrap();
+        let (position, found) = observation.locate(&Place::Element(2), None).unwrap();
         assert_eq!(position, Point::new(220.0, 110.0));
         assert_eq!(found.unwrap().label, "Send");
 
         // The picture is half the size of the display. The smallest control
         // at that position counts, not the window around it.
         let pixel = |display, x, y| Place::Pixel { display, x, y };
-        let (_, found) = observation.locate(pixel(1, 110.0, 55.0)).unwrap();
+        let (_, found) = observation.locate(&pixel(1, 110.0, 55.0), None).unwrap();
         assert_eq!(found.unwrap().label, "Send");
-        let (position, found) = observation.locate(pixel(2, 0.0, 0.0)).unwrap();
+        let (position, found) = observation.locate(&pixel(2, 0.0, 0.0), None).unwrap();
         assert_eq!(position, Point::new(2560.5, 0.5));
         assert!(found.is_none());
 
         for (place, reason) in [
             (Place::Element(9), "no control 9"),
-            (Place::Element(3), "disabled"),
+            (Place::Named("Sending".into()), "called \"Sending\""),
             (pixel(3, 0.0, 0.0), "no display 3"),
             (pixel(1, 1280.0, 0.0), "outside"),
         ] {
-            let error = observation.locate(place).unwrap_err();
+            let error = observation.locate(&place, None).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
+    }
+
+    #[test]
+    fn controls_are_found_by_the_exact_words_on_them() {
+        for (label, name, called) in [
+            ("Save As...", "Save As", true),
+            ("Save As… Ctrl+Shift+S", "Save as...", true),
+            ("Speichern unter... Strg+S", "Speichern unter", true),
+            ("Rename F2", "Rename", true),
+            ("Delete Del", "Delete", true),
+            ("ಉಳಿಸಿ", "ಉಳಿಸಿ", true),
+            ("+", "+", true),
+            ("+", "-", false),
+            // Close is not good enough: it may do something else.
+            ("Remove all accounts", "Remove", false),
+            ("Remove", "Remove all", false),
+            ("Page 2", "Page", false),
+            ("Mode A+B", "Mode A+B", true),
+            ("C++", "C++", true),
+        ] {
+            assert_eq!(is_called(label, name), called, "{label} {name}");
+        }
+
+        let there = |found: &[(&'static str, &str)]| Observation {
+            window: Some(WindowContents {
+                elements: found
+                    .iter()
+                    .zip(1..)
+                    .map(|(&(role, label), id)| Element {
+                        role,
+                        ..element(id, label, Rect::new(0.0, 0.0, 10.0, 10.0))
+                    })
+                    .collect(),
+                ..observation().window.unwrap()
+            }),
+            ..Observation::default()
+        };
+        let named = Place::Named("Save".into());
+        // The words on a button are often a control of their own.
+        let screen = there(&[("text", "Save"), ("button", "Save"), ("group", "Save")]);
+        assert_eq!(screen.locate(&named, None).unwrap().1.unwrap().id, 2);
+        let screen = there(&[("text", "Save")]);
+        assert_eq!(screen.locate(&named, None).unwrap().1.unwrap().id, 1);
+        // Nobody knows which of the two is meant.
+        let screen = there(&[("button", "Save"), ("menu item", "Save")]);
+        let error = screen.locate(&named, None).unwrap_err();
+        assert!(error.contains("several"), "{error}");
+        // Unless a step has just brought up one of them.
+        let before = there(&[("button", "Save")]);
+        let found = screen.locate(&named, Some(&before)).unwrap();
+        assert_eq!(found.1.unwrap().id, 2);
+        let found = screen.locate(&named, Some(&screen));
+        assert!(found.unwrap_err().contains("several"));
+        assert_eq!(
+            before.locate(&named, Some(&before)),
+            before.locate(&named, None)
+        );
+    }
+
+    #[test]
+    fn a_model_reads_the_beginning_and_sky_dev_knows_the_rest() {
+        let links = (1..=500).map(|id| element(id, "Link", Rect::new(9.0, 9.0, 9.0, 9.0)));
+        let screen = Observation {
+            window: Some(WindowContents {
+                elements: links
+                    .chain([element(501, "Print...", Rect::new(50.0, 50.0, 9.0, 9.0))])
+                    .collect(),
+                ..observation().window.unwrap()
+            }),
+            ..observation()
+        };
+        let list = screen.list();
+        assert!(list.ends_with("(more were left out)\n"), "{list}");
+        // About four characters to a token.
+        assert!(list.len() / 4 < LIST_TOKENS, "{}", list.len());
+        assert!(list.contains("[100] ") && !list.contains("Print"), "{list}");
+        let print = screen.locate(&Place::Named("Print".into()), None).unwrap();
+        assert_eq!(print.1.unwrap().id, 501);
+    }
+
+    #[test]
+    fn a_model_learns_what_the_user_points_at() {
+        let mut screen = observation();
+        assert_eq!(screen.pointed_at(None), None);
+        screen.pointer = Some(Point::new(215.0, 105.0));
+        let there = |id, app: &str| WindowContents {
+            app: app.into(),
+            elements: vec![element(id, "Send", SCREEN)],
+            ..observation().window.unwrap()
+        };
+        let at = "Their pointer is at 107,52 on display 1";
+        for (found, expected) in [
+            (None, format!("{at}.")),
+            (Some(there(2, "Mail")), format!("{at}, on control 2.")),
+            (
+                Some(there(9, "explorer")),
+                format!(
+                    "{at}, on the button \"Send\" of the app \"explorer\", which is not in the list."
+                ),
+            ),
+        ] {
+            assert_eq!(screen.pointed_at(found.as_ref()), Some(expected));
+        }
+        // On a display that nobody took a picture of.
+        screen.pointer = Some(Point::new(-5.0, 0.0));
+        assert_eq!(screen.pointed_at(None), None);
+    }
+
+    #[test]
+    fn only_what_happens_in_the_right_place_is_a_change() {
+        let before = observation();
+        let there = Some(Point::new(10.0, 10.0));
+        let other_display = Some(Point::new(2600.0, 10.0));
+        let mut after = observation();
+        assert!(!after.has_moved_on_from(&before, there));
+        after.shots[1] = shot(2, Rect::new(2560.0, 0.0, 1280.0, 720.0), |x, _| x < 100);
+        assert!(!after.has_moved_on_from(&before, there));
+        assert!(after.has_moved_on_from(&before, other_display));
+        assert!(after.has_moved_on_from(&before, None));
+        // Another window that looks the same.
+        let mut after = observation();
+        after.window.as_mut().unwrap().window = WindowId(2);
+        assert!(after.has_moved_on_from(&before, there));
+    }
+
+    #[test]
+    fn the_pointer_is_a_place_of_its_own() {
+        let at = Point::new(215.0, 105.0);
+        let look = |elements| Observation {
+            pointer: Some(at),
+            window: Some(WindowContents {
+                elements,
+                ..observation().window.unwrap()
+            }),
+            ..Observation::default()
+        };
+        let send = element(2, "Send", Rect::new(200.0, 100.0, 40.0, 20.0));
+        let (position, found) = look(vec![send.clone()])
+            .locate(&Place::Pointer, None)
+            .map(|(position, found)| (position, found.map(|found| found.label.clone())))
+            .unwrap();
+        assert_eq!((position, found.as_deref()), (at, Some("Send")));
+
+        // Nothing there has a name: the gate has to know that.
+        assert_eq!(
+            look(Vec::new()).locate(&Place::Pointer, None),
+            Ok((at, None))
+        );
+        let off = Element {
+            enabled: false,
+            ..send
+        };
+        assert!(usable(&off).unwrap_err().contains("disabled"));
+        assert!(observation().locate(&Place::Pointer, None).is_err());
+    }
+
+    #[test]
+    fn a_control_that_was_built_anew_is_found_again() {
+        let save = |id, x| element(id, "Save", Rect::new(x, 100.0, 40.0, 20.0));
+        let screen = |elements| Observation {
+            window: Some(WindowContents {
+                elements,
+                ..observation().window.unwrap()
+            }),
+            ..Observation::default()
+        };
+        let gone = save(5, 200.0);
+        let now = screen(vec![save(8, 400.0), save(9, 202.0)]);
+        assert_eq!(now.same_as(&gone).map(|now| now.id), Some(9));
+        assert_eq!(screen(vec![save(8, 400.0)]).same_as(&gone), None);
+        // The same place, but something else.
+        let other = element(9, "Delete", Rect::new(200.0, 100.0, 40.0, 20.0));
+        assert_eq!(screen(vec![other]).same_as(&gone), None);
     }
 
     #[test]
@@ -346,7 +691,7 @@ mod tests {
             list.contains("[3] button \"Gone\" at 50,20 on display 2, disabled"),
             "{list}"
         );
-        assert!(list.contains("left out"), "{list}");
+        assert!(!list.contains("left out"), "{list}");
 
         // In the background, a control does not have to be visible.
         let hidden = Observation {

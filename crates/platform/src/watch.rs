@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use crate::{Point, Result};
+use crate::{MouseButton, Point, Result};
 
 /// Something the user did, anywhere on the computer. Which key it was is only
 /// told for Escape.
@@ -9,14 +9,31 @@ pub enum UserInput {
     /// Also sent again and again while a key is held.
     KeyDown {
         escape: bool,
+        /// It is one of those that bring another app to the front, such as Alt
+        /// and Tab.
+        switches: bool,
     },
     KeyUp {
         escape: bool,
     },
     PointerMoved(Point),
-    /// A mouse button or the wheel.
-    PointerUsed,
+    /// `button` is `None` for one that is neither the left nor the right.
+    ButtonDown {
+        button: Option<MouseButton>,
+        at: Point,
+    },
+    ButtonUp {
+        button: Option<MouseButton>,
+        at: Point,
+    },
+    /// The mouse wheel. Two fingers on a touchpad mean the same, but Windows
+    /// does not tell about them in every app.
+    Wheel,
 }
+
+/// Whether [`UserEvent::in_our_window`] can be relied on for a click as well. A
+/// Mac names the app that had the keyboard before it.
+pub const KNOWS_WHERE_CLICKS_GO: bool = cfg!(windows);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UserEvent {

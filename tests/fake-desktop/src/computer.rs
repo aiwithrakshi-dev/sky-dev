@@ -24,6 +24,21 @@ pub struct Computer {
     /// Sky-Dev's own panel is in front of them.
     pub ours_in_front: bool,
     pub controls: Vec<Element>,
+    /// Where a click reaches a control whose middle is covered.
+    pub in_sight: Option<Point>,
+    /// Lies over all of them.
+    pub on_top: Option<Element>,
+    /// The app of this window does not answer.
+    pub busy: Option<WindowId>,
+    /// The user opens this one while an app starts.
+    pub opened_by_user: Option<OpenWindow>,
+    /// The next app that is opened has this window already, under a name that
+    /// nobody knows it by.
+    pub is_open_already: Option<WindowId>,
+    /// How long an app takes to start, if it is not the usual moment.
+    pub start_takes: Option<Duration>,
+    starting: Option<Starting>,
+    pub pointer: Option<Point>,
     /// A password field has the keyboard.
     pub typing_is_secret: bool,
     /// The app offers nothing to assistive software.
@@ -38,9 +53,26 @@ pub struct Computer {
     pub done: Vec<String>,
 }
 
+/// An app that has started and has no window yet.
+struct Starting {
+    app: OpenWindow,
+    ready_at: tokio::time::Instant,
+    /// The one that it has open already.
+    window: Option<WindowId>,
+}
+
 impl FakeComputer {
     pub fn state(&self) -> MutexGuard<'_, Computer> {
-        self.0.lock().unwrap()
+        let mut state = self.0.lock().unwrap();
+        let now = tokio::time::Instant::now();
+        let ready = state.starting.take_if(|app| app.ready_at <= now);
+        if let Some(Starting { app, window, .. }) = ready {
+            match window {
+                Some(window) => state.windows.sort_by_key(|known| known.id != window),
+                None => state.windows.push(Self::window(99, &app.app, "Untitled")),
+            }
+        }
+        state
     }
 
     pub fn platform(&self) -> Arc<Platform> {
@@ -72,6 +104,7 @@ impl FakeComputer {
             bounds: Rect::new(100.0, 100.0 * f64::from(id), 80.0, 20.0),
             enabled: true,
             focused: false,
+            on: None,
             secure: false,
         }
     }
@@ -84,7 +117,7 @@ impl FakeComputer {
 
 impl Input for FakeComputer {
     fn pointer(&self) -> Result<Point> {
-        Ok(Point::new(0.0, 0.0))
+        Ok(self.state().pointer.unwrap_or(Point::new(0.0, 0.0)))
     }
 
     fn move_to(&self, to: Point) -> Result<()> {
@@ -123,16 +156,36 @@ impl Input for FakeComputer {
 }
 
 impl Accessibility for FakeComputer {
-    fn read(&self, _: Which, _: usize) -> Result<WindowContents> {
+    fn read(&self, which: Which) -> Result<WindowContents> {
         let state = self.state();
-        let window = state.windows.first().ok_or(PlatformError::NoWindow)?;
+        let window = match which {
+            Which::Window(id) => state.windows.iter().find(|window| window.id == id),
+            _ => state.windows.first(),
+        };
+        let window = window.ok_or(PlatformError::NoWindow)?;
+        if state.busy == Some(window.id) {
+            return Err(PlatformError::TimedOut("Reading the window"));
+        }
         Ok(WindowContents {
             window: window.id,
             app: window.app.clone(),
             title: window.title.clone(),
             elements: state.controls.clone(),
-            truncated: false,
+            secrets: Vec::new(),
         })
+    }
+
+    fn read_at(&self, point: Point) -> Result<WindowContents> {
+        let mut contents = self.read(Which::InFront)?;
+        let on_top = self.state().on_top.clone();
+        if let Some(on_top) = on_top {
+            contents.elements = vec![on_top];
+            return Ok(contents);
+        }
+        contents
+            .elements
+            .retain(|element| element.bounds.contains(point));
+        Ok(contents)
     }
 
     fn blocked_windows(&self) -> Result<Vec<String>> {
@@ -146,6 +199,13 @@ impl Accessibility for FakeComputer {
             .find(|element| element.id == control)
             .cloned()
             .ok_or(PlatformError::ControlGone)
+    }
+
+    fn place_in_sight(&self, control: u32) -> Result<Option<Point>> {
+        let bounds = self.check(control)?.bounds;
+        let state = self.state();
+        let is_covered = state.on_top.is_some();
+        Ok((!is_covered).then(|| state.in_sight.unwrap_or(bounds.center())))
     }
 
     fn typing_is_secret(&self) -> Result<bool> {
@@ -171,6 +231,14 @@ impl Apps for FakeComputer {
         Ok(self.state().ours_in_front)
     }
 
+    fn front(&self) -> Result<Option<OpenWindow>> {
+        let state = self.state();
+        // The app itself is there first.
+        let starting = state.starting.as_ref().map(|starting| &starting.app);
+        let front = starting.or(state.windows.first());
+        Ok(front.filter(|_| !state.ours_in_front).cloned())
+    }
+
     fn bring_to_front(&self, window: WindowId) -> Result<()> {
         let mut state = self.state();
         state.ours_in_front = false;
@@ -183,14 +251,15 @@ impl Apps for FakeComputer {
         if name == "Nothing" {
             return Err(PlatformError::NoSuchApp(name.to_owned()));
         }
-        self.state().done.push(format!("open {name} {quietly}"));
-        let (computer, name) = (self.clone(), name.to_owned());
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(300));
-            computer
-                .state()
-                .windows
-                .push(Self::window(99, &name, "Untitled"));
+        let mut state = self.state();
+        state.done.push(format!("open {name} {quietly}"));
+        let of_the_user = state.opened_by_user.take();
+        state.windows.extend(of_the_user);
+        let takes = state.start_takes.unwrap_or(Duration::from_millis(300));
+        state.starting = Some(Starting {
+            app: Self::window(0, name, ""),
+            ready_at: tokio::time::Instant::now() + takes,
+            window: state.is_open_already.take(),
         });
         Ok(())
     }
@@ -205,7 +274,8 @@ impl Capture for FakeComputer {
         Err(PlatformError::DisplayGone)
     }
 
-    fn capture_window(&self, _: WindowId) -> Result<Frame> {
+    fn capture_window(&self, window: WindowId) -> Result<Frame> {
+        self.state().done.push(format!("picture of {}", window.0));
         Err(PlatformError::NoWindow)
     }
 }

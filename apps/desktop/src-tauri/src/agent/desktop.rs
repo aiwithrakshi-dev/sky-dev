@@ -1,49 +1,45 @@
-//! This computer's screen, and the overlay that shows steps on it.
+//! This computer's screen, and how steps are shown on it.
 
 use std::{sync::Arc, time::Duration};
 
-use serde::Serialize;
 use sky_core::{
-    BackgroundHands, Desktop, Observation, StepReport, leave_our_window, look_at_focus,
-    look_at_screen, look_at_window,
+    BackgroundHands, Desktop, Glance, Observation, Secrets, Session, StepReport, leave_our_window,
+    look_at_focus, look_at_pointer, look_at_screen, look_at_window,
 };
-use sky_platform::{Point, Rect, Result};
-use tauri::{AppHandle, Emitter, WebviewWindow};
+use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents, WindowId};
+use tauri::AppHandle;
 use tokio::time::sleep;
 
-use super::Task;
+use super::{Task, marks};
 use crate::{platform::System, preferences::ModeName};
 
 /// So that the user can follow a preview.
 const TIME_PER_STEP: Duration = Duration::from_millis(700);
 /// Before a step that really happens.
 const NOTICE: Duration = Duration::from_millis(150);
-const EVENT: &str = "mark";
+/// Without the keyboard, the bar has less to show in a guide. Whether it is in
+/// the way can be told once it has got smaller.
+const TIME_TO_FOLD: Duration = Duration::from_millis(120);
+/// A click happens where the pointer was when the user had said so. Further
+/// away than this, nobody knows which place they meant. In screen units.
+const STILL: f64 = 12.0;
 
 pub struct ScreenDesktop {
     app: AppHandle,
-    overlays: Vec<WebviewWindow>,
     mode: ModeName,
+    session: Arc<Session>,
     background: Arc<BackgroundHands>,
-}
-
-/// Where a step happens, in the units of one overlay's page.
-#[derive(Debug, Clone, Serialize)]
-struct Mark {
-    x: f64,
-    y: f64,
-    /// The control there.
-    outline: Option<Rect>,
-    text: String,
+    secrets: Arc<Secrets>,
 }
 
 impl ScreenDesktop {
-    pub fn new(app: AppHandle, overlays: Vec<WebviewWindow>, task: &Task) -> Self {
+    pub fn new(app: AppHandle, task: &Task) -> Self {
         Self {
             app,
-            overlays,
             mode: task.mode,
+            session: Arc::clone(&task.session),
             background: Arc::clone(&task.background),
+            secrets: Arc::default(),
         }
     }
 
@@ -55,30 +51,53 @@ impl ScreenDesktop {
 #[async_trait::async_trait]
 impl Desktop for ScreenDesktop {
     async fn observe(&self) -> Result<Observation> {
+        let secrets = Arc::clone(&self.secrets);
         if self.in_background() {
             let background = Arc::clone(&self.background);
-            System::run(&self.app, move |platform| {
-                look_at_window(platform, &background)
+            return System::run(&self.app, move |platform| {
+                look_at_window(platform, &background, &secrets)
             })
-            .await
-        } else {
-            System::run(&self.app, look_at_screen).await
+            .await;
         }
+        let seen = System::run(&self.app, move |platform| {
+            look_at_screen(platform, &secrets)
+        })
+        .await?;
+        if let Some(window) = &seen.window {
+            marks::looked_at(&self.app, window);
+        }
+        Ok(seen)
+    }
+
+    async fn what_is_at(&self, at: Point) -> Result<WindowContents> {
+        System::run(&self.app, move |platform| {
+            platform.accessibility.read_at(at)
+        })
+        .await
     }
 
     async fn point_out(&self, report: &StepReport) {
-        // The user is looking at something else, and may have covered it.
-        if self.in_background() {
+        let guides = self.mode == ModeName::Guide;
+        let explains = report.deed.is_none();
+        // The user is looking at something else, and may have covered it. What
+        // was explained before the step is about how it was then.
+        if self.in_background() && !explains {
+            marks::wipe(&self.app);
             return;
         }
-        for overlay in &self.overlays {
-            // `None` clears the marks of the step before.
-            let mark = report
-                .at
-                .and_then(|at| mark(overlay, at, report).unwrap_or_default());
-            if let Err(error) = overlay.emit_to(overlay.label(), EVENT, mark) {
-                tracing::error!(%error, "could not draw on the overlay");
-            }
+        let is_typing = self.session.is_typing_to_us();
+        let was_there = marks::add(&self.app, report);
+        // First, because without the keyboard the bar gets smaller. Whoever has
+        // clicked into it since the step was shown is about to ask something.
+        if guides && !explains && !is_typing && !was_there && give_keyboard_back(&self.app).await {
+            sleep(TIME_TO_FOLD).await;
+        }
+        // Where Sky-Dev clicks by itself, it clicks through the bar.
+        let has_to_be_seen = guides || explains || self.mode == ModeName::Preview;
+        marks::show(&self.app, has_to_be_seen && !is_typing).await;
+        // Whatever the user has to read stays on the screen.
+        if guides || explains {
+            return;
         }
         sleep(if self.mode == ModeName::Preview {
             TIME_PER_STEP
@@ -87,26 +106,94 @@ impl Desktop for ScreenDesktop {
         })
         .await;
     }
+
+    async fn glance(&self) -> Glance {
+        let moves_bar = !self.session.is_typing_to_us();
+        marks::keep_up(&self.app, moves_bar, self.session.is_elsewhere()).await
+    }
+
+    async fn behind_the_bar(&self) -> Option<OpenWindow> {
+        System::run(&self.app, |platform| platform.apps.behind_ours())
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "could not tell what is behind the bar"))
+            .ok()
+            .flatten()
+    }
+
+    async fn open_windows(&self) -> Vec<OpenWindow> {
+        System::run(&self.app, |platform| platform.apps.windows())
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "could not list the windows"))
+            .unwrap_or_default()
+    }
+
+    async fn is_on_another_desktop(&self, window: WindowId) -> bool {
+        System::run(&self.app, move |platform| {
+            platform.apps.is_on_another_desktop(window)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not tell which desktop a window is on");
+            false
+        })
+    }
+
+    async fn wipe(&self) {
+        marks::wipe(&self.app);
+    }
 }
 
-/// What a single step that was said is judged by: the window in front, and
-/// the control in it that has the keyboard. No pictures are taken and nothing
-/// is drawn, so it takes a few milliseconds.
-pub struct KeyboardDesktop {
+/// After the user has used the bar, their keys go to the app that they work in
+/// again. Returns whether one of our windows had the keyboard.
+pub async fn give_keyboard_back(app: &AppHandle) -> bool {
+    let given = System::run(app, |platform| {
+        let had_it = platform.apps.ours_in_front()?;
+        leave_our_window(platform)?;
+        Ok(had_it)
+    });
+    given.await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not give the keyboard back");
+        false
+    })
+}
+
+/// What a single step that was said is judged by. No pictures are taken and
+/// nothing is drawn, so it takes a few milliseconds.
+pub struct SpokenDesktop {
     app: AppHandle,
     /// The step will really happen.
     acts: bool,
+    by: By,
 }
 
-impl KeyboardDesktop {
-    pub fn new(app: AppHandle, acts: bool) -> Self {
-        Self { app, acts }
+pub enum By {
+    /// The window in front, and the control in it that has the keyboard.
+    Keyboard,
+    /// What is under the pointer. It was here when the user had said it, if
+    /// the system could tell.
+    Pointer(Option<Point>),
+}
+
+impl SpokenDesktop {
+    pub const fn new(app: AppHandle, acts: bool, by: By) -> Self {
+        Self { app, acts, by }
     }
 }
 
 #[async_trait::async_trait]
-impl Desktop for KeyboardDesktop {
+impl Desktop for SpokenDesktop {
     async fn observe(&self) -> Result<Observation> {
+        if let By::Pointer(then) = self.by {
+            let now = System::run(&self.app, look_at_pointer).await?;
+            let has_moved = then
+                .zip(now.pointer)
+                .is_some_and(|(then, now)| (now.x - then.x).hypot(now.y - then.y) > STILL);
+            return if has_moved {
+                Err(PlatformError::Interrupted)
+            } else {
+                Ok(now)
+            };
+        }
         let acts = self.acts;
         System::run(&self.app, move |platform| {
             // While the bar has the keyboard, no control behind it does, and
@@ -121,50 +208,4 @@ impl Desktop for KeyboardDesktop {
     }
 
     async fn point_out(&self, _report: &StepReport) {}
-}
-
-/// `None` if the step is on another display.
-fn mark(overlay: &WebviewWindow, at: Point, report: &StepReport) -> tauri::Result<Option<Mark>> {
-    let corner = overlay.inner_position()?;
-    let size = overlay.inner_size()?;
-    let scale = overlay.scale_factor()?;
-    // Windows and the overlay count in pixels, macOS counts in points.
-    let unit = if cfg!(target_os = "macos") {
-        scale
-    } else {
-        1.0
-    };
-    let place = |point: Point| {
-        Point::new(
-            (point.x * unit - f64::from(corner.x)) / scale,
-            (point.y * unit - f64::from(corner.y)) / scale,
-        )
-    };
-    let Point { x, y } = place(at);
-    let page = Rect::new(
-        0.0,
-        0.0,
-        f64::from(size.width) / scale,
-        f64::from(size.height) / scale,
-    );
-    Ok(page.contains(Point::new(x, y)).then(|| Mark {
-        x,
-        y,
-        outline: report.element.as_ref().map(|element| {
-            let Rect {
-                x,
-                y,
-                width,
-                height,
-            } = element.bounds;
-            let corner = place(Point::new(x, y));
-            Rect::new(
-                corner.x,
-                corner.y,
-                width * unit / scale,
-                height * unit / scale,
-            )
-        }),
-        text: report.description.clone(),
-    }))
 }

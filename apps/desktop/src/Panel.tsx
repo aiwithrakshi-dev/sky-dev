@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Allow } from "./Allow";
 import { Bar } from "./Bar";
+import { GuideStep, StepAloud } from "./GuideStep";
 import {
   agree,
+  clearMarks,
   fitPanel,
   getPanelStatus,
   openSettings,
@@ -21,7 +23,8 @@ import { ModePicker } from "./ModePicker";
 import { MODES } from "./modes";
 import { QuestionCard } from "./QuestionCard";
 import { SystemPermissions } from "./SystemPermissions";
-import { bad, button, muted, quietButton, sheet } from "./ui";
+import { isRunning, wordsOf } from "./task";
+import { bad, button, link, muted, quietButton, sheet } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 interface Setup {
@@ -37,6 +40,26 @@ interface Setup {
   caution: Caution;
 }
 
+/** Whether the keyboard is in this window. */
+function useKeyboard() {
+  const [here, setHere] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const came = () => {
+      setHere(true);
+    };
+    const went = () => {
+      setHere(false);
+    };
+    window.addEventListener("focus", came);
+    window.addEventListener("blur", went);
+    return () => {
+      window.removeEventListener("focus", came);
+      window.removeEventListener("blur", went);
+    };
+  }, []);
+  return here;
+}
+
 export function Panel() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [task, setTask] = useState<Task | null>(null);
@@ -46,10 +69,10 @@ export function Panel() {
   const [wasRunning, setWasRunning] = useState(false);
   /** Typed before Sky-Dev was allowed to do anything. */
   const [pending, setPending] = useState<string | null>(null);
-  /** The finished task that the user has put away. */
-  const [putAway, setPutAway] = useState<Task | null>(null);
+  /** The user has put the finished task away. */
+  const [putAway, setPutAway] = useState(false);
   const { busy, outcome, run } = useAction();
-  const page = useRef<HTMLElement>(null);
+  const hasKeyboard = useKeyboard();
   const allowedBefore = useRef<boolean | null>(null);
 
   const load = useCallback(async () => {
@@ -92,33 +115,36 @@ export function Panel() {
   }, [run, load]);
 
   // The window is as high as what it shows.
-  useEffect(() => {
-    if (!page.current) return;
-    const element = page.current;
-    const observer = new ResizeObserver(() => void fitPanel(element.offsetHeight));
-    observer.observe(element);
+  const measure = useCallback((page: HTMLDivElement) => {
+    const observer = new ResizeObserver(() => void fitPanel(page.offsetHeight));
+    observer.observe(page);
     return () => {
       observer.disconnect();
     };
   }, []);
 
-  const running = task?.phase === "working" || task?.phase === "paused";
+  const running = task !== null && isRunning(task);
   // A task that starts by voice puts the options away, as one that is typed
   // does. While it works they can be opened again.
   if (running !== wasRunning) {
     setWasRunning(running);
-    if (running) setOptions(false);
+    if (running) {
+      setOptions(false);
+      setPutAway(false);
+    }
   }
 
-  if (!setup || !task || !voice) return <main ref={page} />;
+  const start = async (text: string) => {
+    setOptions(false);
+    await startTask(text, mode);
+    return null;
+  };
+  if (!setup || !task || !voice) return <main />;
   const send = (text: string) =>
     run(async () => {
       if (running) await tellTask(text);
       else if (!setup.allowed) setPending(text);
-      else {
-        setOptions(false);
-        await startTask(text, mode);
-      }
+      else return await start(text);
       return null;
     });
   const allow = () =>
@@ -132,102 +158,132 @@ export function Panel() {
       return null;
     });
 
+  // The step stands beside what it is about. While the user works in their app,
+  // the bar covers as little of it as it can.
+  const folded = running && task.mode === "guide" && !hasKeyboard && task.warning === null;
+
+  // At the bottom of a display the cards are above the pill, which stays where
+  // it is. For the keyboard and for screen readers it still comes first.
   return (
-    <main ref={page} className="p-3 text-sm">
-      <h1 className="sr-only">Ask Sky-Dev</h1>
-      <Bar
-        task={task}
-        voice={voice}
-        busy={busy}
-        blocked={setup.missing !== null}
-        canListen={setup.missing === null && setup.allowed}
-        optionsOpen={options}
-        onOptions={() => {
-          setOptions(!options);
-        }}
-        onSend={send}
-      />
-      {setup.missing !== null && !running && (
-        <section aria-labelledby="set-up" className={sheet}>
-          <h2 id="set-up" className="font-medium">
-            Set up Sky-Dev first
-          </h2>
-          <p className={`mt-1 ${muted}`}>{setup.missing}</p>
-          <button type="button" className={`${button} mt-3`} onClick={() => void openSettings()}>
-            Open Settings
-          </button>
-        </section>
-      )}
-      {setup.missing === null && !setup.allowed && !running && (
-        <div className={sheet}>
-          <Allow
-            receivers={setup.receivers}
-            speech={setup.speech}
-            speechHere={setup.speechHere}
-            caution={setup.caution}
-            pending={pending}
+    // With very large text, a small display may be too low for all of it. Then the
+    // cards scroll, and the pill with Stop stays. A scroll bar would flicker
+    // whenever the window grows, which is a moment after the page.
+    <main
+      className={`flex h-screen overflow-y-auto text-sm [scrollbar-width:none] ${task.below ? "flex-col-reverse" : "flex-col"}`}
+    >
+      <div
+        ref={measure}
+        className={`flex shrink-0 px-3 pt-1 pb-3 ${task.below ? "flex-col-reverse" : "flex-col"}`}
+      >
+        <h1 className="sr-only">Ask Sky-Dev</h1>
+        <div className={`sticky z-10 ${task.below ? "bottom-0" : "top-0"}`}>
+          <Bar
+            task={task}
+            voice={voice}
             busy={busy}
-            onAllow={allow}
+            blocked={setup.missing !== null}
+            canListen={setup.missing === null && setup.allowed}
+            optionsOpen={options}
+            onOptions={() => {
+              setOptions(!options);
+            }}
+            onSend={send}
           />
         </div>
-      )}
-      {options && (
-        <section aria-label="Options" className={sheet}>
-          {setup.allowed && (
-            <ModePicker
-              mode={mode}
-              disabled={running}
-              onChange={(mode) => {
-                setMode(mode);
-                // For a task that is spoken. One that is typed says its mode
-                // itself, so nothing depends on this having worked.
-                void saveMode(mode).catch(() => undefined);
-              }}
-            />
-          )}
-          <div className="mt-3 flex items-center justify-between gap-3 first:mt-0">
-            <div className={muted}>
-              <p>Pressing Esc twice stops Sky-Dev, in any app.</p>
-              {(setup.speechHere || setup.speech !== null) && (
-                <p>Hold {setup.shortcut} while you speak to talk to it, in any app.</p>
-              )}
-            </div>
-            <button type="button" className={quietButton} onClick={() => void openSettings()}>
-              Settings
+        {setup.missing !== null && !running && (
+          <section aria-labelledby="set-up" className={sheet}>
+            <h2 id="set-up" className="font-medium">
+              Set up Sky-Dev first
+            </h2>
+            <p className={`mt-1 ${muted}`}>{setup.missing}</p>
+            <button type="button" className={`${button} mt-3`} onClick={() => void openSettings()}>
+              Open Settings
             </button>
+          </section>
+        )}
+        {setup.missing === null && !setup.allowed && !running && (
+          <div className={sheet}>
+            <Allow
+              receivers={setup.receivers}
+              speech={setup.speech}
+              speechHere={setup.speechHere}
+              caution={setup.caution}
+              pending={pending}
+              busy={busy}
+              onAllow={allow}
+            />
           </div>
-        </section>
-      )}
-      <Listening
-        voice={voice}
-        allowed={setup.allowed}
-        speech={setup.speech}
-        speechHere={setup.speechHere}
-      />
-      {setup.allowed && !running && <SystemPermissions />}
-      {task.question && (
-        <div className={sheet}>
-          <QuestionCard key={task.question.id} question={task.question} />
-        </div>
-      )}
-      {task.phase !== "idle" && task !== putAway && (
-        <Progress
-          task={task}
-          onPutAway={() => {
-            setPutAway(task);
-          }}
+        )}
+        {options && (
+          <section aria-label="Options" className={sheet}>
+            {setup.allowed && (
+              <ModePicker
+                mode={mode}
+                disabled={running}
+                onChange={(mode) => {
+                  setMode(mode);
+                  // For a task that is spoken. One that is typed says its mode
+                  // itself, so nothing depends on this having worked.
+                  void saveMode(mode).catch(() => undefined);
+                }}
+              />
+            )}
+            <div className="mt-3 flex items-center justify-between gap-3 first:mt-0">
+              <div className={muted}>
+                <p>Pressing Esc twice stops Sky-Dev, in any app.</p>
+                {(setup.speechHere || setup.speech !== null) && (
+                  <p>Hold {setup.shortcut} while you speak to talk to it, in any app.</p>
+                )}
+              </div>
+              <button type="button" className={quietButton} onClick={() => void openSettings()}>
+                Settings
+              </button>
+            </div>
+          </section>
+        )}
+        <Listening
+          voice={voice}
+          allowed={setup.allowed}
+          speech={setup.speech}
+          speechHere={setup.speechHere}
         />
-      )}
-      {outcome && (
-        <div className={`${sheet} pt-1`}>
-          <OutcomeText outcome={outcome} />
-        </div>
-      )}
+        {setup.allowed && !running && <SystemPermissions />}
+        {task.question && (
+          <div className={sheet}>
+            <QuestionCard
+              key={task.question.id}
+              question={task.question}
+              held={task.phase === "paused"}
+              below={task.below}
+            />
+          </div>
+        )}
+        {task.mode === "guide" && <StepAloud task={task} />}
+        {task.phase !== "idle" && !putAway && !folded && (
+          <Progress
+            task={task}
+            onPutAway={() => {
+              setPutAway(true);
+              // What the answer was about goes with it.
+              if (task.marks) void clearMarks();
+            }}
+            onTryAgain={() => void run(() => start(task.wish))}
+          />
+        )}
+        {outcome && (
+          <div className={`${sheet} pt-1`}>
+            <OutcomeText outcome={outcome} />
+          </div>
+        )}
+      </div>
     </main>
   );
 }
 
 function status(task: Task) {
+  if (task.phase === "yourTurn") {
+    return "Do this step yourself. Sky-Dev sees when it is done, and shows the next one.";
+  }
   if (task.phase === "paused") {
     return task.continuesAlone
       ? "Paused while you use the computer."
@@ -236,13 +292,19 @@ function status(task: Task) {
   return task.question ? "Waiting for you." : task.activity;
 }
 
-function Progress({ task, onPutAway }: { task: Task; onPutAway: () => void }) {
+interface ProgressProps {
+  task: Task;
+  onPutAway: () => void;
+  onTryAgain: () => void;
+}
+
+function Progress({ task, onPutAway, onTryAgain }: ProgressProps) {
   const list = useRef<HTMLOListElement>(null);
   const [picked, setPicked] = useState<boolean | null>(null);
   // In a preview, the steps are what it is about.
   const open = picked ?? task.mode === "preview";
   const latest = task.steps.at(-1);
-  const link = `shrink-0 underline ${muted}`;
+  const guides = task.mode === "guide" && isRunning(task);
 
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
@@ -271,6 +333,11 @@ function Progress({ task, onPutAway }: { task: Task; onPutAway: () => void }) {
             {open ? "Hide steps" : `Show steps (${task.steps.length.toString()})`}
           </button>
         )}
+        {task.result && !task.result.worked && (
+          <button type="button" className={link} onClick={onTryAgain}>
+            Try again
+          </button>
+        )}
         {task.result && (
           <button type="button" className={link} onClick={onPutAway}>
             Clear
@@ -285,7 +352,10 @@ function Progress({ task, onPutAway }: { task: Task; onPutAway: () => void }) {
       <p role="status" className={`mt-1 empty:hidden ${muted}`}>
         {task.result ? null : status(task)}
       </p>
-      {!open && latest && !task.result && <p className="mt-1 truncate">{latest.description}</p>}
+      {guides && <GuideStep task={task} />}
+      {!open && latest && !task.result && !guides && (
+        <p className="mt-1 truncate">{latest.deed ? latest.description : wordsOf(latest)}</p>
+      )}
       {open && task.steps.length > 0 && (
         <ol
           ref={list}
@@ -296,10 +366,13 @@ function Progress({ task, onPutAway }: { task: Task; onPutAway: () => void }) {
           {task.steps.map((step, index) => (
             // A step never changes or moves once it is in the list.
             <li key={index} className="flex gap-3">
-              <span className={`w-5 shrink-0 text-right tabular-nums ${muted}`}>{step.number}</span>
+              <span className={`w-5 shrink-0 text-right tabular-nums ${muted}`}>
+                {step.deed && step.number}
+              </span>
               <div className="min-w-0 wrap-break-word">
-                <p>{step.description}</p>
-                <p className={muted}>{step.purpose}</p>
+                {/* An explanation has no words but its own. */}
+                <p>{step.deed ? step.description : wordsOf(step)}</p>
+                {step.deed && <p className={muted}>{step.purpose}</p>}
                 {step.caution && (
                   <p className="text-amber-800 dark:text-amber-300">{step.caution}</p>
                 )}

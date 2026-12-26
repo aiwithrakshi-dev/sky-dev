@@ -9,6 +9,7 @@
 // A crash is how a test fails, and the output is what this is for.
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
+mod guide;
 mod page;
 mod tasks;
 
@@ -21,16 +22,17 @@ use std::{
 
 use sky_core::{
     Access, Agent, BackgroundHands, Caution, ControlHands, Desktop, HandedOver, Mode, Observation,
-    Outcome, Session, Settings, StepReport, look_at_screen, look_at_window,
+    Outcome, Secrets, Session, Settings, StepReport, look_at_screen, look_at_window,
 };
 use sky_fake_desktop::{FakePerson, ScriptedDecider, ScriptedPlanner};
-use sky_platform::{Platform, PlatformError};
+use sky_platform::{Platform, PlatformError, Point, WindowContents};
 
 use tasks::{How, Task};
 
 struct RealDesktop {
     platform: Arc<Platform>,
     background: Option<Arc<BackgroundHands>>,
+    secrets: Arc<Secrets>,
     /// The latest picture, in case the task fails.
     picture: Mutex<Vec<u8>>,
 }
@@ -39,11 +41,12 @@ struct RealDesktop {
 impl Desktop for RealDesktop {
     async fn observe(&self) -> Result<Observation, PlatformError> {
         let (platform, background) = (self.platform.clone(), self.background.clone());
+        let secrets = self.secrets.clone();
         let seen = tokio::task::spawn_blocking(move || match background {
             Some(background) if background.in_background() => {
-                look_at_window(&platform, &background)
+                look_at_window(&platform, &background, &secrets)
             }
-            _ => look_at_screen(&platform),
+            _ => look_at_screen(&platform, &secrets),
         })
         .await
         .unwrap()?;
@@ -51,6 +54,13 @@ impl Desktop for RealDesktop {
             self.picture.lock().unwrap().clone_from(&shot.jpeg);
         }
         Ok(seen)
+    }
+
+    async fn what_is_at(&self, at: Point) -> Result<WindowContents, PlatformError> {
+        let platform = self.platform.clone();
+        tokio::task::spawn_blocking(move || platform.accessibility.read_at(at))
+            .await
+            .unwrap()
     }
 
     async fn point_out(&self, report: &StepReport) {
@@ -103,15 +113,35 @@ async fn run_all(platform: &Arc<Platform>, folder: &Path) -> usize {
             println!("SKIPPED {name}: this machine cannot do it without Sky-Dev either");
             continue;
         }
-        match run_one(platform, folder, task).await {
-            Ok(()) => println!("PASSED {name}"),
-            Err(problem) => {
-                failed += 1;
-                println!("FAILED {name}: {problem}");
-            }
-        }
+        failed += told(name, run_one(platform, folder, task).await);
+    }
+    type Check = fn(&Platform) -> Result<(), String>;
+    let checks: [(&str, Check); 3] = [
+        (guide::NAME, guide::check),
+        (guide::SEARCH, guide::check_search),
+        (guide::DESKTOPS, guide::check_desktops),
+    ];
+    for (name, check) in checks {
+        println!("\n=== {name}");
+        let platform = platform.clone();
+        let checked = tokio::task::spawn_blocking(move || check(&platform));
+        failed += told(name, checked.await.unwrap());
     }
     failed
+}
+
+/// Returns how many failed: one or none.
+fn told(name: &str, result: Result<(), String>) -> usize {
+    match result {
+        Ok(()) => {
+            println!("PASSED {name}");
+            0
+        }
+        Err(problem) => {
+            println!("FAILED {name}: {problem}");
+            1
+        }
+    }
 }
 
 async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<(), String> {
@@ -126,7 +156,10 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             let hands = Arc::new(BackgroundHands::new(access.clone()));
             let mode = Mode::Background {
                 hands: hands.clone(),
-                control: Some(Arc::new(HandedOver::new(hands.clone()))),
+                control: Some(Arc::new(HandedOver::new(
+                    hands.clone(),
+                    Arc::new(ControlHands::new(access.clone())),
+                ))),
             };
             (mode, Some(hands))
         }
@@ -136,6 +169,7 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
     let desktop = Arc::new(RealDesktop {
         platform: platform.clone(),
         background,
+        secrets: Arc::default(),
         picture: Mutex::default(),
     });
     let agent = Agent {
@@ -150,6 +184,7 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             most_steps: 40,
             most_time: Duration::from_secs(90),
             time_to_confirm: Duration::from_secs(5),
+            patience: Duration::from_secs(90),
             // The strictest level, so that every kind of question is tested.
             caution: Caution::Always,
         },

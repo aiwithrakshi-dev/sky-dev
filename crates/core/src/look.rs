@@ -1,68 +1,112 @@
 //! Looks at a real computer.
 
 use std::{
+    sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
 
-use sky_platform::{Platform, PlatformError, Result, Which};
+use sky_platform::{Frame, Platform, PlatformError, Rect, Result, Which, WindowContents};
 
 use crate::{BackgroundHands, Observation, Shot};
 
 /// The size and quality of the pictures that models get.
 const LONGEST_EDGE: u32 = 1280;
 const QUALITY: u8 = 80;
-/// For the list of controls, on top of the pictures.
-const LIST_TOKENS: usize = 2000;
+
+/// Where fields for passwords and codes were at the last look.
+///
+/// A picture is not taken at the very moment in which the window is read. A
+/// page that goes on by itself after the last digit may be gone when it is
+/// read, and still be in the picture.
+#[derive(Debug, Default)]
+pub struct Secrets(Mutex<Vec<Rect>>);
+
+impl Secrets {
+    /// What has to be black in the pictures: every such field that is there
+    /// now, or was at the last look. Without a window nobody knows, so what is
+    /// known stays.
+    fn areas(&self, window: Option<&WindowContents>) -> Vec<Rect> {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut areas = last.clone();
+        if let Some(window) = window {
+            last.clone_from(&window.secrets);
+            areas.extend(&window.secrets);
+        }
+        areas
+    }
+}
 
 /// Every display, and the controls of the window in front. Blocks for a
 /// moment.
-pub fn look_at_screen(platform: &Platform) -> Result<Observation> {
+pub fn look_at_screen(platform: &Platform, secrets: &Secrets) -> Result<Observation> {
     let start = Instant::now();
     // At the same time, because both mostly wait for the system.
-    let (shots, window) = thread::scope(|scope| {
-        let window = scope.spawn(|| platform.accessibility.read(Which::BehindOurs, LIST_TOKENS));
-        let shots = shots(platform);
+    let (pictures, window) = thread::scope(|scope| {
+        let window = scope.spawn(|| platform.accessibility.read(Which::BehindOurs));
+        let pictures = pictures(platform);
         let window = window
             .join()
             .unwrap_or_else(|_| Err(PlatformError::system("Reading the window", "it crashed")));
-        (shots, window)
+        (pictures, window)
     });
-    let (shots, captured, encoded) = shots?;
+    let (pictures, captured, shrunk) = pictures?;
+    // The agent can work from the pictures alone.
+    let window = window
+        .inspect_err(|error| tracing::warn!(%error, "could not read the window"))
+        .ok();
+    let encoding = Instant::now();
+    let secrets = secrets.areas(window.as_ref());
+    let shots = (1..)
+        .zip(pictures)
+        .map(|(number, picture)| shot(number, picture, &secrets))
+        .collect::<Result<_>>()?;
     tracing::info!(
         capture_ms = captured.as_millis() as u64,
-        encode_ms = encoded.as_millis() as u64,
+        encode_ms = (shrunk + encoding.elapsed()).as_millis() as u64,
         total_ms = start.elapsed().as_millis() as u64,
         "looked"
     );
     Ok(Observation {
         shots,
-        // The agent can work from the pictures alone.
-        window: window
-            .inspect_err(|error| tracing::warn!(%error, "could not read the window"))
-            .ok(),
+        window,
         one_window: false,
+        pointer: platform
+            .input
+            .pointer()
+            .inspect_err(|error| tracing::debug!(%error, "could not tell where the pointer is"))
+            .ok(),
     })
 }
 
-fn shots(platform: &Platform) -> Result<(Vec<Shot>, Duration, Duration)> {
+/// Every display, already as small as a model gets it, with the time for
+/// taking the pictures and for making them small.
+fn pictures(platform: &Platform) -> Result<(Vec<Frame>, Duration, Duration)> {
     let start = Instant::now();
-    let mut frames = Vec::new();
+    let mut shrunk = Duration::ZERO;
+    let mut pictures = Vec::new();
     for display in platform.capture.displays()? {
         match platform.capture.capture(&display) {
-            Ok(frame) => frames.push(frame),
+            Ok(frame) => {
+                let start = Instant::now();
+                pictures.push(frame.downscaled(LONGEST_EDGE));
+                shrunk += start.elapsed();
+            }
             // It was unplugged a moment ago.
             Err(PlatformError::DisplayGone) => {}
             Err(error) => return Err(error),
         }
     }
-    let captured = start.elapsed();
-    let start = Instant::now();
-    let shots = (1..)
-        .zip(&frames)
-        .map(|(number, frame)| Shot::new(number, frame, LONGEST_EDGE, QUALITY))
-        .collect::<Result<_>>()?;
-    Ok((shots, captured, start.elapsed()))
+    Ok((pictures, start.elapsed().saturating_sub(shrunk), shrunk))
+}
+
+/// No model gets to see what is in a field for a password or a code. Dots
+/// would hide it, but some pages show it.
+fn shot(number: u32, mut picture: Frame, secrets: &[Rect]) -> Result<Shot> {
+    for secret in secrets {
+        picture.black_out(*secret);
+    }
+    Shot::new(number, &picture, LONGEST_EDGE, QUALITY)
 }
 
 /// What a key press is judged by: the window that gets it, and the control
@@ -78,31 +122,69 @@ pub fn look_at_focus(platform: &Platform) -> Observation {
         "looked at what has the keyboard"
     );
     Observation {
-        shots: Vec::new(),
         // The gate asks about what it cannot see.
         window: window
             .inspect_err(|error| tracing::warn!(%error, "could not read the window"))
             .ok(),
-        one_window: false,
+        ..Observation::default()
     }
 }
 
-/// Nothing but the window that the task works in. Blocks for a moment.
-pub fn look_at_window(platform: &Platform, background: &BackgroundHands) -> Result<Observation> {
-    let read = |which| platform.accessibility.read(which, LIST_TOKENS);
+/// What a click is judged by that happens where the pointer is: the one
+/// control there. As quick as [`look_at_focus`]. Fails with
+/// [`PlatformError::OwnWindow`] while it is on one of Sky-Dev's own windows.
+pub fn look_at_pointer(platform: &Platform) -> Result<Observation> {
+    let start = Instant::now();
+    let pointer = platform.input.pointer()?;
+    let window = platform.accessibility.read_at(pointer);
+    tracing::info!(
+        total_ms = start.elapsed().as_millis() as u64,
+        "looked at what is under the pointer"
+    );
+    if window == Err(PlatformError::OwnWindow) {
+        return Err(PlatformError::OwnWindow);
+    }
+    Ok(Observation {
+        // The gate asks about what it cannot see.
+        window: window
+            .inspect_err(|error| tracing::warn!(%error, "could not read the window"))
+            .ok(),
+        pointer: Some(pointer),
+        ..Observation::default()
+    })
+}
+
+/// Nothing but the window that the task works in. While that one cannot be
+/// read there is nothing to see: the window in front is the user's own. Blocks
+/// for a moment.
+pub fn look_at_window(
+    platform: &Platform,
+    background: &BackgroundHands,
+    secrets: &Secrets,
+) -> Result<Observation> {
+    let read = |which| platform.accessibility.read(which);
     let mut contents = match background.window() {
-        // It may have been closed by the last step.
-        Some(window) => read(Which::Window(window)).or_else(|_| read(Which::BehindOurs))?,
+        Some(window) => match read(Which::Window(window)) {
+            Ok(contents) => contents,
+            Err(error) => {
+                tracing::warn!(error = error.for_log(), "could not read the window");
+                return Ok(Observation {
+                    one_window: true,
+                    ..Observation::default()
+                });
+            }
+        },
         None => read(Which::BehindOurs)?,
     };
     background.work_in(contents.window);
     background.mark_typing(&mut contents);
 
     // The agent can work from the list alone.
+    let secrets = secrets.areas(Some(&contents));
     let shots = platform
         .capture
         .capture_window(contents.window)
-        .and_then(|frame| Shot::new(1, &frame, LONGEST_EDGE, QUALITY))
+        .and_then(|frame| shot(1, frame.downscaled(LONGEST_EDGE), &secrets))
         .inspect_err(|error| tracing::warn!(%error, "could not see the window"))
         .into_iter()
         .collect();
@@ -110,5 +192,32 @@ pub fn look_at_window(platform: &Platform, background: &BackgroundHands) -> Resu
         shots,
         window: Some(contents),
         one_window: true,
+        pointer: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use sky_platform::WindowId;
+
+    use super::*;
+
+    #[test]
+    fn a_code_stays_black_while_the_page_changes() {
+        let code = Rect::new(100.0, 200.0, 80.0, 20.0);
+        let pin = Rect::new(300.0, 200.0, 80.0, 20.0);
+        let window = |secrets: &[Rect]| WindowContents {
+            secrets: secrets.to_vec(),
+            ..WindowContents::withheld(WindowId(1), "Browser".into())
+        };
+        let known = Secrets::default();
+        assert_eq!(known.areas(Some(&window(&[]))), []);
+        assert_eq!(known.areas(Some(&window(&[code]))), [code]);
+        // The window could not be read, and then the next page is there.
+        assert_eq!(known.areas(None), [code]);
+        assert_eq!(known.areas(Some(&window(&[pin]))), [code, pin]);
+        // The page before it is gone from the pictures as well by now.
+        assert_eq!(known.areas(Some(&window(&[]))), [pin]);
+        assert_eq!(known.areas(None), []);
+    }
 }

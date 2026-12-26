@@ -5,6 +5,7 @@ mod accessibility;
 mod apps;
 mod capture;
 mod input;
+mod last_front;
 mod open_windows;
 mod permissions;
 mod process;
@@ -13,10 +14,12 @@ mod watch;
 mod worker;
 
 use sky_platform::{Platform, PlatformError};
+use windows::UI::ViewManagement::UISettings;
 
 /// Starts the Windows services Sky-Dev uses.
 #[must_use]
 pub fn platform() -> Platform {
+    last_front::start();
     Platform {
         capture: Box::new(capture::ScreenCapture::start()),
         input: Box::new(input::SystemInput::default()),
@@ -26,6 +29,17 @@ pub fn platform() -> Platform {
         watch: Box::new(watch::InputWatch),
         speech: Box::new(speech::SystemVoice::start()),
     }
+}
+
+/// How much larger than usual the user wants text to be, which is a setting of
+/// its own beside the scaling of a display. Web pages in our windows get larger
+/// by this much as well, and nothing else tells.
+#[must_use]
+pub fn text_scale() -> f64 {
+    UISettings::new()
+        .and_then(|settings| settings.TextScaleFactor())
+        .inspect_err(|error| tracing::warn!(%error, "could not read the size of text"))
+        .unwrap_or(1.0)
 }
 
 /// Names the step a Windows error came from.

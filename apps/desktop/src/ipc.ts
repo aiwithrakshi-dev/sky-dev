@@ -29,6 +29,11 @@ export interface Report {
   pictures: { label: string; source: string }[];
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
 export interface Rect {
   x: number;
   y: number;
@@ -127,7 +132,7 @@ export interface UsageSummary {
 }
 
 /** What Sky-Dev may do during a task. */
-export type Mode = "preview" | "background" | "control";
+export type Mode = "preview" | "guide" | "background" | "control";
 
 /** When Sky-Dev asks before a step. */
 export type Caution = "always" | "dangerous" | "never";
@@ -179,22 +184,62 @@ export interface VoiceStatus {
 /** What the panel shows, mirroring agent/view.rs. */
 export interface Task {
   mode: Mode;
-  phase: "idle" | "working" | "paused" | "ended";
+  /** In "yourTurn", a guide waits for the user to do the last step. */
+  phase: "idle" | "working" | "yourTurn" | "paused" | "ended";
   /** This pause ends when the user stops using the computer. */
   continuesAlone: boolean;
+  /**
+   * The user is in another app. A guide waits until they are back, or until they
+   * say that it goes on there.
+   */
+  away: boolean;
   request: string;
+  /** The same, with everything that the user has said about it since. */
+  wish: string;
   activity: string;
   warning: string | null;
-  steps: { number: number; description: string; purpose: string; caution: string | null }[];
+  steps: Step[];
   question: Question | null;
   result: { worked: boolean; text: string } | null;
+  /** There is something on the screen that the user can clear. */
+  marks: boolean;
+  /** The bar is near the bottom of the display, so its cards are above it. */
+  below: boolean;
 }
+
+export interface Step {
+  number: number;
+  /** Exactly what to do, in Sky-Dev's own words. */
+  description: string;
+  /** What the model says about it, in the user's language. */
+  purpose: string;
+  caution: string | null;
+  /** `null` for something that is only explained. */
+  deed: Deed | null;
+  /** It is about a password or a code, which goes into the app and never in here. */
+  theirs: boolean;
+}
+
+/** What there is to do at a step. */
+export type Deed =
+  "click" | "doubleClick" | "rightClick" | "drag" | "scroll" | "type" | "press" | "open";
 
 export interface Question {
   id: number;
   text: string;
   /** Set if it is a request for permission. */
-  permission: { reason: string; seconds: number } | null;
+  permission: {
+    reason: string;
+    seconds: number;
+    /** Nothing happens after a yes. The user is only shown how to do it. */
+    onlyShows: boolean;
+  } | null;
+  /**
+   * It is about a password or a code. The user enters it in the app that wants
+   * it, and only says that they have. "Perhaps" it only mentions one, and a yes
+   * or a no is an answer.
+   */
+  theirs: "surely" | "perhaps" | null;
 }
 
 export interface PanelStatus extends Preferences {
@@ -212,12 +257,41 @@ export interface PanelStatus extends Preferences {
   shortcut: string;
 }
 
-/** Where a step happens on one display. */
+/** Everything Sky-Dev draws on one display, in the units of its page. */
+export interface Drawing {
+  /** Sky-Dev's own pointer. */
+  pointer: Point | null;
+  marks: Mark[];
+  /** What is said about no place in particular. */
+  caption: Note | null;
+  /** At the bottom it would be in the way. */
+  captionOnTop: boolean;
+  /** It belongs beside this instead: a window that lies over everything drawn. */
+  beside: Rect | null;
+  /** What nothing should be written over, such as the bar. */
+  avoid: Rect[];
+}
+
 export interface Mark {
-  x: number;
-  y: number;
-  outline: Rect | null;
-  text: string;
+  /** The same for as long as the mark is there. */
+  id: number;
+  shape: "highlight" | "circle" | "arrow" | "note";
+  /** What it is about. */
+  area: Rect;
+  /** Where something is dragged from. */
+  from: Point | null;
+  note: Note | null;
+}
+
+export interface Note {
+  /** Of a step. */
+  number: number | null;
+  deed: Deed | null;
+  /** What the model says about it, in the user's language. */
+  text: string | null;
+  /** Exactly what to do, in Sky-Dev's own words. */
+  exact: string | null;
+  caution: string | null;
 }
 
 export const getAppInfo = () => invoke<AppInfo>("app_info");
@@ -252,13 +326,22 @@ export const allowMicrophone = (allowed: boolean) => invoke("allow_microphone", 
 export const saveMode = (mode: Mode) => invoke("set_mode", { mode });
 export const setCaution = (caution: Caution) => invoke("set_caution", { caution });
 export const tellTask = (text: string) => invoke("tell_task", { text });
-/** `null` means no. */
-export const answer = async (id: number, text: string | null) => {
-  await invoke("answer", { id, text });
-};
+/** "noSecret" says that a question is about no password, so that it can be answered. */
+export const answer = (id: number, button: "no" | "yes" | "done" | "noSecret") =>
+  invoke("answer", { id, button });
 export const pauseTask = () => invoke("pause_task");
 export const continueTask = () => invoke("continue_task");
 export const stopTask = () => invoke("stop_task");
+/** The user has done the step of a guide, or wants it to go on where they are. */
+export const didIt = () => invoke("did_it");
+/** Draws the step of a guide once more, and says it aloud. */
+export const showAgain = () => invoke("show_again");
+/** Has the step explained in another way. */
+export const needHelp = () => invoke("need_help");
+/** The same request once more, for Sky-Dev to do. */
+export const doItForMe = () => invoke("do_it_for_me");
+/** Takes everything off the screen that Sky-Dev has drawn. */
+export const clearMarks = () => invoke("clear_marks");
 
 export const startListening = () => invoke("listen");
 /** Also puts away what the bar said about listening. */

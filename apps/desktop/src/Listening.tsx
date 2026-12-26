@@ -64,7 +64,9 @@ function Problem({ text, help }: { text: string; help: keyof typeof HELP }) {
       // Resolves to a message if the system's settings did not open.
       else setFailed(await requestPermission("microphone"));
     } catch {
-      setFailed("That did not work. Quit Sky-Dev from its tray icon, then open it again.");
+      setFailed(
+        "That did not work. Quit Sky-Dev from its icon next to the clock, then open it again.",
+      );
     }
   };
 

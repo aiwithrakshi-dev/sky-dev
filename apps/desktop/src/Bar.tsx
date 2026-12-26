@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
+  CheckIcon,
   CloseIcon,
   MarkIcon,
   MicIcon,
@@ -13,6 +14,7 @@ import {
 } from "./icons";
 import {
   continueTask,
+  didIt,
   hidePanel,
   pauseTask,
   startListening,
@@ -22,6 +24,10 @@ import {
   type Task,
   type Voice,
 } from "./ipc";
+import { currentStep, isRunning } from "./task";
+
+/** Typed again in a moment. */
+const SHORT = 16;
 
 interface Props {
   task: Task;
@@ -34,7 +40,8 @@ interface Props {
   optionsOpen: boolean;
   onOptions: () => void;
   /** Starts a task, or changes the one that is running. */
-  onSend: (text: string) => Promise<void>;
+  /** Returns whether it got through. */
+  onSend: (text: string) => Promise<boolean>;
 }
 
 const round = "grid size-10 shrink-0 place-items-center rounded-full transition-colors";
@@ -54,10 +61,23 @@ export function Bar({
 }: Props) {
   const [text, setText] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
-  const running = task.phase === "working" || task.phase === "paused";
+  const running = isRunning(task);
+  const guides = running && task.mode === "guide";
   const listening = voice.state !== "off";
-  const label = running ? "Change the task" : "What should Sky-Dev do?";
-  const canSend = text.trim() !== "" && !busy && !blocked;
+  const { question } = task;
+  const asksInWords = question !== null && question.permission === null;
+  // What is typed now may be a password, and nobody is to get that.
+  const isAtASecret =
+    guides &&
+    (task.phase === "yourTurn" || task.phase === "paused") &&
+    currentStep(task).step?.theirs === true;
+  const isTheirs = question ? question.theirs !== null : isAtASecret;
+  let label = "What should Sky-Dev do?";
+  if (isTheirs) label = question ? "Do this in the app first" : "Type it in the app";
+  else if (asksInWords) label = "Your answer";
+  else if (guides) label = "Ask about this step";
+  else if (running) label = "Change the task";
+  const canSend = text.trim() !== "" && !busy && !blocked && !isTheirs;
 
   // Opening the pill is for typing into it.
   useEffect(() => {
@@ -69,15 +89,25 @@ export function Bar({
     };
   }, []);
 
+  // Sky-Dev would go on clicking while the user types, and the next word would
+  // land in another app. Nor does the time for a yes run out meanwhile.
+  const holdOn = () => {
+    const uses = task.mode === "control" || task.mode === "background" || question !== null;
+    if (task.phase === "working" && uses && !asksInWords) void pauseTask();
+  };
+
   const send = () => {
     if (!canSend) return;
     setText("");
-    void onSend(text);
+    // What did not get through is not lost, unless it was a word like "yes".
+    void onSend(text).then((worked) => {
+      if (!worked && text.length > SHORT) setText((newer) => newer || text);
+    });
   };
 
   return (
     <form
-      className="flex min-h-14 items-center gap-1 rounded-[28px] border border-neutral-200 bg-white py-1.5 pr-2 pl-1 shadow-lg shadow-black/20 focus-within:border-teal-600 dark:border-neutral-700 dark:bg-neutral-900 dark:focus-within:border-teal-500"
+      className="my-1 flex min-h-14 items-center gap-1 rounded-[28px] border border-neutral-200 bg-white py-1.5 pr-2 pl-1 shadow-lg shadow-black/20 focus-within:border-teal-600 dark:border-neutral-700 dark:bg-neutral-900 dark:focus-within:border-teal-500"
       onSubmit={(event) => {
         event.preventDefault();
         send();
@@ -106,6 +136,7 @@ export function Bar({
         aria-label={label}
         placeholder={listening && !running ? "Say or type what Sky-Dev should do" : label}
         rows={1}
+        disabled={isTheirs}
         className="field-sizing-content max-h-24 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-5 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
         value={text}
         onChange={(event) => {
@@ -114,8 +145,10 @@ export function Bar({
           // keys should not be heard as one. During a task Sky-Dev goes on
           // listening for "stop".
           if (text === "" && typed !== "" && listening && !running) void stopListening();
+          if (typed !== "") holdOn();
           setText(typed);
         }}
+        onPointerDown={holdOn}
         onKeyDown={(event) => {
           // Enter also confirms a word in Japanese and Chinese input.
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -140,12 +173,26 @@ export function Bar({
               <SendIcon />
             </button>
           )}
+          {guides && (
+            // Always in the same place, so that it can be found without
+            // looking.
+            <button
+              type="button"
+              title={task.away ? "Go on where you are now" : undefined}
+              disabled={task.phase !== "yourTurn" && !(task.away && task.phase === "working")}
+              className="flex h-10 shrink-0 items-center gap-1 rounded-full bg-teal-700 pr-3.5 pl-2.5 font-medium text-white transition-colors hover:bg-teal-800 disabled:bg-neutral-200 disabled:text-neutral-500 dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
+              onClick={() => void didIt()}
+            >
+              <CheckIcon />
+              {task.away ? "Go on here" : "I did it"}
+            </button>
+          )}
           {task.phase === "paused" ? (
             <RoundButton name="Play" look={main} onClick={continueTask}>
               <PlayIcon />
             </RoundButton>
           ) : (
-            <RoundButton name="Pause" look={main} onClick={pauseTask}>
+            <RoundButton name="Pause" look={guides ? quiet : main} onClick={pauseTask}>
               <PauseIcon />
             </RoundButton>
           )}
@@ -195,6 +242,9 @@ function State({ task, voice }: { task: Task; voice: Voice }) {
   let shown: [string, string] | null;
   if (task.question) shown = ["Needs you", "bg-amber-500"];
   else if (task.phase === "paused") shown = ["Paused", "bg-amber-500"];
+  // It may stay like this for minutes, so nothing moves.
+  else if (task.phase === "yourTurn") shown = ["Your turn", "bg-amber-500"];
+  else if (task.away) shown = ["Waiting", "bg-amber-500"];
   else if (task.phase === "working") shown = ["Working", PULSE];
   else if (voice.speaking) shown = ["Speaking", "bg-indigo-500 motion-safe:animate-pulse"];
   else shown = HEARING[voice.state];

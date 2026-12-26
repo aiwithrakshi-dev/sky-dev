@@ -54,7 +54,8 @@ pub enum Heard {
     /// How loud it is, from 0 to 1. Comes about sixteen times a second. Only
     /// complete silence is 0.
     Level(f32),
-    /// Someone started to speak. `Spoke` or `Dropped` follows.
+    /// Someone started to speak. `Spoke` or `Dropped` follows, or this once
+    /// more if the talk key made it begin anew.
     Started,
     Spoke(Utterance),
     /// It was too short to be speech.
@@ -175,9 +176,14 @@ impl Detector {
         }
     }
 
-    /// The talk key went down: whatever comes now was said to Sky-Dev.
-    pub fn hold(&mut self, tell: &mut dyn FnMut(Heard)) {
-        if let State::Speaking(speech) = &mut self.state {
+    /// The talk key went down: whatever comes now was said to Sky-Dev. So was
+    /// what someone is saying already, unless it is to begin `anew`: then
+    /// nothing from before the key counts.
+    pub fn hold(&mut self, anew: bool, tell: &mut dyn FnMut(Heard)) {
+        if anew {
+            self.partial.clear();
+            self.lead.clear();
+        } else if let State::Speaking(speech) = &mut self.state {
             speech.held = true;
             return;
         }
@@ -400,7 +406,7 @@ mod tests {
         let mut detector = Detector::default();
         let mut heard = hear(&mut detector, &[quiet(500)]);
         assert!(heard.is_empty(), "{heard:?}");
-        detector.hold(&mut |event| heard.push(event));
+        detector.hold(false, &mut |event| heard.push(event));
         // The pause would end a request that nobody holds the key for.
         heard.extend(hear(
             &mut detector,
@@ -429,7 +435,7 @@ mod tests {
     fn holding_the_key_without_a_word_is_dropped() {
         let mut detector = Detector::default();
         let mut heard = Vec::new();
-        detector.hold(&mut |event| heard.push(event));
+        detector.hold(false, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[quiet(1000)]));
         detector.release(&mut |event| heard.push(event));
         assert_eq!(heard, [Heard::Started, Heard::Dropped]);
@@ -439,11 +445,31 @@ mod tests {
     fn the_key_takes_over_speech_that_has_started() {
         let mut detector = Detector::default();
         let mut heard = hear(&mut detector, &[quiet(500), tone(300, LOUD)]);
-        detector.hold(&mut |event| heard.push(event));
+        detector.hold(false, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[quiet(1500)]));
         assert_eq!(heard, [Heard::Started]);
         detector.release(&mut |event| heard.push(event));
         assert!(matches!(&heard[1], Heard::Spoke(utterance) if utterance.was_held()));
+    }
+
+    #[test]
+    fn nothing_from_before_the_key_counts_if_it_begins_anew() {
+        let mut detector = Detector::default();
+        // Sky-Dev reads something out for three seconds, and hears itself.
+        let mut heard = hear(&mut detector, &[quiet(500), tone(3000, LOUD)]);
+        detector.hold(true, &mut |event| heard.push(event));
+        heard.extend(hear(
+            &mut detector,
+            &[quiet(300), tone(500, LOUD), quiet(100)],
+        ));
+        detector.release(&mut |event| heard.push(event));
+        let [Heard::Started, Heard::Started, said] = heard.as_slice() else {
+            panic!("{heard:?}")
+        };
+        assert!(matches!(said, Heard::Spoke(utterance) if utterance.was_held()));
+        // From the key going down to it coming up, and no more.
+        let length = milliseconds(said);
+        assert!((850..=950).contains(&length), "{length} ms");
     }
 
     #[test]

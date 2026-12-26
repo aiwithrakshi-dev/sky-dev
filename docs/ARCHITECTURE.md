@@ -40,7 +40,26 @@ between those and the pixels of a picture sent to a model.
 
 Each control gets a number that stays the same while the control exists and is
 never used again. Passwords are kept out twice: the value is never requested
-from the system, and `ElementIds::snapshot` drops it for any secure field.
+from the system, and `Found::into_element` drops it for any secure field. A field
+that is called "Verification code" or the like counts as secure, too. For the two names
+that mean different things, "Code" and "PIN code", `ElementIds::secrets` looks at the
+rest of the window. Where such fields are goes along as `WindowContents::secrets`, and
+`look.rs` paints those places black before a picture is made smaller and sent.
+
+- **Menus.** Windows gives an open menu a window of its own, and a Mac keeps menus
+  outside of every window. Both are read along with the window in front, so that a
+  model can name an item of an open menu.
+- **One place.** `read_at` says what a click at a point would reach. Steps that a
+  model gives as x and y are named and judged by that and not by the list, which does
+  not have everything: a menu may lie over the control in it.
+- **What can be seen.** A field with a long letter in it says how high the whole letter
+  is, and its middle may be far below the window. `Found::view` is the part that is in
+  view. Clicks, marks and the list for the model all go by that. Not every app says
+  what scrolls, so for a large control the system is also asked what a click at a few
+  places on it would reach (`place_in_sight`).
+- **Our own windows.** A Mac answers questions about them on the thread that asks,
+  and crashes if that is not the main one. So `who_is_at` finds the owner of a place
+  first, and only the app that owns it is asked.
 
 ## Running a task
 
@@ -50,20 +69,31 @@ one: `Desktop` (sees and draws), `Hands` (acts), `Person` (asks and tells) and t
 providers' `Planner` and `Decider`.
 
 - **Look.** One picture of each display, 1280 pixels long at most, and the
-  controls of the front window. A picture that looks the same as last time is
-  not sent again. The conversation only grows at its end, so that providers can
-  reuse what they have already read.
+  controls of the front window, up to about 2,000 tokens. Sky-Dev itself knows all of
+  them, so it also finds the item of a menu that a web page has put at its end. A
+  picture that looks the same as last time is not sent again. The conversation only
+  grows at its end, so that providers can reuse what they have already read.
 - **Plan.** The model calls up to five tools in one reply, which saves most of the
   waiting. `action::parse` turns each call into an `Action`, or a message that
   tells the model what was wrong.
 - **Check.** `gate::judge` applies fixed rules first. Only steps they do not cover
   go to the Decider. If it fails or is unsure, the answer is to ask the user.
-- **Act.** `Mode::Preview` holds no `Hands`, so there is nothing in it that could
-  act. The panel shows what the gate decided, without waiting for an answer. The
-  other modes are described below.
+- **Act.** `Mode::Preview` and `Mode::Guide` hold no `Hands`, so there is nothing in
+  them that could act. A preview shows what the gate decided, without waiting for an
+  answer. The other modes are described below.
 
-A task ends when the model says so, after 40 steps, after 10 minutes, when the
-same step comes three times in a row, or when it is stopped.
+A task ends when the model says so, after 40 steps or 80 replies, after 10 minutes
+without its pauses, when the same step comes three times in a row and changes nothing, or
+when it is stopped.
+
+A question to the user ends as soon as they say or type something. An answer in the bar
+goes to the question that is open (`View::takes_words_as`), and becomes a part of what
+they want, which the Decider reads as well. If the question is about a password or a
+code, `Person::hand_over` asks it, and nothing that is typed gets through. `secrets.rs`
+in `sky-platform` knows the words for that. What a field is for depends on the rest of the
+window as well, so `ElementIds` decides that, once for the picture, the list and the gate.
+One question is enough for a command: `Command` in `agent.rs` remembers the one that was
+allowed, and lets the Enter right after it pass.
 
 `Session` controls a task from outside. Stopping cancels one token that every part
 of the task waits on, which also closes the connection to the provider. The
@@ -74,7 +104,15 @@ In the app, `agent/` connects all this. `agent/view.rs` holds everything the pan
 shows, and the page only draws it.
 The panel is a pill with Play, Pause and Stop, in a see-through window. The page
 tells Rust how much room it needs, and the window grows and shrinks with it. Pressing Pause holds the session
-until Play, in every mode.
+until Play, in every mode. So does typing into the pill while Sky-Dev uses the computer.
+
+The pill comes up without the keyboard while someone holds the talk shortcut. Windows
+gives a program whose shortcut was pressed the right to come to the front, and showing a
+window uses that. So the window cannot have the keyboard while it is shown, and
+`Apps::without_the_keyboard` refuses it as well. Should Windows leave nobody in front all
+the same, `Apps::leave_ours` brings back the window that the user was in. When the pill is
+put away, it passes the keyboard on first: to the settings, if they are the next window
+behind it (`Apps::ours_is_next`), or else to the app.
 
 ## Several steps in one reply
 
@@ -82,7 +120,9 @@ Steps from one reply run in order. Before each one after the first, the agent
 looks at the screen again, and the gate judges the step by what is there now. A
 step that names a spot in a picture is dropped if the picture has changed since
 the model saw it. The rest are dropped as soon as one is not done. `done` and
-`ask_user` have to come alone, so the model sees the result of its steps first.
+`ask_user` may not follow a step in the same reply, so the model sees the result of
+its steps first. They may follow `annotate`, which changes nothing: so a question
+about the screen is answered with a single reply.
 
 `Caution` says what this user wants to be asked about. It can make the gate ask
 less, but never lets it type a password.
@@ -100,6 +140,9 @@ less, but never lets it type a password.
   the same name, be enabled and not be a password field. If it moved, the pointer
   follows. Before every piece of typing, the field that has the keyboard is
   checked as well.
+- **Nothing in between.** Right before a click, the system is asked what the click would
+  reach (`place_in_sight`). If something else lies over all of the control, the step
+  fails with `PlatformError::Covered`: nobody has judged what lies there.
 - **Taking over.** If the user did anything between the plan and the step, the step
   is dropped and the agent looks again.
 - **Our own windows.** The panel lets clicks through while the agent clicks where
@@ -111,9 +154,92 @@ less, but never lets it type a password.
 
 `ControlHands` uses the mouse and keyboard. `BackgroundHands` asks the app itself,
 through UI Automation or the macOS accessibility API, and looks at one window
-only. Apps differ in what they offer. If a step is not possible, the user is asked
+only. While that one cannot be read, `look_at_window` returns nothing instead of the
+window in front. Apps differ in what they offer. If a step is not possible, the user is asked
 once whether Sky-Dev may use the mouse and keyboard for the rest of the task, and
 `HandedOver` continues from there. That is only offered if Control is turned on.
+
+## Guiding
+
+In a guide the model uses the same tools, and they mean something else: `click`
+shows the user what to click. `action::tools(true)` describes them that way, and
+`Agent::lead` carries them out: find the place, judge it, show it, wait, and tell the
+model how it went. `type_text` takes a place, and may leave out a text that only the
+user knows. `label` names something that an earlier step of the same reply brings up,
+such as an item of a menu, and is only found by exactly those words.
+
+**Noticing.** `Follow` in `follow.rs` decides whether a step was done. It is plain
+arithmetic with times, and tested as a table. It gets what the `Watch` reports, which
+is where the mouse was pressed and that some key went down, but never which one: only
+whether it was Escape, or one of those that go to another app. And it gets the control
+itself, several times a second: whether it is ticked now, has the keyboard, has other
+contents, has moved or is gone.
+
+- A click counts when it is let go inside the control, and typing when the keyboard
+  has been quiet for 2.5 seconds.
+- After anything else it waits 8 seconds, or 2.5 if the control is gone. Then the agent
+  looks by itself, and asks the model only if something changed. Each time the same
+  step comes again, it waits longer.
+- While another app is in front, it waits without looking, and nothing that is done
+  there counts. The one exception is a step that has led there by itself, such as a
+  click on the taskbar or Enter in the Start menu (`led_there`). The same goes for the
+  time between two replies (`until_they_are_back`) and after a pause.
+- `Here` in `here.rs` knows where a guide goes on: in the window that was looked at last,
+  and in one that the step before has brought up. That is a new window within 20 seconds,
+  or within 3 seconds one that was open before, as long as the user has begun nothing
+  else since. While Windows asks for a permission, that time stands still. The agent watches
+  for them while the model plans, too (`keep_track`). When a dialog of another program
+  closes, the guide goes back to where it was.
+  Everything else is the user's own business until they are back, or press "Go on here".
+  The taskbar and the desktop belong to File Explorer, and are not the way back to a folder.
+- A picture that was taken in the moment in which they left is thrown away.
+- While the bar has the keyboard, nobody can tell which window is in front. Then the one
+  behind the bar counts (`Desktop::behind_the_bar`).
+- A finger on a touch screen and a tool for dictation send no event. The system's clock
+  of the last input (`Input::idle_for`) at least says that somebody is there. A swipe to
+  another desktop sends none either, but then the window from before is missing in the list
+  of the system. So is one that was closed, so the system is asked which of the two it is
+  (`Apps::is_on_another_desktop`). A click in the Dock or on the taskbar may lead anywhere.
+- A click that completes a step only stands for the place where it was. A notification may
+  lie over the same control, and a click on that one is for another app.
+- `tests/fake-desktop/tests/guide.rs` lets a pretend user do forty guides in any order they
+  like, and fails if Sky-Dev ever looks at an app that they went to by themselves.
+- What was done before the step was shown counts if it was a click, because a user
+  can be faster than a model. A field that was filled in meanwhile is not shown at all.
+- A control that the page builds anew is found again by its name and place.
+- `x` and `y` are only used while the picture is right: if the user did anything since,
+  the agent looks once more before it shows the step.
+
+**Drawing.** `agent/drawing.rs` holds what is drawn, in screen units, and works out
+what each display shows, in the units of its page. That is the only place where
+scaling matters, and it is tested at 100 to 200 percent in both kinds of units. The
+scale of a page is more than that of its display: Windows multiplies it by the size of
+text that the user has set (`System::page_scale`).
+`agent/marks.rs` owns the windows. It sends a whole drawing, and only if it has
+changed. The page finds room for the notes (`placing.ts`), because only the page
+knows how large a text is.
+
+- The overlay lets every click through, for ever. The button that clears it is a
+  small window of its own, which never takes the keyboard.
+- Marks follow their controls, and hide while one is scrolled away or something lies
+  over it (`Accessibility::place_in_sight`). A spot in a picture has nothing to follow, so
+  it goes away as soon as the wheel is turned.
+- After each new drawing the overlay is lifted above open menus. Nothing can be lifted
+  above the Start menu and the quick settings of Windows (`Apps::front_hides_drawings`).
+  Then the words of the step stand beside them.
+- What is explained stays beside the step that comes with it, until the next step.
+- When a step has been out of sight for a second, its words are shown without a place,
+  so that the user still knows what to do.
+- After the task, explanations stay until the next click or key in another app, or for
+  two minutes. Only for that the input watch goes on, and while an answer is read out,
+  so that Esc twice ends it. After a task in Background no click counts: the user was
+  clicking in another app all the time.
+- The bar goes to the other end of the display when it covers what is marked
+  (`bar_place.rs`). That is looked at again while the mark is there, because the bar
+  grows and the page scrolls.
+
+The gate judges the steps of a guide as well, but only the user acts, so it warns
+instead of asking. A command, or switching off a protection, is shown only after a yes.
 
 ## Providers
 
@@ -168,7 +294,8 @@ chosen model before it touches the device.
 - **Words.** `words.rs` is a table from what was said and what Sky-Dev is doing
   to one `Action`. Stop, pause and continue act by themselves. Anything else is a
   request. It starts a task when none runs, and changes a running one only if
-  the talk key was down.
+  the talk key was down. A request that begins with "show me how" or the like becomes
+  a guide (`mode_for`).
 - **Single commands.** `words.rs` also knows sentences that are one step, such as
   "scroll down". `agent::take_spoken` hands that step to `Agent::take`, which looks
   only at what the gate needs, judges it like a step of a plan and does it. The log
@@ -227,6 +354,19 @@ The test reads the bar by the names it gives to screen readers, and saves what i
 read as `windows-bar.txt`. There are no pictures of the bar: it keeps itself out
 of every picture of the screen, so that it is never in what goes to a provider.
 
+## Testing guides
+
+`tests/fake-desktop/tests/guide.rs` runs whole guides with a scripted model and a
+pretend user, who clicks and types in a pretend mail app. The clock jumps to whatever
+comes next, so ten minutes of silence take no time.
+
+`tests/real-desktop` asks real systems what no pretend one can show: whether an open
+menu is read, and whether a control is found again after the user was in another app.
+
+In the workflow *Installers*, the installed app guides a pretend user through Notepad
+on Windows. The test clicks and types like a person, reads what is drawn by the names
+that screen readers get, and counts how often the model was asked.
+
 ## Doctor
 
 Each check runs in Rust and returns a report in plain words. The same checks run
@@ -246,6 +386,13 @@ Every line passes through a redactor before it is written.
 
 ## Choices worth knowing
 
+- **The window behind the bar** is the one that was in front before it
+  (`last_front.rs`). The first window in Windows' own list may be one that another
+  program keeps above everything, and which nobody can see.
+- **The overlay and the bar have no redirection bitmap** (`no_redirection_bitmap`).
+  Some versions of Windows paint a see-through window white otherwise.
+- **Windows over the screen are closed, not hidden.** Showing one again would give it
+  the keyboard.
 - **TypeScript 6, not 7.** `typescript-eslint` does not support 7 yet.
 - **ESLint 10 with an override.** `eslint-plugin-jsx-a11y` only declares support
   up to 9. Its rules were checked on 10 and work.

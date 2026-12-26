@@ -54,8 +54,8 @@ export function SystemPermissions() {
         Your computer has to allow it too
       </h2>
       <p className={`mt-1 ${muted}`}>
-        Press each button and turn Sky-Dev on in the window that opens. Then quit Sky-Dev from its
-        menu bar icon and open it again.
+        Press each button and turn Sky-Dev on in the window that opens. After that, quit Sky-Dev
+        from its icon next to the clock and open it again.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         {missing.map((permission) => (

@@ -17,22 +17,29 @@ mod permission;
 mod secrets;
 mod watch;
 
-use std::sync::atomic::AtomicBool;
+use std::{sync::atomic::AtomicBool, time::Duration};
 
 pub use apps::{Apps, Gesture, OpenWindow, Which, WindowId};
-pub use element::{Element, ElementIds, Found, WindowContents};
+pub use element::{
+    Element, ElementIds, Found, Hit, WindowContents, meant_by_a_click, place_to_click,
+    places_to_look,
+};
 pub use error::{PlatformError, Result};
 pub use frame::{Frame, FrameMap, fit_within};
 pub use geometry::{Display, Point, Rect};
 pub use key::{Key, KeyError, MouseButton, parse_keys};
 pub use permission::{Access, Permission, PermissionStatus};
-pub use secrets::is_password_manager;
-pub use watch::{UserEvent, UserInput, Watch, Watching};
+pub use secrets::{
+    asks_for_a_code, is_password_manager, is_secret_field, names_a_secret, without_harmless_codes,
+};
+pub use watch::{KNOWS_WHERE_CLICKS_GO, UserEvent, UserInput, Watch, Watching};
 
-/// Titles of the overlay and the command panel. Capture leaves out windows
-/// with these titles that belong to Sky-Dev.
+/// Titles of the overlay, the command panel and the button that clears the
+/// overlay. Capture leaves out windows with these titles that belong to
+/// Sky-Dev.
 pub const OVERLAY_TITLE: &str = "Sky-Dev Overlay";
 pub const PANEL_TITLE: &str = "Ask Sky-Dev";
+pub const MARKS_TITLE: &str = "Sky-Dev Marks";
 
 /// Marks every input event Sky-Dev sends, so it can be told apart from the
 /// user's own.
@@ -67,27 +74,56 @@ pub trait Input: Send + Sync {
     fn type_text(&self, text: &str) -> Result<()>;
     /// Releases everything Sky-Dev is still holding down.
     fn release_all(&self) -> Result<()>;
+
+    /// How long ago anybody last used the computer, if the system knows of more
+    /// than a [`Watch`] tells: a finger on the screen makes no click in every
+    /// app. `None` if not, or if it was Sky-Dev itself.
+    fn idle_for(&self) -> Option<Duration> {
+        None
+    }
 }
 
 pub trait Accessibility: Send + Sync {
-    /// The controls of a window, cut off at about `token_budget` model tokens.
-    /// Never contains the value of a password field, or anything from a
-    /// password manager.
-    fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents>;
+    /// The controls of a window that can be seen. Never contains the value of a
+    /// password field, or anything from a password manager.
+    fn read(&self, which: Which) -> Result<WindowContents>;
 
     /// The same window with nothing in it but the control that has the
-    /// keyboard, which is what a key press is judged by. Counts as the latest
-    /// read. A system that can ask for just that control answers much sooner
-    /// than this does.
+    /// keyboard, which is what a key press is judged by. A system that can ask
+    /// for just that control answers much sooner than this does.
     fn read_focus(&self, which: Which) -> Result<WindowContents> {
-        let mut contents = self.read(which, usize::MAX)?;
+        let mut contents = self.read(which)?;
         contents.elements.retain(|element| element.focused);
-        contents.truncated = false;
         Ok(contents)
     }
 
-    /// A control from the latest [`read`](Self::read), as it is right now.
+    /// The window at a point with nothing in it but the control there, which
+    /// is what a click at that point is judged by: the nearest one that the
+    /// user can use, or whatever else lies there. The numbers from the latest
+    /// [`read`](Self::read) stay valid. Fails with
+    /// [`PlatformError::OwnWindow`] if one of Sky-Dev's own is there.
+    fn read_at(&self, point: Point) -> Result<WindowContents>;
+
+    /// A control from the latest [`read`](Self::read), or one that was looked
+    /// at by itself since, as it is right now. Its bounds are empty while it is
+    /// scrolled out of view, if the system tells.
     fn check(&self, control: u32) -> Result<Element>;
+
+    /// A place where a click would reach a control: its middle, or else one
+    /// nearer to its ends. `None` if the user cannot see it: it may be scrolled
+    /// away, or something may lie over it. What only one of Sky-Dev's own
+    /// windows lies over can be seen, and so can what the system does not tell
+    /// anything about.
+    fn place_in_sight(&self, control: u32) -> Result<Option<Point>> {
+        let bounds = self.check(control)?.bounds;
+        Ok(bounds.has_size().then(|| bounds.center()))
+    }
+
+    /// These controls keep their numbers when another window is read, until
+    /// this is called again.
+    fn keep(&self, _controls: &[u32]) -> Result<()> {
+        Ok(())
+    }
 
     /// Whether what is typed now would go into a password field.
     fn typing_is_secret(&self) -> Result<bool>;

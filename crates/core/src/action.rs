@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sky_platform::{Key, parse_keys};
 use sky_providers::{Tool, ToolCall};
@@ -12,12 +12,18 @@ const LONGEST_WAIT: f64 = 10.0;
 const MOST_SCROLL_STEPS: u8 = 20;
 
 /// Where on the screen.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Place {
     /// A control from the list that came with the latest picture.
     Element(u32),
     /// A pixel of the latest picture of a display, counted from 1.
     Pixel { display: u32, x: f64, y: f64 },
+    /// Where the pointer is right now. No model can ask for this: it is for
+    /// the user, who says "click" and means what they are pointing at.
+    Pointer,
+    /// The control with these words on it. In a guide, for something that is
+    /// not there before the user has done the step before.
+    Named(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +40,19 @@ pub enum Direction {
     Down,
     Left,
     Right,
+}
+
+/// How something on the screen is pointed out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    /// A frame around a control.
+    #[default]
+    Highlight,
+    Circle,
+    Arrow,
+    /// Only the words.
+    Note,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +72,12 @@ pub enum Action {
         steps: u8,
     },
     TypeText(String),
+    /// Only in a guide: the user types something into a control. Without a text
+    /// it is something only they know.
+    Fill {
+        place: Option<Place>,
+        text: Option<String>,
+    },
     PressKeys {
         keys: Vec<Key>,
         /// As the model wrote them, for showing to the user.
@@ -61,26 +86,49 @@ pub enum Action {
     OpenApp(String),
     FocusWindow(String),
     Wait(Duration),
+    /// Draws something, says something about it, or both.
     Annotate {
-        text: String,
+        shape: Shape,
+        text: Option<String>,
         place: Option<Place>,
     },
-    AskUser(String),
+    AskUser {
+        question: String,
+        /// The answer is a password or a code, or the user has to do it
+        /// themselves in the app.
+        private: bool,
+    },
     Done(String),
 }
 
 impl Action {
+    /// Whether it is something that is done, and not only shown, asked or
+    /// waited for.
+    pub(crate) fn is_a_deed(&self) -> bool {
+        !matches!(
+            self,
+            Self::Wait(_) | Self::Annotate { .. } | Self::AskUser { .. } | Self::Done(_)
+        )
+    }
+
     /// Whether it names a spot in a picture. That is only right for as long
     /// as the picture is.
     pub(crate) fn uses_pixels(&self) -> bool {
         let pixel = |place: &Place| matches!(place, Place::Pixel { .. });
         match self {
-            Self::Click { place, .. } => pixel(place),
             Self::Drag { from, to } => pixel(from) || pixel(to),
-            Self::Scroll { place, .. } | Self::Annotate { place, .. } => {
-                place.as_ref().is_some_and(pixel)
-            }
-            _ => false,
+            other => other.place().is_some_and(pixel),
+        }
+    }
+
+    /// The one place it is about, if there is one.
+    pub(crate) fn place(&self) -> Option<&Place> {
+        match self {
+            Self::Click { place, .. } => Some(place),
+            Self::Scroll { place, .. }
+            | Self::Annotate { place, .. }
+            | Self::Fill { place, .. } => place.as_ref(),
+            _ => None,
         }
     }
 
@@ -89,14 +137,16 @@ impl Action {
     /// step alone.
     pub(crate) fn is_judged_by_the_screen(&self) -> bool {
         match self {
-            Self::Click { .. } | Self::Drag { .. } | Self::TypeText(_) | Self::PressKeys { .. } => {
-                true
-            }
+            Self::Click { .. }
+            | Self::Drag { .. }
+            | Self::TypeText(_)
+            | Self::Fill { .. }
+            | Self::PressKeys { .. } => true,
             Self::Scroll { place, .. } | Self::Annotate { place, .. } => place.is_some(),
             Self::OpenApp(_)
             | Self::FocusWindow(_)
             | Self::Wait(_)
-            | Self::AskUser(_)
+            | Self::AskUser { .. }
             | Self::Done(_) => false,
         }
     }
@@ -109,9 +159,10 @@ pub struct Step {
     pub purpose: String,
 }
 
-/// The tools offered to the model. Keep them in step with [`parse`].
+/// The tools offered to the model. In a guide the same ones show the user what
+/// to do. Keep them in step with [`parse`].
 #[must_use]
-pub fn tools() -> Vec<Tool> {
+pub fn tools(guide: bool) -> Vec<Tool> {
     let place = [
         (
             "element_id",
@@ -132,33 +183,65 @@ pub fn tools() -> Vec<Tool> {
             .clone()
             .map(|(name, schema)| (format!("{prefix}_{name}"), schema))
     };
-    let owned = || {
-        place
-            .clone()
-            .map(|(name, schema)| (name.to_owned(), schema))
-    };
     let text = |name: &str, description: &str| {
         (
             name.to_owned(),
             json!({ "type": "string", "description": description }),
         )
     };
+    let owned = || {
+        place
+            .clone()
+            .map(|(name, schema)| (name.to_owned(), schema))
+    };
+    // The place of a step. In a guide it can also be one that is still to come.
+    let target = || {
+        let label = text(
+            "label",
+            "Only for a control that an earlier step of this reply brings up, such as an item of a menu: the exact words on it.",
+        );
+        owned().into_iter().chain(guide.then_some(label))
+    };
+    let says = |acting: &'static str, guiding: &'static str| if guide { guiding } else { acting };
+    let tool = |name, description, fields, required: &[&str]| {
+        tool(name, description, fields, required, guide)
+    };
 
     vec![
-        tool("click", "Clicks once.", owned().to_vec(), &[]),
-        tool("double_click", "Clicks twice, for example to open a file.", owned().to_vec(), &[]),
-        tool("right_click", "Opens the context menu.", owned().to_vec(), &[]),
+        tool(
+            "click",
+            says("Clicks once.", "Shows the person what to click, and waits until they have."),
+            target().collect(),
+            &[],
+        ),
+        tool(
+            "double_click",
+            says(
+                "Clicks twice, for example to open a file.",
+                "Shows the person what to double-click, for example to open a file.",
+            ),
+            target().collect(),
+            &[],
+        ),
+        tool(
+            "right_click",
+            says("Opens the context menu.", "Shows the person where to open the context menu."),
+            target().collect(),
+            &[],
+        ),
         tool(
             "drag",
-            "Drags from one place to another.",
+            says("Drags from one place to another.", "Shows the person what to drag, and where to."),
             end("from").into_iter().chain(end("to")).collect(),
             &[],
         ),
         tool(
             "scroll",
-            "Turns the mouse wheel. Give a place to scroll something other than what is under the pointer.",
-            owned()
-                .into_iter()
+            says(
+                "Turns the mouse wheel. Give a place to scroll something other than what is under the pointer.",
+                "Asks the person to scroll. Give a place to show where.",
+            ),
+            target()
                 .chain([
                     (
                         "direction".to_owned(),
@@ -172,27 +255,44 @@ pub fn tools() -> Vec<Tool> {
                 .collect(),
             &["direction", "steps"],
         ),
-        tool(
-            "type_text",
-            "Types into the control that has the keyboard. Click it first. Never use this for passwords or codes.",
-            vec![text("text", "Exactly what to type. A line break presses Enter.")],
-            &["text"],
-        ),
+        if guide {
+            tool(
+                "type_text",
+                "Shows the person where to type, and what. It needs no click on the field before it.",
+                target()
+                    .chain([text(
+                        "text",
+                        "Exactly what to type. Leave it out for something only they know, such as their name, a password or a code, and say in purpose what belongs there.",
+                    )])
+                    .collect(),
+                &[],
+            )
+        } else {
+            tool(
+                "type_text",
+                "Types into the control that has the keyboard. Click it first. Never use this for passwords or codes.",
+                vec![text("text", "Exactly what to type. A line break presses Enter.")],
+                &["text"],
+            )
+        },
         tool(
             "press_keys",
-            "Presses keys together.",
+            says("Presses keys together.", "Asks the person to press keys together."),
             vec![text("keys", "Joined with +, such as enter, ctrl+c, cmd+shift+t, alt+left, pagedown or f5.")],
             &["keys"],
         ),
         tool(
             "open_app",
-            "Opens an installed app, or brings it to the front.",
+            says(
+                "Opens an installed app, or brings it to the front.",
+                "Asks the person to open an app. Say in purpose how.",
+            ),
             vec![text("name", "The app's name, such as Safari or Notepad.")],
             &["name"],
         ),
         tool(
             "focus_window",
-            "Brings an open window to the front.",
+            says("Brings an open window to the front.", "Asks the person to switch to an open window."),
             vec![text("title", "The window's title, or part of it.")],
             &["title"],
         ),
@@ -207,20 +307,47 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "annotate",
-            "Shows a short note on the user's screen.",
-            owned().into_iter().chain([text("text", "The note.")]).collect(),
-            &["text"],
+            "Draws on the user's screen, to point something out or explain it. Changes nothing. Call it once for each thing: what one reply draws stays on the screen together. Without a place, the text is written at the bottom of the screen.",
+            owned()
+                .into_iter()
+                .chain([
+                    (
+                        "shape".to_owned(),
+                        json!({ "type": "string", "enum": ["highlight", "circle", "arrow", "note"], "description": "highlight frames a control, and is meant if this is left out. note is only the text." }),
+                    ),
+                    text("text", "A few words about it, in the user's language. Left out, it is only drawn."),
+                ])
+                .collect(),
+            &[],
         ),
         tool(
             "ask_user",
-            "Asks the user something you cannot find out yourself, or hands over a step only they may do, such as entering a password. Waits for the answer.",
-            vec![text("question", "One short question, or what the user should do.")],
-            &["question"],
+            says(
+                "Asks the user something you cannot find out yourself, or hands over a step only they may do, such as entering a password in the app. Never ask them to tell you a password or a code. Waits for the answer.",
+                "Asks the person something you need to know to go on. Waits for the answer.",
+            ),
+            vec![
+                text("question", "One short question, or what the user should do."),
+                (
+                    "private".to_owned(),
+                    json!({ "type": "boolean", "description": "True if the answer would be a password, a PIN or a code, or if they have to do this themselves in the app. They then do it there, and you only hear whether they have. Otherwise false." }),
+                ),
+            ],
+            &["question", "private"],
         ),
         tool(
             "done",
-            "Ends the task, because it is finished or cannot be finished.",
-            vec![text("summary", "What was done, or why it was not possible, in one or two sentences.")],
+            says(
+                "Ends the task, because it is finished or cannot be finished.",
+                "Ends the guide, with the answer to a question or with what the person has reached.",
+            ),
+            vec![text(
+                "summary",
+                says(
+                    "What was done, or why it was not possible, in one or two sentences.",
+                    "The whole answer, or what they have reached, in one to three sentences and in their language.",
+                ),
+            )],
             &["summary"],
         ),
     ]
@@ -231,13 +358,19 @@ fn tool(
     description: &'static str,
     fields: Vec<(String, Value)>,
     required: &[&str],
+    guide: bool,
 ) -> Tool {
     let mut properties: serde_json::Map<_, _> = fields.into_iter().collect();
     let mut required = required.to_vec();
-    if !["done", "ask_user"].contains(&name) {
+    if !["annotate", "ask_user", "done"].contains(&name) {
+        let purpose = if guide {
+            "What you say to the person about this step: what to do and why, in one or two short sentences, in the language they use."
+        } else {
+            "What this step is for, in a few words. The user sees it."
+        };
         properties.insert(
             "purpose".to_owned(),
-            json!({ "type": "string", "description": "What this step is for, in a few words. The user sees it." }),
+            json!({ "type": "string", "description": purpose }),
         );
         required.push("purpose");
     }
@@ -255,13 +388,29 @@ fn tool(
 
 /// Checks a call from a model. The error is written for the model, so that it
 /// can correct itself.
-pub fn parse(call: &ToolCall) -> Result<Step, String> {
+pub fn parse(call: &ToolCall, guide: bool) -> Result<Step, String> {
+    // Nothing that acts can wait for a control to appear.
+    let place = |element, x, y, display, label: Option<String>| -> Result<_, String> {
+        let label = label.filter(|label| !label.trim().is_empty());
+        if label.is_some() && !guide {
+            return Err("there is no field called label".to_owned());
+        }
+        // Whoever knows the number knows more than the words.
+        Ok(spot(element, x, y, display)?.or_else(|| label.map(Place::Named)))
+    };
     let click = |kind| -> Result<_, String> {
         let fields: Pointing = read(call)?;
+        let place = place(
+            fields.element_id,
+            fields.x,
+            fields.y,
+            fields.display,
+            fields.label,
+        )?;
         Ok((
             Action::Click {
                 kind,
-                place: fields.place()?,
+                place: place.ok_or_else(|| "give element_id, or x and y".to_owned())?,
             },
             fields.purpose,
         ))
@@ -272,13 +421,13 @@ pub fn parse(call: &ToolCall) -> Result<Step, String> {
         "right_click" => click(ClickKind::Right)?,
         "drag" => {
             let fields: Dragging = read(call)?;
-            let from = place(
+            let from = spot(
                 fields.from_element_id,
                 fields.from_x,
                 fields.from_y,
                 fields.from_display,
             )?;
-            let to = place(
+            let to = spot(
                 fields.to_element_id,
                 fields.to_x,
                 fields.to_y,
@@ -300,7 +449,13 @@ pub fn parse(call: &ToolCall) -> Result<Step, String> {
             }
             (
                 Action::Scroll {
-                    place: place(fields.element_id, fields.x, fields.y, fields.display)?,
+                    place: place(
+                        fields.element_id,
+                        fields.x,
+                        fields.y,
+                        fields.display,
+                        fields.label,
+                    )?,
                     direction: fields.direction,
                     steps: fields.steps,
                 },
@@ -308,16 +463,43 @@ pub fn parse(call: &ToolCall) -> Result<Step, String> {
             )
         }
         "type_text" => {
-            let fields: Typing = read(call)?;
-            if fields.text.is_empty() || fields.text.chars().count() > LONGEST_TEXT {
+            let mut fields: Typing = read(call)?;
+            // Weak models leave something out by leaving it empty.
+            if guide {
+                fields.text = fields.text.filter(|text| !text.trim().is_empty());
+            }
+            if fields
+                .text
+                .as_ref()
+                .is_some_and(|text| text.is_empty() || text.chars().count() > LONGEST_TEXT)
+            {
                 return Err(format!("text must be 1 to {LONGEST_TEXT} characters"));
             }
             // Tabs would move to another control unnoticed, and other control
             // characters do nothing good.
-            if fields.text.chars().any(|c| c.is_control() && c != '\n') {
+            if fields
+                .text
+                .as_ref()
+                .is_some_and(|text| text.chars().any(|c| c.is_control() && c != '\n'))
+            {
                 return Err("text may not contain control characters. Use press_keys".to_owned());
             }
-            (Action::TypeText(fields.text), fields.purpose)
+            let place = place(
+                fields.element_id,
+                fields.x,
+                fields.y,
+                fields.display,
+                fields.label,
+            )?;
+            let action = match (guide, place, fields.text) {
+                (true, place, text) => Action::Fill { place, text },
+                (false, None, Some(text)) => Action::TypeText(text),
+                (false, Some(_), _) => {
+                    return Err("type_text takes no place. Click the field first".to_owned());
+                }
+                (false, None, None) => return Err("text is missing".to_owned()),
+            };
+            (action, fields.purpose)
         }
         "press_keys" => {
             let fields: Pressing = read(call)?;
@@ -356,18 +538,27 @@ pub fn parse(call: &ToolCall) -> Result<Step, String> {
         }
         "annotate" => {
             let fields: Annotating = read(call)?;
+            let text = fields.text.filter(|text| !text.trim().is_empty());
+            let place = spot(fields.element_id, fields.x, fields.y, fields.display)?;
+            if text.is_none() && place.is_none() {
+                return Err("give text, a place, or both".to_owned());
+            }
             (
                 Action::Annotate {
-                    text: filled("text", fields.text)?,
-                    place: place(fields.element_id, fields.x, fields.y, fields.display)?,
+                    shape: fields.shape.unwrap_or_default(),
+                    text,
+                    place,
                 },
-                fields.purpose,
+                String::new(),
             )
         }
         "ask_user" => {
             let fields: Asking = read(call)?;
             (
-                Action::AskUser(filled("question", fields.question)?),
+                Action::AskUser {
+                    question: filled("question", fields.question)?,
+                    private: fields.private.unwrap_or_default(),
+                },
                 String::new(),
             )
         }
@@ -396,7 +587,7 @@ fn filled(name: &str, text: String) -> Result<String, String> {
 }
 
 /// `None` if no place was given at all.
-fn place(
+fn spot(
     element: Option<u32>,
     x: Option<f64>,
     y: Option<f64>,
@@ -422,14 +613,8 @@ struct Pointing {
     x: Option<f64>,
     y: Option<f64>,
     display: Option<u32>,
+    label: Option<String>,
     purpose: String,
-}
-
-impl Pointing {
-    fn place(&self) -> Result<Place, String> {
-        place(self.element_id, self.x, self.y, self.display)?
-            .ok_or_else(|| "give element_id, or x and y".to_owned())
-    }
 }
 
 #[derive(Deserialize)]
@@ -453,6 +638,7 @@ struct Scrolling {
     x: Option<f64>,
     y: Option<f64>,
     display: Option<u32>,
+    label: Option<String>,
     direction: Direction,
     steps: u8,
     purpose: String,
@@ -465,14 +651,19 @@ struct Annotating {
     x: Option<f64>,
     y: Option<f64>,
     display: Option<u32>,
-    text: String,
-    purpose: String,
+    shape: Option<Shape>,
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Typing {
-    text: String,
+    element_id: Option<u32>,
+    x: Option<f64>,
+    y: Option<f64>,
+    display: Option<u32>,
+    label: Option<String>,
+    text: Option<String>,
     purpose: String,
 }
 
@@ -508,6 +699,7 @@ struct Waiting {
 #[serde(deny_unknown_fields)]
 struct Asking {
     question: String,
+    private: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -526,6 +718,24 @@ mod tests {
             name: name.into(),
             arguments,
         }
+    }
+
+    /// The fields of a call are exactly those that its tool offers.
+    fn check(tool: &Tool, name: &str, mut arguments: Value, expected: &Action, guide: bool) {
+        assert_eq!(tool.name, name);
+        if tool.schema["properties"].get("purpose").is_some() {
+            arguments["purpose"] = json!("because");
+        }
+        let step = parse(&call(name, arguments.clone()), guide).unwrap();
+        assert_eq!(step.action, *expected);
+        for field in arguments.as_object().unwrap().keys() {
+            assert!(tool.schema["properties"].get(field).is_some(), "{field}");
+        }
+        for field in tool.schema["required"].as_array().unwrap() {
+            assert!(arguments.get(field.as_str().unwrap()).is_some(), "{field}");
+        }
+        arguments["extra"] = json!(1);
+        assert!(parse(&call(name, arguments), guide).is_err(), "{name}");
     }
 
     #[test]
@@ -549,7 +759,7 @@ mod tests {
                 json!({ "x": 10, "y": 20.5, "display": 2 }),
                 Action::Click {
                     kind: ClickKind::Double,
-                    place: pixel,
+                    place: pixel.clone(),
                 },
             ),
             (
@@ -607,16 +817,20 @@ mod tests {
             ),
             (
                 "annotate",
-                json!({ "text": "Here", "element_id": 7 }),
+                json!({ "text": "Here", "element_id": 7, "shape": "circle" }),
                 Action::Annotate {
-                    text: "Here".into(),
+                    shape: Shape::Circle,
+                    text: Some("Here".into()),
                     place: Some(Place::Element(7)),
                 },
             ),
             (
                 "ask_user",
-                json!({ "question": "Which one?" }),
-                Action::AskUser("Which one?".into()),
+                json!({ "question": "Which one?", "private": false }),
+                Action::AskUser {
+                    question: "Which one?".into(),
+                    private: false,
+                },
             ),
             (
                 "done",
@@ -625,23 +839,108 @@ mod tests {
             ),
         ];
 
-        let tools = tools();
-        let names: Vec<_> = tools.iter().map(|tool| tool.name).collect();
-        assert_eq!(names, examples.each_ref().map(|(name, ..)| *name));
-        for (tool, (name, mut arguments, expected)) in tools.iter().zip(examples) {
-            let takes_purpose = tool.schema["properties"].get("purpose").is_some();
-            if takes_purpose {
-                arguments["purpose"] = json!("because");
+        for guide in [false, true] {
+            let tools = tools(guide);
+            let names: Vec<_> = tools.iter().map(|tool| tool.name).collect();
+            assert_eq!(names, examples.each_ref().map(|(name, ..)| *name));
+            for (tool, (name, arguments, expected)) in tools.iter().zip(&examples) {
+                // In a guide it is the user who types.
+                let expected = match expected {
+                    Action::TypeText(text) if guide => Action::Fill {
+                        place: None,
+                        text: Some(text.clone()),
+                    },
+                    expected => expected.clone(),
+                };
+                check(tool, name, arguments.clone(), &expected, guide);
             }
-            let step = parse(&call(name, arguments.clone())).unwrap();
-            assert_eq!(step.action, expected);
+        }
+    }
 
-            // The schema and the check agree on which fields exist.
-            for field in arguments.as_object().unwrap().keys() {
-                assert!(tool.schema["properties"].get(field).is_some(), "{field}");
-            }
-            arguments["extra"] = json!(1);
-            assert!(parse(&call(name, arguments)).is_err(), "{name}");
+    #[test]
+    fn a_guide_can_name_what_is_still_to_come() {
+        let named = Place::Named("Save As...".into());
+        let tools = tools(true);
+        for (name, arguments, expected) in [
+            (
+                "click",
+                json!({ "label": "Save As..." }),
+                Action::Click {
+                    kind: ClickKind::Single,
+                    place: named.clone(),
+                },
+            ),
+            (
+                "scroll",
+                json!({ "label": "Save As...", "direction": "up", "steps": 1 }),
+                Action::Scroll {
+                    place: Some(named.clone()),
+                    direction: Direction::Up,
+                    steps: 1,
+                },
+            ),
+            // Only the user knows what belongs here.
+            (
+                "type_text",
+                json!({ "element_id": 7 }),
+                Action::Fill {
+                    place: Some(Place::Element(7)),
+                    text: None,
+                },
+            ),
+            (
+                "type_text",
+                json!({ "label": "Save As...", "text": "Letter" }),
+                Action::Fill {
+                    place: Some(named.clone()),
+                    text: Some("Letter".into()),
+                },
+            ),
+            // The number says more than the words.
+            (
+                "click",
+                json!({ "element_id": 7, "label": "Save As..." }),
+                Action::Click {
+                    kind: ClickKind::Single,
+                    place: Place::Element(7),
+                },
+            ),
+        ] {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            check(tool, name, arguments.clone(), &expected, true);
+            // Whatever acts needs a control that is there already.
+            let mut acting = arguments;
+            acting["purpose"] = json!("because");
+            assert!(parse(&call(name, acting), false).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_drawing_needs_a_place_or_words() {
+        let draws = |arguments| parse(&call("annotate", arguments), false).map(|step| step.action);
+        assert_eq!(
+            draws(json!({ "element_id": 7, "text": null, "shape": null })),
+            Ok(Action::Annotate {
+                shape: Shape::Highlight,
+                text: None,
+                place: Some(Place::Element(7)),
+            })
+        );
+        assert_eq!(
+            draws(json!({ "text": "That was all." })),
+            Ok(Action::Annotate {
+                shape: Shape::Highlight,
+                text: Some("That was all.".into()),
+                place: None,
+            })
+        );
+        for arguments in [
+            json!({}),
+            json!({ "text": " " }),
+            json!({ "text": "x", "x": 5 }),
+            json!({ "text": "x", "shape": "star" }),
+        ] {
+            assert!(draws(arguments.clone()).is_err(), "{arguments}");
         }
     }
 
@@ -666,7 +965,6 @@ mod tests {
                 "scroll",
                 json!({ "direction": "in", "steps": 1, "purpose": "p" }),
             ),
-            ("type_text", json!({ "text": "", "purpose": "p" })),
             ("type_text", json!({ "text": "a\tb", "purpose": "p" })),
             (
                 "type_text",
@@ -683,8 +981,18 @@ mod tests {
             ("run_shell", json!({ "command": "rm -rf /" })),
             ("click", json!("not an object")),
         ] {
-            let result = parse(&call(name, arguments.clone()));
-            assert!(result.is_err(), "{name} {arguments}");
+            for guide in [false, true] {
+                let result = parse(&call(name, arguments.clone()), guide);
+                assert!(result.is_err(), "{name} {arguments}");
+            }
         }
+        // To a guide it says that the person knows what belongs there.
+        let empty = call("type_text", json!({ "text": "", "purpose": "p" }));
+        assert!(parse(&empty, false).is_err());
+        let fills = Action::Fill {
+            place: None,
+            text: None,
+        };
+        assert_eq!(parse(&empty, true).unwrap().action, fills);
     }
 }
