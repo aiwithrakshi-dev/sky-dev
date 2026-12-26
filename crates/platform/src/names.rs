@@ -2,7 +2,8 @@
 
 /// The name of an app in a sentence for the user, who has to know which one is
 /// meant before they say yes. Rules never compare this one.
-pub(crate) fn of_app<'a>(app: &'a str, window: &'a str) -> &'a str {
+#[must_use]
+pub fn app_in_words<'a>(app: &'a str, window: &'a str) -> &'a str {
     match app.to_lowercase().as_str() {
         // The host of Windows' own modern apps. Their windows have their names.
         "applicationframehost" if !window.is_empty() => window,
@@ -37,10 +38,11 @@ pub(crate) fn of_app<'a>(app: &'a str, window: &'a str) -> &'a str {
 }
 
 /// What people call an app that the system knows by this name, whatever window it
-/// has open.
+/// has open. Two programs with one name, such as the old and the new Outlook, are
+/// one app to them.
 #[must_use]
 pub fn app_name(app: &str) -> &str {
-    match of_app(app, "x") {
+    match app_in_words(app, "x") {
         "x" => app,
         name => name,
     }
@@ -99,7 +101,7 @@ mod tests {
             ("TextEdit", "Shopping", "TextEdit"),
             ("", "", ""),
         ] {
-            assert_eq!(of_app(app, window), name, "{app} {window}");
+            assert_eq!(app_in_words(app, window), name, "{app} {window}");
         }
     }
 
@@ -107,6 +109,7 @@ mod tests {
     fn an_app_is_found_by_what_people_call_it() {
         assert_eq!(app_name("WINWORD"), "Word");
         assert_eq!(app_name("explorer"), "File Explorer");
+        assert_eq!(app_name("olk"), app_name("OUTLOOK"));
         assert_eq!(app_name("ApplicationFrameHost"), "ApplicationFrameHost");
         for (typed, app) in [
             ("Microsoft Edge", "msedge"),

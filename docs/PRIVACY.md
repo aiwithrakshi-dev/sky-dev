@@ -43,8 +43,10 @@ Left out are:
 - the windows of known password managers, which are blacked out, whatever they are
   called in your language. The list is in
   `crates/platform/src/secrets.rs`
-- the apps that you put on the list on the Privacy page. Their windows are black, also
-  where something else lies over them, and are not read or listed
+- the apps that you put on the list on the Privacy page. Where one of their windows can
+  be seen on your screen, the picture is black. They are not read or listed. As soon as
+  there is one app on the list, the messages that your system shows are left out as well,
+  because nobody can tell which app they are from
 - Sky-Dev's own panel and drawings
 
 Everything else on your displays can be in the pictures. Close what you do not
@@ -52,13 +54,16 @@ want to share, or turn on **private mode**.
 
 ### Private mode
 
-You choose one app on the Privacy page. Then everything else is black in the pictures:
-other windows, the desktop, the taskbar or the Dock, and messages that come in. The
-provider is not told which app it is that cannot be seen, only that one is hidden.
+You choose one app on the Privacy page. Then nothing else is in the pictures. Other
+windows, the desktop and the taskbar or the Dock are black. Where a message comes in, or
+where another program only draws something over the app, the picture shows the app without
+it. The provider is not told which app it is that cannot be seen, only that one is hidden.
 Sky-Dev does nothing in it either. A menu or a dialog of the chosen app belongs to it.
 
 On Windows, a window with round corners shows a few pixels of what is behind it. If you
-choose File Explorer, its folders can be seen, and not the desktop or the taskbar.
+choose File Explorer, its folders can be seen, and not the desktop or the taskbar. Two
+programs that people call by one name, such as the old and the new Outlook, are one app
+here.
 
 A change holds from the next picture on, also in the middle of a task.
 

@@ -911,7 +911,7 @@ jobs:
     # Intel machines, because Apple silicon runners are often full. The app is
     # built for both.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -925,6 +925,9 @@ jobs:
           rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The first build of a branch may take longer than allowed here.
+          cache-on-failure: true
       - working-directory: apps/desktop
         run: npm ci
       - name: Build installer
@@ -935,7 +938,7 @@ jobs:
         # Tauri lays out the disk image by remote-controlling Finder, which can
         # hang on a machine without a user. A plain one is made below.
         run: npm run tauri -- build --target universal-apple-darwin --bundles app
-        timeout-minutes: 40
+        timeout-minutes: 65
       - name: Make a disk image
         run: |
           mkdir image && cp -R target/universal-apple-darwin/release/bundle/macos/Sky-Dev.app image/

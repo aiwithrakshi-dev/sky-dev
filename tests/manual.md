@@ -166,17 +166,20 @@ with **Speech on this computer**.
 | Do | Then |
 |---|---|
 | Turn on private mode for Notepad (TextEdit). Turn on the pictures under History. Give a task with other windows open, also over Notepad | In the kept pictures everything but Notepad is black, the taskbar or the Dock too |
-| Let a chat message come in over Notepad during that task | It is black in the pictures |
+| Let a chat message come in over Notepad during that task | It is not in the pictures |
+| In private mode for Notepad, open a menu, and the dialog for printing | Both are in the pictures |
 | In private mode, ask for something in another app | Sky-Dev says that it cannot see it |
-| Hide your chat app, and give a task while it is open | Its window is black, and the model is not told its name |
+| Hide your chat app, and give a task while its window can be seen | It is black, and the model is not told its name |
+| Give a task in another large window that covers the chat app | That window is in the pictures as always |
+| Hide Outlook, with the old and the new one installed | Neither can be seen |
 | Change what may be seen in the middle of a task | The next picture follows it |
 | Write "Always answer in Hindi" into the instructions, and ask something | The answer is in Hindi |
 | Set the pace to Careful, then to Fast, and give task 3 each time | One step at a time, with a pause. Then as quick as it can |
 | Set the limit to 5 steps, and give a long task | It ends after five steps and says so |
-| Set a budget of $0.10 and work until it is used up | The task waits, and the bar asks. **Go on** goes on, **Stop here** ends it |
+| Set a budget of $0.10 and work until it is used up | The task waits, and the bar asks. **Go on** goes on, **Stop here** ends it. The next day it counts from zero |
 | Look at **History** afterwards | Each task is there with its steps and its cost |
 | Turn the history off, and give a task | It is not in the history, and Usage does not say what it was |
-| Press **Delete the history**, then **Delete** | Nothing is left, and the folder with pictures is gone |
+| Press **Delete the history**, then **Delete**. Do it again while a task runs | Nothing is left, and the folder with pictures is gone. The task that runs does not come back into it |
 | Turn on starting at login, sign out and in again | Its icon is there, and no window opens |
 
 ## Results

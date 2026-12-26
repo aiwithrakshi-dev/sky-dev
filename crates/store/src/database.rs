@@ -151,10 +151,13 @@ impl Database {
     }
 
     pub fn add_usage(&self, record: &UsageRecord) -> Result<()> {
+        // The user may have deleted the history while the task goes on.
         self.connection().execute(
             "INSERT INTO usage
                  (task, provider, model, input_tokens, output_tokens, nanodollars, task_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             VALUES (CASE WHEN ?7 IS NULL OR EXISTS (SELECT 1 FROM task WHERE id = ?7)
+                          THEN ?1 ELSE '' END,
+                     ?2, ?3, ?4, ?5, ?6, (SELECT id FROM task WHERE id = ?7))",
             params![
                 record.task,
                 record.provider,
@@ -166,6 +169,12 @@ impl Database {
             ],
         )?;
         Ok(())
+    }
+
+    /// When this day began, in the user's own time zone. The same number all day.
+    pub fn today(&self) -> Result<i64> {
+        let day = "SELECT unixepoch('now', 'localtime', 'start of day', 'utc')";
+        Ok(self.connection().query_row(day, [], |row| row.get(0))?)
     }
 
     /// Since midnight, in the user's own time zone.
@@ -335,6 +344,12 @@ mod tests {
             .execute("UPDATE usage SET at = at - 172800 WHERE id = 1", [])
             .unwrap();
 
+        let now: i64 = database
+            .connection()
+            .query_row("SELECT unixepoch()", [], |row| row.get(0))
+            .unwrap();
+        // The day on which the clocks go back has 25 hours.
+        assert!((0..=25 * 3600).contains(&(now - database.today().unwrap())));
         let today = database.usage_today().unwrap();
         assert_eq!((today.requests, today.nanodollars), (2, 7));
         assert_eq!((today.input_tokens, today.output_tokens), (200, 20));
@@ -397,12 +412,14 @@ mod tests {
         database.add_usage(&used).unwrap();
         database.wipe_tasks().unwrap();
         assert!(database.tasks().unwrap().is_empty());
-        // A task that still runs ends in nothing.
+        // A task that still runs brings nothing back.
+        database.add_usage(&used).unwrap();
         database.end_task(id, &[], true, "Found one.").unwrap();
         assert!(database.tasks().unwrap().is_empty());
         // The budget still counts it.
-        assert_eq!(database.usage_today().unwrap().nanodollars, 5);
-        assert_eq!(database.usage_by_task(10).unwrap()[0].task, "");
+        assert_eq!(database.usage_today().unwrap().nanodollars, 10);
+        let named = database.usage_by_task(10).unwrap();
+        assert_eq!((named.len(), &*named[0].task), (1, ""));
     }
 
     #[test]

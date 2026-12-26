@@ -13,8 +13,10 @@ mod error;
 mod frame;
 mod geometry;
 mod key;
+mod names;
 mod permission;
 mod privacy;
+mod scene;
 mod secrets;
 mod watch;
 
@@ -29,8 +31,10 @@ pub use error::{PlatformError, Result};
 pub use frame::{Frame, FrameMap, fit_within};
 pub use geometry::{Display, Point, Rect};
 pub use key::{Key, KeyError, MouseButton, parse_keys};
+pub use names::{app_in_words, app_known_as, app_name};
 pub use permission::{Access, Permission, PermissionStatus};
 pub use privacy::{HIDDEN, Sight, is_hidden, is_hidden_by_names, sees_one_app, set_sight};
+pub use scene::{Layer, Part, Scene, Stage};
 pub use secrets::{
     asks_for_a_code, is_password_manager, is_secret_field, names_a_secret, without_harmless_codes,
 };

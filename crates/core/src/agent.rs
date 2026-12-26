@@ -11,6 +11,7 @@ use std::{
 use serde::Serialize;
 use sky_platform::{
     Element, HIDDEN, Key, MouseButton, OpenWindow, PlatformError, Point, WindowContents, WindowId,
+    app_in_words,
 };
 use sky_providers::{
     Decider, Input, Planner, ProviderError, Question, Reply, Request, Stop, Timing, ToolCall,
@@ -26,7 +27,7 @@ use crate::{
         START_MENUS, asks_for_a_secret, is_any, judge, may_start_things, starts_things, trick_at,
     },
     here::Here,
-    names, prompt, screen,
+    prompt, screen,
     session::now,
 };
 
@@ -577,10 +578,12 @@ impl Aim {
         }
     }
 
-    /// Whether a step would be in an app that the user keeps to themselves. Going
-    /// from there to another one is possible.
+    /// Whether a step would be in an app that the user keeps to themselves, or in
+    /// a password manager, whose name is no secret. Going from there to another
+    /// one is possible.
     fn is_out_of_sight(&self, action: &Action) -> bool {
-        self.app == HIDDEN && !matches!(action, Action::OpenApp(_) | Action::FocusWindow(_))
+        (self.app == HIDDEN || self.window == HIDDEN)
+            && !matches!(action, Action::OpenApp(_) | Action::FocusWindow(_))
     }
 
     fn target(&self) -> Target<'_> {
@@ -1442,7 +1445,7 @@ impl Agent {
         }
         let target = aim.target();
         let number = reach.number_of(&step.action);
-        let app = names::of_app(target.app, target.window);
+        let app = app_in_words(target.app, target.window);
         let description = describe(&step.action, &aim, app);
         let mut report = aim.report(number, step, description.clone());
 

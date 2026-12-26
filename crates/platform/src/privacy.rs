@@ -2,10 +2,14 @@
 
 use std::sync::{PoisonError, RwLock};
 
-use crate::is_password_manager;
+use crate::{app_name, is_password_manager};
 
 /// What stands in for the name of an app that the user keeps to themselves.
 pub const HIDDEN: &str = "(hidden)";
+
+/// Show the messages of every app, and nobody can tell from outside which app one
+/// is from. In order: Windows and macOS.
+const MESSAGES: &[&str] = &["ShellExperienceHost", "NotificationCenter"];
 
 /// What the user has chosen in the settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,16 +54,19 @@ pub fn sees_one_app() -> bool {
 
 impl Sight {
     fn hides(&self, names: &[&str]) -> bool {
-        let is_called = |known: &String| names.iter().any(|name| is_same(name, known));
+        let is_called = |known: &str| names.iter().any(|name| is_same(name, known));
         names.iter().any(|name| is_password_manager(name))
-            || self.hidden.iter().any(is_called)
+            || self.hidden.iter().any(|app| is_called(app))
+            || !self.hidden.is_empty() && MESSAGES.iter().any(|shows| is_called(shows))
             || self.only.as_ref().is_some_and(|only| !is_called(only))
     }
 }
 
-/// Whether two names are for one app, whatever they have between the words.
+/// Whether two names are for what people call one app, whatever they have between
+/// the words.
 fn is_same(one: &str, other: &str) -> bool {
     let plain = |name: &str| -> String {
+        let name = app_name(name.trim());
         let letters = name.chars().filter(|character| character.is_alphanumeric());
         letters.flat_map(char::to_lowercase).collect()
     };
@@ -88,8 +95,24 @@ mod tests {
             ("WhatsApp Web", false),
             ("chrome", false),
             ("", false),
+            // A message may be from one of them.
+            ("ShellExperienceHost", true),
         ] {
             assert_eq!(chats.hides(&[app]), is_hidden, "{app}");
+        }
+        assert!(!everything.hides(&["ShellExperienceHost"]));
+        // The old and the new one, and what somebody may have typed.
+        for (known, app) in [
+            ("OUTLOOK", "olk"),
+            ("olk", "OUTLOOK"),
+            ("ms-teams", "Teams"),
+            ("word", "WINWORD"),
+        ] {
+            let mail = Sight {
+                hidden: vec![known.into()],
+                only: None,
+            };
+            assert!(mail.hides(&[app]), "{app}");
         }
 
         let private = Sight {

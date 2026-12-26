@@ -3,8 +3,8 @@
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
-use sky_core::{Caution, Pace, app_known_as, app_name, is_a_bare_secret};
-use sky_platform::{Sight, set_sight};
+use sky_core::{Caution, Pace, is_a_bare_secret};
+use sky_platform::{Sight, app_known_as, app_name, set_sight};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -107,7 +107,8 @@ impl Choices {
         self.only_app = self.only_app.and_then(KnownApp::checked);
         let mut hidden: Vec<KnownApp> = Vec::new();
         for app in self.hidden_apps.into_iter().filter_map(KnownApp::checked) {
-            if !hidden.iter().any(|known| known.id == app.id) {
+            // The old and the new Outlook are one app to people.
+            if !hidden.iter().any(|known| known.is_same(&app)) {
                 hidden.push(app);
             }
         }
@@ -133,10 +134,14 @@ impl KnownApp {
         }
     }
 
+    fn is_same(&self, other: &Self) -> bool {
+        self.name.to_lowercase() == other.name.to_lowercase()
+    }
+
     /// Somebody may have typed the name that people know. `None` without one.
     fn checked(self) -> Option<Self> {
-        let id = self.id.trim();
-        let id = app_known_as(id).unwrap_or(id).to_owned();
+        let typed = self.id.trim();
+        let id = app_known_as(typed).unwrap_or(typed).to_owned();
         (!id.is_empty()).then(|| Self::new(id))
     }
 }
@@ -313,6 +318,7 @@ pub async fn open_apps(app: AppHandle) -> Result<Vec<KnownApp>> {
     let open = open.map_err(|error| ModelsError::Told(error.to_string()))?;
     let mut apps: Vec<_> = open.into_iter().map(KnownApp::new).collect();
     apps.sort_by_key(|app| app.name.to_lowercase());
+    apps.dedup_by(|one, other| one.is_same(other));
     Ok(apps)
 }
 
@@ -385,7 +391,7 @@ mod tests {
             most_steps: 5000,
             most_minutes: 0,
             picture_size: 1500,
-            hidden_apps: vec![app(" WhatsApp "), app(""), app("WhatsApp")],
+            hidden_apps: vec![app(" WhatsApp "), app(""), app("whatsapp")],
             only_app: Some(app(" ")),
             budget_cents: Some(1),
             ..Choices::default()

@@ -66,13 +66,21 @@ rest of the window. Where such fields are goes along as `WindowContents::secrets
 `Sight` in `crates/platform/src/privacy.rs` is what the user has chosen: hidden apps, and
 in private mode the only one that is not. `set_sight` holds for everything from the next
 look on, so a change needs no new task. Apps go by the name that the system has for them:
-the program file on Windows, the bundle on a Mac. `names.rs` knows what people call them.
+the program file on Windows, the bundle on a Mac. `names.rs` knows what people call them,
+and that is what decides whether two of them are one app.
 
-- **Hidden apps** are painted black where their windows are, whatever lies over them.
-- **Private mode** goes the other way. On Windows, `open_windows::layers` gives all
-  windows from back to front, and `Frame::keep_only` leaves what belongs to the app and is
-  not covered. It is asked before and after the picture was taken. On a Mac the system
-  leaves out the other windows itself.
+- **`Scene`** in `crates/platform/src/scene.rs` works out what a picture may show in which
+  place, from the windows of the display from back to front. Each place shows the screen,
+  nothing, or the own picture of one window. `Frame::show_only` paints that.
+- **On Windows** a picture has everything in it that is on the display, so `Scene` is asked
+  before and after it was taken, and `Stage` remembers which windows have just come, gone
+  or moved, because they may still fade. `EnumWindows` leaves out what Windows shows above
+  every program, such as messages and the Start menu, so `above_programs` looks for those.
+- **On a Mac** the system leaves out the windows itself, and would show what is behind
+  them. `Scene` only makes those places black.
+- **Overlays.** Many programs keep a window over all others that shows little or nothing.
+  Where one of them must not be seen, the picture shows the app behind it. Otherwise it
+  would have black holes that nobody can explain.
 - `WindowContents::withheld` stands for a window that must not be read, and has no name.
 
 ## History and budget

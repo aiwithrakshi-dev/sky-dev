@@ -25,9 +25,18 @@ const MOST_TASKS_WITH_PICTURES: usize = 20;
 /// A billionth of a dollar is what the usage is counted in.
 const CENT: u64 = 10_000_000;
 
-/// What the user has allowed beyond the budget of today: how much was spent then,
-/// and how much may be now.
-static MORE: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+/// What the user has allowed beyond their budget.
+static MORE: Mutex<Option<More>> = Mutex::new(None);
+
+#[derive(Debug, Clone, Copy)]
+struct More {
+    /// It is for this day.
+    day: i64,
+    /// What the budget was then. A new one is a new decision.
+    budget: u64,
+    /// How much may be spent on that day.
+    until: u64,
+}
 
 /// A budget that is used up, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -146,17 +155,13 @@ pub async fn open_pictures(app: AppHandle) -> Result<()> {
 /// Set if the money for today is used up. If nobody can tell, the task goes on:
 /// the budget is no safety rule.
 pub async fn spent(app: &AppHandle) -> Option<Spent> {
-    let today = blocking(app, |models| {
-        let budget = Preferences::load(models)?.choices.budget_cents;
-        Ok(budget.zip(Some(models.database.usage_today()?.nanodollars)))
-    });
-    let (budget, spent) = today
+    let (budget, spent, day) = blocking(app, budget_today)
         .await
         .inspect_err(|error| tracing::warn!(%error, "could not read what was spent today"))
         .ok()
         .flatten()?;
     let more = *MORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let limit = limit(budget * CENT, spent, more);
+    let limit = limit(budget, day, more);
     (spent >= limit).then(|| Spent {
         limit: dollars(limit),
         spent: dollars(spent),
@@ -165,23 +170,29 @@ pub async fn spent(app: &AppHandle) -> Option<Spent> {
 
 /// The user goes on: the same amount once more, for today.
 pub async fn allow_more(app: &AppHandle) {
-    let today = blocking(app, |models: &Models| {
-        let budget = Preferences::load(models)?.choices.budget_cents;
-        Ok((
-            budget.unwrap_or(0) * CENT,
-            models.database.usage_today()?.nanodollars,
-        ))
-    });
-    if let Ok((budget, spent)) = today.await {
-        *MORE.lock().unwrap_or_else(PoisonError::into_inner) = Some((spent, spent + budget));
+    // Without a budget nobody asks.
+    if let Ok(Some((budget, spent, day))) = blocking(app, budget_today).await {
+        *MORE.lock().unwrap_or_else(PoisonError::into_inner) = Some(More {
+            day,
+            budget,
+            until: spent + budget,
+        });
     }
 }
 
-/// What was allowed is for one day. The next one has begun if less was spent than
-/// at that time.
-fn limit(budget: u64, spent: u64, more: Option<(u64, u64)>) -> u64 {
+/// The budget, what was spent today, and which day it is. `None` without a
+/// budget.
+fn budget_today(models: &Models) -> Result<Option<(u64, u64, i64)>> {
+    let Some(cents) = Preferences::load(models)?.choices.budget_cents else {
+        return Ok(None);
+    };
+    let spent = models.database.usage_today()?.nanodollars;
+    Ok(Some((cents * CENT, spent, models.database.today()?)))
+}
+
+fn limit(budget: u64, today: i64, more: Option<More>) -> u64 {
     match more {
-        Some((then, until)) if spent >= then => until.max(budget),
+        Some(more) if more.day == today && more.budget == budget => more.until,
         _ => budget,
     }
 }
@@ -196,16 +207,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn more_money_is_for_one_day() {
+    fn more_money_is_for_one_day_and_one_budget() {
+        let (today, tomorrow) = (1_766_687_400, 1_766_773_800);
         let budget = 200 * CENT;
-        assert_eq!(limit(budget, 0, None), budget);
+        assert_eq!(limit(budget, today, None), budget);
         // They have said yes at $2.05.
-        let more = Some((205 * CENT, 405 * CENT));
-        assert_eq!(limit(budget, 300 * CENT, more), 405 * CENT);
-        // The next morning.
-        assert_eq!(limit(budget, 3 * CENT, more), budget);
-        // They have raised the budget itself.
-        assert_eq!(limit(1000 * CENT, 300 * CENT, more), 1000 * CENT);
+        let more = Some(More {
+            day: today,
+            budget,
+            until: 405 * CENT,
+        });
+        assert_eq!(limit(budget, today, more), 405 * CENT);
+        assert_eq!(limit(budget, tomorrow, more), budget);
+        // They have changed the budget since.
+        for changed in [100 * CENT, 1000 * CENT] {
+            assert_eq!(limit(changed, today, more), changed);
+        }
     }
 
     #[test]

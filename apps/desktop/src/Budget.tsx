@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 
 import { NumberField } from "./NumberField";
-import { card, muted } from "./ui";
+import { card, muted, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices } from "./useChoices";
 
@@ -34,7 +34,7 @@ export function Budget() {
         <label className="flex items-center gap-3">
           <input
             type="checkbox"
-            className="accent-teal-700"
+            className={tick}
             aria-describedby={about}
             checked={saved !== null}
             disabled={choices === null}

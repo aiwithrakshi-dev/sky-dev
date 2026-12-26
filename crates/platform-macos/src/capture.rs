@@ -4,6 +4,7 @@
 //! it after the first picture, which also works on macOS 13.
 
 use std::{
+    collections::HashMap,
     ptr::NonNull,
     sync::{
         Arc,
@@ -19,7 +20,7 @@ use objc2::{
 };
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGError,
-    CGGetActiveDisplayList, CGMainDisplayID, CGPreflightScreenCaptureAccess,
+    CGGetActiveDisplayList, CGMainDisplayID, CGPreflightScreenCaptureAccess, CGWindowID,
 };
 use objc2_core_media::CMSampleBuffer;
 use objc2_core_video::{
@@ -33,8 +34,8 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType, SCWindow,
 };
 use sky_platform::{
-    Capture, Display, Frame, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, PlatformError, Rect, Result,
-    WindowId, is_hidden_by_names, sees_one_app,
+    Capture, Display, Frame, Layer, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, Part, PlatformError,
+    Rect, Result, Scene, WindowId, is_hidden_by_names, sees_one_app,
 };
 
 use crate::{
@@ -76,7 +77,12 @@ impl Capture for ScreenCapture {
         require_permission()?;
         let content = shareable_content()?;
         let filter = filter(&content, display)?;
-        frame(first_picture(&filter, display)?, display)
+        let mut frame = frame(first_picture(&filter, display)?, display)?;
+        // Nothing of a window that was left out is in the picture. Without this,
+        // it would show what is behind, as if nothing were in the way.
+        let scene = Scene::new(display.bounds, Part::Screen, &layers(&content));
+        frame.show_only(&scene.parts, &HashMap::new());
+        Ok(frame)
     }
 
     fn capture_window(&self, window: WindowId) -> Result<Frame> {
@@ -160,6 +166,38 @@ unsafe fn is_hidden(app: &SCRunningApplication) -> bool {
     let (shown, process) = unsafe { (app.applicationName().to_string(), app.processID()) };
     let on_disk = apps::name_of(process).unwrap_or_default();
     is_hidden_by_names(&[shown.as_str(), on_disk.as_str()])
+}
+
+/// The windows of ordinary apps, from back to front.
+fn layers(content: &SCShareableContent) -> Vec<Layer> {
+    // SAFETY: plain reads of objects macOS just gave us.
+    let windows = unsafe { content.windows() };
+    let layer = |number: CGWindowID| {
+        // SAFETY: as above.
+        let (frame, app) = unsafe {
+            let window = windows.iter().find(|window| window.windowID() == number)?;
+            (window.frame(), window.owningApplication()?)
+        };
+        // SAFETY: macOS gave us this object.
+        let may_be_seen = !unsafe { is_hidden(&app) };
+        Some(Layer {
+            window: u64::from(number),
+            area: Rect::new(
+                frame.origin.x,
+                frame.origin.y,
+                frame.size.width,
+                frame.size.height,
+            ),
+            may_be_seen,
+            is_for_people: true,
+            is_solid: true,
+            fades_for: Duration::ZERO,
+        })
+    };
+    apps::back_to_front()
+        .into_iter()
+        .filter_map(layer)
+        .collect()
 }
 
 fn describe(id: CGDirectDisplayID, number: usize) -> Display {

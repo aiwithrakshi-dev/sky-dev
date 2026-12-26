@@ -16,7 +16,7 @@ use objc2_application_services::{
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, Type};
 use sky_platform::{
     Accessibility, Element, ElementIds, Found, Gesture, Hit, PlatformError, Point, Rect, Result,
-    Which, WindowContents, is_hidden, meant_by_a_click, place_to_click,
+    Which, WindowContents, meant_by_a_click, place_to_click,
 };
 
 use crate::{
@@ -112,7 +112,7 @@ impl Accessibility for WindowReader {
         };
         let id = self.known.id_of(window.clone(), app.processIdentifier());
         let name = apps::name(&app);
-        if is_hidden(&name) {
+        if apps::is_hidden(&app) {
             return Ok(WindowContents::withheld(id, name));
         }
         let title = text(attribute(&window, "AXTitle"));
@@ -145,7 +145,7 @@ impl Accessibility for WindowReader {
             ax::element(attribute(&innermost, "AXWindow")).unwrap_or_else(|| innermost.clone());
         let id = self.known.id_of(window.clone(), process);
         let name = apps::name(&app);
-        if is_hidden(&name) {
+        if apps::is_hidden(&app) {
             return Ok(WindowContents::withheld(id, name));
         }
         let outwards = iter::successors(Some(innermost), |element| {

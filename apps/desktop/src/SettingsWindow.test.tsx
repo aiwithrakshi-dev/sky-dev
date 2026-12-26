@@ -682,8 +682,7 @@ test("shows the one app also when it is not open", async () => {
 });
 
 test("never sees the apps on the list of the user", async () => {
-  // Two apps may have the same name.
-  const calls = answer({ app_info: INFO, open_apps: [CHAT, WORD, { ...CHAT, id: "web" }] });
+  const calls = answer({ app_info: INFO, open_apps: [CHAT, WORD] });
   openPage("Privacy");
   const never = await card("Apps that are never seen");
   expect(never.getByText("You have not added any app.")).toBeTruthy();
@@ -693,23 +692,25 @@ test("never sees the apps on the list of the user", async () => {
   // through each of the apps before the right one.
   const list = never.getByRole("combobox", { name: "Add an app" });
   await vi.waitFor(() => {
-    expect(names(list)).toEqual(["Choose an app", "WhatsApp", "Word", "WhatsApp"]);
+    expect(names(list)).toEqual(["Choose an app", "WhatsApp", "Word"]);
   });
   fireEvent.change(list, { target: { value: CHAT.id } });
   expect(saved(calls)).toEqual([]);
   fireEvent.click(never.getByRole("button", { name: "Add the app that you have chosen" }));
   expect(await never.findByText("WhatsApp is on the list now.")).toBeTruthy();
   expect(saved(calls)).toEqual([{ ...CHOICES, hiddenApps: [CHAT] }]);
-  expect(names(list)).toEqual(["Choose an app", "Word", "WhatsApp"]);
+  expect(names(list)).toEqual(["Choose an app", "Word"]);
   expect(list).toHaveProperty("value", "");
 
-  // One that is not open, by its name.
+  // One that is not open, by its name. Nobody can tell whether it is right.
   const field = never.getByRole("textbox", { name: "An app that is not open" });
   const add = never.getByRole("button", { name: "Add the app that you have typed" });
   expect(add).toHaveProperty("disabled", true);
   fireEvent.change(field, { target: { value: " My Bank " } });
   fireEvent.click(add);
-  expect(await never.findByText("My Bank is on the list now.")).toBeTruthy();
+  expect(
+    await never.findByText(/^My Bank is on the list now, but no app with this name is open\./),
+  ).toBeTruthy();
   const bank = { id: "My Bank", name: "My Bank" };
   expect(saved(calls).at(-1)).toEqual({ ...CHOICES, hiddenApps: [CHAT, bank] });
   await vi.waitFor(() => {
@@ -717,9 +718,9 @@ test("never sees the apps on the list of the user", async () => {
   });
 
   // The same one twice would only be confusing.
-  fireEvent.change(field, { target: { value: "WhatsApp" } });
+  fireEvent.change(field, { target: { value: "whatsapp" } });
   fireEvent.click(add);
-  expect(await never.findByText("WhatsApp is already on the list.")).toBeTruthy();
+  expect(await never.findByText("whatsapp is already on the list.")).toBeTruthy();
   expect(saved(calls)).toHaveLength(2);
 
   fireEvent.click(never.getByRole("button", { name: "Remove WhatsApp" }));

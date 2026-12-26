@@ -15,13 +15,14 @@ use sky_core::{
     leave_our_window, look_at_focus, look_at_pointer, look_at_screen, look_at_window,
 };
 use sky_platform::{OpenWindow, PlatformError, Point, Result, WindowContents, WindowId};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tokio::time::sleep;
 
 use super::{Task, marks};
 use crate::{
+    models::Models,
     platform::System,
-    preferences::{Choices, ModeName},
+    preferences::{Choices, ModeName, Preferences},
 };
 
 /// So that the user can follow a preview.
@@ -69,7 +70,14 @@ impl ScreenDesktop {
         };
         let look = self.looks.fetch_add(1, Ordering::Relaxed) + 1;
         let pictures: Vec<_> = seen.shots.iter().map(|shot| shot.jpeg.clone()).collect();
+        let app = self.app.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            // The user may have switched it off since the task began, or have
+            // deleted the history.
+            let now = Preferences::load(&app.state::<Models>());
+            if !now.is_ok_and(|now| now.choices.keeps_pictures) || !folder.exists() {
+                return;
+            }
             for (display, picture) in (1..).zip(pictures) {
                 let file = folder.join(format!("look {look:03}, display {display}.jpg"));
                 if let Err(error) = fs::write(file, picture) {

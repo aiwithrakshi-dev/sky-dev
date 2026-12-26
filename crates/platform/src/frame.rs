@@ -1,8 +1,8 @@
-use std::{ops::Range, time::SystemTime};
+use std::{collections::HashMap, ops::Range, time::SystemTime};
 
 use image::{RgbImage, codecs::jpeg::JpegEncoder, imageops};
 
-use crate::{Display, PlatformError, Point, Rect, Result};
+use crate::{Display, Part, PlatformError, Point, Rect, Result};
 
 /// One picture of one display.
 #[derive(Debug, Clone)]
@@ -63,24 +63,49 @@ impl Frame {
         }
     }
 
-    /// Paints everything black that must not be seen. `windows` are those on the
-    /// screen from back to front, each with whether it may be seen.
-    pub fn keep_only(&mut self, windows: &[(Rect, bool)]) {
+    /// Paints over everything that must not be seen. `parts` are from back to
+    /// front, and `pictures` are the own ones of windows, by their numbers.
+    /// Without one, that part is black.
+    pub fn show_only(&mut self, parts: &[(Rect, Part)], pictures: &HashMap<u64, Self>) {
+        const BLACK: u8 = 0;
+        const SCREEN: u8 = 1;
         let (width, height) = self.size();
-        let mut is_seen = vec![false; width as usize * height as usize];
-        for (area, may_be_seen) in windows {
-            let (columns, rows) = self.pixels_of(*area, !may_be_seen);
+        let map = self.map();
+        let mut shown = vec![BLACK; width as usize * height as usize];
+        let mut own: Vec<&Self> = Vec::new();
+        for (area, part) in parts {
+            let source = match part {
+                Part::Screen => SCREEN,
+                Part::Black => BLACK,
+                Part::Window(window) => pictures
+                    .get(window)
+                    .and_then(|picture| {
+                        own.push(picture);
+                        u8::try_from(own.len()).ok()?.checked_add(SCREEN)
+                    })
+                    .unwrap_or(BLACK),
+            };
+            let (columns, rows) = self.pixels_of(*area, source != SCREEN);
             for y in rows {
                 let row = y as usize * width as usize;
-                let part = row + columns.start as usize..row + columns.end as usize;
-                if let Some(part) = is_seen.get_mut(part) {
-                    part.fill(*may_be_seen);
+                let place = row + columns.start as usize..row + columns.end as usize;
+                if let Some(place) = shown.get_mut(place) {
+                    place.fill(source);
                 }
             }
         }
-        for (y, row) in (0..height).zip(is_seen.chunks(width as usize)) {
-            for (x, _) in (0..width).zip(row).filter(|(_, is_seen)| !**is_seen) {
-                self.image.put_pixel(x, y, image::Rgb([0; 3]));
+        for (y, row) in (0..height).zip(shown.chunks(width as usize)) {
+            for (x, source) in (0..width).zip(row).filter(|(_, source)| **source != SCREEN) {
+                let picture = source
+                    .checked_sub(SCREEN + 1)
+                    .and_then(|index| own.get(usize::from(index)));
+                let pixel = picture.and_then(|picture| {
+                    let there = map.to_screen(Point::new(x.into(), y.into()))?;
+                    let at = picture.map().to_frame(there)?;
+                    picture.pixel(at.x as u32, at.y as u32)
+                });
+                self.image
+                    .put_pixel(x, y, image::Rgb(pixel.unwrap_or_default()));
             }
         }
     }
@@ -396,30 +421,57 @@ mod tests {
     }
 
     #[test]
-    fn in_private_mode_only_one_app_can_be_seen() {
+    fn only_what_may_be_seen_stays_in_a_picture() {
+        const WHITE: [u8; 3] = [255; 3];
+        const GREY: [u8; 3] = [90; 3];
         // Two pixels of the picture for each unit of the screen.
-        let display = display(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0);
-        let mut frame = Frame::from_bgra(display, 20, 20, 80, &[255; 1600]).unwrap();
-        frame.keep_only(&[
-            (Rect::new(0.0, 0.0, 10.0, 10.0), false),
-            (Rect::new(2.0, 2.0, 6.0, 6.0), true),
-            // A message comes in.
-            (Rect::new(6.0, 6.0, 4.0, 4.0), false),
-        ]);
-        let is_seen = |x, y| frame.pixel(x, y) != Some([0; 3]);
-        for (x, y, seen) in [
-            (3, 3, false),
-            (4, 4, true),
-            (11, 11, true),
-            (12, 12, false),
-            (15, 4, true),
-            (16, 4, false),
-            (19, 19, false),
+        let screen = display(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0);
+        let picture = || Frame::from_bgra(screen.clone(), 20, 20, 80, &[255; 1600]).unwrap();
+        // The own picture of a window.
+        let window = display(Rect::new(2.0, 2.0, 6.0, 6.0), 2.0);
+        let own = Frame::from_bgra(window, 12, 12, 48, &[90; 576]).unwrap();
+        let pictures = HashMap::from([(7, own)]);
+
+        let mut frame = picture();
+        frame.show_only(
+            &[
+                (Rect::new(0.0, 0.0, 10.0, 10.0), Part::Black),
+                (Rect::new(2.0, 2.0, 6.0, 6.0), Part::Screen),
+                // A message comes in.
+                (Rect::new(6.0, 6.0, 4.0, 4.0), Part::Black),
+                // Something shines through these, and there is a picture of one.
+                (Rect::new(2.0, 2.0, 2.0, 2.0), Part::Window(7)),
+                (Rect::new(6.0, 2.0, 2.0, 2.0), Part::Window(8)),
+            ],
+            &pictures,
+        );
+        for (x, y, color) in [
+            (3, 3, [0; 3]),
+            (4, 4, GREY),
+            (7, 7, GREY),
+            (8, 8, WHITE),
+            (11, 11, WHITE),
+            (12, 12, [0; 3]),
+            (11, 4, WHITE),
+            (12, 4, [0; 3]),
+            (16, 8, [0; 3]),
+            (19, 19, [0; 3]),
         ] {
-            assert_eq!(is_seen(x, y), seen, "{x}, {y}");
+            assert_eq!(frame.pixel(x, y), Some(color), "{x}, {y}");
         }
-        // Without a window of the app there is nothing to see.
-        frame.keep_only(&[]);
-        assert!((0..20).all(|x| !(0..20).any(|y| frame.pixel(x, y) != Some([0; 3]))));
+
+        // Where the own picture of a window ends, there is nothing.
+        let mut frame = picture();
+        let all = Rect::new(0.0, 0.0, 10.0, 10.0);
+        frame.show_only(&[(all, Part::Window(7))], &pictures);
+        assert_eq!(frame.pixel(1, 1), Some([0; 3]));
+        assert_eq!(frame.pixel(10, 10), Some(GREY));
+
+        // Without anything that may be seen, it is black.
+        frame.show_only(&[], &HashMap::new());
+        assert!((0..20).all(|x| (0..20).all(|y| frame.pixel(x, y) == Some([0; 3]))));
+        let mut frame = picture();
+        frame.show_only(&[(all, Part::Screen)], &HashMap::new());
+        assert!((0..20).all(|x| (0..20).all(|y| frame.pixel(x, y) == Some(WHITE))));
     }
 }

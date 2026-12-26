@@ -1472,19 +1472,23 @@ async fn a_careful_pace_looks_after_every_step() {
 
 #[tokio::test]
 async fn nothing_is_done_in_an_app_that_is_hidden() {
-    let steps = [
-        call("type_text", json!({ "text": "hello" })),
-        call("press_keys", json!({ "keys": "ctrl+a" })),
-        call("open_app", json!({ "name": "Mail" })),
-        call("done", json!({ "summary": "x" })),
-    ];
-    let test = Test::new(Answers::Yes, steps);
-    test.mail.is_in(HIDDEN, HIDDEN);
-    assert_eq!(test.run().await, finished("x"));
-    // Leaving it is possible.
-    assert_eq!(test.mail.moves(), [Move::OpenApp("Mail".into())]);
-    for request in 1..3 {
-        let news = test.planner.news(request).0;
-        assert!(news.contains("Not done"), "{news}");
+    // Everybody may know which password manager somebody has, but no key is
+    // pressed there: copied passwords could end up anywhere.
+    for app in [HIDDEN, "Bitwarden"] {
+        let steps = [
+            call("type_text", json!({ "text": "hello" })),
+            call("press_keys", json!({ "keys": "ctrl+a" })),
+            call("open_app", json!({ "name": "Mail" })),
+            call("done", json!({ "summary": "x" })),
+        ];
+        let test = Test::new(Answers::Yes, steps);
+        test.mail.is_in(app, HIDDEN);
+        assert_eq!(test.run().await, finished("x"), "{app}");
+        // Leaving it is possible.
+        assert_eq!(test.mail.moves(), [Move::OpenApp("Mail".into())], "{app}");
+        for request in 1..3 {
+            let news = test.planner.news(request).0;
+            assert!(news.contains("Not done"), "{app}: {news}");
+        }
     }
 }

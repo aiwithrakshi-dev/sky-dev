@@ -10,14 +10,13 @@ use std::{
 
 use sky_platform::{
     Element, Gesture, Key, MouseButton, OpenWindow, Platform, PlatformError, Point, Result,
-    WindowContents, WindowId,
+    WindowContents, WindowId, app_in_words,
 };
 use tokio::time::{Instant, sleep};
 
 use crate::{
     Hands, Move, Pace, Session,
     follow::{has_words, is_app},
-    names,
 };
 
 /// Between moving the pointer and pressing, so that the app notices it first.
@@ -91,7 +90,7 @@ impl Access {
             .await?;
         let wanted = words(name);
         let is_named = |window: &&OpenWindow| {
-            let known = names::of_app(&window.app, &window.title);
+            let known = app_in_words(&window.app, &window.title);
             [window.app.as_str(), known]
                 .iter()
                 .any(|name| words(name) == wanted)
@@ -146,7 +145,7 @@ impl Access {
         let found = [
             |window: &OpenWindow, wanted: &str| words(&window.title) == wanted,
             |window: &OpenWindow, wanted: &str| {
-                words(names::of_app(&window.app, &window.title)) == wanted
+                words(app_in_words(&window.app, &window.title)) == wanted
             },
             // By whole words, as above. Only a longer title may be cut off.
             |window: &OpenWindow, wanted: &str| has_words(&window.title, wanted),

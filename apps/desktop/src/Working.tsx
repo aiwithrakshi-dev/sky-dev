@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 
 import { setStartsAtLogin, startsAtLogin, type Choices, type Pace } from "./ipc";
 import { NumberField } from "./NumberField";
-import { button, card, field, muted } from "./ui";
+import { button, card, field, muted, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
@@ -72,7 +72,7 @@ function Start() {
       <label className="mt-3 flex items-start gap-3">
         <input
           type="checkbox"
-          className="mt-1 accent-teal-700"
+          className={`mt-0.5 ${tick}`}
           checked={starts ?? false}
           disabled={starts === null}
           onChange={(event) => {
@@ -107,7 +107,7 @@ function Speed({ choices, save }: PartProps) {
               <input
                 type="radio"
                 name="pace"
-                className="accent-teal-700"
+                className={tick}
                 aria-describedby={`about-${id}`}
                 checked={choices?.pace === id}
                 disabled={choices === null}

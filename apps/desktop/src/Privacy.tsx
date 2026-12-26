@@ -1,24 +1,21 @@
 import { useEffect, useId, useState } from "react";
 
 import { getOpenApps, type Choices, type KnownApp } from "./ipc";
-import { button, card, field, muted, quietButton } from "./ui";
+import { button, card, field, muted, quietButton, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
 /** The longer side of a picture, in pixels. */
 const SIZES = [
   { size: 1024, name: "Small. Cheapest and fastest." },
-  { size: 1280, name: "Normal." },
+  { size: 1280, name: "Normal. Right for most screens." },
   { size: 1568, name: "Sharp. For small text." },
   { size: 1920, name: "Very sharp. Costs most." },
 ];
 
-/**
- * A name that was typed is its own id, and stands for every app that is called
- * so. Two apps that only have the same name are not the same.
- */
+/** To people, two programs with one name are one app: the old and the new Outlook. */
 const isSame = (one: KnownApp, other: KnownApp) =>
-  one.id === other.id || one.id === other.name || one.name === other.id;
+  one.name.toLowerCase() === other.name.toLowerCase();
 
 export function Privacy() {
   const { choices, outcome, save } = useChoices();
@@ -77,7 +74,7 @@ function Sight({ choices, open, save }: PartProps) {
   const isOnlyOne = choosing || only !== null;
   const isAlsoHidden = only !== null && choices.hiddenApps.some((app) => isSame(app, only));
   // The one that is saved may not be open now.
-  const apps = only && !open?.some(({ id }) => id === only.id) ? [only, ...(open ?? [])] : open;
+  const apps = only ? [only, ...(open ?? []).filter((app) => !isSame(app, only))] : open;
 
   const keep = (onlyApp: KnownApp | null) =>
     void run(async () => {
@@ -95,7 +92,7 @@ function Sight({ choices, open, save }: PartProps) {
           <input
             type="radio"
             name="sight"
-            className="accent-teal-700"
+            className={tick}
             checked={!isOnlyOne}
             onChange={() => {
               setChoosing(false);
@@ -109,7 +106,7 @@ function Sight({ choices, open, save }: PartProps) {
             <input
               type="radio"
               name="sight"
-              className="accent-teal-700"
+              className={tick}
               aria-describedby={about}
               checked={isOnlyOne}
               onChange={() => {
@@ -157,9 +154,15 @@ function NeverSeen({ choices, open, save }: PartProps) {
 
   const add = (app: KnownApp) =>
     run(async () => {
-      if (isHidden(app)) return `${app.name} is already on the list.`;
-      await save({ hiddenApps: [...hiddenApps, app] });
-      return `${app.name} is on the list now.`;
+      const isKnown = `${app.name} is already on the list.`;
+      if (isHidden(app)) return isKnown;
+      const saved = await save({ hiddenApps: [...hiddenApps, app] });
+      // By now it has the name that people know, whatever was typed.
+      const added = saved.hiddenApps.find((other) => !isHidden(other));
+      if (!added) return isKnown;
+      return open?.some((other) => isSame(added, other))
+        ? `${added.name} is on the list now.`
+        : `${added.name} is on the list now, but no app with this name is open. To be sure, open it: if it is still offered above, choose it there.`;
     });
   const remove = (app: KnownApp) =>
     void run(async () => {

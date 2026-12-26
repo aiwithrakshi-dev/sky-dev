@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { cost } from "./cost";
 import { getHistory, openPictures, wipeHistory, type Choices, type PastTask } from "./ipc";
 import { MODES } from "./modes";
-import { bad, card, good, link, muted, quietButton } from "./ui";
+import { bad, card, good, link, muted, quietButton, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
@@ -41,7 +41,7 @@ function Kept({ choices, save }: { choices: Choices; save: Save }) {
       <label className="flex items-start gap-3">
         <input
           type="checkbox"
-          className="mt-1 accent-teal-700"
+          className={`mt-0.5 ${tick}`}
           aria-describedby={`${id}-history`}
           checked={choices.keepsHistory}
           onChange={(event) => {
@@ -56,7 +56,7 @@ function Kept({ choices, save }: { choices: Choices; save: Save }) {
       <label className="mt-4 flex items-start gap-3">
         <input
           type="checkbox"
-          className="mt-1 accent-teal-700"
+          className={`mt-0.5 ${tick}`}
           aria-describedby={`${id}-pictures`}
           checked={choices.keepsPictures}
           onChange={(event) => {
