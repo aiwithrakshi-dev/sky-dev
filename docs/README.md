@@ -16,8 +16,9 @@ screen, plans each step with your own model, and works in one of four modes:
 
 Sky-Dev opens as one small pill. The first time, it asks once whether it may use
 the computer. After that you type a task and press Play, or you say it. Pause
-holds it, and Stop or Esc twice ends it. It asks before dangerous steps, such as
-paying, deleting or sending.
+holds it, and Stop or Esc twice ends it. It also waits as soon as you use the mouse or
+type into the bar. It asks before dangerous steps, such as paying, deleting or sending,
+and when it is not sure what a step does.
 
 ## Being shown how
 
@@ -27,8 +28,9 @@ the bar is set to Control or Background.
 
 **If you ask about something**, Sky-Dev frames or circles it on the screen, writes a
 few words beside it, and gives the answer in the bar. The drawings go away with your
-next click or key in an app, or after two minutes. After a task in Background they
-stay until you press **Clear marks**, because you were busy with something else.
+next click or key in an app, or after two minutes. After a task in Background no click
+takes them away, because you were busy with something else: they stay for the two minutes,
+or until you press **Clear marks**.
 
 **If you ask how something is done**, it shows you one step after the other:
 
@@ -38,10 +40,12 @@ stay until you press **Clear marks**, because you were busy with something else.
    **I did it**, or say "next".
 3. If you do something else, it waits a few seconds, looks again and goes on from
    there. If you switch to another app, it waits until you come back, without looking.
+   **Go on here** tells it to go on where you are now.
 
 | In the bar | What it does |
 |---|---|
 | **I did it** | Goes on, if Sky-Dev did not notice |
+| **Go on here** | In the same place, while you are in another app: goes on there |
 | **Pause** and **Play** | While it is paused, Sky-Dev draws, notices and looks at nothing. It is quiet, and does not listen |
 | **Show again** | Draws the step anew and reads it out |
 | **I need help** | Has the step explained in another way |

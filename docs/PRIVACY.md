@@ -24,7 +24,8 @@ If the model asks for a window that is not open, it gets the titles of up to 15
 windows that are.
 
 The provider of your Decider model gets what you typed or said, a description of
-the step and the names of the app and window. It gets no pictures.
+the step and the names of the app and window. The description names the control, and for
+Enter also what is written in it. It gets no pictures.
 
 Everything goes straight to the provider, never to us. What the provider keeps
 depends on your agreement with it.
@@ -36,14 +37,21 @@ Left out are:
   like it, in English and in the common words of about thirty other languages. Their
   contents are not read, and they are black in the pictures. A field that was for a
   password stays one when the page shows what you typed. A field that is only called
-  "Code" is left out if the same window speaks of a verification code. Beside a city and
-  a state, "PIN code" is part of an address, and is read
-- the windows of known password managers, which are blacked out. The list is in
+  "Code", and a row of boxes for one digit each, are left out if the same window says
+  that a code was sent. Beside a city and a state, "PIN code" is part of an address, and
+  is read. [SECURITY](SECURITY.md) says more
+- the windows of known password managers, which are blacked out, whatever they are
+  called in your language. The list is in
   `crates/platform/src/secrets.rs`, and an app that is not on it is not left out
 - Sky-Dev's own panel and drawings
 
 Everything else on your displays can be in the pictures. Close what you do not
 want to share. Your own list of apps to leave out comes in Phase 7.
+
+Fields are only found where an app tells what is in its window. On a Mac, Chrome and many
+other apps that are made of web pages say little about it. There, a field for a code may
+not be recognised, and what is in it can be in the picture. Passwords themselves are
+shown as dots.
 
 While a task runs, Sky-Dev also notices that you use the mouse or keyboard, so
 that it can pause or stop. It does not know or record which keys. It only learns whether
@@ -61,8 +69,12 @@ It takes and sends pictures after each step, as in the other modes, and when you
 done something else in the same app. It does not take any while the guide is paused, or
 while you are in another app, unless the step itself has led you there. A click on the
 taskbar does that, for example. What you click and type in the other app never counts
-as the step. If you press **I did it**, **I need help**, answer a question or ask
+as the step. If you press **I did it**, **Go on here** or **I need help** or ask
 something while you are there, Sky-Dev looks at that app.
+
+Nobody can tell for sure why an app has come to the front. If one opens by itself within
+20 seconds after a step, and you have done nothing else since, Sky-Dev takes it for what
+the step has opened, and looks at it. That can be a call that comes in at that moment.
 
 Press **Pause** before you do something that is none of its business in the same app.
 It then also stops speaking and closes the microphone. **Play** or the talk shortcut

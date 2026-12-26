@@ -841,6 +841,9 @@ fn explain(taken: Taken, chosen: ModeName) -> (String, bool) {
         Refusal::Failed(PlatformError::PasswordField) => {
             "that is a password field. Type in it yourself."
         }
+        Refusal::Failed(PlatformError::InputRefused) => {
+            "the window in front may belong to an app that runs as administrator. Do this step yourself, or open that app again without administrator rights."
+        }
         Refusal::Failed(PlatformError::Interrupted) => {
             "you moved the mouse or used the computer in the middle of it. Say it again."
         }

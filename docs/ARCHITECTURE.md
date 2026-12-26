@@ -82,16 +82,18 @@ providers' `Planner` and `Decider`.
   them that could act. A preview shows what the gate decided, without waiting for an
   answer. The other modes are described below.
 
-A task ends when the model says so, after 40 steps or 80 replies, after 10 minutes,
-when the same step comes three times in a row and changes nothing, or when it is
-stopped.
+A task ends when the model says so, after 40 steps or 80 replies, after 10 minutes
+without its pauses, when the same step comes three times in a row and changes nothing, or
+when it is stopped.
 
 A question to the user ends as soon as they say or type something. An answer in the bar
 goes to the question that is open (`View::takes_words_as`), and becomes a part of what
 they want, which the Decider reads as well. If the question is about a password or a
-code, `Person::hand_over` asks it, and nothing that is typed gets through. One question
-is enough for a command: `Command` in `agent.rs` remembers the one that was allowed, and
-lets the Enter right after it pass.
+code, `Person::hand_over` asks it, and nothing that is typed gets through. `secrets.rs`
+in `sky-platform` knows the words for that. What a field is for depends on the rest of the
+window as well, so `ElementIds` decides that, once for the picture, the list and the gate.
+One question is enough for a command: `Command` in `agent.rs` remembers the one that was
+allowed, and lets the Enter right after it pass.
 
 `Session` controls a task from outside. Stopping cancels one token that every part
 of the task waits on, which also closes the connection to the provider. The
@@ -102,7 +104,11 @@ In the app, `agent/` connects all this. `agent/view.rs` holds everything the pan
 shows, and the page only draws it.
 The panel is a pill with Play, Pause and Stop, in a see-through window. The page
 tells Rust how much room it needs, and the window grows and shrinks with it. Pressing Pause holds the session
-until Play, in every mode.
+until Play, in every mode. So does typing into the pill while Sky-Dev uses the computer.
+
+The pill comes up without the keyboard while someone holds the talk shortcut. Windows
+gives a program whose shortcut was pressed the right to come to the front, and showing a
+window uses that. `Apps::without_the_keyboard` refuses it for as long as that takes.
 
 ## Several steps in one reply
 
@@ -174,13 +180,20 @@ contents, has moved or is gone.
   there counts. The one exception is a step that has led there by itself, such as a
   click on the taskbar or Enter in the Start menu (`led_there`). The same goes for the
   time between two replies (`until_they_are_back`) and after a pause.
-- A guide goes on in the window that was looked at last, and in every one that comes up
-  by itself within 20 seconds after a step (`Here`): an app that opens slowly, or a
-  dialog. The agent watches for them while the model plans, too (`keep_track`).
+- `Here` in `here.rs` knows where a guide goes on: in the window that was looked at last,
+  and in one that the step before has brought up. That is a new window within 20 seconds,
+  or within 3 seconds one that was open before, as long as the user has begun nothing
+  else since. The agent watches for them while the model plans, too (`keep_track`).
+  Everything else is the user's own business until they are back, or press "Go on here".
+- A picture that was taken in the moment in which they left is thrown away.
 - While the bar has the keyboard, nobody can tell which window is in front. Then the one
   behind the bar counts (`Desktop::behind_the_bar`).
 - A finger on a touch screen and a tool for dictation send no event. The system's clock
-  of the last input (`Input::idle_for`) at least says that somebody is there.
+  of the last input (`Input::idle_for`) at least says that somebody is there. A swipe to
+  another desktop sends none either, but then the app from before has no window left in the
+  list of the system.
+- `tests/fake-desktop/tests/guide.rs` lets a pretend user do 150 guides in any order they
+  like, and fails if Sky-Dev ever looks at an app that they went to by themselves.
 - What was done before the step was shown counts if it was a click, because a user
   can be faster than a model. A field that was filled in meanwhile is not shown at all.
 - A control that the page builds anew is found again by its name and place.
@@ -199,8 +212,11 @@ knows how large a text is.
 - The overlay lets every click through, for ever. The button that clears it is a
   small window of its own, which never takes the keyboard.
 - Marks follow their controls, and hide while one is scrolled away or something lies
-  over it (`Accessibility::place_in_sight`).
-- After each new drawing the overlay is lifted above open menus.
+  over it (`Accessibility::place_in_sight`). A spot in a picture has nothing to follow, so
+  it goes away as soon as the wheel is turned.
+- After each new drawing the overlay is lifted above open menus. Nothing can be lifted
+  above the Start menu and the quick settings of Windows (`Apps::front_hides_drawings`).
+  Then the words of the step stand beside them.
 - What is explained stays beside the step that comes with it, until the next step.
 - When a step has been out of sight for a second, its words are shown without a place,
   so that the user still knows what to do.

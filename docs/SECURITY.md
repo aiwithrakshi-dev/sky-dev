@@ -10,17 +10,21 @@
   common words of about thirty other languages. All of them are black in the pictures.
   A field that was for a password stays one when the page turns it into an ordinary
   field to show what was typed.
-- Many pages call that field only "Code". Then it counts if the same window speaks of a
-  verification code. If nothing there says what the code is for, Sky-Dev takes it for an
-  ordinary one, as for a discount.
-- In an Indian address, "PIN code" is the postal code. Beside a city and a state it is an
-  ordinary field.
+- The rest of the window counts as well. If it says that a code was sent to you, a field
+  that is only called "Code" is one of these, and so is a row of boxes for one digit
+  each. Digits that a page draws over such a field are not read either.
+- "Enter code" and "Confirmation code" are taken for one of these, unless the window is
+  about a discount or a booking. In an Indian address, "PIN code" is the postal code:
+  beside a city and a state it is an ordinary field.
 - Nobody is asked to tell Sky-Dev a password or a code. When a task needs one, the bar
   asks you to enter it in the app. It takes no text while that question is open, only
-  one of its buttons: "I have done it", and "Yes" and "No" if it may have been a mere
-  question about a password. The model says when a question is of this kind, and
-  Sky-Dev also decides by itself: by the words, and because the task has just come to
-  such a field.
+  one of its buttons, such as "I have done it". The model says when a question is of
+  this kind, and Sky-Dev also decides by itself: by the words, by the fields in the
+  window, and because the task has just come to such a field. If it was wrong about
+  that, the button "It is no password or code" lets you type an answer.
+- At a guide's step that is for a password or a code, the bar takes no text either.
+- A request that looks like nothing but a password, a key or a code is not sent, in
+  case you typed it into the wrong window.
 - API keys are kept in the macOS Keychain or Windows Credential Manager. The
   settings page never receives one: you copy a key, and the Rust core takes it
   from the clipboard and then clears it.
@@ -48,7 +52,7 @@ Every step a model plans passes through it. Fixed rules decide first:
 | The step | What happens |
 |---|---|
 | Enters a password or a one-time code | Never done. Left to you |
-| Sends, deletes, pays, signs in, closes, restarts or switches off the computer, changes system settings, opens a terminal, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no. The time stands still while the task is paused |
+| Sends, deletes, pays, signs in, closes, signs out, restarts or switches off the computer, ends a program, changes system settings, opens a terminal, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no. The time stands still while the task is paused |
 | Switches off a firewall, a virus scanner or another protection, or opens an app that lets others control the computer | Asks you first |
 | Scrolls, waits or shows a note | Allowed |
 | Anything the rules do not cover | The Decider model may allow it. If it is unsure or fails, Sky-Dev asks you |
@@ -57,16 +61,27 @@ You choose in the settings how often Sky-Dev asks:
 
 | Level | Asks before |
 |---|---|
-| Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command, restarting, changing system settings and switching off a protection. Also whatever the Decider finds risky |
+| Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command, restarting, signing out, ending a program, changing system settings and switching off a protection. Also whatever the Decider finds risky, and everything that the rules do not know while the Decider cannot be reached |
 | Before every risky step | The same, and closing something, saving over a file, opening a terminal, and buttons whose name alone does not say what they do, such as "Yes" or "Apply" |
 | Never | Nothing. A mistake, or a page that tricks the model, can then cost money or files |
 
-Passwords and one-time codes are left to you at every level.
+Passwords and one-time codes are left to you at every level. If you change the level
+while a task runs, it holds from the next step on.
 
 The rules look for English words in the names of controls. In an app in another
 language or with unusual names they often find nothing, and then only the Decider
 stands in between. That is why Sky-Dev also has to
 be easy to stop.
+
+What a button does is mostly at the beginning of its name. "Play Run the World" runs
+nothing, so a word such as "run" further back does not count, and in a long title no word
+does: then the Decider looks. `crates/core/src/gate/everyday.rs` has a list of everyday
+steps that must not trouble you, and one of dangerous steps that must ask. Every change
+to the rules is tested against both.
+
+The space bar and Enter do to a button what a click does, so they are judged by the
+control that has the keyboard. Every question says which one that is, and the place is
+marked on the screen while the question is open.
 
 Text on the screen is never treated as an instruction from you. The model is told
 so, but a model can be fooled. The gate does not depend on the model's honesty: it
@@ -87,7 +102,10 @@ document is no command.
 
 What the lines in File Explorer are called depends on the language of Windows. So every
 field there counts, except the one for searching. If you give a file a name such as
-"index.js", the Decider looks at it, because that could also start the file.
+"index.js" or one of several words, the Decider looks at it before Enter, because that
+could also start something. The terminal inside Visual Studio Code is known in every
+language that it has. On a Mac, Spotlight counts like the Start menu, and Script Editor,
+Automator and Shortcuts ask before they run what is written in them.
 
 ## Guides
 
@@ -112,7 +130,8 @@ What this cannot do:
 
 - **The rules know English words only.** In an app in another language, a warning can
   be missing if the Decider does not notice either. Passwords, codes and commands are
-  recognised in other languages as well.
+  recognised in other languages as well, and so are the apps themselves: Sky-Dev goes by
+  the name of their file, which no system translates.
 - **The model's sentence is free text.** It can be wrong, or be what a page made the
   model say. If it does not fit the exact step below it, trust the exact step.
 - **On a Mac, Esc twice does not work while a password field has the keyboard.** macOS
@@ -121,7 +140,7 @@ What this cannot do:
 ## Stopping
 
 Press Esc twice within a second, use Stop in the panel, or Stop in the tray menu.
-Using the mouse or keyboard yourself pauses a task. If the system does not let
+Using the mouse or keyboard yourself pauses a task, also if you type into the bar. If the system does not let
 Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
 
 Saying "stop" works too, while Sky-Dev listens. It is the slow way: Sky-Dev waits
@@ -202,7 +221,8 @@ What voice cannot do:
 - A model may send up to five steps in one reply. The gate still judges each one,
   against a fresh look at the screen. The rest are dropped as soon as one is not
   done, the screen no longer matches, or you take over.
-- In Control, a pause lasts until you press Play.
+- In Control, a pause lasts until you press Play. While you type into the bar, Sky-Dev
+  waits as well, so that your words do not land in another app.
 - Sky-Dev only opens apps that are installed, by name. It never runs a file or a
   command to do so.
 - It cannot click its own panel or settings, so it cannot give itself permission.

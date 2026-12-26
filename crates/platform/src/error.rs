@@ -12,7 +12,7 @@ pub enum PlatformError {
     #[error("{0} took too long. The app in front may be busy. Try again in a moment.")]
     TimedOut(&'static str),
     #[error(
-        "The system refused Sky-Dev's mouse or keyboard input. The window in front may belong to an app that runs as administrator."
+        "The system refused Sky-Dev's mouse or keyboard input. The window in front may belong to an app that runs as administrator. Ask the person to do this step, or to open that app again without administrator rights."
     )]
     InputRefused,
     #[error("There is no key for “{0}” on this keyboard layout. Type it as text instead.")]

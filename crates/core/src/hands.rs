@@ -121,9 +121,13 @@ impl Access {
                 return Ok(Some(window.id));
             }
             // Many apps have one window only. If that is open already, the system
-            // brings it to the front, or does nothing if that is not wanted.
-            let came = front_now
-                .filter(|now| !quietly && front.as_ref().is_none_or(|before| before.id != now.id));
+            // brings it to the front, or does nothing if that is not wanted. An
+            // app that starts is there a moment before its window is.
+            let came = front_now.filter(|now| {
+                !quietly
+                    && front.as_ref().is_none_or(|before| before.id != now.id)
+                    && before.iter().any(|open| open.id == now.id)
+            });
             if came.is_some() {
                 return Ok(came.map(|window| window.id));
             }

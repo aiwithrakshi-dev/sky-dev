@@ -14,7 +14,7 @@ use sky_core::{
 };
 use sky_fake_desktop::FakeComputer;
 use sky_platform::{Element, Key, MouseButton, PlatformError, Point, Rect, WindowId};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 struct Test {
     computer: FakeComputer,
@@ -294,6 +294,17 @@ async fn apps_and_windows_are_found_by_name() {
     assert!(error.to_string().contains("“Inbox”"), "{error}");
     let error = hands.act(&Move::OpenApp("Nothing".into())).await;
     assert_eq!(error, Err(PlatformError::NoSuchApp("Nothing".into())));
+}
+
+#[tokio::test]
+async fn an_app_that_is_open_already_is_not_waited_for() {
+    let test = Test::new();
+    test.computer.state().is_open_already = Some(WindowId(2));
+    let (hands, step) = (test.control(), Move::OpenApp("Outlook".into()));
+    let opening = timeout(Duration::from_secs(5), hands.act(&step));
+    opening.await.unwrap().unwrap();
+    // Not the app itself, which was in front before its window was.
+    assert_eq!(test.done(), ["open Outlook false", "front 2"]);
 }
 
 #[tokio::test]
