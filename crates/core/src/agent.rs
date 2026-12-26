@@ -9,10 +9,7 @@ use std::{
 };
 
 use serde::Serialize;
-use sky_platform::{
-    Element, Key, MouseButton, OpenWindow, PlatformError, Point, UserEvent, UserInput,
-    WindowContents,
-};
+use sky_platform::{Element, Key, MouseButton, OpenWindow, PlatformError, Point, WindowContents};
 use sky_providers::{
     Decider, Input, Planner, ProviderError, Question, Reply, Request, Stop, Timing, ToolCall,
     ToolResult, Turn, Usage,
