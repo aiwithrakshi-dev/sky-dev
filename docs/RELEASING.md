@@ -63,6 +63,9 @@ which is paid each year, and there a certificate of the kind "Developer ID Appli
 | `APPLE_PASSWORD` | A password for this one purpose ("app-specific password") from account.apple.com. Not your own |
 | `APPLE_TEAM_ID` | Ten letters and digits, on the page Membership |
 
+Without a certificate, a Mac takes each version for another app. Then people have to allow
+seeing the screen and using the mouse again after every update.
+
 Apple also checks each release for harmful software ("notarization"). That is part of the
 workflow and takes some minutes.
 

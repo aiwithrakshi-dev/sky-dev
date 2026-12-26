@@ -10,10 +10,23 @@ import type {
   Preferences,
   Report,
   Totals,
+  Update,
   UsageSummary,
   VoiceStatus,
 } from "./ipc";
 import { SettingsWindow } from "./SettingsWindow";
+
+// This page has tests of its own.
+vi.mock("./Licences", () => ({
+  Licences: ({ onBack }: { onBack: () => void }) => (
+    <>
+      <h1>The licences</h1>
+      <button type="button" onClick={onBack}>
+        Back
+      </button>
+    </>
+  ),
+}));
 
 const INFO = { name: "Sky-Dev", version: "1.2.3", os: "windows", arch: "x86_64" };
 const STATUS: DoctorStatus = {
@@ -35,12 +48,15 @@ const CHOICES: Choices = {
   keepsHistory: true,
   keepsPictures: false,
   budgetCents: null,
+  looksForUpdates: true,
 };
 
 /** What the core has saved. */
 let preferences: Preferences;
 let voice: VoiceStatus;
 let startsAtLogin: boolean;
+/** What it knows about a newer version. */
+let update: Update;
 
 /**
  * Answers each command, and returns the commands that were called. An answer
@@ -55,6 +71,7 @@ function answer(answers: Record<string, unknown>) {
     ...structuredClone(CHOICES),
   };
   startsAtLogin = false;
+  update = { state: "none", checked: null };
   voice = {
     shortcut: "Ctrl+Space",
     shortcutName: "Ctrl+Space",
@@ -70,6 +87,7 @@ function answer(answers: Record<string, unknown>) {
     if (command === "preferences") return { ...preferences };
     if (command === "voice_status") return { ...voice };
     if (command === "starts_at_login") return startsAtLogin;
+    if (command === "update_status" && !(command in answers)) return { ...update };
     if (command === "save_choices" && !(command in answers)) {
       const { choices } = payload as { choices: Choices };
       Object.assign(preferences, choices);
@@ -893,4 +911,251 @@ test("asks before more is spent than the user wants on a day", async () => {
   });
   expect(saved(calls).at(-1)).toEqual(CHOICES);
   expect(amount).toHaveProperty("value", "1.12");
+});
+
+const LOOKED_AT = 1_798_300_000;
+const NOTES = "Faster than before.\n\n- Fewer mistakes\n- Quieter";
+const READY: Update = { state: "ready", version: "1.2.4", notes: NOTES };
+const openAbout = () => {
+  render(<SettingsWindow />);
+  return card("About Sky-Dev");
+};
+/** Shows what the core knows by now, as if the user came back to the window. */
+const comeBack = async (newer: Update) => {
+  update = newer;
+  fireEvent.focus(window);
+  await act(() => new Promise((done) => setTimeout(done)));
+};
+
+test("says that this is the newest version, and when it looked", async () => {
+  answer({ app_info: INFO });
+  const about = await openAbout();
+  expect(await about.findByText("You have the newest version.")).toBeTruthy();
+  // It has never looked.
+  expect(about.queryByText(/Last looked/)).toBeNull();
+
+  await comeBack({ state: "none", checked: LOOKED_AT });
+  const date = { dateStyle: "medium", timeStyle: "short" } as const;
+  const when = new Date(LOOKED_AT * 1000).toLocaleString(undefined, date);
+  expect(about.getByText(/Last looked/).textContent).toBe(`Last looked: ${when}`);
+});
+
+test("looks for a newer version, and says what is new in it", async () => {
+  let finish = () => {};
+  const calls = answer({
+    app_info: INFO,
+    check_for_update: () =>
+      new Promise<Update>((done) => {
+        finish = () => {
+          update = READY;
+          done(update);
+        };
+      }),
+  });
+  const about = await openAbout();
+  fireEvent.click(await about.findByRole("button", { name: "Look for updates" }));
+  // It says so at once, and there is nothing to press twice.
+  expect(about.getByText("Looking for a newer version…").getAttribute("role")).toBe("status");
+  expect(about.queryByRole("button", { name: "Look for updates" })).toBeNull();
+  expect(named(calls)).toContain("check_for_update");
+  // The button is gone, but the keyboard is still where it was.
+  expect(document.activeElement).toBe(about.getByRole("group", { name: "Updates" }));
+
+  finish();
+  expect(await about.findByText("Sky-Dev 1.2.4 is ready.")).toBeTruthy();
+  // As plain text with all its lines. It may be long, so the keyboard can scroll it.
+  const notes = about.getByRole("region", { name: "What is new in Sky-Dev 1.2.4" });
+  expect(notes.textContent).toBe(NOTES);
+  expect(notes.className).toContain("whitespace-pre-wrap");
+  expect(notes.tabIndex).toBe(0);
+  const start = about.getByRole("button", { name: "Update and restart" });
+  expect(document.getElementById(start.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "Sky-Dev closes for a moment and opens again. Your settings, keys and history stay.",
+  );
+
+  // There may be nothing to say about it.
+  await comeBack({ ...READY, notes: "" });
+  expect(about.queryByRole("region", { name: /What is new/ })).toBeNull();
+  expect(about.getByRole("button", { name: "Update and restart" })).toBeTruthy();
+});
+
+test("says why it could not look for a newer version, and can try again", async () => {
+  const refusal = "Sky-Dev could not reach GitHub. Check your internet connection, then try again.";
+  answer({
+    app_info: INFO,
+    check_for_update: () => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+      throw refusal;
+    },
+  });
+  const about = await openAbout();
+  fireEvent.click(await about.findByRole("button", { name: "Look for updates" }));
+  expect(await about.findByText(refusal)).toBeTruthy();
+  await ready(about.getByRole("button", { name: "Look for updates" }));
+  expect(about.getByText("You have the newest version.")).toBeTruthy();
+
+  // They look at their connection, and come back. It still says what was wrong.
+  await comeBack(update);
+  expect(about.getByText(refusal)).toBeTruthy();
+});
+
+test("updates, and shows how far it is until Sky-Dev closes", async () => {
+  vi.useFakeTimers();
+  // It does not return if it works, because the app is closed.
+  const calls = answer({ app_info: INFO, install_update: () => new Promise(() => undefined) });
+  update = READY;
+  const asked = () => named(calls).filter((name) => name === "update_status").length;
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  render(<SettingsWindow />);
+  await wait(0);
+  const about = within(screen.getByRole("region", { name: "About Sky-Dev" }));
+  // While nothing is going on, it is not asked again and again.
+  await wait(5000);
+  expect(asked()).toBe(1);
+
+  fireEvent.click(about.getByRole("button", { name: "Update and restart" }));
+  expect(named(calls)).toContain("install_update");
+  expect(about.queryByRole("button", { name: "Update and restart" })).toBeNull();
+  const progress = about.getByRole("progressbar", { name: "Downloading Sky-Dev 1.2.4…" });
+  // Nobody knows yet how much there is.
+  expect(progress.hasAttribute("value")).toBe(false);
+  expect(about.queryByText(/%/)).toBeNull();
+
+  update = { state: "downloading", version: "1.2.4", percent: 42 };
+  await wait(1000);
+  expect(asked()).toBe(2);
+  expect(progress).toHaveProperty("value", 42);
+  expect(progress).toHaveProperty("max", 100);
+  expect(about.getByText("42%")).toBeTruthy();
+
+  update = { state: "installing", version: "1.2.4" };
+  await wait(1000);
+  expect(about.getByText("Sky-Dev closes now and opens again by itself.")).toBeTruthy();
+  expect(about.queryByRole("progressbar")).toBeNull();
+});
+
+test("says why an update did not work, and can try again", async () => {
+  const refusal = "A task is running. Wait until it has ended, or stop it. Then update.";
+  answer({
+    app_info: INFO,
+    install_update: () => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+      throw refusal;
+    },
+  });
+  update = READY;
+  const about = await openAbout();
+  fireEvent.click(await about.findByRole("button", { name: "Update and restart" }));
+  expect(await about.findByText(refusal)).toBeTruthy();
+  await ready(about.getByRole("button", { name: "Update and restart" }));
+  expect(about.getByText("Sky-Dev 1.2.4 is ready.")).toBeTruthy();
+});
+
+test("follows what was begun elsewhere, and stops asking when it is over", async () => {
+  vi.useFakeTimers();
+  const calls = answer({ app_info: INFO });
+  update = { state: "checking" };
+  const asked = () => named(calls).filter((name) => name === "update_status").length;
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  render(<SettingsWindow />);
+  await wait(0);
+  expect(screen.getByText("Looking for a newer version…")).toBeTruthy();
+  update = { state: "none", checked: LOOKED_AT };
+  await wait(1000);
+  expect(screen.getByText("You have the newest version.")).toBeTruthy();
+  const before = asked();
+  await wait(5000);
+  expect(asked()).toBe(before);
+});
+
+test("a copy that cannot update itself says where new versions are", async () => {
+  answer({ app_info: INFO });
+  update = { state: "off" };
+  const about = await openAbout();
+  expect(await about.findByText(/This copy of Sky-Dev cannot update itself/)).toBeTruthy();
+  expect(about.getByText(/from the place where you found this one/)).toBeTruthy();
+  // It never asks, so there is nothing to choose either.
+  expect(about.queryByRole("checkbox")).toBeNull();
+  expect(about.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
+    "Open-source licences",
+  ]);
+});
+
+test("stops looking for updates once a day, and nothing on the page takes that back", async () => {
+  const calls = answer({ app_info: INFO });
+  const about = await openAbout();
+  const box = await about.findByRole("checkbox", { name: "Look for updates once a day" });
+  await ready(box);
+  expect(box).toHaveProperty("checked", true);
+  expect(about.getByText(/That says nothing about you or your tasks/)).toBeTruthy();
+  fireEvent.click(box);
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("checked", false);
+  });
+  expect(saved(calls)).toEqual([{ ...CHOICES, looksForUpdates: false }]);
+
+  // Another card on this page saves the same things.
+  const fast = (await card("How Sky-Dev works")).getByRole("radio", { name: "Fast" });
+  fireEvent.click(fast);
+  await vi.waitFor(() => {
+    expect(fast).toHaveProperty("checked", true);
+  });
+  expect(saved(calls).at(-1)).toEqual({ ...CHOICES, looksForUpdates: false, pace: "fast" });
+  fireEvent.click(box);
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("checked", true);
+  });
+  expect(saved(calls).at(-1)).toEqual({ ...CHOICES, pace: "fast" });
+});
+
+test("says why the daily look could not be saved", async () => {
+  const refusal = "Sky-Dev could not save this. Free some space on your disk, then try again.";
+  answer({
+    app_info: INFO,
+    save_choices: () => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+      throw refusal;
+    },
+  });
+  const about = await openAbout();
+  const box = await about.findByRole("checkbox", { name: "Look for updates once a day" });
+  await ready(box);
+  fireEvent.click(box);
+  expect(await about.findByText(refusal)).toBeTruthy();
+  expect(box).toHaveProperty("checked", true);
+});
+
+test("shows the licences in the place of General, and comes back to the same button", async () => {
+  answer({ app_info: INFO });
+  render(<SettingsWindow />);
+  const instructions = () => screen.getByRole("textbox", { name: "Your instructions" });
+  await ready(instructions());
+  fireEvent.change(instructions(), { target: { value: "Be brief." } });
+  const open = () => fireEvent.click(screen.getByRole("button", { name: "Open-source licences" }));
+  const headings = () =>
+    screen.getAllByRole("heading", { level: 1 }).map(({ textContent }) => textContent);
+  const pages = within(screen.getByRole("navigation", { name: "Settings" }));
+  const general = pages.getByRole("button", { name: "General" });
+
+  open();
+  expect(headings()).toEqual(["The licences"]);
+  // They have no entry of their own there.
+  expect(general.getAttribute("aria-current")).toBe("page");
+  expect(pages.queryByRole("button", { name: /licences/ })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(headings()).toEqual(["General"]);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open-source licences" }));
+  // What they were typing is still there.
+  expect(instructions()).toHaveProperty("value", "Be brief.");
+
+  // The navigation leads away from it too. Then the keyboard stays there.
+  open();
+  general.focus();
+  fireEvent.click(general);
+  expect(headings()).toEqual(["General"]);
+  expect(document.activeElement).toBe(general);
+  open();
+  fireEvent.click(pages.getByRole("button", { name: "Doctor" }));
+  expect(headings()).toEqual(["Doctor"]);
 });

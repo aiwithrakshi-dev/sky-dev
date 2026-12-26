@@ -1,0 +1,353 @@
+// Writes src/licences.txt: the licences of everything that is inside Sky-Dev. Most
+// of them ask that their text comes with every copy of the program. People find it
+// in the settings, under General.
+//
+//   node scripts/licences.mjs
+//
+// "npm run dev" and "npm run build" do this first. It asks cargo and looks into
+// node_modules, so it needs nothing that a build does not need anyway.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const APP = path.resolve(import.meta.dirname, "..");
+const ROOT = path.resolve(APP, "../..");
+const RESULT = path.join(APP, "src/licences.txt");
+
+/** What Sky-Dev may contain. Where a package offers several, it takes the first. */
+const ALLOWED = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT-0",
+  "ISC",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "Zlib",
+  "0BSD",
+  "BSL-1.0",
+  "Unlicense",
+  "CC0-1.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "CDLA-Permissive-2.0",
+  // Asks to say where the source code is. The introduction does.
+  "MPL-2.0",
+];
+
+/**
+ * What others wrote that is inside a Rust package, without a word about it there.
+ * A new package with code in C may belong here too.
+ */
+const INSIDE = {
+  "libsqlite3-sys": [
+    {
+      name: "SQLite",
+      licence: "public domain",
+      address: "https://sqlite.org",
+      textIn: () => usual("SQLite"),
+    },
+  ],
+  "webview2-com-sys": [
+    {
+      name: "Microsoft's WebView2 loader",
+      licence: "BSD-3-Clause",
+      address: "https://www.nuget.org/packages/Microsoft.Web.WebView2",
+      textIn: () => usual("WebView2"),
+    },
+  ],
+  "whisper-rs-sys": [
+    {
+      name: "whisper.cpp and ggml",
+      licence: "MIT",
+      address: "https://github.com/ggml-org/whisper.cpp",
+      textIn: (folder) => read(path.join(folder, "whisper.cpp/LICENSE")),
+    },
+    {
+      name: "YaRN",
+      licence: "MIT",
+      address: "https://github.com/jquesnelle/yarn",
+      textIn: () => usual("MIT", "2023 Jeffrey Quesnelle and Bowen Peng"),
+    },
+  ],
+};
+
+const INTRODUCTION = `Sky-Dev contains the parts below. Other people wrote them and share them with everyone.
+
+Under each name is the address where you can get the source code for free. Then comes the text of the licence. Parts with the same text are listed together. If a part offers several licences, Sky-Dev uses the one whose text is here.`;
+
+const WITHOUT_RUST =
+  "This copy of Sky-Dev was made to work on its pages, on a computer without Rust. The licences are in every copy that people can install.\n";
+
+/** Something that whoever builds Sky-Dev can put right. */
+class Problem extends Error {}
+
+/**
+ * The licences that a package is used under: MIT for "MIT OR Apache-2.0", both for
+ * "MIT AND ISC". `null` if that takes one that is not allowed.
+ */
+export function choose(expression) {
+  // Old packages write a slash and mean OR.
+  const words = expression.replaceAll("/", " OR ").match(/[()]|[^\s()]+/g) ?? [];
+  const next = (word) => {
+    if (words[0] !== word) return false;
+    words.shift();
+    return true;
+  };
+
+  const one = () => {
+    if (next("(")) {
+      const inside = either();
+      return next(")") ? inside : null;
+    }
+    let name = words.shift();
+    if (next("WITH")) name += ` WITH ${words.shift()}`;
+    return ALLOWED.includes(name) ? [name] : null;
+  };
+  const both = () => {
+    let found = one();
+    while (next("AND")) {
+      const more = one();
+      found = found && more && [...new Set([...found, ...more])];
+    }
+    return found;
+  };
+  const either = () => {
+    let best = both();
+    while (next("OR")) {
+      const other = both();
+      if (rank(other) < rank(best)) best = other;
+    }
+    return best;
+  };
+
+  const chosen = either();
+  // Whatever is left over makes no sense.
+  return words.length === 0 ? chosen : null;
+}
+
+const rank = (licences) =>
+  licences ? Math.max(...licences.map((name) => ALLOWED.indexOf(name))) : Infinity;
+
+/** Why a package cannot come with Sky-Dev, and what to do about it. */
+export function objection({ name, version, licence }) {
+  if (!licence) {
+    return `${name} ${version} does not say which licence it has. Ask its authors, or use another package.`;
+  }
+  if (!choose(licence)) {
+    return `${name} ${version} has the licence "${licence}", which scripts/licences.mjs does not allow. Read that licence. If Sky-Dev can do what it asks for, add it to ALLOWED there. If not, use another package.`;
+  }
+  return null;
+}
+
+const read = async (file) =>
+  (await readFile(file, "utf8"))
+    .replaceAll("\r\n", "\n")
+    .replace(/^\s*\n/, "")
+    .trimEnd();
+
+/** The usual text of a licence, for something that comes without one. */
+async function usual(licence, holders) {
+  const file = path.join(import.meta.dirname, "licences", `${licence}.txt`);
+  if (!existsSync(file)) {
+    throw new Problem(
+      `A package under ${licence} comes without the text of it. Put the text into scripts/licences/${licence}.txt.`,
+    );
+  }
+  return (await read(file)).replace("{holders}", holders);
+}
+
+/** Every file in a folder and further inside, such as "src/lib.rs". */
+async function filesIn(folder, inside = "") {
+  const entries = await readdir(path.join(folder, inside), { withFileTypes: true });
+  const files = entries.map((entry) =>
+    entry.isDirectory() ? filesIn(folder, `${inside}${entry.name}/`) : inside + entry.name,
+  );
+  return (await Promise.all(files)).flat();
+}
+
+const ABOUT_LICENCES =
+  /(^|\/)((un)?licen[cs]e|copying|copyright|notice)[^/]*$|(^|\/)licenses\/[^/]*$/i;
+/** Code, and what is only for programs. */
+const NO_TEXT = /\.(rs|spdx)$/i;
+
+/** What files call the licences: "apache" for "Apache-2.0". */
+const shortNames = (expression) =>
+  expression
+    .match(/[\w.-]+/g)
+    .filter((word) => !["AND", "OR", "WITH"].includes(word))
+    .map((name) => name.split("-")[0].toLowerCase());
+
+const words = (text) => text.replace(/\s+/g, " ");
+
+/** All that a package says about licences: its own, and those of code from others in it. */
+export async function textOf({ licence, address, folder, authors = [] }) {
+  const files = (await filesIn(folder))
+    .filter((file) => ABOUT_LICENCES.test(file) && !NO_TEXT.test(file))
+    .sort();
+  const isOwn = (file) => /^(licenses\/)?[^/]*$/i.test(file);
+  // Whoever takes MIT does not need LICENSE-APACHE.
+  const chosen = choose(licence);
+  const needed = shortNames(chosen.join(" "));
+  const others = shortNames(licence).filter((name) => !needed.includes(name));
+  const isOther = (file) => others.some((name) => file.toLowerCase().includes(name));
+
+  const load = async (file) => ({ title: file, text: await read(path.join(folder, file)) });
+  const texts = await Promise.all(files.filter((file) => isOwn(file) && !isOther(file)).map(load));
+  // Some files only say "MIT OR Apache-2.0". Every real licence speaks of a warranty.
+  if (!texts.some(({ text }) => /warrant/i.test(text))) {
+    const names = authors.map((author) => author.replace(/ *<.*>/, "")).join(", ");
+    for (const name of chosen) {
+      texts.push({ title: name, text: await usual(name, names || `the authors of ${address}`) });
+    }
+  }
+  texts.push(...(await Promise.all(files.filter((file) => !isOwn(file)).map(load))));
+
+  const different = [...Map.groupBy(texts, ({ text }) => words(text)).values()].map(
+    ([first]) => first,
+  );
+  if (different.length === 1) return different[0].text;
+  return different.map(({ title, text }) => `${title}:\n\n${text}`).join("\n\n");
+}
+
+/** Everything in one text. Parts with the same words share them. */
+export function compose(parts) {
+  const sorted = parts.toSorted(
+    (one, other) =>
+      one.name.localeCompare(other.name, "en") || one.version.localeCompare(other.version, "en"),
+  );
+  const blocks = [...Map.groupBy(sorted, ({ text }) => words(text)).values()].map((same) => {
+    const names = same.map(
+      ({ name, version, licence, address }) => `${name} ${version} (${licence})\n  ${address}`,
+    );
+    return `${names.join("\n")}\n\n${same[0].text}`;
+  });
+  return `${[INTRODUCTION, ...blocks].join(`\n\n${"-".repeat(40)}\n\n`)}\n`;
+}
+
+/** The address of a repository, as a browser wants it. */
+const webAddress = (address) => address.replace(/^git\+|\.git$/g, "");
+
+/** The Rust packages whose code is in the program, from what "cargo metadata" says. */
+export function inProgram({ packages, resolve, workspace_members: own }) {
+  const needs = new Map(resolve.nodes.map(({ id, deps }) => [id, deps]));
+  const found = new Set(packages.filter(({ name }) => name === "sky-dev").map(({ id }) => id));
+  // A set also hands out what is added on the way.
+  for (const id of found) {
+    for (const { pkg, dep_kinds: kinds } of needs.get(id)) {
+      // The other kinds are for tests, and for the build itself.
+      if (kinds.some(({ kind }) => kind === null)) found.add(pkg);
+    }
+  }
+  return packages
+    .filter(({ id }) => found.has(id) && !own.includes(id))
+    .map(({ name, version, license, repository, homepage, authors, manifest_path: manifest }) => ({
+      name,
+      version,
+      licence: license,
+      address: webAddress(repository ?? homepage ?? `https://crates.io/crates/${name}`),
+      authors,
+      folder: path.dirname(manifest),
+    }));
+}
+
+/** The npm packages whose code is in the pages. The others only help to build them. */
+function inPages() {
+  const load = (folder) => JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8"));
+  // The styles that every page begins with are from Tailwind.
+  const names = new Set([...Object.keys(load(APP).dependencies), "tailwindcss"]);
+  const found = [];
+  for (const name of names) {
+    const folder = path.join(APP, "node_modules", name);
+    const { version, license, repository, homepage, dependencies = {} } = load(folder);
+    const address = repository?.url ?? homepage ?? `https://www.npmjs.com/package/${name}`;
+    found.push({ name, version, licence: license, address: webAddress(address), folder });
+    for (const other of Object.keys(dependencies)) names.add(other);
+  }
+  return found;
+}
+
+/** What one of Rust's own programs answers. */
+function ask(program, ...args) {
+  try {
+    return execFileSync(program, args, {
+      cwd: ROOT,
+      encoding: "utf8",
+      maxBuffer: Infinity,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+  } catch (error) {
+    throw new Problem(
+      error.code === "ENOENT"
+        ? `The licences of the Rust packages are missing, because ${program} was not found. Install Rust from https://rustup.rs and try again.`
+        : `The licences of the Rust packages are missing, because ${program} did not work. It says why above. If that is about Cargo.lock, run "cargo check" and try again.`,
+    );
+  }
+}
+
+/** What Rust puts into the program that Tauri builds, or else into one for this computer. */
+function rust(triple) {
+  const about = ask("rustc", "-vV");
+  const line = (name) => new RegExp(`^${name}: (.+)$`, "m").exec(about)[1];
+  const targets =
+    triple === "universal-apple-darwin"
+      ? ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+      : [triple ?? line("host")];
+  const platforms = targets.flatMap((target) => ["--filter-platform", target]);
+  const metadata = ask("cargo", "metadata", "--format-version", "1", "--locked", ...platforms);
+  return { version: line("release"), packages: inProgram(JSON.parse(metadata)) };
+}
+
+/** A package with its text, and what others wrote inside it with theirs. */
+async function partsOf(one) {
+  const inside = (INSIDE[one.name] ?? []).map(async ({ name, licence, address, textIn }) => ({
+    name: `${name}, in ${one.name}`,
+    version: one.version,
+    licence,
+    address,
+    text: await textIn(one.folder),
+  }));
+  return Promise.all([{ ...one, text: await textOf(one) }, ...inside]);
+}
+
+async function main() {
+  // Only there in a build by Tauri.
+  const triple = process.env.TAURI_ENV_TARGET_TRIPLE;
+  let program;
+  try {
+    program = rust(triple);
+  } catch (error) {
+    if (triple || !(error instanceof Problem)) throw error;
+    console.warn(`${error.message} Until then, the page about licences has none.`);
+    writeFileSync(RESULT, WITHOUT_RUST);
+    return;
+  }
+
+  const packages = [...program.packages, ...inPages()];
+  const objections = packages.map(objection).filter(Boolean);
+  if (objections.length > 0) throw new Problem(objections.join("\n"));
+
+  const standardLibrary = {
+    name: "Rust's standard library",
+    version: program.version,
+    licence: "MIT OR Apache-2.0",
+    address: "https://github.com/rust-lang/rust",
+    text: await usual("MIT", "The Rust Project Developers (see https://thanks.rust-lang.org)"),
+  };
+  const parts = (await Promise.all(packages.map(partsOf))).flat();
+  writeFileSync(RESULT, compose([standardLibrary, ...parts]));
+  console.log(`src/licences.txt has the licences of ${packages.length} packages.`);
+}
+
+// Not in the tests. The folder may be reached through a link.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    if (!(error instanceof Problem)) throw error;
+    console.error(`\n${error.message}\n`);
+    process.exitCode = 1;
+  }
+}

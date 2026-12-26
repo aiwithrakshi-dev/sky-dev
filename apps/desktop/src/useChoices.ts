@@ -67,4 +67,5 @@ const choicesOf = (preferences: Preferences): Choices => ({
   keepsHistory: preferences.keepsHistory,
   keepsPictures: preferences.keepsPictures,
   budgetCents: preferences.budgetCents,
+  looksForUpdates: preferences.looksForUpdates,
 });

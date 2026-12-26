@@ -416,6 +416,8 @@ jobs:
           # Doctor says how loud the microphone is.
           Press 'Doctor'
           Start-Sleep 1
+          # The first sound of a machine can begin seconds too late.
+          Say $word ''
           Press 'Test Hear the microphone'
           Say $long ''
           Wait-For 'Sky-Dev can hear this microphone'
