@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -38,6 +39,7 @@ const STATUS: DoctorStatus = {
 };
 
 const CHOICES: Choices = {
+  language: "english",
   instructions: "",
   pace: "normal",
   mostSteps: 40,
@@ -76,52 +78,54 @@ function answer(answers: Record<string, unknown>) {
     shortcut: "Ctrl+Space",
     shortcutName: "Ctrl+Space",
     keysByLabel: true,
-    onOpen: true,
+    shortcutProblem: null,
+    name: "Hey Jarvis",
+    nameProblem: null,
+    hearsName: false,
     whileWorking: true,
     speaks: true,
-    shortcutProblem: null,
+    talksOver: false,
+    showsAsleep: true,
+    hasKey: false,
+    voice: null,
+    hearing: { by: "this computer", problem: null },
   };
   const calls: [string, unknown][] = [];
-  mockIPC((command, payload) => {
-    calls.push([command, payload]);
-    if (command === "preferences") return { ...preferences };
-    if (command === "voice_status") return { ...voice };
-    if (command === "starts_at_login") return startsAtLogin;
-    if (command === "update_status" && !(command in answers)) return { ...update };
-    if (command === "save_choices" && !(command in answers)) {
-      const { choices } = payload as { choices: Choices };
-      Object.assign(preferences, choices);
-      return { ...choices };
-    }
-    if (!(command in answers)) throw new Error(`${command} is not answered`);
-    const given = answers[command];
-    const result: unknown = typeof given === "function" ? (given as () => unknown)() : given;
-    // What the core saves when it does not refuse.
-    if (["allow_control", "set_caution"].includes(command)) Object.assign(preferences, payload);
-    if (command === "allow_microphone")
-      preferences.hears = (payload as { allowed: boolean }).allowed;
-    if (command === "set_starts_at_login") startsAtLogin = (payload as { starts: boolean }).starts;
-    if (command === "set_voice_options") Object.assign(voice, payload);
-    if (command === "set_talk_shortcut") {
-      const { shortcut } = payload as { shortcut: string };
-      Object.assign(voice, { shortcut, shortcutName: shortcut });
-    }
-    return result;
-  });
+  mockIPC(
+    (command, payload) => {
+      calls.push([command, payload]);
+      if (command === "preferences") return { ...preferences };
+      if (command === "voice_status") return { ...voice };
+      if (command === "starts_at_login") return startsAtLogin;
+      if (command === "update_status" && !(command in answers)) return { ...update };
+      if (command === "save_choices" && !(command in answers)) {
+        const { choices } = payload as { choices: Choices };
+        Object.assign(preferences, choices);
+        return { ...choices };
+      }
+      if (!(command in answers)) throw new Error(`${command} is not answered`);
+      const given = answers[command];
+      const result: unknown = typeof given === "function" ? (given as () => unknown)() : given;
+      // What the core saves when it does not refuse.
+      if (["allow_control", "set_caution", "set_mode"].includes(command))
+        Object.assign(preferences, payload);
+      if (command === "allow_microphone")
+        preferences.hears = (payload as { allowed: boolean }).allowed;
+      if (command === "set_starts_at_login")
+        startsAtLogin = (payload as { starts: boolean }).starts;
+      if (command === "set_voice_options") Object.assign(voice, payload);
+      if (command === "set_talk_shortcut") {
+        const { shortcut } = payload as { shortcut: string };
+        Object.assign(voice, { shortcut, shortcutName: shortcut });
+      }
+      return result;
+    },
+    { shouldMockEvents: true },
+  );
   return calls;
 }
 
 const named = (calls: [string, unknown][]) => calls.map(([name]) => name);
-
-/** Opens General and starts to wait for the keys of a new talk shortcut. */
-async function changeShortcut() {
-  const change = await screen.findByRole("button", { name: "Change the talk shortcut" });
-  await vi.waitFor(() => {
-    expect(change).toHaveProperty("disabled", false);
-  });
-  fireEvent.click(change);
-  return screen.findByLabelText("New talk shortcut");
-}
 
 const openPage = (name: string) => {
   render(<SettingsWindow />);
@@ -142,10 +146,12 @@ const ready = (control: HTMLElement) =>
     expect(control).toHaveProperty("disabled", false);
   });
 
-afterEach(() => {
-  cleanup();
-  clearMocks();
+afterEach(async () => {
   vi.useRealTimers();
+  cleanup();
+  // The page stops listening a moment after it is gone.
+  await new Promise((done) => setTimeout(done));
+  clearMocks();
 });
 
 test("shows the version and system reported by the core", async () => {
@@ -187,7 +193,7 @@ test("gives and takes back the one permission, and chooses when to be asked", as
   expect(calls).toContainEqual(["set_caution", { caution: "never" }]);
 });
 
-test("shows a permission that was given in the pill", async () => {
+test("shows a permission that was given in the card of the agent", async () => {
   answer({ app_info: INFO });
   render(<SettingsWindow />);
   const box = await screen.findByRole("checkbox", { name: /see my screen and use my mouse/ });
@@ -223,130 +229,36 @@ test("lets Sky-Dev listen only once it may work at all", async () => {
   expect(calls).toContainEqual(["allow_microphone", { allowed: true }]);
 });
 
-test("chooses when Sky-Dev listens", async () => {
-  const calls = answer({ app_info: INFO, set_voice_options: null });
+test("chooses what Sky-Dev does with a task", async () => {
+  const calls = answer({ app_info: INFO, set_mode: null });
   render(<SettingsWindow />);
-  const onOpen = await screen.findByRole("checkbox", { name: "Listen as soon as the bar opens" });
-  const working = screen.getByRole("checkbox", { name: /while Sky-Dev works/ });
-  const speaks = screen.getByRole("checkbox", { name: /^Say answers aloud/ });
+  const preview = await screen.findByRole("radio", { name: "Preview" });
   await vi.waitFor(() => {
-    expect(onOpen).toHaveProperty("checked", true);
+    expect(preview).toHaveProperty("checked", true);
   });
-  expect(speaks).toHaveProperty("checked", true);
-  fireEvent.click(onOpen);
+  const control = screen.getByRole("radio", { name: "Control" });
+  expect(screen.getByText(/Clicks and types by itself/)).toBeTruthy();
+  fireEvent.click(control);
   await vi.waitFor(() => {
-    expect(onOpen).toHaveProperty("checked", false);
+    expect(control).toHaveProperty("checked", true);
   });
-  expect(calls).toContainEqual([
-    "set_voice_options",
-    { onOpen: false, whileWorking: true, speaks: true },
-  ]);
-  fireEvent.click(working);
-  await vi.waitFor(() => {
-    expect(working).toHaveProperty("checked", false);
-  });
-  expect(calls).toContainEqual([
-    "set_voice_options",
-    { onOpen: false, whileWorking: false, speaks: true },
-  ]);
-  // Whoever turns the voice off is told where it speaks from and who hears it.
-  expect(screen.getByText(/People near you can hear it/)).toBeTruthy();
-  fireEvent.click(speaks);
-  await vi.waitFor(() => {
-    expect(speaks).toHaveProperty("checked", false);
-  });
-  expect(calls).toContainEqual([
-    "set_voice_options",
-    { onOpen: false, whileWorking: false, speaks: false },
-  ]);
+  expect(calls).toContainEqual(["set_mode", { mode: "control" }]);
 });
 
-test("reads a new talk shortcut by what is printed on the key", async () => {
-  const calls = answer({ app_info: INFO, hold_talk_shortcut: null, set_talk_shortcut: null });
-  render(<SettingsWindow />);
-  const field = await changeShortcut();
-  // The old keys must not start listening while the new ones are pressed.
-  expect(calls).toContainEqual(["hold_talk_shortcut", { held: true }]);
-  await vi.waitFor(() => {
-    expect(document.activeElement).toBe(field);
-  });
-
-  // Ctrl alone is not a shortcut yet.
-  fireEvent.keyDown(field, { key: "Control", code: "ControlLeft", keyCode: 17, ctrlKey: true });
-  expect(named(calls)).not.toContain("set_talk_shortcut");
-  // On a German keyboard, the key in the place of Y is the Z.
-  fireEvent.keyDown(field, { key: "z", code: "KeyY", keyCode: 90, ctrlKey: true, altKey: true });
-  expect(await screen.findByText("Ctrl+Alt+Z")).toBeTruthy();
-  expect(calls).toContainEqual(["set_talk_shortcut", { shortcut: "Ctrl+Alt+Z" }]);
-  expect(await screen.findByText(/Hold these keys while you speak/)).toBeTruthy();
-  // The core takes its keys back only after the change, or it would take the old ones.
-  const order = named(calls);
-  expect(order.lastIndexOf("hold_talk_shortcut")).toBeGreaterThan(
-    order.indexOf("set_talk_shortcut"),
-  );
-  expect(calls).toContainEqual(["hold_talk_shortcut", { held: false }]);
-});
-
-test("on a Mac, reads a new talk shortcut by where the key is", async () => {
-  const calls = answer({ app_info: INFO, hold_talk_shortcut: null, set_talk_shortcut: null });
-  voice.keysByLabel = false;
-  render(<SettingsWindow />);
-  const field = await changeShortcut();
-  // Option changes what a key types, and a German keyboard what is printed on it.
-  fireEvent.keyDown(field, { key: "Ω", code: "KeyY", keyCode: 90, altKey: true, metaKey: true });
-  await vi.waitFor(() => {
-    expect(calls).toContainEqual(["set_talk_shortcut", { shortcut: "Alt+Super+Y" }]);
-  });
-  // Keys the core has its own names for.
-  fireEvent.keyDown(await changeShortcut(), {
-    key: "F8",
-    code: "F8",
-    keyCode: 119,
-    shiftKey: true,
-  });
-  await vi.waitFor(() => {
-    expect(calls).toContainEqual(["set_talk_shortcut", { shortcut: "Shift+F8" }]);
-  });
-});
-
-test("keeps the old talk shortcut when the new keys cannot be used", async () => {
-  const refusal = "Most apps use these keys to copy, paste, undo, save or select everything.";
-  const calls = answer({
-    app_info: INFO,
-    hold_talk_shortcut: null,
-    set_talk_shortcut: () => {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
-      throw refusal;
-    },
-  });
-  const released = () =>
-    calls.filter(
-      ([name, payload]) => name === "hold_talk_shortcut" && !(payload as { held: boolean }).held,
-    );
-  render(<SettingsWindow />);
-  fireEvent.keyDown(await changeShortcut(), { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true });
-  expect(await screen.findByText(refusal)).toBeTruthy();
-  expect(screen.getByText("Ctrl+Space")).toBeTruthy();
-  expect(released()).toHaveLength(1);
-
-  // Esc gives up, and so does leaving the field. The core is not asked.
-  fireEvent.keyDown(await changeShortcut(), { key: "Escape", code: "Escape", keyCode: 27 });
-  await vi.waitFor(() => {
-    expect(released()).toHaveLength(2);
-  });
-  fireEvent.blur(await changeShortcut());
-  await vi.waitFor(() => {
-    expect(released()).toHaveLength(3);
-  });
-  expect(named(calls).filter((name) => name === "set_talk_shortcut")).toHaveLength(1);
-  expect(screen.queryByLabelText("New talk shortcut")).toBeNull();
-});
-
-test("shows why the talk shortcut does not work", async () => {
+test("another window can open a page, and one that is not there changes nothing", async () => {
   answer({ app_info: INFO });
-  voice.shortcutProblem = "Another app or the system already uses Ctrl+Space.";
   render(<SettingsWindow />);
-  expect((await screen.findByRole("alert")).textContent).toContain("already uses Ctrl+Space");
+  await screen.findByRole("heading", { name: "General" });
+  await act(() => emit("settings-page", "Voice"));
+  expect(await screen.findByRole("heading", { name: "Voice" })).toBeTruthy();
+  await act(() => emit("settings-page", "Nothing"));
+  expect(screen.getByRole("heading", { name: "Voice" })).toBeTruthy();
+});
+
+test("says that listening may also mean waiting for its name", async () => {
+  answer({ app_info: INFO });
+  render(<SettingsWindow />);
+  expect(await screen.findByText(/listens for that name all the time/)).toBeTruthy();
 });
 
 test("lists permissions and asks for a missing one", async () => {
@@ -450,6 +362,7 @@ test("has a page for each part of the settings", () => {
   const pages = within(screen.getByRole("navigation", { name: "Settings" }));
   expect(pages.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
     "General",
+    "Voice",
     "Privacy",
     "Models",
     "Usage",
@@ -784,19 +697,21 @@ const PAST: PastTask[] = [
   REPLIED,
   { ...REPLIED, id: 2, request: "Pay the bill", mode: "guide", worked: false, outcome: "Stopped." },
   { ...REPLIED, id: 1, request: "Sort my files", steps: [], worked: null, outcome: "" },
+  { ...REPLIED, id: 0, request: "What time is it?", mode: "talk", steps: [], outcome: "Ten." },
 ];
 
 test("shows the tasks of before, with their steps", async () => {
   answer({ app_info: INFO, history: PAST });
   openPage("History");
   await screen.findByText("Reply to Ana");
-  const [replied, paid, sorted] = screen.getAllByRole("listitem");
+  const [replied, paid, sorted, asked] = screen.getAllByRole("listitem");
   const date = { dateStyle: "medium", timeStyle: "short" } as const;
   const when = new Date(REPLIED.at * 1000).toLocaleString(undefined, date);
   expect(replied?.textContent).toContain(`${when} · Control · Cost: $0.0123`);
   expect(replied?.textContent).toContain("✓ Finished – The mail to Ana is sent.");
   expect(paid?.textContent).toContain("Guide");
   expect(paid?.textContent).toContain("Not finished – Stopped.");
+  expect(asked?.textContent).toContain(" · Talk · ");
   // Nobody knows how this one would have ended.
   expect(sorted?.textContent).toContain("Sky-Dev was closed before it ended.");
   expect(sorted?.textContent).not.toMatch(/finished/i);

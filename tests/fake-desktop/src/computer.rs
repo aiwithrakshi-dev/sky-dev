@@ -299,13 +299,17 @@ impl Watch for FakeComputer {
 }
 
 impl Speech for FakeComputer {
-    fn say(&self, text: &str, stop: &AtomicBool) -> Result<()> {
+    fn say(&self, text: &str, language: &str, stop: &AtomicBool) -> Result<()> {
         let takes = {
             let mut state = self.state();
             if state.mute {
                 return Err(PlatformError::NoVoice("no loudspeaker".to_owned()));
             }
-            state.done.push(format!("say {text}"));
+            state.done.push(if language == "en" {
+                format!("say {text}")
+            } else {
+                format!("say in {language}: {text}")
+            });
             state.speech_takes
         };
         let started = Instant::now();

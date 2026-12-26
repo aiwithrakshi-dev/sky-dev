@@ -1,5 +1,5 @@
-//! Speaks with the voice chosen in System Settings, through the `say`
-//! program that comes with macOS.
+//! Speaks with the voice chosen in System Settings, or with one that knows another
+//! language, through the `say` program that comes with macOS.
 
 use std::{
     io::Write,
@@ -25,12 +25,17 @@ pub struct SystemVoice {
 }
 
 impl Speech for SystemVoice {
-    fn say(&self, text: &str, stop: &AtomicBool) -> Result<()> {
+    fn say(&self, text: &str, language: &str, stop: &AtomicBool) -> Result<()> {
         let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let mut voice = Command::new(SAY)
+        let mut command = Command::new(SAY);
+        // Every voice of a Mac knows some English.
+        if language != "en" {
+            command.args(["-v", &voice_for(language)?]);
+        }
+        let mut voice = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -42,6 +47,33 @@ impl Speech for SystemVoice {
         }
         said
     }
+}
+
+/// The first voice on this Mac that knows a language.
+fn voice_for(language: &str) -> Result<String> {
+    let list = Command::new(SAY)
+        .args(["-v", "?"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(no_voice)?;
+    let list = String::from_utf8_lossy(&list.stdout);
+    find(&list, language).ok_or_else(|| {
+        PlatformError::NoVoice(
+            "this Mac has no voice for this language. Add one in System Settings, under Accessibility, then Spoken Content"
+                .to_owned(),
+        )
+    })
+}
+
+/// Finds a voice in the list, where a line looks like this: `Lekha   hi_IN    # नमस्ते`.
+/// A name may have spaces in it.
+fn find(list: &str, language: &str) -> Option<String> {
+    list.lines().find_map(|line| {
+        let voice = line.split('#').next()?.trim_end();
+        let (name, place) = voice.rsplit_once(char::is_whitespace)?;
+        let knows = place.split(['_', '-']).next() == Some(language);
+        knows.then(|| name.trim().to_owned())
+    })
 }
 
 /// Hands over the text and waits until it has been said, or `stop` is set.
@@ -75,4 +107,28 @@ fn hush(voice: &mut Child) {
 fn no_voice(error: std::io::Error) -> PlatformError {
     tracing::warn!(%error, "the system's voice failed");
     PlatformError::NoVoice(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find;
+
+    #[test]
+    fn a_voice_is_found_by_its_language() {
+        let list = "Albert              en_US    # Hello! My name is Albert.
+Eddy (German (Germany)) de_DE    # Hallo! Ich heiße Eddy.
+Lekha               hi_IN    # नमस्ते! मेरा नाम लेखा है।
+Soumya              kn_IN    # ನಮಸ್ಕಾರ! ನನ್ನ ಹೆಸರು ಸೌಮ್ಯಾ.
+";
+        for (language, name) in [
+            ("en", Some("Albert")),
+            ("de", Some("Eddy (German (Germany))")),
+            ("hi", Some("Lekha")),
+            ("kn", Some("Soumya")),
+            ("ta", None),
+        ] {
+            assert_eq!(find(list, language).as_deref(), name, "{language}");
+        }
+        assert_eq!(find("", "hi"), None);
+    }
 }

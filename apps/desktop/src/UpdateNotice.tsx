@@ -54,7 +54,7 @@ export function useUpdate() {
   };
 }
 
-/** The same words in the bar and in the settings. */
+/** The same words in the card and in the settings. */
 export function sentenceOf(update: Update) {
   switch (update.state) {
     case "off":
@@ -104,7 +104,7 @@ export function Downloaded({ label, percent }: DownloadedProps) {
 interface Props {
   /** The version to offer. `null` if there is none, or if something else is there. */
   version: string | null;
-  /** A button was pressed and goes away. The keyboard belongs to the pill. */
+  /** A button was pressed and goes away. The keyboard needs another place. */
   onPress: () => void;
   /** Asks the core again what there is to offer. */
   onChange: () => Promise<unknown>;

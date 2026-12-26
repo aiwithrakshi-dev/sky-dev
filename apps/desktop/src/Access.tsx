@@ -8,6 +8,7 @@ import {
   type Caution,
   type Preferences,
 } from "./ipc";
+import { LISTENS_FOR_NAME } from "./speech";
 import { card, muted, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
@@ -44,7 +45,7 @@ export function Access() {
         return null;
       });
     load();
-    // The permission is also given in the pill.
+    // The permission is also given in the card of the agent.
     window.addEventListener("focus", load);
     return () => {
       window.removeEventListener("focus", load);
@@ -95,9 +96,10 @@ export function Access() {
         <span className="font-medium">Sky-Dev may listen through my microphone</span>
       </label>
       <p id="about-listening" className={`mt-2 pl-7 ${muted}`}>
-        It listens while its bar is open, while it works on a task and while you hold the talk
-        shortcut. Under Models you choose who turns what you say into text: this computer, which
-        keeps the sound to itself, or a provider, which gets it. Sky-Dev does not store the sound.
+        It listens while it is open, while it works on a task and while you hold the talk shortcut.
+        {` ${LISTENS_FOR_NAME} `}
+        Under Voice you see who turns what you say into text: this computer, which keeps the sound
+        to itself, or a provider, which gets it. Sky-Dev does not store the sound.
       </p>
 
       <fieldset className="mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700">

@@ -27,7 +27,7 @@ use crate::{
 
 /// So that the user can follow a preview.
 const TIME_PER_STEP: Duration = Duration::from_millis(700);
-/// Without the keyboard, the bar has less to show in a guide. Whether it is in
+/// Without the keyboard, the card has less to show in a guide. Whether it is in
 /// the way can be told once it has got smaller.
 const TIME_TO_FOLD: Duration = Duration::from_millis(120);
 /// A click happens where the pointer was when the user had said so. Further
@@ -134,12 +134,12 @@ impl Desktop for ScreenDesktop {
         }
         let is_typing = self.session.is_typing_to_us();
         let was_there = marks::add(&self.app, report);
-        // First, because without the keyboard the bar gets smaller. Whoever has
+        // First, because without the keyboard the card gets smaller. Whoever has
         // clicked into it since the step was shown is about to ask something.
         if guides && !explains && !is_typing && !was_there && give_keyboard_back(&self.app).await {
             sleep(TIME_TO_FOLD).await;
         }
-        // Where Sky-Dev clicks by itself, it clicks through the bar.
+        // Where Sky-Dev clicks by itself, it clicks through the agent.
         let has_to_be_seen = guides || explains || self.mode == ModeName::Preview;
         marks::show(&self.app, has_to_be_seen && !is_typing).await;
         // Whatever the user has to read stays on the screen.
@@ -155,14 +155,14 @@ impl Desktop for ScreenDesktop {
     }
 
     async fn glance(&self) -> Glance {
-        let moves_bar = !self.session.is_typing_to_us();
-        marks::keep_up(&self.app, moves_bar, self.session.is_elsewhere()).await
+        let moves_agent = !self.session.is_typing_to_us();
+        marks::keep_up(&self.app, moves_agent, self.session.is_elsewhere()).await
     }
 
     async fn behind_the_bar(&self) -> Option<OpenWindow> {
         System::run(&self.app, |platform| platform.apps.behind_ours())
             .await
-            .inspect_err(|error| tracing::warn!(%error, "could not tell what is behind the bar"))
+            .inspect_err(|error| tracing::warn!(%error, "could not tell what is behind the card"))
             .ok()
             .flatten()
     }
@@ -190,7 +190,7 @@ impl Desktop for ScreenDesktop {
     }
 }
 
-/// After the user has used the bar, their keys go to the app that they work in
+/// After the user has used the card, their keys go to the app that they work in
 /// again. Returns whether one of our windows had the keyboard.
 pub async fn give_keyboard_back(app: &AppHandle) -> bool {
     let given = System::run(app, |platform| {
@@ -243,8 +243,8 @@ impl Desktop for SpokenDesktop {
         }
         let acts = self.acts;
         System::run(&self.app, move |platform| {
-            // While the bar has the keyboard, no control behind it does, and
-            // keys would go to the bar. A preview touches nothing, so it
+            // While the card has the keyboard, no control behind it does, and
+            // keys would go to the card. A preview touches nothing, so it
             // judges by what there is.
             if acts {
                 leave_our_window(platform)?;

@@ -7,17 +7,17 @@ interface Props {
   question: Question;
   /** The task is paused. */
   held: boolean;
-  /** The pill is below the card. */
-  below: boolean;
+  /** The line to type in is below the card, and stays in sight as well. */
+  hasLine: boolean;
 }
 
-export function QuestionCard({ question, held, below }: Props) {
+export function QuestionCard({ question, held, hasLine }: Props) {
   // In sight as well if the display is too low for the whole card.
-  const buttons = `sticky mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900 ${below ? "bottom-21" : "bottom-0"}`;
+  const buttons = `sticky mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900 ${hasLine ? "bottom-15" : "bottom-0"}`;
   const reply = (button: Parameters<typeof answer>[1]) => () => void answer(question.id, button);
 
   if (question.permission) {
-    const { reason, seconds, onlyShows } = question.permission;
+    const { reason, seconds, onlyShows, number } = question.permission;
     return (
       <section role="alertdialog" aria-labelledby="question">
         <h2 id="question" className={title}>
@@ -34,6 +34,15 @@ export function QuestionCard({ question, held, below }: Props) {
           </>
         ) : (
           <p className="mt-1">Allow this? Sky-Dev asks because {reason}.</p>
+        )}
+        {number !== null && (
+          // Never read out by Sky-Dev itself: whoever says it has seen the question.
+          <p className="mt-2">
+            To allow it with your voice, say yes and{" "}
+            <strong className="rounded-md bg-neutral-200 px-2 py-0.5 text-base tracking-wide tabular-nums dark:bg-neutral-700">
+              {number}
+            </strong>
+          </p>
         )}
         <Countdown seconds={seconds} held={held} />
         <div className={buttons}>
@@ -68,9 +77,8 @@ export function QuestionCard({ question, held, below }: Props) {
       </section>
     );
   }
-  // An answer is typed in the bar, where the cursor is anyway.
   const { theirs } = question;
-  let how = "Type your answer in the bar, or hold the talk shortcut and say it.";
+  let how = "Say your answer, or type it below.";
   if (theirs === "surely")
     how = "Do it in the app itself. Sky-Dev does not take passwords or codes.";
   else if (theirs)
@@ -123,7 +131,7 @@ function Countdown({ seconds, held }: { seconds: number; held: boolean }) {
   return (
     <p className={`mt-1 tabular-nums ${muted}`}>
       {held
-        ? "Take your time. The question waits until you press Play."
+        ? "Take your time. The question waits until the task goes on."
         : `No answer in ${left.toString()} seconds means no.`}
     </p>
   );

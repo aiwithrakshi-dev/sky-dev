@@ -9,11 +9,12 @@ use std::sync::{
 use sky_platform::Platform;
 use sky_providers::{CancellationToken, ProviderError, Speaker};
 
+use crate::Language;
+
 /// More than this is tiring to listen to.
 const MOST_SPOKEN: usize = 400;
 /// A sentence that ends before this is too little to stop at.
 const LEAST_SPOKEN: usize = MOST_SPOKEN / 3;
-const THE_REST: &str = "The rest is on the screen.";
 /// Marks that mean something to the eye only.
 const MARKS: [char; 5] = ['*', '`', '#', '~', '|'];
 /// What a sentence ends with, when a space or nothing follows it.
@@ -21,14 +22,21 @@ const ENDS: [char; 5] = ['.', '!', '?', '।', '。'];
 
 /// What is read out of a text that was written for the screen: no marks that
 /// mean nothing to the ear, no web addresses, and only the first few
-/// sentences. `None` if that leaves nothing to say.
+/// sentences. A text in another language than the chosen one stays on the screen, and
+/// that is said instead. `None` if there is nothing to say.
 #[must_use]
-pub fn aloud(text: &str) -> Option<String> {
-    let words: Vec<String> = text.split_whitespace().filter_map(word_aloud).collect();
+pub fn aloud(text: &str, language: Language) -> Option<String> {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .filter_map(|word| word_aloud(word, language))
+        .collect();
     if words.is_empty() {
         return None;
     }
     let text = words.join(" ");
+    if !language.fits(&text) {
+        return Some(language.it_is_on_the_screen().to_owned());
+    }
     let Some((cut, _)) = text.char_indices().nth(MOST_SPOKEN) else {
         return Some(text);
     };
@@ -53,14 +61,14 @@ pub fn aloud(text: &str) -> Option<String> {
             format!("{words}.")
         }
     });
-    Some(format!("{spoken} {THE_REST}"))
+    Some(format!("{spoken} {}", language.the_rest()))
 }
 
 /// One word as it is said. `None` if it was only a mark.
-fn word_aloud(word: &str) -> Option<String> {
+fn word_aloud(word: &str, language: Language) -> Option<String> {
     if word.contains("://") {
         // An address is spelled out letter by letter, which helps nobody.
-        let mut said = "a link".to_owned();
+        let mut said = language.a_link().to_owned();
         said.extend(
             word.chars()
                 .next_back()
@@ -80,12 +88,13 @@ fn word_aloud(word: &str) -> Option<String> {
 /// The voice that comes with the system. Nothing leaves the computer.
 pub struct SystemSpeaker {
     platform: Arc<Platform>,
+    language: Language,
 }
 
 impl SystemSpeaker {
     #[must_use]
-    pub const fn new(platform: Arc<Platform>) -> Self {
-        Self { platform }
+    pub const fn new(platform: Arc<Platform>, language: Language) -> Self {
+        Self { platform, language }
     }
 }
 
@@ -105,8 +114,8 @@ impl Speaker for SystemSpeaker {
         let _hush = Hush(Arc::clone(&stop));
         let (platform, text) = (Arc::clone(&self.platform), text.to_owned());
         let saying = {
-            let stop = Arc::clone(&stop);
-            tokio::task::spawn_blocking(move || platform.speech.say(&text, &stop))
+            let (stop, language) = (Arc::clone(&stop), self.language.code());
+            tokio::task::spawn_blocking(move || platform.speech.say(&text, language, &stop))
         };
         tokio::pin!(saying);
         let said = tokio::select! {
@@ -131,6 +140,12 @@ impl Speaker for SystemSpeaker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const THE_REST: &str = Language::English.the_rest();
+
+    fn aloud(text: &str) -> Option<String> {
+        super::aloud(text, Language::English)
+    }
 
     #[test]
     fn a_short_answer_is_read_out_whole() {
@@ -202,11 +217,32 @@ mod tests {
     fn letters_of_several_bytes_are_not_cut_in_half() {
         let said = aloud(&"ä".repeat(1000)).unwrap();
         assert!(said.starts_with(&"ä".repeat(MOST_SPOKEN)));
-        let said = aloud(&"日本語。 ".repeat(300)).unwrap();
-        assert!(said.ends_with(&format!("日本語。 {THE_REST}")), "{said}");
         // Hindi ends a sentence with its own mark.
-        let said = aloud(&"यह एक वाक्य है। ".repeat(100)).unwrap();
-        assert!(said.ends_with(&format!("वाक्य है। {THE_REST}")), "{said}");
+        for (language, sentence) in [
+            (Language::Hindi, "यह एक वाक्य है।"),
+            (Language::Kannada, "ಇದು ಒಂದು ವಾಕ್ಯ."),
+        ] {
+            let said = super::aloud(&format!("{sentence} ").repeat(100), language).unwrap();
+            let end = format!("{sentence} {}", language.the_rest());
+            assert!(said.ends_with(&end), "{said}");
+        }
+    }
+
+    #[test]
+    fn another_language_stays_on_the_screen() {
+        for (text, language) in [
+            ("The server did not answer.", Language::Hindi),
+            ("The server did not answer.", Language::Kannada),
+            ("यह नहीं हुआ।", Language::English),
+            ("日本語。", Language::English),
+        ] {
+            let said = super::aloud(text, language);
+            assert_eq!(
+                said.as_deref(),
+                Some(language.it_is_on_the_screen()),
+                "{text}"
+            );
+        }
     }
 
     #[test]

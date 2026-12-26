@@ -2,16 +2,20 @@
 
 use std::sync::Arc;
 
+use sky_core::Language;
 use sky_providers::{
     CancellationToken, Client, ProviderError, Timing, Transcriber, Transcript, Usage,
 };
 use sky_store::UsageRecord;
 use sky_whisper::{LocalTranscriber, WhisperError};
 
-use super::{Choice, Models, Result, Role, log_speed};
+use super::{Choice, Models, ModelsError, Result, Role, log_speed};
 
 /// What this computer is called in the list of usage.
 const HERE: &str = "This computer";
+const NOBODY: &str = "Nothing turns what you say into text yet. Paste a key of ElevenLabs in Settings, under Voice, or choose a model under Models.";
+/// The small models that a computer runs by itself get nearly every word of it wrong.
+const NOT_KANNADA: &str = "The speech models for this computer do not know Kannada well enough. Paste a key of ElevenLabs in Settings, under Voice, or choose a Transcriber under Models.";
 
 pub enum Listener {
     Provider {
@@ -25,16 +29,19 @@ pub enum Listener {
 }
 
 impl Models {
-    /// Who turns speech into text. `None` if the user has not chosen anyone.
-    pub fn listener(&self) -> Result<Option<Listener>> {
+    /// Who turns speech in this language into text. The error says what is missing.
+    pub fn listener(&self, language: Language) -> Result<Listener> {
         if let Some(listener) = self.listener_here()? {
-            return Ok(Some(listener));
+            if language == Language::Kannada {
+                return Err(ModelsError::Told(NOT_KANNADA.to_owned()));
+            }
+            return Ok(listener);
         }
-        let Some(choice) = self.choice(Role::Transcriber)? else {
-            return Ok(None);
-        };
+        let choice = self
+            .choice(Role::Transcriber)?
+            .ok_or_else(|| ModelsError::Told(NOBODY.to_owned()))?;
         let client = Box::new(self.client(choice.provider)?);
-        Ok(Some(Listener::Provider { client, choice }))
+        Ok(Listener::Provider { client, choice })
     }
 
     /// Whether the user chose this computer.
@@ -42,7 +49,7 @@ impl Models {
         Ok(self.settings()?.speech_here.model.is_some())
     }
 
-    /// The same as [`listener`](Self::listener), but only this computer.
+    /// This computer, if the user chose it.
     pub(super) fn listener_here(&self) -> Result<Option<Listener>> {
         let chosen = self.settings()?.speech_here;
         let Some(id) = chosen.model else {
@@ -55,7 +62,7 @@ impl Models {
             .filter(|model| self.whisper.has(model))
             .ok_or(WhisperError::NotDownloaded)?;
         Ok(Some(Listener::Here {
-            transcriber: LocalTranscriber::new(Arc::clone(&self.whisper), chosen.language),
+            transcriber: LocalTranscriber::new(Arc::clone(&self.whisper)),
             model: model.id,
         }))
     }
@@ -65,13 +72,18 @@ impl Listener {
     pub async fn listen(
         &self,
         wav: &[u8],
+        language: Language,
         cancel: &CancellationToken,
     ) -> sky_providers::Result<Transcript> {
+        let language = Some(language.code());
         match self {
             Self::Provider { client, choice } => {
-                client.transcribe(&choice.model.id, wav, cancel).await
+                let model = &choice.model.id;
+                client.transcribe(model, language, wav, cancel).await
             }
-            Self::Here { transcriber, model } => transcriber.transcribe(model, wav, cancel).await,
+            Self::Here { transcriber, model } => {
+                transcriber.transcribe(model, language, wav, cancel).await
+            }
         }
     }
 
@@ -90,6 +102,14 @@ impl Listener {
         match self {
             Self::Provider { choice, .. } => choice.provider.name(),
             Self::Here { .. } => HERE,
+        }
+    }
+
+    /// The same in the middle of a sentence.
+    pub const fn name_in_a_sentence(&self) -> &'static str {
+        match self {
+            Self::Provider { .. } => self.name(),
+            Self::Here { .. } => "this computer",
         }
     }
 
@@ -148,7 +168,7 @@ mod tests {
 
     fn here() -> Listener {
         Listener::Here {
-            transcriber: LocalTranscriber::new(Arc::new(Whisper::new(PathBuf::new())), None),
+            transcriber: LocalTranscriber::new(Arc::new(Whisper::new(PathBuf::new()))),
             model: "base",
         }
     }

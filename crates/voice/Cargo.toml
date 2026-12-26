@@ -1,6 +1,6 @@
 [package]
 name = "sky-voice"
-description = "Microphone capture and finding speech in it"
+description = "Microphone, finding speech and certain words in it, and speakers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Tells voices from other sound, with a small model that is part of the code.
+earshot = "2.0.0"
+# Takes what the speakers play out of what the microphone hears.
+sonora = "0.3.0"
 thiserror = "2.0.24"
 tracing = "0.1.45"
 

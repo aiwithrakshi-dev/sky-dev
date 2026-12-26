@@ -29,6 +29,7 @@
         "test-window",
         "overlay",
         "marks",
+        "orb",
         "panel"
       ],
       "freezePrototype": true,
@@ -49,6 +50,9 @@
     "license": "MIT",
     "copyright": "Copyright © 2026 MyDesignNexus",
     "category": "Productivity",
+    "resources": {
+      "../../../crates/wake/model/": "wake/"
+    },
     "shortDescription": "Desktop voice-and-screen agent",
     "icon": [
       "icons/32x32.png",

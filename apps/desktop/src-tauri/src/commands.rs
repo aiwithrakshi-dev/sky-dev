@@ -4,7 +4,10 @@
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::{panel, settings_window};
+use crate::{
+    settings_window,
+    voice::{self, Woken},
+};
 
 #[derive(Debug, Serialize)]
 pub struct AppInfo {
@@ -25,12 +28,14 @@ pub fn app_info(app: AppHandle) -> AppInfo {
     }
 }
 
+/// Opens the agent, from the settings.
 #[tauri::command]
 pub async fn open_panel(app: AppHandle) {
-    panel::show(&app);
+    voice::wake(&app, Woken::ByHand);
 }
 
+/// `page` is the name of one of their pages. Without it, they open where they were.
 #[tauri::command]
-pub async fn open_settings(app: AppHandle) {
-    settings_window::show(&app);
+pub async fn open_settings(app: AppHandle, page: Option<String>) {
+    settings_window::show_page(&app, page.as_deref());
 }

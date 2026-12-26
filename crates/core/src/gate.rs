@@ -76,6 +76,48 @@ impl Caution {
 }
 
 impl Risk {
+    pub(crate) const ALL: [Self; 13] = [
+        Self::Send,
+        Self::Delete,
+        Self::Pay,
+        Self::Credentials,
+        Self::Close,
+        Self::PowerOff,
+        Self::SystemSettings,
+        Self::Protection,
+        Self::Terminal,
+        Self::Shell,
+        Self::Overwrite,
+        Self::Unclear,
+        Self::Unchecked,
+    ];
+
+    /// The one with this [`reason`](Self::reason).
+    pub(crate) fn of(reason: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|risk| risk.reason() == reason)
+    }
+
+    /// Whether a spoken yes can allow it, together with a number that only somebody at
+    /// the screen can read. What cannot be undone, costs money, opens an account or
+    /// takes away protection needs a hand at the computer.
+    pub(crate) const fn can_be_allowed_aloud(self) -> bool {
+        match self {
+            Self::Send
+            | Self::Close
+            | Self::SystemSettings
+            | Self::Overwrite
+            | Self::Unclear
+            | Self::Unchecked => true,
+            Self::Delete
+            | Self::Pay
+            | Self::Credentials
+            | Self::PowerOff
+            | Self::Protection
+            | Self::Terminal
+            | Self::Shell => false,
+        }
+    }
+
     /// Costs money, destroys something, reaches other people or changes the
     /// computer itself. Closing a window, saving a file and opening a terminal
     /// do not: whatever is typed there is a risk of its own.

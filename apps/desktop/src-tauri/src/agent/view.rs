@@ -1,21 +1,21 @@
-//! What the panel shows. Rust keeps it, and the page only draws it.
+//! What the agent and its card show of a task. Rust keeps it, and the pages only
+//! draw it.
 
 use std::{iter, sync::PoisonError};
 
 use serde::Serialize;
-use sky_core::{Deed, StepReport, is_a_bare_secret};
+use sky_core::{Deed, Language, StepReport, is_a_bare_secret};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Current, drawing};
-use crate::{history::Spent, panel, preferences::ModeName};
+use crate::{history::Spent, orb, panel, preferences::ModeName};
 
 const EVENT: &str = "task";
 /// Why words are not passed on, and what to do instead.
-const NOT_HERE: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself, then press “I have done it” in the Sky-Dev bar.";
-const NOT_AT_THIS_STEP: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself. If you are stuck, press “I need help”.";
+const NOT_HERE: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself, then say “done” or press “I have done it”.";
+const NOT_AT_THIS_STEP: &str = "Sky-Dev does not take passwords or codes. Enter it in the app itself. If you are stuck, say “help” or press “I need help”.";
 const NOT_ALONE: &str = "That looks like a password or a code, so Sky-Dev does not take it. Enter it in the app itself. If it is something else, say what to do with it.";
-const NOT_IN_WORDS: &str =
-    "You can only allow this with a button. Press one of the two buttons in the bar.";
+const NOT_IN_WORDS: &str = "That is not enough to allow it. Press one of the two buttons.";
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,8 +39,9 @@ pub struct View {
     result: Option<TaskResult>,
     /// There is something on the screen that the user can clear.
     marks: bool,
-    /// The bar is near the bottom of the display, so its cards are above it.
-    below: bool,
+    /// What Sky-Dev says about it by itself is in this language.
+    #[serde(skip)]
+    language: Language,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -88,9 +89,18 @@ pub struct Question {
 
 impl Question {
     /// Whether words answer it.
-    const fn is_for_words(&self) -> bool {
+    pub const fn is_for_words(&self) -> bool {
         self.permission.is_none() && self.theirs.is_none() && self.budget.is_none()
     }
+}
+
+/// What a click on the agent does while there is a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    Pauses,
+    GoesOn,
+    /// The user has done the step of a guide, or goes on where they are.
+    IsDone,
 }
 
 /// How sure Sky-Dev is that something is the user's alone.
@@ -123,6 +133,9 @@ pub struct Permission {
     pub seconds: u64,
     /// Nothing happens after a yes. The user is only shown how to do it.
     pub only_shows: bool,
+    /// Whoever says yes and this number has seen the question. `None` if only a
+    /// button allows it. It is never read out.
+    pub number: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -132,14 +145,14 @@ struct TaskResult {
 }
 
 impl View {
-    pub fn start(&mut self, request: &str, mode: ModeName) {
+    pub fn start(&mut self, request: &str, mode: ModeName, language: Language) {
         *self = Self {
             phase: Phase::Working,
             mode,
             request: request.to_owned(),
             wish: request.to_owned(),
             activity: "Starting…".to_owned(),
-            below: self.below,
+            language,
             ..Self::default()
         };
     }
@@ -218,10 +231,32 @@ impl View {
         question.is_some_and(Question::is_for_words)
     }
 
-    /// Whether the user is asked something that only a button answers.
-    pub fn needs_a_button(&self) -> bool {
-        let question = self.question.as_ref();
-        question.is_some_and(|open| !open.is_for_words())
+    /// What the user is asked right now.
+    pub const fn question(&self) -> Option<&Question> {
+        self.question.as_ref()
+    }
+
+    /// Whether Sky-Dev is at work by itself, or shows the user something, and is not
+    /// talking with them.
+    pub fn is_at_work(&self) -> bool {
+        self.is_running() && self.question.is_none()
+    }
+
+    const fn is_running(&self) -> bool {
+        matches!(self.phase, Phase::Working | Phase::YourTurn | Phase::Paused)
+    }
+
+    /// What a click on the agent does to a task. `None` if there is none.
+    pub fn after_a_click(&self) -> Option<Click> {
+        match self.phase {
+            Phase::Idle | Phase::Ended => None,
+            // They look at the question, and nothing happens until they answer.
+            Phase::Paused => Some(Click::GoesOn),
+            _ if self.question.is_some() => Some(Click::Pauses),
+            Phase::YourTurn => Some(Click::IsDone),
+            Phase::Working if self.away => Some(Click::IsDone),
+            Phase::Working => Some(Click::Pauses),
+        }
     }
 
     pub fn end(&mut self, worked: bool, text: String) {
@@ -276,6 +311,11 @@ impl View {
 
     pub fn is_their_turn(&self) -> bool {
         self.phase == Phase::YourTurn
+    }
+
+    /// Whether this task is to show something, also if it is over.
+    pub fn is_a_guide(&self) -> bool {
+        self.mode == ModeName::Guide && self.phase != Phase::Idle
     }
 
     /// Whether a guide is under way, and nothing else is asked of the user. It
@@ -341,7 +381,7 @@ impl View {
     /// warning that it did not have before.
     pub fn add_step(&mut self, report: &StepReport) -> bool {
         let caution = if self.mode == ModeName::Guide {
-            drawing::caution(report)
+            drawing::caution(report, self.language)
         } else if report.for_the_user {
             Some("Sky-Dev would leave this to you.".to_owned())
         } else {
@@ -444,23 +484,23 @@ pub fn set_marks(app: &AppHandle, marks: bool) {
     }
 }
 
-/// Whether the bar is near the bottom of its display.
-pub fn set_below(app: &AppHandle, below: bool) {
-    if read(app, |view| view.below) != below {
-        update(app, |view| view.below = below);
-    }
-}
-
-/// Changes what the panel shows.
+/// Changes what the agent and its card show.
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut View)) {
     let current = app.state::<Current>();
-    let view = {
+    let (view, moves) = {
         let mut view = current.view.lock().unwrap_or_else(PoisonError::into_inner);
+        let was_at_work = view.is_at_work();
         change(&mut view);
-        view.clone()
+        (view.clone(), was_at_work != view.is_at_work())
     };
-    if let Err(error) = app.emit_to(panel::LABEL, EVENT, view) {
-        tracing::error!(%error, "could not update the panel");
+    for label in [orb::LABEL, panel::LABEL] {
+        if let Err(error) = app.emit_to(label, EVENT, &view) {
+            tracing::error!(%error, label, "could not show how the task goes");
+        }
+    }
+    // It works from the corner, and talks in the middle.
+    if moves {
+        orb::settle(app);
     }
 }
 
@@ -475,6 +515,10 @@ mod tests {
     use sky_core::{Annotation, Shape};
 
     use super::*;
+
+    fn start(view: &mut View, request: &str, mode: ModeName) {
+        view.start(request, mode, Language::English);
+    }
 
     fn report(number: u32, would_ask: Option<&'static str>) -> StepReport {
         StepReport {
@@ -494,7 +538,7 @@ mod tests {
     #[test]
     fn a_guide_waits_for_the_user_and_says_what_to_do() {
         let mut view = View::default();
-        view.start("How do I send it?", ModeName::Guide);
+        start(&mut view, "How do I send it?", ModeName::Guide);
         assert!(!view.add_step(&report(1, None)));
         assert_eq!(view.your_turn().as_deref(), Some("Schicke sie ab."));
         assert!(view.is_their_turn() && view.guides());
@@ -557,7 +601,7 @@ mod tests {
             ..report(1, would_ask)
         };
         let mut view = View::default();
-        view.start("How do I send it?", ModeName::Guide);
+        start(&mut view, "How do I send it?", ModeName::Guide);
         view.add_step(&explains("From before.", None));
         view.add_step(&report(1, None));
         for text in ["Up here.", "It is blue."] {
@@ -582,7 +626,7 @@ mod tests {
     #[test]
     fn what_was_said_later_belongs_to_the_wish() {
         let mut view = View::default();
-        view.start("Share it with Ana", ModeName::Guide);
+        start(&mut view, "Share it with Ana", ModeName::Guide);
         view.change("Not Ana, Bob");
         assert_eq!(view.wish(), "Share it with Ana\nThen: Not Ana, Bob");
         view.ask(Question {
@@ -594,14 +638,14 @@ mod tests {
         });
         view.add_answer("From work");
         assert!(view.wish().ends_with("Bob\n(Asked: Which Bob?) From work"));
-        view.start("Something else", ModeName::Guide);
+        start(&mut view, "Something else", ModeName::Guide);
         assert_eq!(view.wish(), "Something else");
     }
 
     #[test]
     fn words_go_where_they_belong() {
         let mut view = View::default();
-        view.start("Sign in", ModeName::Control);
+        start(&mut view, "Sign in", ModeName::Control);
         assert_eq!(view.takes_words_as("yes"), Words::Change);
         assert!(!view.is_asking());
         let question = Question {
@@ -613,7 +657,7 @@ mod tests {
         };
         view.ask(question.clone());
         assert_eq!(view.takes_words_as("Yes"), Words::Answer(7));
-        assert!(view.is_asking() && !view.needs_a_button());
+        assert!(view.is_asking());
         // What is typed now may be the password.
         for theirs in [Theirs::Surely, Theirs::Perhaps] {
             view.ask(Question {
@@ -622,7 +666,7 @@ mod tests {
                 ..question.clone()
             });
             assert_eq!(view.takes_words_as("yes"), Words::Refused(NOT_HERE));
-            assert!(!view.is_asking() && view.needs_a_button());
+            assert!(!view.is_asking() && view.question().is_some());
             // Only if it was never certain, the user can say that it is none.
             view.is_no_secret(7);
             let answers = theirs == Theirs::Perhaps;
@@ -634,10 +678,11 @@ mod tests {
                 reason: String::new(),
                 seconds: 30,
                 only_shows: false,
+                number: None,
             }),
             ..question
         });
-        assert!(!view.is_asking() && view.needs_a_button());
+        assert!(!view.is_asking() && view.question().is_some());
         for yes in [
             "Yes",
             "Okay, allow!",
@@ -668,7 +713,7 @@ mod tests {
     #[test]
     fn a_password_is_not_taken_at_its_own_step() {
         let mut view = View::default();
-        view.start("How do I sign in?", ModeName::Guide);
+        start(&mut view, "How do I sign in?", ModeName::Guide);
         let password = StepReport {
             for_the_user: true,
             ..report(1, None)
@@ -693,7 +738,7 @@ mod tests {
     #[test]
     fn a_yes_with_a_button_belongs_to_the_wish() {
         let mut view = View::default();
-        view.start("Sign up for it", ModeName::Guide);
+        start(&mut view, "Sign up for it", ModeName::Guide);
         let question = Question {
             id: 7,
             text: "Should Chrome save the password?".to_owned(),
@@ -717,7 +762,7 @@ mod tests {
     #[test]
     fn a_guide_that_waits_elsewhere_can_go_on_there() {
         let mut view = View::default();
-        view.start("How do I send it?", ModeName::Guide);
+        start(&mut view, "How do I send it?", ModeName::Guide);
         view.set_away();
         assert!(view.away && view.activity.contains("Go on here"));
         view.set_activity("Looking at the screen…");
@@ -737,10 +782,56 @@ mod tests {
     #[test]
     fn a_preview_says_what_sky_dev_would_do() {
         let mut view = View::default();
-        view.start("Send it", ModeName::Preview);
+        start(&mut view, "Send it", ModeName::Preview);
         assert!(!view.guides());
         view.add_step(&report(1, Some("this may send or publish something")));
         let caution = view.steps[0].caution.as_deref().unwrap();
         assert!(caution.contains("would ask you first"), "{caution}");
+    }
+
+    #[test]
+    fn what_sky_dev_says_by_itself_is_in_the_chosen_language() {
+        for (language, begins) in [
+            (Language::Hindi, "ध्यान दीजिए"),
+            (Language::Kannada, "ಎಚ್ಚರಿಕೆ"),
+        ] {
+            let mut view = View::default();
+            view.start("…", ModeName::Guide, language);
+            view.add_step(&report(1, Some("this may send or publish something")));
+            let said = view.step_aloud().unwrap();
+            assert!(said.starts_with(begins), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_click_does_what_makes_sense_right_now() {
+        let mut view = View::default();
+        assert_eq!(view.after_a_click(), None);
+        start(&mut view, "How do I send it?", ModeName::Guide);
+        assert!(view.is_at_work());
+        assert_eq!(view.after_a_click(), Some(Click::Pauses));
+        view.pause(false);
+        assert_eq!(view.after_a_click(), Some(Click::GoesOn));
+        view.resume();
+        view.add_step(&report(1, None));
+        view.your_turn();
+        assert_eq!(view.after_a_click(), Some(Click::IsDone));
+        view.set_away();
+        assert_eq!(view.after_a_click(), Some(Click::IsDone));
+        view.ask(Question {
+            id: 1,
+            text: "Which Ana?".to_owned(),
+            permission: None,
+            theirs: None,
+            budget: None,
+        });
+        // It talks with them now.
+        assert!(!view.is_at_work());
+        assert_eq!(view.after_a_click(), Some(Click::Pauses));
+        assert!(view.is_a_guide());
+        view.end(true, "Done".to_owned());
+        assert_eq!(view.after_a_click(), None);
+        // "Do it for me" is about this one.
+        assert!(view.is_a_guide() && !view.is_at_work());
     }
 }

@@ -16,15 +16,12 @@ use crate::{Whisper, WhisperError, sound, text};
 /// downloaded.
 pub struct LocalTranscriber {
     whisper: Arc<Whisper>,
-    /// `None` if the model has to find it out, which takes it twice as long.
-    language: Option<String>,
 }
 
 impl LocalTranscriber {
-    /// `language` is one of the codes in [`languages`](crate::languages).
     #[must_use]
-    pub const fn new(whisper: Arc<Whisper>, language: Option<String>) -> Self {
-        Self { whisper, language }
+    pub const fn new(whisper: Arc<Whisper>) -> Self {
+        Self { whisper }
     }
 
     /// Loads a model, so that the first sentence does not have to wait for it.
@@ -57,9 +54,12 @@ impl Drop for End {
 
 #[async_trait::async_trait]
 impl Transcriber for LocalTranscriber {
+    /// `language` is one of the codes in [`languages`](crate::languages).
+    /// Without it, the model takes twice as long.
     async fn transcribe(
         &self,
         model: &str,
+        language: Option<&str>,
         wav: &[u8],
         cancel: &CancellationToken,
     ) -> Result<Transcript> {
@@ -75,7 +75,7 @@ impl Transcriber for LocalTranscriber {
 
         let stop = Arc::new(AtomicBool::new(false));
         let _end = End(Arc::clone(&stop));
-        let (whisper, language) = (Arc::clone(&self.whisper), self.language.clone());
+        let (whisper, language) = (Arc::clone(&self.whisper), language.map(str::to_owned));
         let work = tokio::task::spawn_blocking(move || {
             let heard = whisper.hear(model, &sound, language.as_deref(), &stop);
             // Here, because nobody may be waiting for the text any more. The

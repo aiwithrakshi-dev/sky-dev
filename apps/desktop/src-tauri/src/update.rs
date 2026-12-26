@@ -22,6 +22,7 @@ use crate::{
     panel,
     preferences::Preferences,
     tray,
+    voice::{self, Woken},
 };
 
 /// Looks for a newer version right after the start, and installs it. Whoever
@@ -55,7 +56,7 @@ struct State {
     put_off: Option<PutOff>,
 }
 
-/// A version that the bar does not offer for a day.
+/// A version that the card does not offer for a day.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PutOff {
     version: String,
@@ -175,7 +176,7 @@ pub fn has_just_updated(app: &AppHandle) -> bool {
     installs
 }
 
-/// The version that the bar offers.
+/// The version that the card offers.
 pub fn offered(app: &AppHandle) -> Option<String> {
     let state = state(app);
     let version = &state.found.as_ref()?.version;
@@ -184,7 +185,7 @@ pub fn offered(app: &AppHandle) -> Option<String> {
     (!is_put_off).then(|| version.clone())
 }
 
-/// The user has chosen it in the menu of the tray icon. So the bar shows it, whatever
+/// The user has chosen it in the menu of the tray icon. So the card shows it, whatever
 /// else is there.
 pub fn offer_now(app: &AppHandle) {
     state(app).put_off = None;
@@ -192,9 +193,9 @@ pub fn offer_now(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let _ = remember(&own, |remembered| remembered.put_off = None).await;
     });
-    panel::show(app);
+    voice::wake(app, Woken::ByHand);
     if let Err(error) = app.emit_to(panel::LABEL, ASKED_EVENT, ()) {
-        tracing::warn!(%error, "could not tell the bar to offer the update");
+        tracing::warn!(%error, "could not tell the card to offer the update");
     }
 }
 

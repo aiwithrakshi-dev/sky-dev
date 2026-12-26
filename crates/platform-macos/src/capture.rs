@@ -34,8 +34,8 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType, SCWindow,
 };
 use sky_platform::{
-    Capture, Display, Frame, Layer, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, Part, PlatformError,
-    Rect, Result, Scene, WindowId, is_hidden_by_names, sees_one_app,
+    Capture, Display, Frame, Layer, MARKS_TITLE, ORB_TITLE, OVERLAY_TITLE, PANEL_TITLE, Part,
+    PlatformError, Rect, Result, Scene, WindowId, is_hidden_by_names, sees_one_app,
 };
 
 use crate::{
@@ -335,7 +335,7 @@ fn filter(
                 let app = window.owningApplication();
                 app.is_some_and(|app| u32::try_from(app.processID()) == Ok(own_id))
                     && window.title().is_some_and(|title| {
-                        [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE]
+                        [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE, ORB_TITLE]
                             .contains(&title.to_string().as_str())
                     })
             })

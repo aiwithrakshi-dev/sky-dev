@@ -5,7 +5,6 @@ import { Access } from "./Access";
 import { openPanel } from "./ipc";
 import { button } from "./ui";
 import { useChoices } from "./useChoices";
-import { VoiceSettings } from "./VoiceSettings";
 import { Working } from "./Working";
 
 interface Props {
@@ -27,15 +26,14 @@ export function General({ licencesButton, onLicences }: Props) {
         task, and it does it for you, or shows you how to do it.
       </p>
       <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-        To begin, open Models and connect your AI provider. Doctor tests whether Sky-Dev works on
-        this computer.
+        To begin, open Models and connect your AI provider. Under Voice you give Sky-Dev its name,
+        its voice and its language. Doctor tests whether it works on this computer.
       </p>
       <button type="button" className={`${button} mt-4`} onClick={() => void openPanel()}>
         Ask Sky-Dev
       </button>
       <Access />
       <Working choices={choices} outcome={outcome} save={save} />
-      <VoiceSettings />
       <About
         choices={choices}
         save={save}

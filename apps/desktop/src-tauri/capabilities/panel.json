@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "panel",
-  "description": "The command panel, where the user gives tasks and permission",
+  "description": "The card of the agent, where the user gives permission and can type",
   "windows": [
     "panel"
   ],
@@ -10,12 +10,11 @@
     "allow-allow-microphone",
     "allow-answer",
     "allow-clear-marks",
-    "allow-continue-task",
+    "allow-close-agent",
     "allow-did-it",
     "allow-do-it-for-me",
     "allow-doctor-status",
     "allow-fit-panel",
-    "allow-hide-panel",
     "allow-install-update",
     "allow-listen",
     "allow-need-help",
@@ -24,16 +23,11 @@
     "allow-pause-task",
     "allow-put-off-update",
     "allow-request-permission",
-    "allow-set-mode",
     "allow-show-again",
     "allow-start-task",
-    "allow-stop-listening",
-    "allow-stop-speaking",
-    "allow-stop-task",
     "allow-tell-task",
     "allow-update-status",
     "core:event:allow-listen",
-    "core:event:allow-unlisten",
-    "core:window:allow-start-dragging"
+    "core:event:allow-unlisten"
   ]
 }

@@ -80,7 +80,7 @@ export function Doctor() {
         <Check
           {...check}
           title="Talk shortcut"
-          description={`Press Test, then hold ${talk ?? "your talk shortcut"} for a moment and let go. You can change it under General.`}
+          description={`Press Test, then hold ${talk ?? "your talk shortcut"} for a moment and let go. You can change it under Voice.`}
           // Whatever is saved at that moment.
           run={async () => checkShortcut((await getVoiceStatus()).shortcut)}
         />

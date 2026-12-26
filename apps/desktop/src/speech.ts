@@ -11,3 +11,7 @@ export function whereSoundGoes(provider: string | null, here: boolean) {
     ? `What you say goes to ${provider}, which turns it into text.`
     : "In Settings you choose who turns what you say into text: a provider, or this computer by itself.";
 }
+
+/** The one time when the microphone is on and nobody talks to Sky-Dev. */
+export const LISTENS_FOR_NAME =
+  "Once you switch on that it opens by its name, it also listens for that name all the time. That happens on this computer only.";

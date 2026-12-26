@@ -1,5 +1,6 @@
 use std::{
     net::IpAddr,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -15,14 +16,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Decider, Decision, Input, ModelInfo, Planner, ProviderError, ProviderId, Question, Reply,
-    Request, Result, Transcriber, Transcript, Turn,
+    Request, Result, Spoken, Transcriber, Transcript, Turn, Usage, VoiceInfo,
     anthropic::{self, MessageDecoder},
     chat::{self, ChatDecoder},
+    elevenlabs,
     openai::{self, ResponseDecoder},
     speech,
     sse::EventSplitter,
     types::Timing,
-    wire::{Decoder, text},
+    wire::{Decoder, shorten, text},
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -38,6 +40,11 @@ const LONGEST_WAIT: Duration = Duration::from_secs(20);
 const SPEECH_TIME: Duration = Duration::from_secs(45);
 /// A server of the user's own may first have to load the model from disk.
 const LOCAL_SPEECH_TIME: Duration = Duration::from_secs(120);
+/// Someone is waiting for a voice. It begins within a second, and if it
+/// stops for this long, it does not go on.
+const VOICE_SILENCE: Duration = Duration::from_secs(20);
+/// A hundred voices each. Nobody looks through more than a thousand.
+const VOICE_PAGES: usize = 10;
 /// Enough to think briefly before a one-word answer.
 const DECISION_TOKENS: u32 = 2000;
 const LONGEST_REASON: usize = 200;
@@ -51,6 +58,9 @@ pub struct Client {
     local: bool,
     headers: HeaderMap,
     key: Option<SecretString>,
+    /// Which of ElevenLabs' models speaks, once that is known. Not every
+    /// account can use the first one.
+    speaker: AtomicUsize,
 }
 
 /// What goes along with a request.
@@ -72,6 +82,7 @@ impl Client {
             ProviderId::Anthropic => anthropic::BASE_URL,
             ProviderId::OpenAi => openai::BASE_URL,
             ProviderId::OpenRouter => chat::OPENROUTER_URL,
+            ProviderId::ElevenLabs => elevenlabs::BASE_URL,
             ProviderId::Compatible => "",
         };
         let base = parse_address(address.unwrap_or(default))?;
@@ -96,40 +107,48 @@ impl Client {
             local,
             headers: headers(provider, key.as_ref())?,
             key,
+            speaker: AtomicUsize::new(0),
         })
     }
 
     /// Lists the models, which also proves that the address and key work.
     pub async fn models(&self, cancel: &CancellationToken) -> Result<Vec<ModelInfo>> {
         or_cancelled(cancel, async {
-            let path = match self.provider {
-                ProviderId::Anthropic => anthropic::MODELS_PATH,
+            type Read = fn(&Value) -> Vec<ModelInfo>;
+            let (path, read): (&str, Read) = match self.provider {
+                ProviderId::Anthropic => (anthropic::MODELS_PATH, anthropic::models),
                 ProviderId::OpenRouter => {
                     self.send(chat::OPENROUTER_KEY_PATH, Content::Nothing)
                         .await?;
-                    "models"
+                    ("models", chat::models)
                 }
-                ProviderId::OpenAi | ProviderId::Compatible => "models",
+                ProviderId::ElevenLabs => return self.elevenlabs_models().await,
+                ProviderId::OpenAi => ("models", openai::models),
+                ProviderId::Compatible => ("models", chat::models),
             };
-            let response = match self.send(path, Content::Nothing).await {
+            let body = match self.get(path).await {
                 // The server is there, but this is not where its models are.
                 Err(ProviderError::NoSuchModel) => return Err(ProviderError::Unreadable),
                 other => other?,
             };
-            let body: Value = response
-                .json()
-                .await
-                .map_err(|_| ProviderError::Unreadable)?;
             if !body["data"].is_array() {
                 return Err(ProviderError::Unreadable);
             }
-            Ok(match self.provider {
-                ProviderId::Anthropic => anthropic::models(&body),
-                ProviderId::OpenAi => openai::models(&body),
-                ProviderId::OpenRouter | ProviderId::Compatible => chat::models(&body),
-            })
+            Ok(read(&body))
         })
         .await
+    }
+
+    /// The models are always the same ones. Asking for them proves the key.
+    async fn elevenlabs_models(&self) -> Result<Vec<ModelInfo>> {
+        match self.get(elevenlabs::MODELS_PATH).await {
+            Ok(body) if body.is_array() => Ok(elevenlabs::models()),
+            Ok(_) => Err(ProviderError::Unreadable),
+            // A key that may only speak is a good key, and is refused in
+            // another way than a wrong one.
+            Err(ProviderError::KeyMayNot(_)) => Ok(elevenlabs::models()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Lists the models that turn speech into text. A provider without any
@@ -145,12 +164,7 @@ impl Client {
             }
             ProviderId::OpenRouter => {
                 or_cancelled(cancel, async {
-                    let body: Value = self
-                        .send(speech::OPENROUTER_MODELS_PATH, Content::Nothing)
-                        .await?
-                        .json()
-                        .await
-                        .map_err(|_| ProviderError::Unreadable)?;
+                    let body = self.get(speech::OPENROUTER_MODELS_PATH).await?;
                     if !body["data"].is_array() {
                         return Err(ProviderError::Unreadable);
                     }
@@ -158,22 +172,139 @@ impl Client {
                 })
                 .await
             }
+            // Its list only has the models that speak.
+            ProviderId::ElevenLabs => Ok(elevenlabs::hearing_models()),
             // A server of the user's own does not say what its models are for.
             ProviderId::Compatible => self.models(cancel).await,
         }
     }
 
-    async fn hear(&self, model: &str, wav: &[u8]) -> Result<Transcript> {
+    /// The voices in the user's account. Only for ElevenLabs.
+    pub async fn voices(&self, cancel: &CancellationToken) -> Result<Vec<VoiceInfo>> {
+        self.only_elevenlabs()?;
+        or_cancelled(cancel, async {
+            let mut voices = Vec::new();
+            let mut address = elevenlabs::VOICES_PATH.to_owned();
+            for _ in 0..VOICE_PAGES {
+                let body = self.get(&address).await?;
+                if !body["voices"].is_array() {
+                    return Err(ProviderError::Unreadable);
+                }
+                voices.extend(elevenlabs::voices(&body));
+                let Some(next) = elevenlabs::next_page(&body) else {
+                    break;
+                };
+                let mut url = self.address(elevenlabs::VOICES_PATH)?;
+                url.query_pairs_mut().append_pair("next_page_token", next);
+                address = url.into();
+            }
+            Ok(voices)
+        })
+        .await
+    }
+
+    /// What a voice is called. `None` if the key may not know, although it
+    /// may be allowed to speak with the voice. Only for ElevenLabs.
+    pub async fn voice_name(
+        &self,
+        voice: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>> {
+        self.only_elevenlabs()?;
+        let path = format!("v1/voices/{}", elevenlabs::voice_id(voice)?);
+        match or_cancelled(cancel, self.get(&path)).await {
+            Ok(body) => Ok(elevenlabs::voice_name(&body)),
+            Err(ProviderError::KeyMayNot(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Says a text in `language`, which is "en", "hi" or "kn". The text has to
+    /// be in that language already. `on_sound` gets the samples as they
+    /// arrive, one channel at 24 kHz. After an error, it may have got the
+    /// beginning. Only for ElevenLabs.
+    ///
+    /// Keep the client: it remembers which model the account can use.
+    pub async fn speak(
+        &self,
+        voice: &str,
+        language: &str,
+        text: &str,
+        on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
+        cancel: &CancellationToken,
+    ) -> Result<Spoken> {
+        self.only_elevenlabs()?;
+        let path = elevenlabs::speak_path(voice)?;
+        let text = elevenlabs::without_directions(text);
+        or_cancelled(cancel, self.say(&path, language, &text, on_sound)).await
+    }
+
+    /// Goes through the models until one speaks.
+    async fn say(
+        &self,
+        path: &str,
+        language: &str,
+        text: &str,
+        on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
+    ) -> Result<Spoken> {
+        let known = self.speaker.load(Ordering::Relaxed);
+        for (place, model) in elevenlabs::SPEAKING.iter().enumerate().skip(known) {
+            if !model.languages.contains(&language) {
+                continue;
+            }
+            if text.is_empty() {
+                return Ok(Spoken {
+                    model: model.id,
+                    characters: Some(0),
+                    usage: Usage {
+                        reported_cost: Some(0.0),
+                        ..Usage::default()
+                    },
+                    timing: Timing::default(),
+                });
+            }
+            let start = Instant::now();
+            let body = elevenlabs::speak_body(model, language, text);
+            match before_silence(self.send(path, Content::Json(&body))).await {
+                Ok(response) => {
+                    self.speaker.store(place, Ordering::Relaxed);
+                    return play(response, model, text, start, on_sound).await;
+                }
+                Err(error) if elevenlabs::refuses_model(&error, model) => {
+                    tracing::warn!(model = model.id, %error, "trying the next model that speaks");
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        // The account may have changed. Next time, all of them get a chance.
+        self.speaker.store(0, Ordering::Relaxed);
+        Err(ProviderError::NoVoice(NO_SPEAKER.to_owned()))
+    }
+
+    /// No other provider has voices that Sky-Dev uses.
+    fn only_elevenlabs(&self) -> Result<()> {
+        if self.provider == ProviderId::ElevenLabs {
+            Ok(())
+        } else {
+            Err(ProviderError::NoVoice(NO_VOICES.to_owned()))
+        }
+    }
+
+    async fn hear(&self, model: &str, language: Option<&str>, wav: &[u8]) -> Result<Transcript> {
         let start = Instant::now();
         let response = match self.provider {
             ProviderId::Anthropic => return Err(ProviderError::NoSpeech),
             ProviderId::OpenRouter => {
-                let body = speech::openrouter_body(model, wav);
+                let body = speech::openrouter_body(model, language, wav);
                 self.send(speech::PATH, Content::Json(&body)).await
             }
             ProviderId::OpenAi | ProviderId::Compatible => {
-                let form = speech::form(model, wav);
+                let form = speech::openai_form(self.provider, model, language, wav);
                 self.send(speech::PATH, Content::Form(&form)).await
+            }
+            ProviderId::ElevenLabs => {
+                let form = elevenlabs::hear_form(model, language, wav);
+                self.send(elevenlabs::HEAR_PATH, Content::Form(&form)).await
             }
         };
         let response = match response {
@@ -191,7 +322,10 @@ impl Client {
                 ProviderError::Unreadable
             }
         })?;
-        let (text, usage) = speech::transcript(&body)?;
+        let (text, mut usage) = speech::transcript(&body)?;
+        if self.provider == ProviderId::ElevenLabs {
+            usage.reported_cost = elevenlabs::hearing_cost(&body, wav);
+        }
         Ok(Transcript {
             text,
             usage,
@@ -223,6 +357,8 @@ impl Client {
                 chat::body(self.provider, request),
                 Box::new(ChatDecoder::new(self.provider)),
             ),
+            // None of its models can do this.
+            ProviderId::ElevenLabs => return Err(ProviderError::NoSuchModel),
         };
 
         let start = Instant::now();
@@ -231,15 +367,7 @@ impl Client {
         let mut splitter = EventSplitter::default();
         let mut complete = false;
         // Not sent again from here on: the user may have seen part of it.
-        while !complete
-            && let Some(bytes) = response.chunk().await.map_err(|error| {
-                if error.is_timeout() {
-                    ProviderError::TimedOut
-                } else {
-                    ProviderError::Interrupted
-                }
-            })?
-        {
+        while !complete && let Some(bytes) = response.chunk().await.map_err(cut_off)? {
             first.get_or_insert_with(|| start.elapsed());
             for data in splitter.push(&bytes) {
                 if data == "[DONE]" {
@@ -265,12 +393,21 @@ impl Client {
         Ok(reply)
     }
 
+    /// Asks for something that comes as JSON.
+    async fn get(&self, path: &str) -> Result<Value> {
+        let response = self.send(path, Content::Nothing).await?;
+        response.json().await.map_err(|_| ProviderError::Unreadable)
+    }
+
+    fn address(&self, path: &str) -> Result<Url> {
+        self.base
+            .join(path)
+            .map_err(|_| ProviderError::BadAddress(BAD_ADDRESS))
+    }
+
     /// Sends a request, again if that can help, until it is accepted.
     async fn send(&self, path: &str, content: Content<'_>) -> Result<Response> {
-        let url = self
-            .base
-            .join(path)
-            .map_err(|_| ProviderError::BadAddress(BAD_ADDRESS))?;
+        let url = self.address(path)?;
         let mut attempt = 0;
         loop {
             let request = match content {
@@ -317,12 +454,14 @@ impl Client {
             .and_then(|seconds| seconds.parse().ok())
             .map(Duration::from_secs);
 
+        let path = response.url().path().to_owned();
         // Proxies and local servers may answer with something else.
         let body = response.json().await.unwrap_or(Value::Null);
         let error = match self.provider {
             ProviderId::Anthropic => anthropic::error(status, &body),
             ProviderId::OpenAi => openai::error(status, &body),
             ProviderId::OpenRouter | ProviderId::Compatible => chat::error(status, &body),
+            ProviderId::ElevenLabs => elevenlabs::error(status, &body, &path),
         };
         let error = match error {
             ProviderError::RateLimited { .. } => ProviderError::RateLimited { wait },
@@ -339,11 +478,7 @@ impl Client {
         if let Some(key) = &self.key {
             reason = reason.replace(key.expose_secret(), "[key]");
         }
-        if let Some((end, _)) = reason.char_indices().nth(LONGEST_REASON) {
-            reason.truncate(end);
-            reason.push('…');
-        }
-        ProviderError::Rejected(reason)
+        ProviderError::Rejected(shorten(reason, LONGEST_REASON))
     }
 }
 
@@ -403,6 +538,7 @@ impl Transcriber for Client {
     async fn transcribe(
         &self,
         model: &str,
+        language: Option<&str>,
         wav: &[u8],
         cancel: &CancellationToken,
     ) -> Result<Transcript> {
@@ -412,11 +548,71 @@ impl Transcriber for Client {
             SPEECH_TIME
         };
         or_cancelled(cancel, async {
-            timeout(patience, self.hear(model, wav))
+            timeout(patience, self.hear(model, language, wav))
                 .await
                 .unwrap_or(Err(ProviderError::TimedOut))
         })
         .await
+    }
+}
+
+const NO_VOICES: &str =
+    "Only ElevenLabs has voices for Sky-Dev. Add its key in Settings, under Voice.";
+const NO_SPEAKER: &str = "Your ElevenLabs account cannot use any of the models that speak this language. Look at your plan on ElevenLabs' website, or choose your computer's voice in Settings, under Voice.";
+
+/// Hands on what is said while it arrives.
+async fn play(
+    mut response: Response,
+    model: &elevenlabs::SpeakingModel,
+    text: &str,
+    start: Instant,
+    on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
+) -> Result<Spoken> {
+    let header = |name: &str| response.headers().get(name)?.to_str().ok();
+    if !elevenlabs::is_sound(header(CONTENT_TYPE.as_str())) {
+        return Err(ProviderError::Unreadable);
+    }
+    let billed = elevenlabs::billed(header(elevenlabs::BILLED));
+
+    let mut first = None;
+    let mut samples = elevenlabs::Samples::default();
+    // Not sent again from here on: the user may have heard part of it.
+    while let Some(bytes) =
+        before_silence(async { response.chunk().await.map_err(cut_off) }).await?
+    {
+        let sound = samples.join(&bytes);
+        if !sound.is_empty() {
+            first.get_or_insert_with(|| start.elapsed());
+            on_sound(sound);
+        }
+    }
+    Ok(Spoken {
+        model: model.id,
+        characters: billed.map(|credits| credits.round() as u64),
+        usage: Usage {
+            reported_cost: Some(elevenlabs::speaking_cost(billed, model, text)),
+            ..Usage::default()
+        },
+        timing: Timing {
+            // Without any sound, nothing was said.
+            first: first.ok_or(ProviderError::Unreadable)?,
+            total: start.elapsed(),
+        },
+    })
+}
+
+async fn before_silence<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(VOICE_SILENCE, work)
+        .await
+        .unwrap_or(Err(ProviderError::TimedOut))
+}
+
+/// Why a reply ends too soon.
+fn cut_off(error: reqwest::Error) -> ProviderError {
+    if error.is_timeout() {
+        ProviderError::TimedOut
+    } else {
+        ProviderError::Interrupted
     }
 }
 
@@ -449,11 +645,17 @@ fn headers(provider: ProviderId, key: Option<&SecretString>) -> Result<HeaderMap
         value.set_sensitive(true);
         Ok(value)
     };
-    if provider == ProviderId::Anthropic {
-        headers.insert("x-api-key", secret(key.expose_secret())?);
-    } else {
-        let value = format!("Bearer {}", key.expose_secret());
-        headers.insert(AUTHORIZATION, secret(&value)?);
+    match provider {
+        ProviderId::Anthropic => {
+            headers.insert("x-api-key", secret(key.expose_secret())?);
+        }
+        ProviderId::ElevenLabs => {
+            headers.insert("xi-api-key", secret(key.expose_secret())?);
+        }
+        ProviderId::OpenAi | ProviderId::OpenRouter | ProviderId::Compatible => {
+            let value = format!("Bearer {}", key.expose_secret());
+            headers.insert(AUTHORIZATION, secret(&value)?);
+        }
     }
     Ok(headers)
 }

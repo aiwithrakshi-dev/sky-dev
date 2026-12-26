@@ -31,10 +31,14 @@ async fn speech_becomes_text() {
     let words = setting("SKY_WHISPER_WORDS").to_lowercase();
     let never = CancellationToken::new();
 
-    let english = LocalTranscriber::new(Arc::clone(&whisper), Some("en".to_owned()));
+    let transcriber = LocalTranscriber::new(Arc::clone(&whisper));
+    let english = Some("en");
     // The first time includes reading and checking the model.
     for time in ["first", "second"] {
-        let heard = english.transcribe("tiny", &speech, &never).await.unwrap();
+        let heard = transcriber
+            .transcribe("tiny", english, &speech, &never)
+            .await
+            .unwrap();
         println!(
             "the {time} time took {:?}: {}",
             heard.timing.total, heard.text
@@ -49,8 +53,10 @@ async fn speech_becomes_text() {
         }
     }
 
-    let any = LocalTranscriber::new(Arc::clone(&whisper), None);
-    let heard = any.transcribe("tiny", &speech, &never).await.unwrap();
+    let heard = transcriber
+        .transcribe("tiny", None, &speech, &never)
+        .await
+        .unwrap();
     println!(
         "finding out the language took {:?}: {}",
         heard.timing.total, heard.text
@@ -59,20 +65,26 @@ async fn speech_becomes_text() {
     assert!(languages().len() > 90);
 
     // Silence is nothing, and not "Thank you."
-    let tone = english
-        .transcribe("tiny", &sky_voice::test_sound(), &never)
+    let tone = transcriber
+        .transcribe("tiny", english, &sky_voice::test_sound(), &never)
         .await
         .unwrap();
     println!("a plain tone: “{}”", tone.text);
 
     // Stopping works in the middle of a calculation.
     let cancel = CancellationToken::new();
-    let (stopped, ()) = tokio::join!(english.transcribe("tiny", &speech, &cancel), async {
-        sleep(Duration::from_millis(5)).await;
-        cancel.cancel();
-    });
+    let (stopped, ()) = tokio::join!(
+        transcriber.transcribe("tiny", english, &speech, &cancel),
+        async {
+            sleep(Duration::from_millis(5)).await;
+            cancel.cancel();
+        }
+    );
     assert_eq!(stopped.unwrap_err(), ProviderError::Cancelled);
     // And the engine can be used again after that.
-    let again = english.transcribe("tiny", &speech, &never).await.unwrap();
+    let again = transcriber
+        .transcribe("tiny", english, &speech, &never)
+        .await
+        .unwrap();
     assert!(!again.text.is_empty());
 }

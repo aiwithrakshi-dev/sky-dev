@@ -1,20 +1,22 @@
 //! The Sky-Dev desktop shell: tray icon, windows, logging and Doctor.
 
 mod agent;
-mod bar_place;
 mod commands;
 mod doctor;
 mod history;
 mod logging;
 mod models;
+mod orb;
 mod overlay;
 mod panel;
+mod places;
 mod platform;
 mod preferences;
 mod settings_window;
 mod tray;
 mod update;
 mod voice;
+mod windows;
 
 use models::Models;
 pub use models::{FORGET_KEYS, forget_keys};
@@ -51,7 +53,9 @@ pub fn run() -> tauri::Result<()> {
         .manage(doctor::TestPageState::default())
         .manage(overlay::Painted::default())
         .manage(agent::Current::default())
+        .manage(agent::talk::Conversation::default())
         .manage(agent::marks::Marks::default())
+        .manage(orb::Orb::default())
         .manage(voice::Voice::default())
         .manage(update::Updates::default())
         .setup(|app| {
@@ -63,7 +67,6 @@ pub fn run() -> tauri::Result<()> {
             agent::commands::agree,
             agent::commands::answer,
             agent::commands::clear_marks,
-            agent::commands::continue_task,
             agent::commands::did_it,
             agent::commands::do_it_for_me,
             agent::commands::need_help,
@@ -71,7 +74,6 @@ pub fn run() -> tauri::Result<()> {
             agent::commands::pause_task,
             agent::commands::show_again,
             agent::commands::start_task,
-            agent::commands::stop_task,
             agent::commands::tell_task,
             commands::app_info,
             commands::open_panel,
@@ -102,13 +104,15 @@ pub fn run() -> tauri::Result<()> {
             models::here::cancel_speech_download,
             models::here::download_speech_model,
             models::here::remove_speech_model,
-            models::here::set_speech_language,
             models::here::speech_here,
             models::here::test_speech_model,
             models::here::use_speech_model,
+            orb::click_orb,
+            orb::open_orb_menu,
+            orb::orb_status,
             overlay::overlay_painted,
+            panel::close_agent,
             panel::fit_panel,
-            panel::hide_panel,
             preferences::allow_control,
             preferences::allow_microphone,
             preferences::open_apps,
@@ -122,12 +126,15 @@ pub fn run() -> tauri::Result<()> {
             update::install_update,
             update::put_off_update,
             update::update_status,
+            voice::commands::forget_voice,
             voice::commands::hold_talk_shortcut,
+            voice::commands::list_voices,
             voice::commands::listen,
+            voice::commands::save_name,
+            voice::commands::save_voice,
             voice::commands::set_talk_shortcut,
             voice::commands::set_voice_options,
-            voice::commands::stop_listening,
-            voice::commands::stop_speaking,
+            voice::commands::try_name,
             voice::commands::voice_status,
         ])
         .build(tauri::generate_context!())?;
@@ -165,8 +172,9 @@ fn start(app: &mut App) {
         }
     }
 
-    if let Err(error) = panel::create(app.handle()) {
-        tracing::error!(%error, "could not create the panel");
+    // The agent belongs to its card, so that comes first.
+    if let Err(error) = panel::create(app.handle()).and_then(|()| orb::create(app.handle())) {
+        tracing::error!(%error, "could not create the agent");
         stop_with_message(
             app,
             "Sky-Dev could not open its windows. Restart your computer, then open Sky-Dev again.",
@@ -195,9 +203,10 @@ fn start(app: &mut App) {
             tauri::async_runtime::spawn(doctor::run_self_test(app.handle().clone(), report));
         }
         None => {
-            // Before the bar shows, so that it knows how the user wants to
-            // talk.
+            // Before the agent shows, so that it knows how the user wants to talk.
             voice::start(app.handle());
+            voice::watch(app.handle());
+            orb::settle(app.handle());
             // Whoever has just signed in has not asked for anything yet. Whoever
             // has just updated waits for the app to come back.
             let at_login = std::env::args().any(|argument| argument == preferences::AT_LOGIN);

@@ -18,6 +18,8 @@ use crate::{
     preferences::{Choices, ModeName, Preferences},
 };
 
+/// The way of working for something that needed no work. Also in ipc.ts.
+const TALK: &str = "talk";
 /// Where the pictures of tasks are, if the user wants them kept.
 const PICTURES: &str = "task-pictures";
 /// Of so many tasks. They are large.
@@ -63,6 +65,27 @@ pub async fn begin(
     })
     .await
     .inspect_err(|error| tracing::warn!(%error, "could not begin the history of a task"))
+    .ok()
+}
+
+/// Notes something that was only talked about. Returns its number.
+pub async fn add_talk(
+    app: &AppHandle,
+    choices: &Choices,
+    said: &str,
+    answered: &str,
+) -> Option<i64> {
+    if !choices.keeps_history {
+        return None;
+    }
+    let (said, answered) = (said.to_owned(), answered.to_owned());
+    blocking(app, move |models| {
+        let id = models.database.begin_task(&said, TALK)?;
+        models.database.end_task(id, &[], true, &answered)?;
+        Ok(id)
+    })
+    .await
+    .inspect_err(|error| tracing::warn!(%error, "could not note what was talked about"))
     .ok()
 }
 

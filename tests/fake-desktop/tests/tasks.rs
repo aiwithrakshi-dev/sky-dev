@@ -4,21 +4,21 @@
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use std::{
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use serde_json::json;
 use sky_core::{
-    Action, Agent, Caution, ClickKind, Direction, Event, Hands, Mode, Move, Outcome, Pace, Place,
-    Refusal, Session, Settings, Step, Taken,
+    Action, Agent, Caution, ClickKind, Direction, Event, Exchange, Hands, Language, Manner, Mode,
+    Move, Outcome, Pace, Place, Refusal, Session, Settings, Step, Taken, Talk, Talked,
 };
 use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
     says, together,
 };
 use sky_platform::{HIDDEN, PlatformError, parse_keys};
-use sky_providers::ProviderError;
+use sky_providers::{CancellationToken, Input, ProviderError, Turn};
 use tokio::time::{sleep, timeout};
 
 /// The limit in the acceptance test for stopping.
@@ -54,6 +54,7 @@ impl Test {
                 caution: Caution::Always,
                 pace: Pace::Normal,
                 instructions: String::new(),
+                manner: Manner::default(),
                 only_app: None,
             },
         }
@@ -1438,6 +1439,10 @@ async fn the_planner_gets_what_the_user_always_wants() {
     assert_eq!(test.run().await, finished("x"));
     let plain = test.planner.requests()[0].system.clone();
     assert!(!plain.contains("Private mode") && !plain.contains("for every task"));
+    assert!(!plain.contains("calls you"));
+    // The language always comes last.
+    let (plain, language) = plain.split_once("\n\nThe person has chosen ").unwrap();
+    assert!(language.starts_with("English."), "{language}");
 
     test = Test::new(Answers::Yes, [call("done", json!({ "summary": "x" }))]);
     test.settings.instructions = "Write in British English.".into();
@@ -1445,10 +1450,104 @@ async fn the_planner_gets_what_the_user_always_wants() {
     test.settings.pace = Pace::Careful;
     assert_eq!(test.run().await, finished("x"));
     let system = test.planner.requests()[0].system.clone();
-    assert!(system.starts_with(&plain));
+    assert!(system.starts_with(plain));
     assert!(system.contains("Private mode is on: you only see the app \"Mail\""));
     assert!(system.contains("call only one tool in each reply"));
-    assert!(system.ends_with("break:\nWrite in British English."));
+    assert!(system.contains("break:\nWrite in British English.\n\nThe person has chosen"));
+}
+
+#[tokio::test]
+async fn the_planner_knows_who_it_is_and_what_was_said_before() {
+    let mut test = Test::new(Answers::Yes, [call("done", json!({ "summary": "x" }))]);
+    test.settings.manner = Manner {
+        language: Language::Kannada,
+        name: "Nexus".into(),
+        before: vec![Exchange {
+            said: "Who is Sam?".into(),
+            answered: "Your brother.".into(),
+        }],
+    };
+    assert_eq!(test.run().await, finished("x"));
+    // What was said before is a message of its own. Only the one that begins with these
+    // words is an instruction.
+    let (news, _) = test.planner.news(0);
+    assert!(
+        news.contains("- They: Who is Sam?\n- You: Your brother."),
+        "{news}"
+    );
+    let request = &test.planner.requests()[0];
+    assert!(request.system.contains("The person calls you \"Nexus\"."));
+    let last = request.system.rsplit("\n\n").next().unwrap();
+    assert!(last.contains("chosen Kannada.") && last.contains("the Kannada script"));
+    let Turn::User(inputs) = &request.turns[0] else {
+        panic!("the user speaks first");
+    };
+    let instructions = inputs
+        .iter()
+        .filter(|input| matches!(input, Input::Text(text) if text.starts_with("The person says:")));
+    assert_eq!(instructions.count(), 1);
+}
+
+/// Has the scripted model answer something that was said, and returns what came of it
+/// and the sentences that were read out.
+async fn talk(language: Language, script: Vec<Script>) -> (Talked, Vec<String>, usize) {
+    let planner = ScriptedPlanner::new(script);
+    let manner = Manner {
+        language,
+        ..Manner::default()
+    };
+    let spoken = Mutex::new(Vec::new());
+    let talk = Talk {
+        planner: &planner,
+        model: "test",
+        said: "Hello",
+        manner: &manner,
+        instructions: "",
+        now: "Saturday",
+    };
+    let on_sentence = |sentence: String| spoken.lock().unwrap().push(sentence);
+    let (talked, ..) = talk
+        .go(&on_sentence, &CancellationToken::new())
+        .await
+        .unwrap();
+    (
+        talked,
+        spoken.into_inner().unwrap(),
+        planner.requests().len(),
+    )
+}
+
+#[tokio::test]
+async fn talking_needs_no_look_at_the_screen() {
+    let (talked, spoken, requests) =
+        talk(Language::English, vec![says("I am fine. And you?")]).await;
+    assert_eq!(talked, Talked::Answer("I am fine. And you?".into()));
+    assert_eq!(spoken, ["I am fine.", "And you?"]);
+    assert_eq!(requests, 1);
+
+    // Something to do is a task.
+    let (talked, spoken, _) = talk(Language::English, vec![call("use_computer", json!({}))]).await;
+    assert_eq!(talked, Talked::Work);
+    assert!(spoken.is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_in_another_language_is_not_said() {
+    let (talked, spoken, requests) = talk(
+        Language::Hindi,
+        vec![says("I am fine. And you?"), says("मैं ठीक हूँ।")],
+    )
+    .await;
+    assert_eq!(talked, Talked::Answer("मैं ठीक हूँ।".into()));
+    assert_eq!(spoken, ["मैं ठीक हूँ।"]);
+    assert_eq!(requests, 2);
+
+    // Twice is enough. A task shows its answer on the screen.
+    let (talked, spoken, requests) =
+        talk(Language::Hindi, vec![says("Fine."), says("Fine.")]).await;
+    assert_eq!(talked, Talked::Work);
+    assert!(spoken.is_empty());
+    assert_eq!(requests, 2);
 }
 
 #[tokio::test]

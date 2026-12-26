@@ -1,25 +1,44 @@
-//! Hears the user: the microphone, and where speech starts and ends in what it
-//! picks up.
+//! Sound in and out: the microphone, where speech starts and ends in what it
+//! picks up, and the speakers.
 //!
-//! Everything becomes one channel at 16 kHz, which is what speech recognition
-//! wants. [`Detector`] and [`Resampler`] are plain arithmetic, so they are
-//! tested without a microphone.
+//! What is heard becomes one channel at 16 kHz, which is what speech
+//! recognition wants, without what Sky-Dev plays itself. All the arithmetic is
+//! apart from the devices, so it is tested without any.
 
+mod chime;
 mod detector;
+mod ear;
+// Only the devices use the rest of it, and other systems have none here.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+mod echo;
 mod error;
+#[cfg(any(windows, target_os = "macos", test))]
+mod feed;
+#[cfg(test)]
+mod made_up;
 #[cfg(any(windows, target_os = "macos"))]
 mod microphone;
+#[cfg(any(windows, target_os = "macos"))]
+mod player;
+#[cfg(any(windows, target_os = "macos", test))]
+mod queue;
 mod resample;
 mod wav;
 
-pub use detector::{Detector, Heard, Pace, Utterance};
+pub use chime::{as_wav, chime};
+pub use detector::{Attention, Detector, Heard, Pace, Spotted, Spotter, Spotters, Utterance};
+pub use echo::Echo;
 pub use error::VoiceError;
 #[cfg(any(windows, target_os = "macos"))]
 pub use microphone::Microphone;
+#[cfg(any(windows, target_os = "macos"))]
+pub use player::Player;
 pub use resample::Resampler;
 
-/// Samples per second of the sound this crate hands out.
+/// Samples per second of everything the microphone hands out.
 pub const RATE: u32 = 16_000;
+/// Samples per second of what the player takes. One channel, 16 bits.
+pub const PLAY_RATE: u32 = 24_000;
 
 /// A short, quiet tone as a WAV file, for trying out speech-to-text without
 /// recording anyone.

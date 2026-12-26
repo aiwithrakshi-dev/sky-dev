@@ -29,7 +29,7 @@ body {
   font-family: system-ui, sans-serif;
 }
 
-/* The overlay and the pill have no background, so the desktop shows through. */
+/* The agent and its card have no background, so the desktop shows through. */
 .floating {
   @apply text-neutral-900 antialiased dark:text-neutral-100;
   color-scheme: light dark;

@@ -10,7 +10,7 @@
 use std::{sync::Arc, time::Duration};
 
 use serde_json::json;
-use sky_core::{Agent, Caution, Event, Mode, Outcome, Pace, Session, Settings};
+use sky_core::{Agent, Caution, Event, Manner, Mode, Outcome, Pace, Session, Settings};
 use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, meanwhile,
     together,
@@ -100,6 +100,7 @@ impl Guide {
                 caution: Caution::Never,
                 pace: Pace::Normal,
                 instructions: String::new(),
+                manner: Manner::default(),
                 only_app: None,
             },
         }

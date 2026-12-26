@@ -7,8 +7,8 @@ use std::{
 };
 
 use sky_platform::{
-    Layer, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, Part, Point, Rect, Result, Scene, Stage,
-    WindowId, is_hidden_by_names, is_password_manager, sees_one_app,
+    Layer, MARKS_TITLE, ORB_TITLE, OVERLAY_TITLE, PANEL_TITLE, Part, Point, Rect, Result, Scene,
+    Stage, WindowId, is_hidden_by_names, is_password_manager, sees_one_app,
 };
 use windows::{
     Win32::{
@@ -313,7 +313,7 @@ fn layers() -> Result<Vec<Layer>> {
         let is_used = is_for_people(window);
         // These are in no picture, which shows what is behind them.
         let is_drawing = process::id_of(window) == std::process::id()
-            && [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE].contains(&&*title(window));
+            && [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE, ORB_TITLE].contains(&&*title(window));
         // Some programs keep an empty window over the whole display.
         let is_empty = !is_shell && !is_overlay && !is_used && area(window).is_none();
         if is_drawing || is_empty {

@@ -104,7 +104,7 @@ function Updates({ choices, save }: ChoiceProps) {
   useEffect(() => {
     const load = () => void run(look);
     load();
-    // Sky-Dev also looks for updates by itself, and the bar offers them.
+    // Sky-Dev also looks for updates by itself, and the card offers them.
     window.addEventListener("focus", load);
     return () => {
       window.removeEventListener("focus", load);

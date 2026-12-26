@@ -3,7 +3,7 @@
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
-use sky_core::{Caution, Pace, is_a_bare_secret};
+use sky_core::{Caution, Language, Pace, is_a_bare_secret};
 use sky_platform::{Sight, app_known_as, app_name, set_sight};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
@@ -52,6 +52,8 @@ pub struct KnownApp {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Choices {
+    /// The one language in which Sky-Dev hears, thinks and speaks.
+    pub language: Language,
     /// What the user always wants, in their own words.
     pub instructions: String,
     pub pace: Pace,
@@ -75,6 +77,7 @@ pub struct Choices {
 impl Default for Choices {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             instructions: String::new(),
             pace: Pace::default(),
             most_steps: 40,
@@ -159,7 +162,7 @@ pub struct Preferences {
     /// Sky-Dev may listen through the microphone, and send what is said to
     /// the chosen provider.
     pub hears: bool,
-    /// The one used last.
+    /// What Sky-Dev does with a task.
     pub mode: ModeName,
     /// When to ask before a step.
     pub caution: Caution,
@@ -188,7 +191,7 @@ impl Preferences {
         Ok(models.database.save_setting(SETTING, self)?)
     }
 
-    /// The user pressed Allow in the bar: everything Sky-Dev is for.
+    /// The user pressed Allow: everything Sky-Dev is for.
     pub fn agree(models: &Models) -> Result<()> {
         Self {
             allowed: true,
@@ -243,7 +246,7 @@ pub async fn allow_control(app: AppHandle, allowed: bool) -> Result<()> {
     Ok(())
 }
 
-/// The switch for listening, in the settings and in the bar.
+/// The switch for listening, in the settings and on the card.
 #[tauri::command]
 pub async fn allow_microphone(app: AppHandle, allowed: bool) -> Result<()> {
     blocking(&app, move |models| {
@@ -254,13 +257,16 @@ pub async fn allow_microphone(app: AppHandle, allowed: bool) -> Result<()> {
         .save(models)
     })
     .await?;
-    if !allowed {
+    if allowed {
+        // It may have been waiting for this.
+        voice::listen_again(&app);
+    } else {
         voice::stop(&app);
     }
     Ok(())
 }
 
-/// The bar's choice of how to work. A task that is spoken uses it, too.
+/// What Sky-Dev does with a task from now on.
 #[tauri::command]
 pub async fn set_mode(app: AppHandle, mode: ModeName) -> Result<()> {
     blocking(&app, move |models| Preferences::choose(models, mode)).await
@@ -287,7 +293,7 @@ pub async fn save_choices(app: AppHandle, choices: Choices) -> Result<Choices> {
     let choices = choices.checked()?;
     // Holds for the next look, also of a task that runs right now.
     set_sight(choices.sight());
-    let saved = choices.clone();
+    let (saved, language) = (choices.clone(), choices.language);
     blocking(&app, move |models| {
         Preferences {
             choices,
@@ -296,13 +302,19 @@ pub async fn save_choices(app: AppHandle, choices: Choices) -> Result<Choices> {
         .save(models)
     })
     .await?;
+    // From the next word on.
+    voice::set_language(&app, language);
     Ok(saved)
 }
 
-/// Which apps Sky-Dev may see, from the start on. If nobody knows, it sees none.
+/// Which apps Sky-Dev may see, from the start on, and in which language it talks. If
+/// nobody knows, it sees none.
 pub fn apply(app: &AppHandle) {
     let sight = match Preferences::load(&app.state::<Models>()) {
-        Ok(preferences) => preferences.choices.sight(),
+        Ok(preferences) => {
+            voice::set_language(app, preferences.choices.language);
+            preferences.choices.sight()
+        }
         Err(error) => {
             tracing::error!(%error, "could not read which apps are hidden");
             Sight {
@@ -375,7 +387,7 @@ mod tests {
         assert_eq!(preferences.choices, Choices::default());
         let saved = serde_json::to_string(&preferences).unwrap();
         assert!(saved.starts_with(
-            r#"{"allowed":true,"hears":false,"mode":"control","caution":"dangerous","instructions":"","pace":"normal","mostSteps":40"#
+            r#"{"allowed":true,"hears":false,"mode":"control","caution":"dangerous","language":"english","instructions":"","pace":"normal","mostSteps":40"#
         ));
         assert_eq!(
             serde_json::from_str::<Preferences>(&saved).unwrap(),

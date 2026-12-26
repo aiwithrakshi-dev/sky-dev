@@ -54,8 +54,9 @@ fn check(provider: ProviderId, text: &str) -> std::result::Result<SecretString, 
     .find(|(start, _)| key.starts_with(start))
     .map(|(_, owner)| owner);
     match (provider, belongs_to) {
-        // Servers choose their own format.
-        (ProviderId::Compatible, _) => Ok(key.into()),
+        // Servers choose their own format. ElevenLabs begins its keys with "sk_", and
+        // older ones with nothing in particular.
+        (ProviderId::Compatible, _) | (ProviderId::ElevenLabs, None) => Ok(key.into()),
         (_, Some(owner)) if owner == provider => Ok(key.into()),
         (_, Some(owner)) => Err(format!(
             "That looks like a key for {}, not {name}. Copy your {name} key, then press Paste key.",
@@ -77,6 +78,8 @@ mod tests {
             (ProviderId::Anthropic, "sk-ant-api03-abc"),
             (ProviderId::OpenAi, " sk-proj-abc\r\n"),
             (ProviderId::OpenRouter, "sk-or-v1-abc"),
+            (ProviderId::ElevenLabs, "sk_0123456789abcdef"),
+            (ProviderId::ElevenLabs, "0123456789abcdef"),
             (ProviderId::Compatible, "anything-goes"),
         ] {
             let accepted = check(provider, key).unwrap();
@@ -90,6 +93,7 @@ mod tests {
             (ProviderId::OpenAi, "sk-ant-SECRET", "for Anthropic"),
             (ProviderId::Anthropic, "sk-or-SECRET", "for OpenRouter"),
             (ProviderId::OpenRouter, "sk-SECRET", "for OpenAI"),
+            (ProviderId::ElevenLabs, "sk-SECRET", "for OpenAI"),
             (ProviderId::OpenAi, "SECRET", "does not look like"),
             (ProviderId::OpenAi, "sk-SECRET and more", "is not a key"),
             (ProviderId::Compatible, "SECRET\nlines", "is not a key"),

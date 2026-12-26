@@ -1,8 +1,12 @@
-//! Finds where speech starts and ends, by how loud the sound is.
+//! Finds where speech starts and ends, and hears certain words in it.
 
-use std::{collections::VecDeque, fmt, time::Duration};
+use std::{collections::VecDeque, fmt, mem, time::Duration};
 
-use crate::{RATE, VoiceError, wav};
+use crate::{
+    RATE, VoiceError,
+    ear::{Ear, Voices},
+    wav,
+};
 
 /// Sound is judged in pieces of 20 ms.
 const FRAME: usize = RATE as usize / 50;
@@ -10,10 +14,13 @@ const PIECE: Duration = Duration::from_millis(20);
 /// Kept from before the first loud piece, so a soft first sound is not cut
 /// off.
 const LEAD: usize = 15;
+/// The same for a spotter. It knows words better with a second of what came
+/// before them.
+const SPOTTER_LEAD: usize = 50;
 /// This many loud pieces in a row are a voice and not a click.
 const TO_START: usize = 4;
 /// Quiet for this long ends a request. People pause while they think.
-const SENTENCE_GAP: usize = 45;
+const SENTENCE_GAP: usize = 40;
 /// A command is a word or two, and has to be acted on quickly.
 const WORD_GAP: usize = 20;
 /// Quiet that is kept at the end.
@@ -22,6 +29,10 @@ const TAIL: usize = 10;
 const LEAST_SPEECH: usize = 8;
 /// Thirty seconds. Requests for speech-to-text have a size limit.
 const LONGEST: usize = 50 * 30;
+/// While only a spotter listens, nobody may ever pause, on television for
+/// example. Twenty seconds of it are kept, in case it turns out to be meant for
+/// Sky-Dev.
+const MOST_KEPT: usize = 50 * 20;
 /// Quieter than this is never speech, however quiet the room is.
 const QUIETEST_SPEECH: f32 = 0.005;
 /// Speech is at least this many times louder than the room.
@@ -30,8 +41,8 @@ const ABOVE_ROOM: f32 = 3.0;
 const ROOM_FALLS: f32 = 0.2;
 /// ...in a few seconds once it gets louder, ...
 const ROOM_RISES: f32 = 0.01;
-/// ...and slowly while someone seems to speak, so that music or a fan stops
-/// counting as speech after a while.
+/// ...and slowly while someone seems to speak, so that voices in the
+/// background stop counting as speech after a while.
 const ROOM_RISES_IN_SPEECH: f32 = 0.001;
 /// The loudness is reported every 60 ms.
 const LEVEL_EVERY: usize = 3;
@@ -48,6 +59,47 @@ pub enum Pace {
     Word,
 }
 
+/// What the microphone cares about. The talk key works with each of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Attention {
+    /// Everything that is said.
+    #[default]
+    All,
+    /// Asleep: only the words of the first spotter. Nothing else is reported,
+    /// not even the loudness.
+    Name,
+    /// While Sky-Dev speaks: only the words of the second spotter.
+    Over,
+}
+
+/// Hears certain words in sound as it arrives. `sky-wake` has one.
+pub trait Spotter: Send {
+    /// Takes sound at [`RATE`]. Says which of its words has just ended, and how
+    /// many samples at the end of everything it was given so far came after
+    /// that word.
+    fn hear(&mut self, sound: &[f32]) -> Option<Spotted>;
+    /// Forgets what it has heard.
+    fn reset(&mut self);
+}
+
+/// A word that a [`Spotter`] knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spotted {
+    /// Its place in the list of words.
+    pub word: usize,
+    /// How many samples came after it.
+    pub since: usize,
+}
+
+/// Who listens while not everything that is said matters.
+#[derive(Default)]
+pub struct Spotters {
+    /// For [`Attention::Name`].
+    pub name: Option<Box<dyn Spotter>>,
+    /// For [`Attention::Over`].
+    pub over: Option<Box<dyn Spotter>>,
+}
+
 /// What the microphone noticed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
@@ -58,8 +110,14 @@ pub enum Heard {
     /// more if the talk key made it begin anew.
     Started,
     Spoke(Utterance),
-    /// It was too short to be speech.
+    /// It was too short to be speech, or it stopped mattering because the
+    /// microphone was told to care about certain words only.
     Dropped,
+    /// One of the spotter's words, by its place in the list. The microphone
+    /// cares about everything from here on. What was said before the word and
+    /// the word itself are dropped. What follows in the same breath is reported
+    /// as usual: `Started`, then `Spoke` or `Dropped`.
+    Called(usize),
     /// The microphone stopped working. Nothing comes after this.
     Failed(VoiceError),
 }
@@ -113,10 +171,13 @@ impl fmt::Debug for Utterance {
 /// Takes sound and tells where the speech in it is.
 pub struct Detector {
     pace: Pace,
+    attention: Attention,
+    spotters: Spotters,
+    ear: Box<dyn Ear>,
     /// Sound that does not fill a piece yet.
     partial: Vec<f32>,
     /// The latest sound while nobody speaks.
-    lead: VecDeque<i16>,
+    lead: Pieces,
     /// How loud the room is without speech.
     room: f32,
     state: State,
@@ -133,42 +194,139 @@ enum State {
 }
 
 struct Speech {
-    sound: Vec<i16>,
-    /// Pieces that were loud.
-    loud: usize,
+    pieces: Pieces,
+    /// Pieces at the beginning that only a spotter needs.
+    spare: usize,
     /// Quiet pieces since the last loud one.
     quiet: usize,
     /// The talk key is down, so only letting go ends it.
     held: bool,
+    /// Whether [`Heard::Started`] was told. If not, only a spotter listens.
+    told: bool,
+}
+
+impl Speech {
+    /// From here on this is something that someone says to Sky-Dev.
+    fn begins(&mut self, tell: &mut dyn FnMut(Heard)) {
+        self.pieces.keep(self.pieces.count() - self.spare);
+        self.spare = 0;
+        self.told = true;
+        tell(Heard::Started);
+    }
+}
+
+/// Whole pieces of sound, and for each whether it counts as speech.
+#[derive(Default)]
+struct Pieces {
+    sound: VecDeque<f32>,
+    loud: VecDeque<bool>,
+}
+
+impl Pieces {
+    fn push(&mut self, piece: &[f32], is_loud: bool) {
+        self.sound.extend(piece);
+        self.loud.push_back(is_loud);
+    }
+
+    fn count(&self) -> usize {
+        self.loud.len()
+    }
+
+    /// Drops the oldest until no more than `most` are left. Returns how many
+    /// went.
+    fn keep(&mut self, most: usize) -> usize {
+        let too_old = self.count().saturating_sub(most);
+        self.sound.drain(..too_old * FRAME);
+        self.loud.drain(..too_old);
+        too_old
+    }
+
+    /// The sound of the last pieces, `most` of them or all there are.
+    fn last(&mut self, most: usize) -> &[f32] {
+        let first = self.count().saturating_sub(most) * FRAME;
+        &self.sound.make_contiguous()[first..]
+    }
+
+    fn clear(&mut self) {
+        self.sound.clear();
+        self.loud.clear();
+    }
 }
 
 impl Default for Detector {
     fn default() -> Self {
+        Self::new(Spotters::default())
+    }
+}
+
+impl Detector {
+    /// Cares about everything until [`attend`](Self::attend) says otherwise.
+    #[must_use]
+    pub fn new(spotters: Spotters) -> Self {
+        Self::with_ear(spotters, Box::<Voices>::default())
+    }
+
+    fn with_ear(spotters: Spotters, ear: Box<dyn Ear>) -> Self {
         Self {
             pace: Pace::default(),
+            attention: Attention::default(),
+            spotters,
+            ear,
             partial: Vec::with_capacity(FRAME),
-            lead: VecDeque::with_capacity(LEAD * FRAME),
+            lead: Pieces::default(),
             room: QUIETEST_SPEECH / ABOVE_ROOM,
             state: State::Waiting(0),
             loudest: 0.0,
             since_report: 0,
         }
     }
-}
 
-impl Detector {
     pub fn set_pace(&mut self, pace: Pace) {
         self.pace = pace;
+    }
+
+    /// Changes what matters. If someone is speaking and now everything does,
+    /// they have started, and nothing of what they said so far is lost. `anew`
+    /// leaves out what was heard before this.
+    pub fn attend(&mut self, attention: Attention, anew: bool, tell: &mut dyn FnMut(Heard)) {
+        if attention == self.attention {
+            return;
+        }
+        self.care_about(attention);
+        if anew && !self.is_held() {
+            self.partial.clear();
+            self.lead.clear();
+            let before = mem::replace(&mut self.state, State::Waiting(0));
+            if matches!(before, State::Speaking(speech) if speech.told) {
+                tell(Heard::Dropped);
+            }
+            return;
+        }
+        match &mut self.state {
+            // What is said with the talk key down is for Sky-Dev anyway.
+            State::Speaking(speech) if !speech.held => {
+                if attention == Attention::All {
+                    speech.begins(tell);
+                    return;
+                }
+                if mem::take(&mut speech.told) {
+                    tell(Heard::Dropped);
+                }
+                self.spot_from_before(tell);
+            }
+            _ => {}
+        }
     }
 
     /// Takes sound at [`RATE`], in pieces of any size.
     pub fn hear(&mut self, mut sound: &[f32], tell: &mut dyn FnMut(Heard)) {
         while !sound.is_empty() {
-            let (now, later) = sound.split_at((FRAME - self.partial.len()).min(sound.len()));
+            let missing = FRAME - self.partial.len();
+            let (now, later) = sound.split_at(missing.min(sound.len()));
             self.partial.extend_from_slice(now);
             sound = later;
             if self.partial.len() == FRAME {
-                let mut piece = std::mem::take(&mut self.partial);
+                let mut piece = mem::take(&mut self.partial);
                 self.piece(&piece, tell);
                 piece.clear();
                 self.partial = piece;
@@ -185,28 +343,50 @@ impl Detector {
             self.lead.clear();
         } else if let State::Speaking(speech) = &mut self.state {
             speech.held = true;
+            if !speech.told {
+                speech.begins(tell);
+            }
             return;
         }
-        self.begin(true, 0, tell);
+        self.begin(true, tell);
     }
 
     /// The talk key came up.
     pub fn release(&mut self, tell: &mut dyn FnMut(Heard)) {
-        if matches!(&self.state, State::Speaking(speech) if speech.held) {
+        if self.is_held() {
             self.finish(tell);
         }
     }
 
+    fn is_held(&self) -> bool {
+        matches!(&self.state, State::Speaking(speech) if speech.held)
+    }
+
+    fn care_about(&mut self, attention: Attention) {
+        self.attention = attention;
+        self.loudest = 0.0;
+        self.since_report = 0;
+    }
+
     fn piece(&mut self, piece: &[f32], tell: &mut dyn FnMut(Heard)) {
         let loudness = loudness(piece);
-        self.loudest = self.loudest.max(loudness);
-        self.since_report += 1;
-        if self.since_report == LEVEL_EVERY {
-            tell(Heard::Level(level(self.loudest)));
-            self.loudest = 0.0;
-            self.since_report = 0;
+        if self.attention == Attention::All || self.is_held() {
+            self.loudest = self.loudest.max(loudness);
+            self.since_report += 1;
+            if self.since_report == LEVEL_EVERY {
+                tell(Heard::Level(level(self.loudest)));
+                self.loudest = 0.0;
+                self.since_report = 0;
+            }
         }
+        let is_speech = self.is_speech(piece, loudness);
+        self.follow(piece, is_speech, tell);
+    }
 
+    /// Whether a piece is loud enough to be meant for Sky-Dev, and a voice.
+    fn is_speech(&mut self, piece: &[f32], loudness: f32) -> bool {
+        // The ear learns from everything it hears, so it is always asked.
+        let is_voice = self.ear.is_voice(piece) || self.is_held();
         let is_loud = loudness > (self.room * ABOVE_ROOM).max(QUIETEST_SPEECH);
         let pull = if loudness < self.room {
             ROOM_FALLS
@@ -216,63 +396,122 @@ impl Detector {
             ROOM_RISES
         };
         self.room += (loudness - self.room) * pull;
+        is_loud && is_voice
+    }
 
-        let samples = piece.iter().map(|sample| to_i16(*sample));
-        let gap = match self.pace {
-            Pace::Sentence => SENTENCE_GAP,
-            Pace::Word => WORD_GAP,
-        };
-        let (begins, ends) = match &mut self.state {
+    fn follow(&mut self, piece: &[f32], is_speech: bool, tell: &mut dyn FnMut(Heard)) {
+        match &mut self.state {
             State::Waiting(in_a_row) => {
-                self.lead.extend(samples);
-                let too_old = self.lead.len().saturating_sub(LEAD * FRAME);
-                self.lead.drain(..too_old);
-                *in_a_row = if is_loud { *in_a_row + 1 } else { 0 };
-                (*in_a_row >= TO_START, false)
+                self.lead.push(piece, is_speech);
+                self.lead.keep(match self.attention {
+                    Attention::All => LEAD,
+                    Attention::Name | Attention::Over => SPOTTER_LEAD,
+                });
+                *in_a_row = if is_speech { *in_a_row + 1 } else { 0 };
+                if *in_a_row >= TO_START {
+                    self.begin(false, tell);
+                }
             }
             State::Speaking(speech) => {
-                speech.sound.extend(samples);
-                if is_loud {
-                    speech.loud += 1;
-                    speech.quiet = 0;
-                } else {
-                    speech.quiet += 1;
+                speech.pieces.push(piece, is_speech);
+                speech.quiet = if is_speech { 0 } else { speech.quiet + 1 };
+                let gap = match self.pace {
+                    Pace::Word if speech.told => WORD_GAP,
+                    _ => SENTENCE_GAP,
+                };
+                let has_paused = !speech.held && speech.quiet >= gap;
+                if speech.told {
+                    if has_paused || speech.pieces.count() >= LONGEST {
+                        self.finish(tell);
+                    }
+                    return;
                 }
-                let full = speech.sound.len() >= LONGEST * FRAME;
-                (false, full || (!speech.held && speech.quiet >= gap))
+                let too_old = speech.pieces.keep(MOST_KEPT);
+                speech.spare = speech.spare.saturating_sub(too_old);
+                let was_called = self.spot(piece, tell);
+                if has_paused && !was_called {
+                    self.finish(tell);
+                }
             }
-        };
-        if begins {
-            self.begin(false, TO_START, tell);
-        }
-        if ends {
-            self.finish(tell);
         }
     }
 
-    fn begin(&mut self, held: bool, loud: usize, tell: &mut dyn FnMut(Heard)) {
-        self.state = State::Speaking(Speech {
-            sound: self.lead.drain(..).collect(),
-            loud,
+    /// Someone started to speak, or the talk key went down.
+    fn begin(&mut self, held: bool, tell: &mut dyn FnMut(Heard)) {
+        let pieces = mem::take(&mut self.lead);
+        let mut speech = Speech {
+            spare: pieces.count().saturating_sub(LEAD),
+            pieces,
             quiet: 0,
             held,
-        });
-        tell(Heard::Started);
+            told: false,
+        };
+        if held || self.attention == Attention::All {
+            speech.begins(tell);
+            self.state = State::Speaking(speech);
+        } else {
+            self.state = State::Speaking(speech);
+            self.spot_from_before(tell);
+        }
+    }
+
+    /// The spotter of the moment starts with the latest sound that is kept.
+    fn spot_from_before(&mut self, tell: &mut dyn FnMut(Heard)) {
+        let State::Speaking(speech) = &mut self.state else {
+            return;
+        };
+        let sound = speech.pieces.last(SPOTTER_LEAD).to_vec();
+        if let Some(spotter) = self.spotter() {
+            spotter.reset();
+        }
+        self.spot(&sound, tell);
+    }
+
+    /// Whether the spotter of the moment heard one of its words in this sound.
+    /// If so, what came after the word goes the usual way.
+    fn spot(&mut self, sound: &[f32], tell: &mut dyn FnMut(Heard)) -> bool {
+        let Some(spotted) = self.spotter().and_then(|spotter| spotter.hear(sound)) else {
+            return false;
+        };
+        let before = mem::replace(&mut self.state, State::Waiting(0));
+        self.care_about(Attention::All);
+        tell(Heard::Called(spotted.word));
+        let State::Speaking(mut speech) = before else {
+            return true;
+        };
+        speech.pieces.keep(spotted.since / FRAME);
+        let Pieces { mut sound, loud } = speech.pieces;
+        let (sound, _) = sound.make_contiguous().as_chunks::<FRAME>();
+        for (piece, is_speech) in sound.iter().zip(loud) {
+            self.follow(piece, is_speech, tell);
+        }
+        true
+    }
+
+    fn spotter(&mut self) -> Option<&mut Box<dyn Spotter>> {
+        match self.attention {
+            Attention::All => None,
+            Attention::Name => self.spotters.name.as_mut(),
+            Attention::Over => self.spotters.over.as_mut(),
+        }
     }
 
     fn finish(&mut self, tell: &mut dyn FnMut(Heard)) {
-        let State::Speaking(speech) = std::mem::replace(&mut self.state, State::Waiting(0)) else {
+        let State::Speaking(speech) = mem::replace(&mut self.state, State::Waiting(0)) else {
             return;
         };
-        if speech.loud < LEAST_SPEECH {
+        if !speech.told {
+            return;
+        }
+        let Pieces { sound, loud } = speech.pieces;
+        if loud.iter().filter(|is_loud| **is_loud).count() < LEAST_SPEECH {
             tell(Heard::Dropped);
             return;
         }
-        let mut samples = speech.sound;
         let spare = speech.quiet.saturating_sub(TAIL) * FRAME;
-        samples.truncate(samples.len().saturating_sub(spare));
+        let kept = sound.len().saturating_sub(spare);
         tell(Heard::Spoke(Utterance {
-            samples,
+            samples: sound.into_iter().take(kept).map(wav::to_i16).collect(),
             held: speech.held,
             pause: PIECE * u32::try_from(speech.quiet).unwrap_or(u32::MAX),
         }));
@@ -286,7 +525,7 @@ fn loudness(piece: &[f32]) -> f32 {
 }
 
 /// Loudness the way ears judge it, from 0 to 1.
-fn level(loudness: f32) -> f32 {
+pub fn level(loudness: f32) -> f32 {
     if loudness <= 0.0 {
         return 0.0;
     }
@@ -294,19 +533,103 @@ fn level(loudness: f32) -> f32 {
     ((decibels + LEVEL_RANGE_DB) / LEVEL_RANGE_DB).clamp(0.0, 1.0)
 }
 
-fn to_i16(sample: f32) -> i16 {
-    (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
-}
-
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
 
     const LOUD: f32 = 0.3;
+    /// Louder than anything else in these tests: the words of [`Listener`].
+    const WORD: f32 = 0.8;
+
+    /// Takes everything for a voice, except what is between two loudnesses.
+    struct TestEar(std::ops::Range<f32>);
+
+    impl Ear for TestEar {
+        fn is_voice(&mut self, piece: &[f32]) -> bool {
+            !self.0.contains(&loudness(piece))
+        }
+    }
+
+    fn any_voice() -> Detector {
+        Detector::with_ear(Spotters::default(), Box::new(TestEar(0.0..0.0)))
+    }
+
+    /// Hears a word some time after it has ended, as real ones do.
+    #[derive(Default)]
+    struct Listener {
+        word: usize,
+        late: usize,
+        /// How much of the word there was, and how much came after it.
+        of_word: usize,
+        since: usize,
+        /// Every sample it was given since it was told to forget.
+        heard: Arc<Mutex<Vec<f32>>>,
+    }
+
+    impl Listener {
+        fn new(word: usize, late: usize) -> Self {
+            Self {
+                word,
+                late: samples(late),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl Spotter for Listener {
+        fn hear(&mut self, sound: &[f32]) -> Option<Spotted> {
+            self.heard.lock().unwrap().extend(sound);
+            for sample in sound {
+                if sample.abs() > 0.5 {
+                    self.of_word += 1;
+                    self.since = 0;
+                } else {
+                    self.since += 1;
+                }
+            }
+            if self.of_word < samples(100) || self.since < self.late {
+                return None;
+            }
+            self.of_word = 0;
+            Some(Spotted {
+                word: self.word,
+                since: self.since,
+            })
+        }
+
+        fn reset(&mut self) {
+            self.of_word = 0;
+            self.since = 0;
+            self.heard.lock().unwrap().clear();
+        }
+    }
+
+    /// Asleep, with a spotter that needs this many milliseconds.
+    fn asleep(late: usize) -> Detector {
+        let spotters = Spotters {
+            name: Some(Box::new(Listener::new(0, late))),
+            over: Some(Box::new(Listener::new(7, late))),
+        };
+        let mut detector = Detector::with_ear(spotters, Box::new(TestEar(0.0..0.0)));
+        attend(&mut detector, Attention::Name);
+        detector
+    }
+
+    fn attend(detector: &mut Detector, attention: Attention) -> Vec<Heard> {
+        let mut heard = Vec::new();
+        detector.attend(attention, false, &mut |event| heard.push(event));
+        heard
+    }
+
+    fn samples(milliseconds: usize) -> usize {
+        RATE as usize * milliseconds / 1000
+    }
 
     /// A steady tone, which the detector cannot tell from a voice.
     fn tone(milliseconds: usize, loudness: f32) -> Vec<f32> {
-        (0..RATE as usize * milliseconds / 1000)
+        (0..samples(milliseconds))
             .map(|index| {
                 (index as f32 * 220.0 * std::f32::consts::TAU / RATE as f32).sin() * loudness
             })
@@ -340,7 +663,7 @@ mod tests {
 
     #[test]
     fn a_request_is_found_with_a_little_quiet_around_it() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         let heard = hear(&mut detector, &[quiet(1000), tone(1000, LOUD), quiet(2000)]);
         assert_eq!(heard.len(), 2, "{heard:?}");
         assert_eq!(heard[0], Heard::Started);
@@ -352,13 +675,13 @@ mod tests {
         };
         assert!(!utterance.was_held());
         // It was reported once it had been quiet for long enough.
-        assert_eq!(utterance.pause(), Duration::from_millis(900));
+        assert_eq!(utterance.pause(), Duration::from_millis(800));
         assert_eq!(utterance.wav().len(), 44 + utterance.samples.len() * 2);
     }
 
     #[test]
     fn a_click_is_not_speech() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         // Too short to start anything.
         let heard = hear(&mut detector, &[quiet(500), tone(60, LOUD), quiet(1500)]);
         assert!(heard.is_empty(), "{heard:?}");
@@ -371,7 +694,7 @@ mod tests {
 
     #[test]
     fn a_pause_to_think_does_not_end_a_request() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         let sound = [
             quiet(500),
             tone(500, LOUD),
@@ -388,10 +711,10 @@ mod tests {
     #[test]
     fn a_command_ends_sooner_than_a_request() {
         let sound = [quiet(500), tone(400, LOUD), quiet(600)];
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         assert_eq!(hear(&mut detector, &sound), [Heard::Started]);
 
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         detector.set_pace(Pace::Word);
         let heard = hear(&mut detector, &sound);
         assert_eq!(heard.len(), 2, "{heard:?}");
@@ -403,7 +726,7 @@ mod tests {
 
     #[test]
     fn the_talk_key_decides_where_speech_ends() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         let mut heard = hear(&mut detector, &[quiet(500)]);
         assert!(heard.is_empty(), "{heard:?}");
         detector.hold(false, &mut |event| heard.push(event));
@@ -433,7 +756,7 @@ mod tests {
 
     #[test]
     fn holding_the_key_without_a_word_is_dropped() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         let mut heard = Vec::new();
         detector.hold(false, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[quiet(1000)]));
@@ -443,7 +766,7 @@ mod tests {
 
     #[test]
     fn the_key_takes_over_speech_that_has_started() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         let mut heard = hear(&mut detector, &[quiet(500), tone(300, LOUD)]);
         detector.hold(false, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[quiet(1500)]));
@@ -454,7 +777,7 @@ mod tests {
 
     #[test]
     fn nothing_from_before_the_key_counts_if_it_begins_anew() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         // Sky-Dev reads something out for three seconds, and hears itself.
         let mut heard = hear(&mut detector, &[quiet(500), tone(3000, LOUD)]);
         detector.hold(true, &mut |event| heard.push(event));
@@ -474,7 +797,7 @@ mod tests {
 
     #[test]
     fn speech_without_end_is_cut_after_thirty_seconds() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         // Louder and softer in turn, as speech is, so it never becomes the
         // room.
         let sound: Vec<Vec<f32>> = (0..90)
@@ -487,7 +810,7 @@ mod tests {
 
     #[test]
     fn a_steady_noise_becomes_the_room() {
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         // A fan starts. It is taken for speech once, for a few seconds.
         let heard = hear(&mut detector, &[quiet(500), tone(60_000, 0.05)]);
         assert_eq!(heard.len(), 2, "{heard:?}");
@@ -503,7 +826,7 @@ mod tests {
     #[test]
     fn loudness_is_reported_between_nothing_and_everything() {
         let mut levels = Vec::new();
-        let mut detector = Detector::default();
+        let mut detector = any_voice();
         let mut keep = |event: Heard| {
             if let Heard::Level(level) = event {
                 levels.push(level);
@@ -519,5 +842,261 @@ mod tests {
         assert!(levels[2] > 0.0 && levels[2] < 0.3, "{levels:?}");
         assert!(levels[4] > 0.7 && levels[4] < 1.0, "{levels:?}");
         assert!(levels[5] > 0.95, "{levels:?}");
+    }
+
+    #[test]
+    fn loud_sound_that_is_no_voice_is_not_speech() {
+        // A keyboard or music, louder than the voice.
+        let mut detector = Detector::with_ear(Spotters::default(), Box::new(TestEar(0.3..0.5)));
+        let heard = hear(&mut detector, &[quiet(500), tone(3000, 0.6), quiet(1500)]);
+        assert!(heard.is_empty(), "{heard:?}");
+        let heard = hear(&mut detector, &[tone(800, LOUD), quiet(1500)]);
+        assert!(
+            matches!(heard[..], [Heard::Started, Heard::Spoke(_)]),
+            "{heard:?}"
+        );
+        // It does not keep a request open either.
+        let sound = [tone(800, LOUD), tone(1000, 0.6), quiet(100)];
+        let heard = hear(&mut detector, &sound);
+        assert!(
+            matches!(heard[..], [Heard::Started, Heard::Spoke(_)]),
+            "{heard:?}"
+        );
+
+        // With the talk key held, everything counts.
+        let mut heard = Vec::new();
+        detector.hold(false, &mut |event| heard.push(event));
+        heard.extend(hear(&mut detector, &[tone(800, 0.6), quiet(100)]));
+        detector.release(&mut |event| heard.push(event));
+        assert!(
+            matches!(heard[..], [Heard::Started, Heard::Spoke(_)]),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn asleep_nothing_is_told_but_the_name() {
+        let mut detector = asleep(300);
+        let mut heard = Vec::new();
+        for sound in [quiet(1000), tone(2000, LOUD), quiet(2000), tone(300, WORD)] {
+            // The loudness as well.
+            detector.hear(&sound, &mut |event| heard.push(event));
+        }
+        assert!(heard.is_empty(), "{heard:?}");
+        let heard = hear(&mut detector, &[quiet(3000)]);
+        assert_eq!(heard, [Heard::Called(0)]);
+
+        // It is awake now.
+        let mut levels = 0;
+        detector.hear(&quiet(120), &mut |event| {
+            assert!(matches!(event, Heard::Level(_)), "{event:?}");
+            levels += 1;
+        });
+        assert_eq!(levels, 2);
+    }
+
+    #[test]
+    fn what_follows_the_name_is_a_request() {
+        for late in [40, 300, 700] {
+            let mut detector = asleep(late);
+            // A breath between the name and the rest, or hardly one.
+            for pause in [20, 200] {
+                attend(&mut detector, Attention::Name);
+                let sound = [
+                    quiet(1000),
+                    tone(400, LOUD),
+                    tone(300, WORD),
+                    quiet(pause),
+                    tone(1000, LOUD),
+                    quiet(1500),
+                ];
+                let heard = hear(&mut detector, &sound);
+                let [Heard::Called(0), Heard::Started, said] = heard.as_slice() else {
+                    panic!("{late}, {pause}: {heard:?}")
+                };
+                // Nothing of the name, and nothing from before it.
+                let Heard::Spoke(utterance) = said else {
+                    panic!("{heard:?}")
+                };
+                let loudest = utterance.samples.iter().max().unwrap();
+                assert!(*loudest < 10_000, "{late}, {pause}: {loudest}");
+                let length = milliseconds(said);
+                let expected = 1200 + pause as u128;
+                assert!(
+                    (expected - 60..=expected + 60).contains(&length),
+                    "{late}, {pause}: {length} ms"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_that_is_over_when_the_name_is_heard_is_not_lost() {
+        let mut detector = asleep(700);
+        detector.set_pace(Pace::Word);
+        let sound = [quiet(500), tone(300, WORD), quiet(60), tone(200, LOUD)];
+        assert!(hear(&mut detector, &sound).is_empty());
+        let heard = hear(&mut detector, &[quiet(1000)]);
+        assert!(
+            matches!(
+                heard[..],
+                [Heard::Called(0), Heard::Started, Heard::Spoke(_)]
+            ),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn a_quiet_room_costs_the_spotter_nothing() {
+        let listener = Listener::new(0, 300);
+        let given = Arc::clone(&listener.heard);
+        let spotters = Spotters {
+            name: Some(Box::new(listener)),
+            over: None,
+        };
+        let mut detector = Detector::with_ear(spotters, Box::new(TestEar(0.0..0.0)));
+        attend(&mut detector, Attention::Name);
+        hear(&mut detector, &[quiet(5000)]);
+        assert!(given.lock().unwrap().is_empty());
+
+        // It gets a second from before the first sound, and the pause after it.
+        hear(&mut detector, &[tone(500, LOUD), quiet(5000)]);
+        let length = given.lock().unwrap().len();
+        assert!(
+            (samples(2200)..=samples(2300)).contains(&length),
+            "{length}"
+        );
+        // The next time it starts anew.
+        hear(&mut detector, &[tone(200, LOUD)]);
+        let length = given.lock().unwrap().len();
+        assert!(
+            (samples(1100)..=samples(1150)).contains(&length),
+            "{length}"
+        );
+    }
+
+    #[test]
+    fn television_all_day_is_not_kept() {
+        let mut detector = asleep(300);
+        for _ in 0..200 {
+            hear(&mut detector, &[tone(300, LOUD), quiet(100)]);
+        }
+        let State::Speaking(speech) = &detector.state else {
+            panic!("it goes on")
+        };
+        assert_eq!(speech.pieces.count(), MOST_KEPT);
+        assert_eq!(speech.pieces.sound.len(), MOST_KEPT * FRAME);
+        assert_eq!(speech.spare, 0);
+        let heard = hear(&mut detector, &[tone(300, WORD), quiet(500)]);
+        assert_eq!(heard, [Heard::Called(0)]);
+    }
+
+    #[test]
+    fn over_its_own_voice_it_listens_for_other_words() {
+        let mut detector = asleep(100);
+        assert!(attend(&mut detector, Attention::Over).is_empty());
+        let heard = hear(&mut detector, &[quiet(500), tone(300, WORD), quiet(1500)]);
+        assert_eq!(heard, [Heard::Called(7)]);
+        // Everything matters after that.
+        let heard = hear(&mut detector, &[tone(500, LOUD), quiet(1500)]);
+        assert_eq!(heard.len(), 2, "{heard:?}");
+    }
+
+    #[test]
+    fn someone_who_speaks_while_it_wakes_is_heard_from_the_start() {
+        for attention in [Attention::Name, Attention::Over] {
+            let mut detector = asleep(300);
+            attend(&mut detector, attention);
+            assert!(hear(&mut detector, &[quiet(2000), tone(700, LOUD)]).is_empty());
+            // A click on the agent, or Sky-Dev has finished speaking.
+            let mut heard = attend(&mut detector, Attention::All);
+            assert_eq!(heard, [Heard::Started]);
+            heard.extend(hear(&mut detector, &[tone(300, LOUD), quiet(1500)]));
+            assert_eq!(heard.len(), 2, "{heard:?}");
+            // The sound before it, one second, 200 ms after it.
+            let length = milliseconds(&heard[1]);
+            assert!((1400..=1560).contains(&length), "{length} ms");
+        }
+
+        // Without anyone speaking, nothing has started.
+        let mut detector = asleep(300);
+        hear(&mut detector, &[quiet(2000)]);
+        assert!(attend(&mut detector, Attention::All).is_empty());
+    }
+
+    #[test]
+    fn what_sky_dev_said_itself_can_be_left_out() {
+        // Its own voice is heard as well, until it has faded from the room.
+        let mut detector = any_voice();
+        attend(&mut detector, Attention::Over);
+        assert_eq!(hear(&mut detector, &[quiet(500), tone(1500, LOUD)]), []);
+        let mut heard = Vec::new();
+        detector.attend(Attention::All, true, &mut |event| heard.push(event));
+        assert_eq!(heard, []);
+        assert_eq!(hear(&mut detector, &[quiet(2000)]), []);
+        // Whoever speaks then is heard, and nothing from before is with it.
+        let heard = hear(&mut detector, &[tone(1000, LOUD), quiet(2000)]);
+        assert_eq!(heard[0], Heard::Started);
+        assert!(milliseconds(&heard[1]) < 1500, "{heard:?}");
+
+        // Something that was told already is taken back.
+        let mut detector = any_voice();
+        let heard = hear(&mut detector, &[quiet(500), tone(800, LOUD)]);
+        assert_eq!(heard, [Heard::Started]);
+        let mut heard = Vec::new();
+        detector.attend(Attention::Over, true, &mut |event| heard.push(event));
+        assert_eq!(heard, [Heard::Dropped]);
+    }
+
+    #[test]
+    fn a_request_ends_when_it_stops_mattering() {
+        let mut detector = asleep(300);
+        attend(&mut detector, Attention::All);
+        let mut heard = hear(&mut detector, &[quiet(500), tone(500, LOUD)]);
+        heard.extend(attend(&mut detector, Attention::Over));
+        // The spotter knows what was said just before.
+        heard.extend(hear(&mut detector, &[tone(300, WORD), quiet(2000)]));
+        assert_eq!(heard, [Heard::Started, Heard::Dropped, Heard::Called(7)]);
+
+        // The name can be in what was said before.
+        let mut heard = hear(&mut detector, &[tone(300, WORD), quiet(400)]);
+        heard.extend(attend(&mut detector, Attention::Name));
+        assert_eq!(heard, [Heard::Started, Heard::Dropped, Heard::Called(0)]);
+    }
+
+    #[test]
+    fn the_talk_key_works_while_it_sleeps() {
+        let mut detector = asleep(300);
+        let mut heard = hear(&mut detector, &[quiet(2000), tone(300, LOUD)]);
+        assert!(heard.is_empty(), "{heard:?}");
+        // Someone was speaking already. That is meant for it too.
+        detector.hold(false, &mut |event| heard.push(event));
+        assert_eq!(heard, [Heard::Started]);
+        // What it is told to care about does not change that.
+        assert!(attend(&mut detector, Attention::Over).is_empty());
+        assert!(attend(&mut detector, Attention::Name).is_empty());
+        let mut levels = 0;
+        detector.hear(&tone(300, WORD), &mut |event| {
+            assert!(matches!(event, Heard::Level(_)), "{event:?}");
+            levels += 1;
+        });
+        assert_eq!(levels, 5);
+        detector.release(&mut |event| heard.push(event));
+        let length = milliseconds(&heard[1]);
+        assert!((800..=900).contains(&length), "{length} ms");
+
+        // It sleeps on.
+        assert!(hear(&mut detector, &[quiet(500), tone(500, LOUD), quiet(2000)]).is_empty());
+        let heard = hear(&mut detector, &[tone(300, WORD), quiet(500)]);
+        assert_eq!(heard, [Heard::Called(0)]);
+    }
+
+    #[test]
+    fn asleep_without_a_spotter_it_only_waits() {
+        let mut detector = any_voice();
+        attend(&mut detector, Attention::Name);
+        let sound = [quiet(500), tone(500, WORD), quiet(2000), tone(500, LOUD)];
+        assert!(hear(&mut detector, &sound).is_empty());
+        assert_eq!(attend(&mut detector, Attention::All), [Heard::Started]);
     }
 }

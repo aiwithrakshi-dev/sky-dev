@@ -2,7 +2,7 @@
 //! display shows.
 
 use serde::Serialize;
-use sky_core::{Deed, Shape, StepReport};
+use sky_core::{Deed, Language, Shape, StepReport};
 use sky_platform::{Element, Point, Rect};
 
 use crate::preferences::ModeName;
@@ -27,7 +27,7 @@ pub struct Drawing {
     /// It belongs beside this instead: a window that lies over everything that
     /// is drawn, such as the Start menu.
     beside: Option<Rect>,
-    /// What nothing should be written over, such as the bar.
+    /// What nothing should be written over, such as the agent.
     avoid: Vec<Rect>,
 }
 
@@ -155,7 +155,8 @@ impl Mark {
 /// What else is on the screen, in screen units.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Besides {
-    pub bar: Option<Rect>,
+    /// The agent with its card.
+    pub agent: Option<Rect>,
     /// The button that clears the screen.
     pub button: Option<Rect>,
     /// A window that lies over everything that is drawn, and where in it there is
@@ -166,6 +167,8 @@ pub struct Besides {
 /// Everything that Sky-Dev has drawn.
 #[derive(Debug, Default)]
 pub struct Drawings {
+    /// What Sky-Dev writes by itself is in this language.
+    pub language: Language,
     marks: Vec<Mark>,
     pointer: Option<Point>,
     /// The highest number that a mark was given.
@@ -209,25 +212,9 @@ impl Drawings {
                 hidden: false,
                 hidden_for: 0,
             }),
-            note: note(report, mode),
+            note: note(report, mode, self.language),
         });
         known.is_some()
-    }
-
-    /// Something said about no place in particular, as long as it stays.
-    pub fn say(&mut self, text: &str) {
-        self.marks.retain(|mark| mark.place.is_some());
-        let id = self.next();
-        self.marks.push(Mark {
-            id,
-            step: None,
-            shape: Shape::Note,
-            place: None,
-            note: Some(Note {
-                text: Some(text.to_owned()),
-                ..Note::default()
-            }),
-        });
     }
 
     fn next(&mut self) -> u32 {
@@ -383,7 +370,7 @@ impl Drawings {
     /// shows what has no place.
     pub fn on(&self, page: &Page, besides: &Besides, says_captions: bool) -> Drawing {
         let here = |area: &Rect| page.shows(area.center());
-        let (bar, button) = (besides.bar.filter(here), besides.button.filter(here));
+        let (agent, button) = (besides.agent.filter(here), besides.button.filter(here));
         if self.wiped {
             return Drawing::default();
         }
@@ -410,21 +397,21 @@ impl Drawings {
         let opens = caption
             .as_ref()
             .is_some_and(|note| note.deed == Some(Deed::Open));
-        let bar_is_low = bar.is_some_and(|bar| bar.center().y > page.area.center().y);
+        let agent_is_low = agent.is_some_and(|agent| agent.center().y > page.area.center().y);
         Drawing {
             pointer: self
                 .pointer
                 .filter(|pointer| !is_below && page.shows(*pointer))
                 .map(|pointer| page.point(pointer)),
             marks,
-            caption_on_top: caption.is_some() && (opens || bar_is_low),
+            caption_on_top: caption.is_some() && (opens || agent_is_low),
             beside: besides
                 .on_top
                 .flatten()
                 .filter(|area| caption.is_some() && here(area))
                 .map(|area| page.rect(area)),
             caption,
-            avoid: bar
+            avoid: agent
                 .into_iter()
                 .chain(button)
                 .map(|area| page.rect(area))
@@ -442,9 +429,10 @@ fn shape(report: &StepReport) -> Shape {
     }
 }
 
-fn note(report: &StepReport, mode: ModeName) -> Option<Note> {
+fn note(report: &StepReport, mode: ModeName, language: Language) -> Option<Note> {
+    let caution = caution(report, language);
     if let Some(annotation) = &report.annotation {
-        let (text, caution) = (annotation.text.clone(), caution(report));
+        let text = annotation.text.clone();
         return (text.is_some() || caution.is_some()).then(|| Note {
             text,
             caution,
@@ -458,9 +446,9 @@ fn note(report: &StepReport, mode: ModeName) -> Option<Note> {
             deed: report.deed,
             text: Some(report.purpose.clone()).filter(|text| !text.trim().is_empty()),
             exact,
-            caution: caution(report),
+            caution,
         }),
-        // A whole letter would lie over the app while Sky-Dev types it. The bar
+        // A whole letter would lie over the app while Sky-Dev types it. The card
         // says what is being done.
         ModeName::Control | ModeName::Background if report.at.is_none() => None,
         ModeName::Control | ModeName::Background | ModeName::Preview => Some(Note {
@@ -471,14 +459,11 @@ fn note(report: &StepReport, mode: ModeName) -> Option<Note> {
 }
 
 /// What a guide tells the user to be careful about, in Sky-Dev's own words.
-pub fn caution(report: &StepReport) -> Option<String> {
+pub fn caution(report: &StepReport, language: Language) -> Option<String> {
     if report.for_the_user {
-        return Some(
-            "Passwords and codes are yours alone. Type it in the app, never in the Sky-Dev bar. Sky-Dev does not look at it there."
-                .to_owned(),
-        );
+        return Some(language.yours_alone().to_owned());
     }
-    report.would_ask.map(|reason| format!("Careful: {reason}."))
+    report.would_ask.map(|reason| language.careful(reason))
 }
 
 #[cfg(test)]
@@ -487,16 +472,16 @@ mod tests {
 
     use super::*;
 
-    const BAR: Rect = Rect::new(600.0, 24.0, 644.0, 84.0);
+    const AGENT: Rect = Rect::new(600.0, 24.0, 644.0, 84.0);
     const ALONE: Besides = Besides {
-        bar: None,
+        agent: None,
         button: None,
         on_top: None,
     };
 
-    fn with_bar(bar: Rect) -> Besides {
+    fn with_agent(agent: Rect) -> Besides {
         Besides {
-            bar: Some(bar),
+            agent: Some(agent),
             ..ALONE
         }
     }
@@ -773,7 +758,7 @@ mod tests {
         drawings.wipe();
         // The step goes on, so nothing of ours may lie over its control.
         assert_eq!(drawings.areas().len(), 1);
-        let nothing = drawings.on(&page(), &with_bar(BAR), true);
+        let nothing = drawings.on(&page(), &with_agent(AGENT), true);
         assert_eq!(nothing, Drawing::default());
         assert!(!drawings.can_be_cleared(ModeName::Guide));
         assert_eq!(drawings.controls(), [1]);
@@ -807,18 +792,18 @@ mod tests {
         let clears = Rect::new(2796.0, 1000.0, 168.0, 60.0);
         let besides = Besides {
             button: Some(clears),
-            ..with_bar(BAR)
+            ..with_agent(AGENT)
         };
         let one = drawings.on(&first, &besides, true);
         let two = drawings.on(&second, &besides, false);
         assert_eq!((one.marks.len(), two.marks.len()), (1, 1));
         assert_eq!(two.marks[0].area.x, 100.0);
-        // Words without a place are said once, and the bar is on one display.
+        // Words without a place are said once, and the agent is on one display.
         assert_eq!(
             (one.caption.is_some(), two.caption.is_some()),
             (true, false)
         );
-        // The bar is on the first, and the button is on the second.
+        // The agent is on the first, and the button is on the second.
         assert_eq!((one.avoid[0].x, two.avoid[0].x), (600.0, 876.0));
         assert_eq!((one.avoid.len(), two.avoid.len()), (1, 1));
     }
@@ -831,23 +816,18 @@ mod tests {
             deed: Some(Deed::Open),
             ..step(1, None)
         };
-        for (report, bar, on_top) in [
-            (step(1, None), BAR, false),
+        for (report, agent, on_top) in [
+            (step(1, None), AGENT, false),
             (step(1, None), low, true),
             // The Start menu opens at the bottom.
-            (opens, BAR, true),
+            (opens, AGENT, true),
         ] {
             drawings.clear();
             drawings.add(&report, ModeName::Guide);
-            let drawing = drawings.on(&page(), &with_bar(bar), true);
+            let drawing = drawings.on(&page(), &with_agent(agent), true);
             assert!(drawing.caption.is_some());
             assert_eq!(drawing.caption_on_top, on_top);
         }
-        // An answer takes the place of what was said before.
-        drawings.clear();
-        drawings.say("first");
-        drawings.say("second");
-        assert_eq!(drawings.marks.len(), 1);
     }
 
     #[test]
@@ -930,7 +910,7 @@ mod tests {
         let start = Rect::new(100.0, 200.0, 800.0, 880.0);
         let besides = |area| Besides {
             on_top: Some(area),
-            ..with_bar(BAR)
+            ..with_agent(AGENT)
         };
         let page = Page::new((0, 0), (1920, 1080), 2.0, false);
         let drawing = drawings.on(&page, &besides(Some(start)), true);

@@ -1,13 +1,36 @@
 //! The settings window. Closing it hides it; the app stays in the tray.
 
-use tauri::{AppHandle, Manager, Window, WindowEvent};
+use std::sync::{Mutex, PoisonError};
 
-use crate::{panel, platform::System};
+use sky_platform::Rect;
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Window, WindowEvent};
+
+use crate::{orb, panel, places::brought_back, platform::System, voice, windows};
 
 const LABEL: &str = "settings";
+const PAGE_EVENT: &str = "settings-page";
+
+/// The displays as they were when the settings were put away.
+static DISPLAYS_THEN: Mutex<Option<Vec<Rect>>> = Mutex::new(None);
 
 pub fn show(app: &AppHandle) {
+    show_page(app, None);
+}
+
+/// Opens the settings at one of their pages, or where they were.
+pub fn show_page(app: &AppHandle, page: Option<&str>) {
     panel::make_room(app);
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    if let Err(error) = bring_back(&window) {
+        tracing::warn!(%error, "the settings may be out of sight");
+    }
+    if let Some(page) = page
+        && let Err(error) = app.emit_to(LABEL, PAGE_EVENT, page)
+    {
+        tracing::warn!(%error, "could not open a page of the settings");
+    }
     show_window(app, LABEL);
 }
 
@@ -19,10 +42,44 @@ pub fn is_open(app: &AppHandle) -> bool {
 /// Out of the way while Sky-Dev works.
 pub fn hide(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL)
-        && let Err(error) = panel::put_away(&window)
+        && let Err(error) = put_away(&window)
     {
         tracing::error!(%error, "could not hide the settings");
     }
+}
+
+fn put_away(window: &WebviewWindow) -> tauri::Result<()> {
+    // If they were hidden before, the displays may have changed since.
+    if window.is_visible()? {
+        let mut then = DISPLAYS_THEN.lock().unwrap_or_else(PoisonError::into_inner);
+        *then = Some(displays(window)?);
+    }
+    window.hide()
+}
+
+/// The display that they were on may have been unplugged since, or be a smaller one,
+/// and Windows only moves the windows that can be seen.
+fn bring_back(window: &WebviewWindow) -> tauri::Result<()> {
+    if window.is_visible()? {
+        return Ok(());
+    }
+    let (place, displays) = (windows::area(window)?, displays(window)?);
+    // If they were never put away, they are where Sky-Dev has made them.
+    let have_changed = DISPLAYS_THEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_none_or(|then| *then != displays);
+    let Some(there) = brought_back(place, &displays, have_changed) else {
+        return Ok(());
+    };
+    tracing::info!("the settings were on a display that is gone, or has changed");
+    windows::move_to(window, (there.x, there.y))
+}
+
+fn displays(window: &WebviewWindow) -> tauri::Result<Vec<Rect>> {
+    let rooms = windows::rooms(window)?;
+    Ok(rooms.into_iter().map(|room| room.area).collect())
 }
 
 /// Shows a window and gives it the keyboard.
@@ -34,8 +91,8 @@ pub fn show_window(app: &AppHandle, label: &str) {
     if let Err(error) = System::platform(app).apps.may_take_the_keyboard() {
         tracing::debug!(%error, "the system may keep the keyboard where it is");
     }
-    let shown = panel::bring_back(app, &window)
-        .and_then(|()| window.unminimize())
+    let shown = window
+        .unminimize()
         .and_then(|()| window.show())
         .and_then(|()| window.set_focus());
     if let Err(error) = shown {
@@ -44,7 +101,7 @@ pub fn show_window(app: &AppHandle, label: &str) {
 }
 
 /// Whether the user is typing in the settings, or could be. Call it while the
-/// bar is put away. The window library cannot tell on Windows: there the page in
+/// card is put away. The window library cannot tell on Windows: there the page in
 /// the window has the keyboard, and not the window itself.
 pub async fn has_the_keyboard(app: &AppHandle) -> bool {
     let ours = System::run(app, |platform| platform.apps.ours_in_front());
@@ -52,7 +109,7 @@ pub async fn has_the_keyboard(app: &AppHandle) -> bool {
 }
 
 /// Gives the settings the keyboard, because the user was there before they used
-/// the bar.
+/// the card.
 pub fn take_the_keyboard(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL)
         && let Err(error) = window.set_focus()
@@ -68,16 +125,22 @@ pub fn show_quietly(app: &AppHandle, label: &str) {
         tracing::error!(label, "a window does not exist");
         return;
     };
-    if let Err(error) = panel::bring_back(app, &window) {
-        tracing::warn!(%error, "a window may be out of sight");
-    }
+    // The agent never has the keyboard.
+    let can_have_it = label != orb::LABEL;
     let platform = System::platform(app);
     let shown = window.clone().run_on_main_thread(move || {
         platform.apps.without_the_keyboard(&mut || {
             // Windows leaves the keyboard alone if a window cannot have it. If
             // that is only refused, there may be nobody who has it afterwards.
             let shown = window.set_focusable(false).and_then(|()| window.show());
-            if let Err(error) = shown.and_then(|()| window.set_focusable(true)) {
+            let shown = shown.and_then(|()| {
+                if can_have_it {
+                    window.set_focusable(true)
+                } else {
+                    Ok(())
+                }
+            });
+            if let Err(error) = shown {
                 tracing::error!(%error, "could not show a window");
             }
         });
@@ -87,7 +150,7 @@ pub fn show_quietly(app: &AppHandle, label: &str) {
     }
 }
 
-/// Turns the close button of the settings and the panel into "hide".
+/// Turns the system's own ways to close a window into putting it away.
 pub fn hide_on_close(window: &Window, event: &WindowEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else {
         return;
@@ -98,9 +161,9 @@ pub fn hide_on_close(window: &Window, event: &WindowEvent) {
             api.prevent_close();
             hide(app);
         }
-        panel::LABEL => {
+        orb::LABEL | panel::LABEL => {
             api.prevent_close();
-            panel::close(app);
+            voice::go_to_sleep(app);
         }
         _ => {}
     }

@@ -1,0 +1,428 @@
+//! The round agent, in a small window of its own. It sleeps in the corner, comes to the
+//! middle to talk with the user, and works from the corner again. What it looks like is
+//! up to its page. What a click does is decided here.
+
+use std::{
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use serde::Serialize;
+use sky_platform::{ORB_TITLE, Rect};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tokio::time::sleep;
+
+use crate::{
+    agent::{
+        self, give_keyboard_back,
+        view::{self, Click, View},
+    },
+    overlay, panel,
+    places::{Flight, Room, Seat},
+    platform::System,
+    settings_window, tray,
+    voice::{self, VoiceView, Woken},
+    windows,
+};
+
+pub const LABEL: &str = "orb";
+/// The page changes the size of what it draws while the window flies.
+const SIZE_EVENT: &str = "orb-size";
+/// A window that is put away goes on drawing for nobody, unless it is told.
+const SEEN_EVENT: &str = "orb-seen";
+const FLIGHT: Duration = Duration::from_millis(333);
+/// What was chosen in a menu is told a moment after the menu has closed.
+const TIME_TO_CHOOSE: Duration = Duration::from_millis(150);
+/// More often than most displays show a new picture.
+const PICTURE: Duration = Duration::from_millis(7);
+
+/// Counts how often the agent was told where to be. Only the last one matters.
+static TURN: AtomicU64 = AtomicU64::new(0);
+/// Held while it moves.
+static MOVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[derive(Default)]
+pub struct Orb(Mutex<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    /// Where it is, or is on its way to.
+    seat: Seat,
+    /// The corner that it works from.
+    corner: Seat,
+    /// The display that it is on.
+    room: Option<Room>,
+    is_shown: bool,
+    /// How large its window is right now.
+    is_large: bool,
+    /// The user has set up their system so that nothing moves by itself.
+    is_still: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+struct Size {
+    big: bool,
+    ms: u64,
+}
+
+fn lock(app: &AppHandle) -> MutexGuard<'_, Inner> {
+    app.state::<Orb>()
+        .inner()
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Makes the agent. It appears with the first [`settle`].
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let side = Seat::Right.side();
+    overlay::drawn_on(app, LABEL.to_owned(), ORB_TITLE)?
+        .inner_size(side, side)
+        // Windows makes small windows wider than they should be otherwise, and the
+        // rest of them would take clicks as well.
+        .min_inner_size(side, side)
+        // A Mac uses up the first click on a window that is not in front.
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()?;
+    Ok(())
+}
+
+/// Brings the agent to where it belongs now, and its card with it. Returns at once.
+pub fn settle(app: &AppHandle) {
+    let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _moving = MOVING.lock().await;
+        if let Err(error) = go(&app, turn).await {
+            tracing::error!(%error, "could not move the agent");
+        }
+    });
+}
+
+/// Nothing tells when a display is connected, taken away or set up differently. Call
+/// this now and then.
+pub fn look_after(app: &AppHandle) {
+    if MOVING.try_lock().is_err() {
+        return;
+    }
+    let (is_shown, seat, room) = {
+        let inner = lock(app);
+        (inner.is_shown, inner.seat, inner.room)
+    };
+    let Some(window) = app.get_webview_window(LABEL).filter(|_| is_shown) else {
+        return;
+    };
+    let is_in_place = room.is_some_and(|room| {
+        windows::rooms(&window).is_ok_and(|rooms| rooms.contains(&room))
+            && windows::area(&window).is_ok_and(|area| is_near(area, seat.agent(room)))
+    });
+    if !is_in_place {
+        settle(app);
+    }
+}
+
+/// Whether two places are the same but for rounding.
+fn is_near(one: Rect, other: Rect) -> bool {
+    let is_same = |one: f64, other: f64| (one - other).abs() < 2.0;
+    is_same(one.x, other.x) && is_same(one.y, other.y)
+}
+
+/// Where the agent should be. `None` if it is not to be seen.
+fn wanted(app: &AppHandle) -> Option<Seat> {
+    if view::read(app, View::is_at_work) {
+        return Some(lock(app).corner);
+    }
+    // It has shown something to somebody, and that is over.
+    lock(app).corner = Seat::default();
+    let (is_awake, shows_asleep) = voice::is_seen(app);
+    if is_awake {
+        Some(Seat::Middle)
+    } else {
+        shows_asleep.then_some(Seat::default())
+    }
+}
+
+async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
+    let is_newest = || TURN.load(Ordering::Relaxed) == turn;
+    let Some(window) = app.get_webview_window(LABEL).filter(|_| is_newest()) else {
+        return Ok(());
+    };
+    let Some(seat) = wanted(app) else {
+        return leave(app, &window);
+    };
+    let (before, was_shown, was_large, is_still) = {
+        let inner = lock(app);
+        (inner.seat, inner.is_shown, inner.is_large, inner.is_still)
+    };
+    let rooms = windows::rooms(&window)?;
+    let comes_to_talk = seat.is_large() && !(was_shown && before.is_large());
+    let here = if comes_to_talk {
+        pointer_room(app, &rooms).await
+    } else {
+        lock(app).room.filter(|room| rooms.contains(room))
+    };
+    let here = match here.or_else(|| rooms.iter().copied().find(|room| is_on(&window, *room))) {
+        Some(room) => room,
+        None => match rooms.first() {
+            Some(main) => *main,
+            // There is no display while they sleep.
+            None => return Ok(()),
+        },
+    };
+    let there = seat.agent(here);
+    {
+        let mut inner = lock(app);
+        inner.seat = seat;
+        inner.room = Some(here);
+    }
+    // Its card is there first, and does not have to run after it.
+    panel::settle(app);
+    if !was_shown {
+        appear(app, &window, here)?;
+    }
+
+    let from = windows::area(&window)?;
+    let is_large = seat.is_large();
+    let was_large = was_large && was_shown;
+    let is_there = is_near(from, there);
+    if is_there && was_large == is_large {
+        return Ok(());
+    }
+    let time = if is_still { Duration::ZERO } else { FLIGHT };
+    // Its upper left corner stays where it is while the window grows. The page draws the
+    // same picture before and after.
+    let (side, unit) = (Seat::Middle.side(), here.unit);
+    if is_large && !was_large {
+        windows::put(&window, Rect::new(from.x, from.y, side * unit, side * unit))?;
+        lock(app).is_large = true;
+    }
+    if was_large != is_large {
+        tell(
+            app,
+            SIZE_EVENT,
+            Size {
+                big: is_large,
+                ms: time.as_millis() as u64,
+            },
+        );
+    }
+    let flight = Flight {
+        from,
+        to: there,
+        time,
+    };
+    let start = Instant::now();
+    loop {
+        let passed = start.elapsed();
+        windows::move_to(&window, flight.at(passed))?;
+        if passed >= time {
+            break;
+        }
+        // Whatever comes next begins from here.
+        if !is_newest() {
+            return Ok(());
+        }
+        sleep(PICTURE).await;
+    }
+    // Exactly there, with the size for that display.
+    windows::put(&window, there)?;
+    lock(app).is_large = is_large;
+    Ok(())
+}
+
+/// Shows the agent where it comes from: small, in its corner.
+fn appear(app: &AppHandle, window: &WebviewWindow, room: Room) -> tauri::Result<()> {
+    windows::put(window, Seat::default().agent(room))?;
+    tell(app, SIZE_EVENT, Size { big: false, ms: 0 });
+    tell(app, SEEN_EVENT, true);
+    settings_window::show_quietly(app, LABEL);
+    let mut inner = lock(app);
+    inner.is_shown = true;
+    inner.is_large = false;
+    Ok(())
+}
+
+fn leave(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
+    window.hide()?;
+    tell(app, SEEN_EVENT, false);
+    lock(app).is_shown = false;
+    Ok(())
+}
+
+/// The display that the user is on.
+async fn pointer_room(app: &AppHandle, rooms: &[Room]) -> Option<Room> {
+    let pointer = System::run(app, |platform| platform.input.pointer())
+        .await
+        .ok()?;
+    rooms
+        .iter()
+        .copied()
+        // The taskbar and the menu bar belong to none of them.
+        .min_by(|one, other| {
+            let off = |room: &Room| distance(room.area, (pointer.x, pointer.y));
+            off(one).total_cmp(&off(other))
+        })
+}
+
+/// How far a point is outside of a place.
+fn distance(area: Rect, (x, y): (f64, f64)) -> f64 {
+    let off = |at: f64, start: f64, length: f64| (start - at).max(at - start - length).max(0.0);
+    off(x, area.x, area.width).hypot(off(y, area.y, area.height))
+}
+
+fn is_on(window: &WebviewWindow, room: Room) -> bool {
+    windows::area(window).is_ok_and(|area| room.area.contains(area.center()))
+}
+
+/// Where a card of this size belongs. `None` before the agent has appeared.
+pub fn place_for_card(app: &AppHandle, size: (f64, f64)) -> Option<Rect> {
+    let inner = lock(app);
+    Some(inner.seat.card(size, inner.room?))
+}
+
+/// The part of the screen that the agent and its card take up. `None` while neither can
+/// be seen.
+pub fn area(app: &AppHandle) -> Option<Rect> {
+    let seen = |label: &str| {
+        let window = app.get_webview_window(label)?;
+        let is_seen = window.is_visible().unwrap_or(false);
+        is_seen.then(|| windows::area(&window).ok())?
+    };
+    let both = [seen(LABEL), seen(panel::LABEL)];
+    both.into_iter().flatten().reduce(|one, other| {
+        let (x, y) = (one.x.min(other.x), one.y.min(other.y));
+        let right = (one.x + one.width).max(other.x + other.width);
+        let bottom = (one.y + one.height).max(other.y + other.height);
+        Rect::new(x, y, right - x, bottom - y)
+    })
+}
+
+/// Goes to the other corner if the agent or its card covers what the user has to see,
+/// which is in screen units. The last of it is what they are to use. Stays while the
+/// pointer is on it: then it is about to be used. Returns whether it goes.
+pub async fn make_way(app: &AppHandle, seen: &[Rect]) -> bool {
+    let (seat, room) = {
+        let inner = lock(app);
+        match inner.room {
+            Some(room) if inner.is_shown => (inner.seat, room),
+            _ => return false,
+        }
+    };
+    let better = seat.clear_of(seen, panel::size(), room);
+    if better == seat {
+        return false;
+    }
+    let pointer = System::run(app, |platform| platform.input.pointer()).await;
+    let is_used = pointer.is_ok_and(|pointer| area(app).is_some_and(|ours| ours.contains(pointer)));
+    if is_used {
+        return false;
+    }
+    lock(app).corner = better;
+    settle(app);
+    true
+}
+
+fn tell<T: Serialize + Clone>(app: &AppHandle, event: &str, what: T) {
+    if let Err(error) = app.emit_to(LABEL, event, what) {
+        tracing::error!(%error, event, "could not tell the agent's page");
+    }
+}
+
+/// What the agent shows.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrbStatus {
+    name: String,
+    big: bool,
+    voice: VoiceView,
+    task: View,
+}
+
+/// `still` says that the user wants nothing to move by itself, which only a page knows.
+#[tauri::command]
+pub async fn orb_status(app: AppHandle, still: bool) -> OrbStatus {
+    let big = {
+        let mut inner = lock(&app);
+        inner.is_still = still;
+        inner.is_large
+    };
+    OrbStatus {
+        name: voice::name(&app),
+        big,
+        voice: voice::view(&app),
+        task: view::read(&app, View::clone),
+    }
+}
+
+/// The one thing that makes sense at this moment. The page says beforehand what that is,
+/// see pose.ts.
+#[tauri::command]
+pub async fn click_orb(app: AppHandle) {
+    if voice::has_problem(&app) {
+        voice::listen_again(&app);
+    } else if let Some(click) = view::read(&app, View::after_a_click) {
+        match click {
+            Click::Pauses => agent::pause(&app),
+            Click::GoesOn => agent::resume(&app),
+            Click::IsDone => agent::did_it(&app, Instant::now()),
+        }
+    } else if !voice::hush(&app) {
+        if voice::is_seen(&app).0 {
+            voice::go_to_sleep(&app);
+        } else {
+            voice::wake(&app, Woken::ByHand);
+        }
+    }
+    // A Mac brings Sky-Dev to the front even for a click on a window that cannot have
+    // the keyboard. The next key is for the app that the user works in.
+    if !agent::is_writing() {
+        give_keyboard_back(&app).await;
+    }
+}
+
+/// What else there is, in a menu of the system.
+#[tauri::command]
+pub async fn open_orb_menu(app: AppHandle, window: WebviewWindow) {
+    let wants_keyboard = || (panel::times_asked(), settings_window::is_open(&app));
+    let before = wants_keyboard();
+    // Returns when the menu is closed again.
+    let opened = tray::agent_menu(&app).and_then(|menu| window.popup_menu(&menu));
+    if let Err(error) = opened {
+        tracing::error!(%error, "could not open the menu of the agent");
+    }
+    // Windows gives the keyboard to whoever opens a menu. What was chosen may want it.
+    sleep(TIME_TO_CHOOSE).await;
+    if wants_keyboard() == before {
+        panel::pass_on_the_keyboard(&app).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_display_is_the_users() {
+        let area = Rect::new(0.0, 0.0, 1920.0, 1040.0);
+        for (point, off) in [
+            ((100.0, 100.0), 0.0),
+            // On the taskbar.
+            ((100.0, 1060.0), 20.0),
+            ((-3.0, 1044.0), 5.0),
+            ((2020.0, 500.0), 100.0),
+        ] {
+            assert_eq!(distance(area, point), off, "{point:?}");
+        }
+    }
+
+    #[test]
+    fn a_place_is_the_same_but_for_rounding() {
+        let place = Rect::new(100.0, 200.0, 72.0, 72.0);
+        assert!(is_near(place, Rect::new(100.5, 199.0, 72.0, 72.0)));
+        assert!(!is_near(place, Rect::new(103.0, 200.0, 72.0, 72.0)));
+    }
+}

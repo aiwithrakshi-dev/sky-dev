@@ -19,7 +19,7 @@ pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
     voice::stop(app);
     let started = Instant::now();
     let said = System::run(app, |platform| {
-        platform.speech.say(SENTENCE, &AtomicBool::new(false))
+        platform.speech.say(SENTENCE, "en", &AtomicBool::new(false))
     });
     said.await?;
     let took = started.elapsed();

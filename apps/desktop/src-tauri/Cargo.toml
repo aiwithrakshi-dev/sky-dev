@@ -30,6 +30,7 @@ sky-platform = { path = "../../../crates/platform" }
 sky-providers = { path = "../../../crates/providers" }
 sky-store = { path = "../../../crates/store" }
 sky-voice = { path = "../../../crates/voice" }
+sky-wake = { path = "../../../crates/wake" }
 sky-whisper = { path = "../../../crates/whisper" }
 tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-autostart = "2.7.0"

@@ -1,0 +1,178 @@
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { drawOrb } from "./drawOrb";
+import type { OrbStatus, Task, Voice } from "./ipc";
+import type { Moment } from "./motion";
+import { Orb } from "./Orb";
+
+vi.mock("./drawOrb", () => ({ SIZE: 168, drawOrb: vi.fn() }));
+
+const IDLE: Task = {
+  mode: "control",
+  phase: "idle",
+  continuesAlone: false,
+  away: false,
+  request: "",
+  wish: "",
+  activity: "",
+  warning: null,
+  steps: [],
+  question: null,
+  result: null,
+  marks: false,
+};
+const ASLEEP: Voice = {
+  awake: false,
+  state: "off",
+  hearsName: true,
+  held: false,
+  speaking: false,
+  thinking: false,
+  heard: null,
+  said: null,
+  note: null,
+  problem: null,
+};
+const LISTENING: Voice = { ...ASLEEP, awake: true, state: "listening" };
+
+let calls: string[];
+let status: OrbStatus;
+let calm: boolean;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  calls = [];
+  calm = false;
+  status = { name: "Hey Jarvis", big: false, voice: ASLEEP, task: IDLE };
+  mockWindows("orb");
+  mockIPC(
+    (command) => {
+      calls.push(command);
+      return command === "orb_status" ? structuredClone(status) : null;
+    },
+    { shouldMockEvents: true },
+  );
+  vi.stubGlobal("matchMedia", () => ({
+    matches: calm,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  // The test environment cannot draw.
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as never);
+  vi.mocked(drawOrb).mockClear();
+});
+
+afterEach(async () => {
+  cleanup();
+  await vi.runOnlyPendingTimersAsync();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  clearMocks();
+});
+
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const tell = async (event: string, payload: unknown) => {
+  await act(() => emit(event, payload));
+};
+const open = async () => {
+  render(<Orb />);
+  // First the core answers, and then there is something to draw.
+  await wait(0);
+  await wait(1000);
+};
+const button = () => screen.getByRole("button");
+/** How many pictures were drawn in a while. */
+const pictures = async (ms: number) => {
+  const before = vi.mocked(drawOrb).mock.calls.length;
+  await wait(ms);
+  return vi.mocked(drawOrb).mock.calls.length - before;
+};
+const lastMoment = () => vi.mocked(drawOrb).mock.lastCall?.[1] as Moment;
+
+test("says what it does and what a click does", async () => {
+  await open();
+  expect(button().getAttribute("aria-label")).toBe("Jarvis is asleep. Click to open it.");
+  expect(screen.getByRole("status").textContent).toBe("Jarvis is asleep.");
+  fireEvent.click(button());
+  expect(calls).toContain("click_orb");
+
+  await tell("voice", LISTENING);
+  expect(screen.getByRole("status").textContent).toBe("Jarvis is listening.");
+  await tell("task", { ...IDLE, phase: "paused" });
+  expect(button().getAttribute("aria-label")).toBe("Jarvis is paused. Click to go on.");
+});
+
+test("two quick clicks are one, or the second would close it again", async () => {
+  await open();
+  fireEvent.click(button(), { detail: 1 });
+  fireEvent.click(button(), { detail: 2 });
+  expect(calls.filter((command) => command === "click_orb")).toHaveLength(1);
+});
+
+test("a right click opens the menu of the system and not the one of the page", async () => {
+  await open();
+  const event = createEvent.contextMenu(button());
+  fireEvent(button(), event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(calls).toContain("open_orb_menu");
+});
+
+test("draws nothing while nothing changes", async () => {
+  await open();
+  expect(await pictures(5000)).toBe(0);
+  await tell("voice", LISTENING);
+  expect(await pictures(1000)).toBeGreaterThan(10);
+  expect(await pictures(5000)).toBe(0);
+});
+
+test("draws about 30 pictures a second for slow motion, and none while it is hidden", async () => {
+  await open();
+  await tell("voice", { ...LISTENING, thinking: true });
+  await wait(1000);
+  const slow = await pictures(1000);
+  expect(slow).toBeGreaterThan(24);
+  expect(slow).toBeLessThan(35);
+  await tell("orb-seen", false);
+  expect(await pictures(2000)).toBe(0);
+  await tell("voice", { ...LISTENING, speaking: true });
+  await tell("speech-level", 0.7);
+  expect(await pictures(2000)).toBe(0);
+  await tell("orb-seen", true);
+  expect(await pictures(1000)).toBeGreaterThan(24);
+});
+
+test("grows and shrinks with its window, and the button with it", async () => {
+  await open();
+  expect(lastMoment().place).toEqual({ middle: 36, radius: 28 });
+  expect(button().className).toContain("size-14");
+  // Somebody has given it another name since.
+  status.name = "Hey Veda";
+  await tell("orb-size", { big: true, ms: 300 });
+  await wait(100);
+  expect(lastMoment().place.radius).toBeGreaterThan(28);
+  expect(lastMoment().place.radius).toBeLessThan(60);
+  await wait(300);
+  expect(lastMoment().place).toEqual({ middle: 84, radius: 60 });
+  expect(button().className).toContain("size-30");
+  expect(button().getAttribute("aria-label")).toContain("Veda");
+});
+
+test("moves with the loudness of the user", async () => {
+  status.voice = LISTENING;
+  await open();
+  expect(lastMoment().look.bulge).toBe(0);
+  await tell("voice-level", 0.7);
+  await wait(200);
+  expect(lastMoment().look.bulge).toBeGreaterThan(0.15);
+});
+
+test("with less motion it only changes from one picture to the next", async () => {
+  calm = true;
+  await open();
+  await tell("voice", { ...LISTENING, thinking: true });
+  expect(await pictures(3000)).toBeLessThan(3);
+});

@@ -1,0 +1,22 @@
+{
+  "voices": [
+    {
+      "voice_id": "21m00Tcm4TlvDq8ikWAM",
+      "name": "Rachel",
+      "category": "professional",
+      "labels": {
+        "accent": "American",
+        "age": "middle-aged",
+        "description": "expressive",
+        "gender": "female",
+        "use_case": "social media"
+      },
+      "description": "A warm, expressive voice with a touch of humor.",
+      "available_for_tiers": ["creator", "enterprise"],
+      "high_quality_base_model_ids": ["eleven_multilingual_v2"]
+    }
+  ],
+  "has_more": true,
+  "total_count": 0,
+  "next_page_token": "a page&more"
+}

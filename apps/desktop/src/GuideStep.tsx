@@ -1,7 +1,7 @@
-import { DeedIcon } from "./icons";
-import { clearMarks, doItForMe, needHelp, showAgain, type Step, type Task } from "./ipc";
+import { CheckIcon, DeedIcon } from "./icons";
+import { clearMarks, didIt, doItForMe, needHelp, showAgain, type Step, type Task } from "./ipc";
 import { currentStep, wordsOf } from "./task";
-import { muted, quietButton } from "./ui";
+import { inFull, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 /**
@@ -39,11 +39,11 @@ export function GuideStep({ task }: { task: Task }) {
               <Caution step={step} />
             </div>
           ))}
-          <p className={`font-medium ${inFull}`}>{wordsOf(step)}</p>
+          <p className={`max-h-40 font-medium ${inFull}`}>{wordsOf(step)}</p>
           {step.purpose.trim() !== "" && (
             <div className={`flex gap-1.5 ${muted}`}>
               {step.deed && <DeedIcon deed={step.deed} />}
-              <p className={`min-w-0 ${inFull}`}>{step.description}</p>
+              <p className={`max-h-40 min-w-0 ${inFull}`}>{step.description}</p>
             </div>
           )}
           <Caution step={step} />
@@ -60,8 +60,33 @@ export function GuideStep({ task }: { task: Task }) {
   );
 }
 
-/** What the user is to type may be a whole letter. */
-const inFull = "max-h-40 overflow-y-auto whitespace-pre-wrap";
+/**
+ * Whose turn it is, and the button for the user's. It is the last thing in the
+ * card, so it stays where it is when the card opens under the pointer.
+ */
+export function GuideTurn({ task }: { task: Task }) {
+  const isTheirTurn = task.phase === "yourTurn";
+  const isAway = task.away && task.phase === "working";
+  let word = task.activity;
+  if (isTheirTurn) word = "Your turn";
+  else if (task.phase === "paused") word = "Paused";
+  return (
+    <div className="mt-3 flex items-center justify-between gap-3 first:mt-0">
+      <p className={`min-w-0 truncate ${isTheirTurn ? "font-medium" : muted}`}>{word}</p>
+      {/* Always there, so that it can be found without looking. */}
+      <button
+        type="button"
+        title={isAway ? "Go on where you are now" : undefined}
+        disabled={!isTheirTurn && !isAway}
+        className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-teal-700 pr-3.5 pl-2.5 font-medium text-white hover:bg-teal-800 disabled:bg-neutral-200 disabled:text-neutral-500 dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
+        onClick={() => void didIt()}
+      >
+        <CheckIcon />
+        {task.away ? "Go on here" : "I did it"}
+      </button>
+    </div>
+  );
+}
 
 const Caution = ({ step: { caution } }: { step: Step }) =>
   caution && <p className="text-amber-800 dark:text-amber-300">{caution}</p>;

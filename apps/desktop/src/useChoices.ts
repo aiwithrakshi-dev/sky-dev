@@ -57,6 +57,7 @@ export function useChoices() {
 
 /** The other preferences have commands of their own. */
 const choicesOf = (preferences: Preferences): Choices => ({
+  language: preferences.language,
   instructions: preferences.instructions,
   pace: preferences.pace,
   mostSteps: preferences.mostSteps,

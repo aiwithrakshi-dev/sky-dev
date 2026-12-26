@@ -46,6 +46,8 @@ pub use watch::{KNOWS_WHERE_CLICKS_GO, UserEvent, UserInput, Watch, Watching};
 pub const OVERLAY_TITLE: &str = "Sky-Dev Overlay";
 pub const PANEL_TITLE: &str = "Ask Sky-Dev";
 pub const MARKS_TITLE: &str = "Sky-Dev Marks";
+/// The round agent.
+pub const ORB_TITLE: &str = "Sky-Dev";
 
 /// Marks every input event Sky-Dev sends, so it can be told apart from the
 /// user's own.
@@ -155,11 +157,12 @@ pub trait Permissions: Send + Sync {
 
 /// The voice that comes with the system.
 pub trait Speech: Send + Sync {
-    /// Says the text aloud with the voice chosen in the system's settings,
-    /// and returns when it has been said. Setting `stop` cuts it short within
-    /// a moment, which is not an error. One thing is said at a time: a second
-    /// call waits for the first.
-    fn say(&self, text: &str, stop: &AtomicBool) -> Result<()>;
+    /// Says the text aloud, and returns when it has been said. English is said
+    /// with the voice chosen in the system's settings. Another `language`, such
+    /// as "hi", gets a voice that knows it, or [`PlatformError::NoVoice`] if
+    /// there is none. Setting `stop` cuts it short within a moment, which is not
+    /// an error. One thing is said at a time: a second call waits for the first.
+    fn say(&self, text: &str, language: &str, stop: &AtomicBool) -> Result<()>;
 }
 
 /// One operating system's implementation.

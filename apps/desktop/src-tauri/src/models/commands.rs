@@ -7,12 +7,13 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{
-    Choice, ModelSettings, Models, ModelsError, Result, Role, blocking, check, clipboard, key_name,
-    never,
+    ModelSettings, Models, ModelsError, Result, Role, blocking, check, clipboard, key_name, never,
 };
 use crate::voice;
 
 const TASKS_SHOWN: u32 = 10;
+const VOICE_NEXT: &str =
+    "Connected. Now enter a voice ID, or choose one of your voices. Then press “Save and test”.";
 /// Those that the user keeps no history of, or has deleted from it.
 const OTHER_TASKS: &str = "Tasks that are not in the history";
 
@@ -59,7 +60,7 @@ pub async fn models_status(app: AppHandle) -> Result<ModelsStatus> {
                 Ok(ProviderStatus {
                     id,
                     name: id.name(),
-                    has_key: models.key(id)?.is_some(),
+                    has_key: models.has_key(id)?,
                 })
             })
             .collect::<Result<_>>()?;
@@ -90,7 +91,12 @@ pub async fn paste_key(app: AppHandle, provider: ProviderId) -> Result<String> {
         Ok(())
     })
     .await?;
-    Ok(connected(&found))
+    voice::key_changed(&app, provider).await;
+    Ok(if provider == ProviderId::ElevenLabs {
+        VOICE_NEXT.to_owned()
+    } else {
+        connected(&found)
+    })
 }
 
 #[tauri::command]
@@ -100,7 +106,7 @@ pub async fn remove_key(app: AppHandle, provider: ProviderId) -> Result<()> {
     })
     .await?;
     // An open microphone would go on using it.
-    voice::listener_changed(&app);
+    voice::key_changed(&app, provider).await;
     Ok(())
 }
 
@@ -111,6 +117,7 @@ pub async fn open_key_page(app: AppHandle, provider: ProviderId) -> Result<()> {
         ProviderId::Anthropic => "https://platform.claude.com/settings/keys",
         ProviderId::OpenAi => "https://platform.openai.com/api-keys",
         ProviderId::OpenRouter => "https://openrouter.ai/settings/keys",
+        ProviderId::ElevenLabs => "https://elevenlabs.io/app/settings/api-keys",
         ProviderId::Compatible => return Ok(()),
     };
     app.opener().open_url(page, None::<&str>).map_err(|error| {
@@ -143,7 +150,13 @@ pub async fn set_server_address(app: AppHandle, address: String) -> Result<Strin
 
 #[tauri::command]
 pub async fn test_connection(app: AppHandle, provider: ProviderId) -> Result<String> {
-    Ok(connected(&list_models(app, provider, None).await?))
+    let found = list_models(app, provider, None).await?;
+    // Nobody chooses among its models, so nobody wants to know how many there are.
+    Ok(if provider == ProviderId::ElevenLabs {
+        "Connected. ElevenLabs accepts this key.".to_owned()
+    } else {
+        connected(&found)
+    })
 }
 
 /// The models of a provider. With a role, only the ones that can do that
@@ -171,18 +184,7 @@ pub async fn set_role(
     model: ModelInfo,
 ) -> Result<()> {
     blocking(&app, move |models| {
-        models.change(|settings| {
-            let choice = Choice {
-                provider,
-                model,
-                tested: false,
-            };
-            settings.roles.insert(role, choice);
-            // Whoever chooses a provider for this wants it to be used.
-            if role == Role::Transcriber {
-                settings.speech_here.model = None;
-            }
-        })
+        models.choose(role, provider, model, false)
     })
     .await?;
     if role == Role::Transcriber {

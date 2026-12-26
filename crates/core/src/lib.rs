@@ -12,6 +12,7 @@ mod follow;
 mod gate;
 mod hands;
 mod here;
+mod language;
 mod look;
 mod pace;
 mod prompt;
@@ -19,6 +20,7 @@ mod screen;
 mod session;
 mod speaker;
 mod takeover;
+mod talk;
 
 pub use action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools};
 pub use agent::{
@@ -28,9 +30,11 @@ pub use agent::{
 pub use follow::Glance;
 pub use gate::{Caution, Risk, Target, Verdict, is_a_bare_secret, judge};
 pub use hands::{Access, BackgroundHands, ControlHands, HandedOver, leave_our_window};
+pub use language::Language;
 pub use look::{Secrets, look_at_focus, look_at_pointer, look_at_screen, look_at_window};
 pub use pace::Pace;
 pub use screen::{Observation, Shot};
 pub use session::Session;
 pub use speaker::{SystemSpeaker, aloud};
 pub use takeover::{Reaction, TakeoverWatch};
+pub use talk::{Exchange, Manner, Talk, Talked};
