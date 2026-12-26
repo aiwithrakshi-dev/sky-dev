@@ -774,10 +774,20 @@ async fn the_taskbar_is_not_the_way_back_to_a_folder() {
 
 #[tokio::test(start_paused = true)]
 async fn a_step_in_the_start_menu_leads_into_an_app() {
+    const KEYS: &str = if cfg!(target_os = "macos") {
+        "cmd+space"
+    } else {
+        "win"
+    };
+    const MENU: &str = if cfg!(target_os = "macos") {
+        "Spotlight"
+    } else {
+        "SearchHost"
+    };
     let guide = Guide::new(
         Answers::Never,
         [
-            call("press_keys", json!({ "keys": "win" })),
+            call("press_keys", json!({ "keys": KEYS })),
             call("type_text", json!({ "text": "calculator" })),
             call("annotate", json!({ "text": "There it is." })),
             click("Sync"),
@@ -789,7 +799,7 @@ async fn a_step_in_the_start_menu_leads_into_an_app() {
             let user = user.clone();
             tokio::spawn(async move {
                 sleep(ms(500)).await;
-                user.goes_to(Some("SearchHost"));
+                user.goes_to(Some(MENU));
             });
         },
         |user| {

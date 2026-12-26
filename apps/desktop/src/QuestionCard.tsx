@@ -49,16 +49,17 @@ export function QuestionCard({ question, held, below }: Props) {
   }
   // An answer is typed in the bar, where the cursor is anyway.
   const { theirs } = question;
+  let how = "Type your answer in the bar, or hold the talk shortcut and say it.";
+  if (theirs === "surely")
+    how = "Do it in the app itself. Sky-Dev does not take passwords or codes.";
+  else if (theirs)
+    how = "Enter passwords and codes only in the app itself. Sky-Dev does not take them.";
   return (
     <section aria-labelledby="question">
       <h2 id="question" className={title}>
         {question.text}
       </h2>
-      <p className="mt-1">
-        {theirs
-          ? "Do it in the app itself. Sky-Dev does not take passwords or codes."
-          : "Type your answer in the bar, or hold the talk shortcut and say it."}
-      </p>
+      <p className="mt-1">{how}</p>
       <div className={buttons}>
         <button type="button" className={quietButton} onClick={reply("no")}>
           {theirs === "perhaps" ? "No" : "Skip"}

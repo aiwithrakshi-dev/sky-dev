@@ -68,6 +68,13 @@ function beside({ about, size, gap }: NoteToPlace, page: Size): Rect[] {
   ];
 }
 
+/** Words in a narrower note are hard to read. */
+const NARROW = 180;
+
+/** How wide a note may be that is to fit beside something, on a page this wide. */
+export const roomBeside = ({ x, width }: Rect, page: number, gap: number) =>
+  Math.max(NARROW, Math.max(x, page - x - width) - gap - EDGE);
+
 /** Between words about no place in particular and the ends of the display. */
 const [HIGH, LOW] = [24, 144];
 

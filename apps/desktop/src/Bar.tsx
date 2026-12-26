@@ -73,7 +73,7 @@ export function Bar({
     currentStep(task).step?.theirs === true;
   const isTheirs = question ? question.theirs !== null : isAtASecret;
   let label = "What should Sky-Dev do?";
-  if (isTheirs) label = question ? "Do this in the app first" : "Type it in the app, not here";
+  if (isTheirs) label = question ? "Do this in the app first" : "Type it in the app";
   else if (asksInWords) label = "Your answer";
   else if (guides) label = "Ask about this step";
   else if (running) label = "Change the task";

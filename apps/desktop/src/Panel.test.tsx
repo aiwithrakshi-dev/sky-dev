@@ -481,6 +481,7 @@ test("there is nowhere to type a password", async () => {
   expect(screen.getByText(text)).toBeTruthy();
   expect(line).toHaveProperty("disabled", true);
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  expect(screen.queryByText("It is no password or code")).toBeNull();
   // Also not by way of what was typed before.
   fireEvent.submit(line);
   expect(called("tell_task")).toBe(false);
@@ -500,6 +501,11 @@ test("there is nowhere to type a password", async () => {
   expect(calls).toContainEqual(["answer", { id: 6, button: "yes" }]);
   press("No");
   expect(calls).toContainEqual(["answer", { id: 6, button: "no" }]);
+  press("I have done it");
+  expect(calls).toContainEqual(["answer", { id: 6, button: "done" }]);
+  // Then they can answer in words, which the core decides.
+  press("It is no password or code");
+  expect(calls).toContainEqual(["answer", { id: 6, button: "noSecret" }]);
 });
 
 test("words that did not get through can be sent again", async () => {
@@ -687,7 +693,7 @@ test("a password is not typed into the bar at its own step", async () => {
   await box();
   const password = { ...SEND, deed: "type", theirs: true } as const;
   await show({ ...GUIDING, steps: [password] });
-  const line = screen.getByLabelText("Type it in the app, not here");
+  const line = screen.getByLabelText("Type it in the app");
   expect(line).toHaveProperty("disabled", true);
   await show({ ...GUIDING, steps: [password], phase: "paused" });
   expect(line).toHaveProperty("disabled", true);

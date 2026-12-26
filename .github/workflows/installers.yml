@@ -406,7 +406,7 @@ jobs:
           # The voice of the system says a sentence. A person would have to say
           # whether they heard it. This only shows that it took its time.
           Press 'Test Speak aloud'
-          Wait-For 'Sky-Dev said a sentence with your system'
+          Wait-For 'Sky-Dev said a sentence with your system' 45
           "Doctor: $((Read-Window) -match 'One sentence in' -join ' | ')"
           Photograph 'windows-speak.png'
 

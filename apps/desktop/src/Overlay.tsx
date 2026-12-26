@@ -13,6 +13,7 @@ import {
   grown,
   placeCaption,
   placeNotes,
+  roomBeside,
 } from "./placing";
 
 const NOTHING: Drawing = {
@@ -29,6 +30,8 @@ const ROOM = 5;
 const GAP = 10;
 /** An arrow needs some length to be seen. */
 const ARROW = 72;
+/** The widest note, except for words about no place in particular. */
+const WIDEST = 320;
 /** A note further away than this needs an arrow to what it is about. */
 const NEAR = 32;
 /** Under a field, apps show what else could be typed there. */
@@ -44,6 +47,9 @@ export function Overlay() {
   const cards = useRef(new Map<number, HTMLElement>());
   const captionCard = useRef<HTMLDivElement>(null);
   const { pointer, marks, caption, captionOnTop, beside, avoid } = drawing;
+  const captionWidth = beside
+    ? Math.min(WIDEST, roomBeside(beside, window.innerWidth, GAP))
+    : "min(42rem, calc(100vw - 2rem))";
 
   useEffect(() => {
     // Only this display's drawing: `listen` from the event module hears all.
@@ -145,8 +151,8 @@ export function Overlay() {
       {caption && (
         <div
           ref={captionCard}
-          className={`${sheet} absolute flex w-max gap-3 rounded-2xl px-4 py-3 text-base ${beside ? "max-w-80" : "max-w-[min(42rem,calc(100vw-2rem))]"} ${captionAt ? "" : "invisible"}`}
-          style={{ left: captionAt?.x ?? 0, top: captionAt?.y ?? 0 }}
+          className={`${sheet} absolute flex w-max gap-3 rounded-2xl px-4 py-3 text-base ${captionAt ? "" : "invisible"}`}
+          style={{ left: captionAt?.x ?? 0, top: captionAt?.y ?? 0, maxWidth: captionWidth }}
         >
           <span className="mt-0.5 text-teal-700 dark:text-teal-400">
             <MarkIcon />

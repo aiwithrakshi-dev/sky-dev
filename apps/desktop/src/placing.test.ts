@@ -11,6 +11,7 @@ import {
   grown,
   placeCaption,
   placeNotes,
+  roomBeside,
 } from "./placing";
 
 const PAGE = { width: 1280, height: 720 };
@@ -107,6 +108,18 @@ test("words about no place in particular lie on nothing that is marked", () => {
       expect(isInside(placeCaption(small, page, onTop, [], [tab, save]), page)).toBe(true);
     }
   }
+});
+
+test("words beside a large window use the room that is left there", () => {
+  // The Start menu of Windows, on a display of 1920 points at 150 percent.
+  const menu = rect(320, 12, 640, 648);
+  const width = Math.min(320, roomBeside(menu, PAGE.width, 10));
+  expect(width).toBe(298);
+  const [note] = placeNotes([{ about: menu, size: { width, height: 90 }, gap: 10 }], PAGE, []);
+  expect(note && covers(note, [menu])).toBe(0);
+  expect(note && isInside(note)).toBe(true);
+  // Where hardly any is left, they stay wide enough to be read.
+  expect(roomBeside(rect(10, 10, 1260, 700), PAGE.width, 10)).toBe(180);
 });
 
 test("notes keep off each other and off everything that is marked", () => {
