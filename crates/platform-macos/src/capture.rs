@@ -76,7 +76,9 @@ impl Capture for ScreenCapture {
     fn capture(&self, display: &Display) -> Result<Frame> {
         require_permission()?;
         let content = shareable_content()?;
-        let filter = filter(&content, display)?;
+        let Some(filter) = filter(&content, display)? else {
+            return black(display);
+        };
         let mut frame = frame(first_picture(&filter, display)?, display)?;
         // Nothing of a window that was left out is in the picture. Without this,
         // it would show what is behind, as if nothing were in the way.
@@ -130,6 +132,23 @@ fn frame(picture: Picture, display: &Display) -> Result<Frame> {
     )
 }
 
+fn black(display: &Display) -> Result<Frame> {
+    let (width, height) = pixels(display);
+    let bytes = vec![0; width * height * 4];
+    Frame::from_bgra(
+        display.clone(),
+        width as u32,
+        height as u32,
+        width * 4,
+        &bytes,
+    )
+}
+
+fn pixels(display: &Display) -> (usize, usize) {
+    let size = |points: f64| (points * display.scale).round() as usize;
+    (size(display.bounds.width), size(display.bounds.height))
+}
+
 /// Screen capture and accessibility number windows differently, so the same
 /// window is found by its app and its place.
 fn find(content: &SCShareableContent, known: &KnownWindow) -> Option<(Retained<SCWindow>, Rect)> {
@@ -172,24 +191,24 @@ unsafe fn is_hidden(app: &SCRunningApplication) -> bool {
 fn layers(content: &SCShareableContent) -> Vec<Layer> {
     // SAFETY: plain reads of objects macOS just gave us.
     let windows = unsafe { content.windows() };
-    let layer = |number: CGWindowID| {
+    let layer = |(number, is_for_people): (CGWindowID, bool)| {
         // SAFETY: as above.
-        let (frame, app) = unsafe {
+        let (area, app) = unsafe {
             let window = windows.iter().find(|window| window.windowID() == number)?;
-            (window.frame(), window.owningApplication()?)
+            (area(&window), window.owningApplication()?)
         };
         // SAFETY: macOS gave us this object.
         let may_be_seen = !unsafe { is_hidden(&app) };
+        // The picture shows what is behind it, and that is how it should be:
+        // often there is nothing in it.
+        if !may_be_seen && !is_for_people {
+            return None;
+        }
         Some(Layer {
             window: u64::from(number),
-            area: Rect::new(
-                frame.origin.x,
-                frame.origin.y,
-                frame.size.width,
-                frame.size.height,
-            ),
+            area,
             may_be_seen,
-            is_for_people: true,
+            is_for_people,
             is_solid: true,
             fades_for: Duration::ZERO,
         })
@@ -198,6 +217,20 @@ fn layers(content: &SCShareableContent) -> Vec<Layer> {
         .into_iter()
         .filter_map(layer)
         .collect()
+}
+
+/// # Safety
+///
+/// `window` has to be an object that macOS gave us.
+unsafe fn area(window: &SCWindow) -> Rect {
+    // SAFETY: a plain read.
+    let frame = unsafe { window.frame() };
+    Rect::new(
+        frame.origin.x,
+        frame.origin.y,
+        frame.size.width,
+        frame.size.height,
+    )
 }
 
 fn describe(id: CGDirectDisplayID, number: usize) -> Display {
@@ -240,36 +273,70 @@ fn shareable_content() -> Result<Retained<SCShareableContent>> {
 }
 
 /// The whole display, without Sky-Dev's overlay, panel and the button that
-/// clears the overlay, and without the apps that must not be seen.
-fn filter(content: &SCShareableContent, display: &Display) -> Result<Retained<SCContentFilter>> {
+/// clears the overlay, and without the apps that must not be seen. `None` if
+/// there is nothing that may be seen.
+///
+/// It names apps and not windows, because one of them may open another window
+/// right before the picture is taken, and a message may come in.
+fn filter(
+    content: &SCShareableContent,
+    display: &Display,
+) -> Result<Option<Retained<SCContentFilter>>> {
     let own_id = std::process::id();
     // SAFETY: plain reads of objects macOS just gave us.
     unsafe {
-        let display = content
+        let shown = content
             .displays()
             .iter()
             .find(|candidate| u64::from(candidate.displayID()) == display.id)
             .ok_or(PlatformError::DisplayGone)?;
-        let hidden: Vec<Retained<SCWindow>> = content
-            .windows()
+        let (hidden, seen): (Vec<_>, Vec<_>) = content
+            .applications()
+            .iter()
+            .partition(|app| is_hidden(app));
+        let windows = content.windows();
+        if sees_one_app() {
+            let seen_ids: Vec<_> = seen.iter().map(|app| app.processID()).collect();
+            let is_here = windows.iter().any(|window| {
+                window.isOnScreen()
+                    && area(&window).within(&display.bounds).has_size()
+                    && window
+                        .owningApplication()
+                        .is_some_and(|app| seen_ids.contains(&app.processID()))
+            });
+            // macOS may send no picture at all if there is nothing in it.
+            if !is_here {
+                return Ok(None);
+            }
+            let exceptions: Vec<Retained<SCWindow>> = Vec::new();
+            return Ok(Some(
+                SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
+                    SCContentFilter::alloc(),
+                    &shown,
+                    &NSArray::from_retained_slice(&seen),
+                    &NSArray::from_retained_slice(&exceptions),
+                ),
+            ));
+        }
+        let drawings: Vec<Retained<SCWindow>> = windows
             .iter()
             .filter(|window| {
-                // Such as the picture on the desktop.
-                let Some(app) = window.owningApplication() else {
-                    return sees_one_app();
-                };
-                let ours = u32::try_from(app.processID()) == Ok(own_id)
+                let app = window.owningApplication();
+                app.is_some_and(|app| u32::try_from(app.processID()) == Ok(own_id))
                     && window.title().is_some_and(|title| {
                         [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE]
                             .contains(&title.to_string().as_str())
-                    });
-                ours || is_hidden(&app)
+                    })
             })
             .collect();
-        Ok(SCContentFilter::initWithDisplay_excludingWindows(
-            SCContentFilter::alloc(),
-            &display,
-            &NSArray::from_retained_slice(&hidden),
+        // An exception is left out if its app is not.
+        Ok(Some(
+            SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
+                SCContentFilter::alloc(),
+                &shown,
+                &NSArray::from_retained_slice(&hidden),
+                &NSArray::from_retained_slice(&drawings),
+            ),
         ))
     }
 }
@@ -293,8 +360,9 @@ fn first_picture(filter: &SCContentFilter, display: &Display) -> Result<Picture>
     // queue alive while it runs.
     let stream = unsafe {
         let settings = SCStreamConfiguration::new();
-        settings.setWidth((display.bounds.width * display.scale).round() as usize);
-        settings.setHeight((display.bounds.height * display.scale).round() as usize);
+        let (width, height) = pixels(display);
+        settings.setWidth(width);
+        settings.setHeight(height);
         settings.setPixelFormat(kCVPixelFormatType_32BGRA);
         settings.setShowsCursor(false);
         let stream = SCStream::initWithFilter_configuration_delegate(

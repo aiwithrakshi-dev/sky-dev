@@ -365,9 +365,10 @@ pub fn is_hidden(app: &NSRunningApplication) -> bool {
     is_hidden_by_names(&[&name(app), &shown.unwrap_or_default()])
 }
 
-/// The windows of ordinary apps, also their menus, from back to front. What the
-/// system itself draws, such as the Dock, is not among them.
-pub fn back_to_front() -> Vec<CGWindowID> {
+/// The windows of ordinary apps from back to front, and whether people work in
+/// them. The others are menus, and what some apps draw over all the others. What
+/// the system itself draws, such as the Dock, is not among them.
+pub fn back_to_front() -> Vec<(CGWindowID, bool)> {
     let shown = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
     // SAFETY: texts that are always there.
     let (layer, owner, id) = unsafe { (kCGWindowLayer, kCGWindowOwnerPID, kCGWindowNumber) };
@@ -385,9 +386,10 @@ pub fn back_to_front() -> Vec<CGWindowID> {
                     |app| app.activationPolicy() == NSApplicationActivationPolicy::Regular,
                 )
             });
-            let is_above_the_desktop = number(&window, layer)? >= 0;
+            // The desktop is below zero.
+            let layer = number(&window, layer)?;
             let id = CGWindowID::try_from(number(&window, id)?).ok()?;
-            (is_ordinary && is_above_the_desktop).then_some(id)
+            (is_ordinary && layer >= 0).then_some((id, layer == 0))
         })
         .collect();
     found.reverse();

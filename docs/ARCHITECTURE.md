@@ -76,8 +76,9 @@ and that is what decides whether two of them are one app.
   before and after it was taken, and `Stage` remembers which windows have just come, gone
   or moved, because they may still fade. `EnumWindows` leaves out what Windows shows above
   every program, such as messages and the Start menu, so `above_programs` looks for those.
-- **On a Mac** the system leaves out the windows itself, and would show what is behind
-  them. `Scene` only makes those places black.
+- **On a Mac** the system leaves out whole apps itself, also a window that opens right
+  before the picture is taken. It would show what is behind them, so `Scene` makes those
+  places black.
 - **Overlays.** Many programs keep a window over all others that shows little or nothing.
   Where one of them must not be seen, the picture shows the app behind it. Otherwise it
   would have black holes that nobody can explain.

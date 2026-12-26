@@ -7,8 +7,8 @@ use std::{
 
 use crate::Rect;
 
-/// Windows fade in and out for at most so long. A picture taken meanwhile shows
-/// what is behind them, or what is no longer there.
+/// Windows fade in and out, or fly from and to the taskbar, for at most so long. A
+/// picture taken meanwhile shows what is behind them, or what is no longer there.
 const FADE: Duration = Duration::from_millis(300);
 
 /// A window as it is on the screen.
@@ -61,32 +61,28 @@ impl Scene {
             if !area.has_size() {
                 continue;
             }
-            let part = if !window.may_be_seen {
-                scene.wait = scene.wait.max(window.fades_for);
-                // Whoever works in the window behind an overlay hardly sees it.
-                let behind = windows[..index]
-                    .iter()
-                    .rev()
-                    .find(|other| other.is_for_people && other.area.within(&area).has_size());
-                match behind {
-                    Some(behind) if behind.may_be_seen && !window.is_for_people => {
-                        Part::Window(behind.window)
-                    }
-                    _ => Part::Black,
-                }
-            } else if scene.shows_all_of(area) {
-                continue;
-            } else if window.is_solid && window.fades_for.is_zero() {
-                Part::Screen
-            } else if window.is_for_people {
-                Part::Window(window.window)
-            } else {
-                if window.is_solid {
+            if !window.may_be_seen {
+                if window.is_for_people {
+                    // It may still be on its way from the taskbar, or to it.
                     scene.wait = scene.wait.max(window.fades_for);
+                    scene.parts.push((area, Part::Black));
+                } else {
+                    // Whoever works in the window behind it hardly sees it.
+                    scene.parts.extend(behind(area, &windows[..index]));
                 }
                 continue;
-            };
-            scene.parts.push((area, part));
+            }
+            // Otherwise it covers something that must not be seen.
+            if scene.shows_all_of(area) {
+                continue;
+            }
+            if window.is_solid && window.fades_for.is_zero() {
+                scene.parts.push((area, Part::Screen));
+            } else if window.is_for_people {
+                scene.parts.push((area, Part::Window(window.window)));
+            } else if window.is_solid {
+                scene.wait = scene.wait.max(window.fades_for);
+            }
         }
         scene
     }
@@ -105,6 +101,32 @@ impl Scene {
             Part::Screen | Part::Black => None,
         })
     }
+}
+
+/// What an overlay lies over, from back to front: the windows behind it as they
+/// are without it.
+fn behind(area: Rect, windows: &[Layer]) -> Vec<(Rect, Part)> {
+    let mut parts: Vec<(Rect, Part)> = Vec::new();
+    for window in windows.iter().rev().filter(|window| window.is_for_people) {
+        let place = window.area.within(&area);
+        let is_covered = |(front, _): &(Rect, Part)| place.within(front) == place;
+        if !place.has_size() || parts.iter().any(is_covered) {
+            continue;
+        }
+        let part = if window.may_be_seen {
+            Part::Window(window.window)
+        } else {
+            Part::Black
+        };
+        parts.push((place, part));
+        if place == area {
+            break;
+        }
+    }
+    // Nobody knows what is there without a window.
+    parts.push((area, Part::Black));
+    parts.reverse();
+    parts
 }
 
 /// Remembers the windows, to know which of them have just come, gone or moved.
@@ -136,10 +158,7 @@ impl Stage {
                 .find(|(known, _)| is_same(known, window))
                 .map_or(now, |(_, since)| *since);
             self.there.push((*window, since));
-            // Black needs no time.
-            if window.may_be_seen {
-                window.fades_for = left(since, now);
-            }
+            window.fades_for = left(since, now);
         }
         let gone = before.into_iter().filter(|(known, _)| {
             !known.may_be_seen && !windows.iter().any(|window| is_same(known, window))
@@ -265,6 +284,17 @@ mod tests {
         assert_eq!(at(&scene, 50.0, 50.0), Part::Window(1));
         assert_eq!(scene.windows().collect::<Vec<_>>(), [1]);
 
+        // It also lies over a bit of the taskbar, and over windows that nobody
+        // can see behind the first one.
+        let bar = hidden(8, (0.0, 70.0, 100.0, 30.0));
+        let page = window(1, (0.0, 0.0, 100.0, 70.0));
+        let covered = [2, 3].map(|number| window(number, (0.0, 0.0, 100.0, 70.0)));
+        let windows = [&covered[..], &[page, bar, overlay]].concat();
+        let scene = Scene::new(SCREEN, Part::Black, &windows);
+        assert_eq!(at(&scene, 50.0, 50.0), Part::Window(1));
+        assert_eq!(at(&scene, 50.0, 72.0), Part::Black);
+        assert_eq!(scene.windows().collect::<Vec<_>>(), [1]);
+
         // Behind it is another one that must not be seen, or nothing at all.
         for behind in [vec![window(1, ALL), hidden(2, ALL)], Vec::new()] {
             let windows = [behind, vec![overlay]].concat();
@@ -293,7 +323,8 @@ mod tests {
             ..window(3, MIDDLE)
         };
 
-        assert_eq!(look(&[secret], 0), (Part::Black, NOTHING));
+        assert_eq!(look(&[secret], 0), (Part::Black, FADE));
+        assert_eq!(look(&[secret], 300), (Part::Black, NOTHING));
         // It has just come up, so its own picture is taken.
         assert_eq!(look(&[secret, page], 1000), (Part::Window(2), NOTHING));
         assert_eq!(look(&[secret, page], 1300), (Part::Screen, NOTHING));
@@ -303,8 +334,13 @@ mod tests {
         assert_eq!(look(&[secret, menu], 61_300), (Part::Screen, NOTHING));
 
         // One that must not be seen closes, or moves away.
-        assert_eq!(look(&[], 62_000), (Part::Black, FADE));
-        assert_eq!(look(&[], 62_300), (Part::Screen, NOTHING));
+        assert_eq!(look(&[page], 62_000), (Part::Black, FADE));
+        assert_eq!(look(&[page], 62_300), (Part::Screen, NOTHING));
+        // In the place of an overlay, there is another picture anyway.
+        let overlay = glass(hidden(4, MIDDLE));
+        assert_eq!(look(&[page, overlay], 63_000), (Part::Window(2), NOTHING));
+        assert_eq!(look(&[page], 63_100), (Part::Window(2), NOTHING));
+        assert_eq!(look(&[page], 63_400), (Part::Screen, NOTHING));
 
         // Windows that hide nothing are never waited for.
         assert_eq!(look(&[page], 70_000), (Part::Screen, NOTHING));
