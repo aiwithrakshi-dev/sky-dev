@@ -1,0 +1,28 @@
+name: Voices
+on:
+  push:
+    branches: [try-11-voices]
+permissions:
+  contents: read
+jobs:
+  voices:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          say -v '?' | grep -E '_IN|en_'
+          mkdir out; n=0
+          while IFS=$'\t' read -r voice rate text word name; do
+            n=$((n + 1))
+            say -v "$voice" -r "$rate" -o "out/$n.wav" --file-format=WAVE --data-format=LEI16@16000 "$text" </dev/null &
+            [ $((n % 4)) = 0 ] && wait
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n.wav" "$voice" "$rate" "$text" "$word" "$name" >> out/list.tsv
+          done < list.tsv
+          wait; ls out | wc -l; du -sh out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: voices
+          path: out
