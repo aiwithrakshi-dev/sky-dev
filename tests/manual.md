@@ -80,6 +80,10 @@ a Mac, and once with two displays of different scaling.
 | Click something else than what is marked | Nothing for some seconds, then it goes on from where you are |
 | Switch to another app and write a message there. Try it with steps for clicking, typing, a shortcut and scrolling | The marks hide. When you are back, they are there again, and the bar never said "Planning" |
 | Do a step, and go to another app at once. Press **Go on here** there | The bar says "Waiting" before, and the guide goes on in that app after it |
+| Click on a notification that lies over the marked control | "You are in another app". Nothing of it is in the next request |
+| "How do I close this program?" Close it | The guide goes on, and does not wait for the window that is gone |
+| "Show me how to install …", and take a minute to answer when Windows asks for a permission | The guide goes on in the setup |
+| Work in an app, bring the bar up with the talk shortcut, press **Hide** and type on. Do it once with the settings open behind the app | What you type goes into your app |
 | On a Mac, or with a touchpad, go to another desktop with a swipe in the middle of a guide | It waits. Nothing of what is there is in the next request |
 | "Show me how to open Calculator from the Start menu" (Spotlight on a Mac) | The words stand beside the menu, and nothing is hidden behind it |
 | Ask about something in a picture on a web page, and scroll | The circle goes away with the first turn of the wheel |

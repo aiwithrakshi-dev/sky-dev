@@ -108,7 +108,11 @@ until Play, in every mode. So does typing into the pill while Sky-Dev uses the c
 
 The pill comes up without the keyboard while someone holds the talk shortcut. Windows
 gives a program whose shortcut was pressed the right to come to the front, and showing a
-window uses that. `Apps::without_the_keyboard` refuses it for as long as that takes.
+window uses that. So the window cannot have the keyboard while it is shown, and
+`Apps::without_the_keyboard` refuses it as well. Should Windows leave nobody in front all
+the same, `Apps::leave_ours` brings back the window that the user was in. When the pill is
+put away, it passes the keyboard on first: to the settings, if they are the next window
+behind it (`Apps::ours_is_next`), or else to the app.
 
 ## Several steps in one reply
 
@@ -183,8 +187,9 @@ contents, has moved or is gone.
 - `Here` in `here.rs` knows where a guide goes on: in the window that was looked at last,
   and in one that the step before has brought up. That is a new window within 20 seconds,
   or within 3 seconds one that was open before, as long as the user has begun nothing
-  else since. The agent watches for them while the model plans, too (`keep_track`). When
-  a dialog of another program closes, the guide goes back to where it was.
+  else since. While Windows asks for a permission, that time stands still. The agent watches
+  for them while the model plans, too (`keep_track`). When a dialog of another program
+  closes, the guide goes back to where it was.
   Everything else is the user's own business until they are back, or press "Go on here".
   The taskbar and the desktop belong to File Explorer, and are not the way back to a folder.
 - A picture that was taken in the moment in which they left is thrown away.
@@ -192,8 +197,11 @@ contents, has moved or is gone.
   behind the bar counts (`Desktop::behind_the_bar`).
 - A finger on a touch screen and a tool for dictation send no event. The system's clock
   of the last input (`Input::idle_for`) at least says that somebody is there. A swipe to
-  another desktop sends none either, but then the app from before has no window left in the
-  list of the system.
+  another desktop sends none either, but then the window from before is missing in the list
+  of the system. So is one that was closed, so the system is asked which of the two it is
+  (`Apps::is_on_another_desktop`). A click in the Dock or on the taskbar may lead anywhere.
+- A click that completes a step only stands for the place where it was. A notification may
+  lie over the same control, and a click on that one is for another app.
 - `tests/fake-desktop/tests/guide.rs` lets a pretend user do forty guides in any order they
   like, and fails if Sky-Dev ever looks at an app that they went to by themselves.
 - What was done before the step was shown counts if it was a click, because a user

@@ -38,7 +38,7 @@ Left out are:
   contents are not read, and they are black in the pictures. A field that was for a
   password stays one when the page shows what you typed. A field that is only called
   "Code", and a row of boxes for one digit each, are left out if the same window says
-  that a code was sent. Beside a city and a state, "PIN code" is part of an address, and
+  that a code was sent. Beside a city or an address, "PIN code" is a postal code, and
   is read. [SECURITY](SECURITY.md) says more
 - the windows of known password managers, which are blacked out, whatever they are
   called in your language. The list is in

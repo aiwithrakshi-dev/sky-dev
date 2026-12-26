@@ -743,6 +743,14 @@ pub fn is_password_manager(name: &str) -> bool {
         })
 }
 
+/// Whether the name of a field has a word for a code, and none that says which
+/// other one it is.
+pub(crate) fn mentions_a_code(label: &str) -> bool {
+    let label = without_harmless_codes(label);
+    let mut others = OTHER_CODES.iter().chain(DISCOUNTS);
+    has(&label, CODES, CODE_PARTS) && !others.any(|other| label.contains(other))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -947,11 +955,4 @@ mod tests {
             assert!(!is_password_manager(name), "{name}");
         }
     }
-}
-
-/// Whether the name of a field has a word for a code, and none that says that it is another one.
-pub(crate) fn mentions_a_code(label: &str) -> bool {
-    let label = without_harmless_codes(label);
-    let mut others = OTHER_CODES.iter().chain(DISCOUNTS);
-    has(&label, CODES, CODE_PARTS) && !others.any(|other| label.contains(other))
 }

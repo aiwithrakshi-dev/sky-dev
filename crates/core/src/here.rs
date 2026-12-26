@@ -172,6 +172,8 @@ impl Here {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::*;
 
     fn window(id: u64, app: &str) -> OpenWindow {
@@ -189,10 +191,10 @@ mod tests {
         here.is_in(Some(mail.clone()), vec![mail.clone(), chat.clone()], 0);
         assert_eq!(here.missing(&[mail, chat.clone()]), None);
         // It was closed, or they have swiped.
-        assert_eq!(here.missing(&[chat.clone()]), Some(WindowId(1)));
+        assert_eq!(here.missing(slice::from_ref(&chat)), Some(WindowId(1)));
         // A click in the Dock goes wherever the app is.
         here.begins_step(true);
-        assert_eq!(here.missing(&[chat.clone()]), None);
+        assert_eq!(here.missing(slice::from_ref(&chat)), None);
         // Whatever comes after that has nothing to do with it.
         here.step_is_over(Some(&browser));
         assert_eq!(here.missing(&[chat]), Some(WindowId(1)));
@@ -203,8 +205,8 @@ mod tests {
         let (question, finder) = (window(1, ""), window(2, "Finder"));
         let mut here = Here::default();
         here.is_in(Some(question.clone()), vec![finder.clone()], 0);
-        assert!(here.may_be_closed(&[finder.clone()]));
-        assert_eq!(here.missing(&[finder.clone()]), None);
+        assert!(here.may_be_closed(slice::from_ref(&finder)));
+        assert_eq!(here.missing(slice::from_ref(&finder)), None);
         here.is_in(Some(question.clone()), vec![question.clone(), finder], 0);
         assert!(!here.may_be_closed(&[question]));
     }

@@ -15,7 +15,7 @@
   each. Digits that a page draws over such a field are not read either.
 - "Enter code" and "Confirmation code" are taken for one of these, unless the window is
   about a discount or a booking. In an Indian address, "PIN code" is the postal code:
-  beside a city and a state it is an ordinary field.
+  beside a city or an address it is an ordinary field, for as long as it has that name.
 - Nobody is asked to tell Sky-Dev a password or a code. When a task needs one, the bar
   asks you to enter it in the app. It takes no text while that question is open, only
   one of its buttons, such as "I have done it". The model says when a question is of
@@ -98,7 +98,7 @@ the folder's name in File Explorer, the box that Windows+R opens and the termina
 an editor run what is typed there. Sky-Dev asks before it types a command into one of
 them, and shows the whole of it. Your yes also covers the Enter right after it, if the
 line still holds the same. In every other case Enter asks again. A name, a folder or a
-document is no command.
+document is no command. A right click in a terminal asks as well, because it can paste.
 
 What the lines in File Explorer are called depends on the language of Windows. So every
 field there counts, except the one for searching. If you give a file a name such as
