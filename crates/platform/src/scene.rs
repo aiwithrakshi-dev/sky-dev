@@ -159,8 +159,8 @@ impl Stage {
     }
 
     /// Notes which windows are there now, and adds what may still be on the
-    /// screen of those that have gone.
-    pub fn look(&mut self, windows: &mut Vec<Layer>, now: Instant) {
+    /// screen of those that have gone. Returns how long that may last.
+    pub fn look(&mut self, windows: &mut Vec<Layer>, now: Instant) -> Duration {
         let is_same =
             |one: &Layer, other: &Layer| one.window == other.window && one.area == other.area;
         let before = mem::take(&mut self.there);
@@ -181,6 +181,8 @@ impl Stage {
             fades_for: left(*since, now),
             ..*known
         }));
+        let all_left = self.gone.iter().map(|(_, since)| left(*since, now));
+        all_left.max().unwrap_or_default()
     }
 }
 
@@ -343,9 +345,9 @@ mod tests {
         let mut stage = Stage::new();
         let mut look = |windows: &[Layer], ms| {
             let mut windows = windows.to_vec();
-            stage.look(&mut windows, start + Duration::from_millis(ms));
+            let wait = stage.look(&mut windows, start + Duration::from_millis(ms));
             let scene = Scene::new(SCREEN, Part::Screen, &windows);
-            (at(&scene, 50.0, 50.0), scene.wait)
+            (at(&scene, 50.0, 50.0), scene.wait.max(wait))
         };
         let (secret, page) = (hidden(1, MIDDLE), window(2, ALL));
         let menu = Layer {
@@ -366,10 +368,11 @@ mod tests {
         // One that must not be seen closes, or moves away.
         assert_eq!(look(&[page], 62_000), (Part::Black, FADE));
         assert_eq!(look(&[page], 62_300), (Part::Screen, NOTHING));
-        // In the place of an overlay, there is another picture anyway.
+        // In the place of an overlay, there is another picture anyway. Once it
+        // closes, a moment later nothing has to be put together any more.
         let overlay = glass(hidden(4, MIDDLE));
         assert_eq!(look(&[page, overlay], 63_000), (Part::Window(2), NOTHING));
-        assert_eq!(look(&[page], 63_100), (Part::Window(2), NOTHING));
+        assert_eq!(look(&[page], 63_100), (Part::Window(2), FADE));
         assert_eq!(look(&[page], 63_400), (Part::Screen, NOTHING));
 
         // Windows that hide nothing are never waited for.

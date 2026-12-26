@@ -281,7 +281,7 @@ pub fn scene(display: Rect) -> Result<Scene> {
     static STAGE: Mutex<Stage> = Mutex::new(Stage::new());
 
     let mut layers = layers()?;
-    STAGE
+    let wait = STAGE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .look(&mut layers, Instant::now());
@@ -291,7 +291,9 @@ pub fn scene(display: Rect) -> Result<Scene> {
     } else {
         Part::Screen
     };
-    Ok(Scene::new(display, ground, &layers))
+    let mut scene = Scene::new(display, ground, &layers);
+    scene.wait = scene.wait.max(wait);
+    Ok(scene)
 }
 
 /// Every window on the screen, from back to front.
