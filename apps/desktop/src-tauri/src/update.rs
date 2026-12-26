@@ -8,17 +8,18 @@
 
 use std::{
     sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 use tokio::time::sleep;
 
 use crate::{
     agent,
     models::{ModelsError, Result, blocking},
+    panel,
     preferences::Preferences,
     tray,
 };
@@ -28,6 +29,7 @@ use crate::{
 pub const AT_ONCE: &str = "--update";
 
 const SETTING: &str = "updates";
+const ASKED_EVENT: &str = "update-asked";
 const A_DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The start itself has enough to do.
 const TIME_TO_START: Duration = Duration::from_secs(60);
@@ -50,8 +52,22 @@ struct State {
     /// It is downloaded, and waits for a task to end.
     package: Option<Vec<u8>>,
     work: Work,
-    /// Since when the bar does not offer it.
-    put_off: Option<Instant>,
+    put_off: Option<PutOff>,
+}
+
+/// A version that the bar does not offer for a day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PutOff {
+    version: String,
+    /// In seconds since 1970.
+    since: u64,
+}
+
+impl PutOff {
+    fn holds(&self, version: &str, now: u64) -> bool {
+        let until = self.since.saturating_add(A_DAY.as_secs());
+        self.version == version && (self.since..until).contains(&now)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -93,7 +109,7 @@ pub enum Status {
 }
 
 /// What is remembered until the next start.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Remembered {
     /// In seconds since 1970.
@@ -102,6 +118,7 @@ struct Remembered {
     found: bool,
     /// An update was about to be installed.
     installs: bool,
+    put_off: Option<PutOff>,
 }
 
 /// Asks for newer versions as long as the app runs, once a day.
@@ -112,6 +129,9 @@ pub fn watch(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        if let Ok(Remembered { put_off, .. }) = remembered(&app).await {
+            state(&app).put_off = put_off;
+        }
         if std::env::args().any(|argument| argument == AT_ONCE) {
             let updated = match look(&app).await {
                 Ok(()) if state(&app).found.is_some() => install(&app).await,
@@ -138,7 +158,8 @@ pub fn has_just_updated(app: &AppHandle) -> bool {
     let models = app.state::<crate::models::Models>();
     let database = &models.database;
     let before: Remembered = database.setting(SETTING).ok().flatten().unwrap_or_default();
-    if before.installs {
+    let installs = before.installs;
+    if installs {
         let after = Remembered {
             installs: false,
             ..before
@@ -147,20 +168,35 @@ pub fn has_just_updated(app: &AppHandle) -> bool {
             tracing::warn!(%error, "could not note that the update is done");
         }
     }
-    before.installs
+    installs
 }
 
 /// The version that the bar offers.
 pub fn offered(app: &AppHandle) -> Option<String> {
     let state = state(app);
-    let is_put_off = state.put_off.is_some_and(|since| since.elapsed() < A_DAY);
-    let found = state.found.as_ref().filter(|_| !is_put_off)?;
-    Some(found.version.clone())
+    let version = &state.found.as_ref()?.version;
+    let put_off = state.put_off.as_ref();
+    let is_put_off = put_off.is_some_and(|put_off| put_off.holds(version, seconds_now()));
+    (!is_put_off).then(|| version.clone())
 }
 
-/// The user has chosen it in the menu of the tray icon.
-pub fn offer_again(app: &AppHandle) {
+/// The user has chosen it in the menu of the tray icon. So the bar shows it, whatever
+/// else is there.
+pub fn offer_now(app: &AppHandle) {
     state(app).put_off = None;
+    let own = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = remember(&own, |remembered| remembered.put_off = None).await;
+    });
+    panel::show(app);
+    if let Err(error) = app.emit_to(panel::LABEL, ASKED_EVENT, ()) {
+        tracing::warn!(%error, "could not tell the bar to offer the update");
+    }
+}
+
+/// Whether this app is about to be replaced by a newer one. Nothing may begin then.
+pub fn is_installing(app: &AppHandle) -> bool {
+    state(app).work == Work::Installing
 }
 
 #[tauri::command]
@@ -191,8 +227,15 @@ pub async fn install_update(app: AppHandle) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn put_off_update(app: AppHandle) {
-    state(&app).put_off = Some(Instant::now());
+pub async fn put_off_update(app: AppHandle) -> Result<()> {
+    let put_off = {
+        let mut state = state(&app);
+        let version = state.found.as_ref().map(|found| found.version.clone());
+        let since = seconds_now();
+        state.put_off = version.map(|version| PutOff { version, since });
+        state.put_off.clone()
+    };
+    remember(&app, |remembered| remembered.put_off = put_off).await
 }
 
 fn state(app: &AppHandle) -> MutexGuard<'_, State> {
@@ -261,10 +304,10 @@ async fn is_due(app: &AppHandle) -> bool {
     });
     let knows_one = state(app).found.is_some();
     let asked = asked.await.ok().flatten();
-    asked.is_some_and(|remembered| is_time(seconds_now(), remembered, knows_one))
+    asked.is_some_and(|remembered| is_time(seconds_now(), &remembered, knows_one))
 }
 
-fn is_time(now: u64, remembered: Remembered, knows_one: bool) -> bool {
+fn is_time(now: u64, remembered: &Remembered, knows_one: bool) -> bool {
     // It was found before the last start, and has to be found again.
     if remembered.found && !knows_one {
         return true;
@@ -297,7 +340,6 @@ async fn look(app: &AppHandle) -> Result<()> {
         let version = found.as_ref().map(|found| found.version.clone());
         if version != state.found.as_ref().map(|known| known.version.clone()) {
             state.package = None;
-            state.put_off = None;
         }
         state.found = found;
         version
@@ -326,7 +368,7 @@ async fn ask(app: &AppHandle) -> std::result::Result<Option<Update>, Error> {
 }
 
 async fn install(app: &AppHandle) -> Result<()> {
-    if agent::is_running(app) {
+    if agent::is_at_work(app) {
         return Err(ModelsError::Told(
             "A task is running. Wait until it has ended, or stop it. Then update.".to_owned(),
         ));
@@ -374,15 +416,16 @@ async fn download_and_install(app: &AppHandle, mut update: Update) -> Result<()>
             }
         }
     };
-    // It may have been told to do something in the meantime.
-    if agent::is_running(app) {
+    // From here on no task begins, see `is_installing`. But one may have in the
+    // meantime.
+    state(app).work = Work::Installing;
+    if agent::is_at_work(app) {
         state(app).package = Some(package);
         return Err(ModelsError::Told(
             "A task has started in the meantime. The update is downloaded: press the button again when the task has ended.".to_owned(),
         ));
     }
     tracing::info!(version = %update.version, "installing an update");
-    state(app).work = Work::Installing;
     remember(app, |remembered| remembered.installs = true).await?;
     sleep(TIME_TO_READ).await;
     // On Windows the installer closes this app and opens the new one, so this
@@ -531,10 +574,30 @@ mod tests {
             (found, true, false),
         ] {
             assert_eq!(
-                is_time(now, remembered, knows_one),
+                is_time(now, &remembered, knows_one),
                 is_due,
                 "{remembered:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_version_is_put_off_for_a_day() {
+        let day = A_DAY.as_secs();
+        let since = 1_800_000_000;
+        let put_off = PutOff {
+            version: "1.2.3".to_owned(),
+            since,
+        };
+        for (version, now, holds) in [
+            ("1.2.3", since, true),
+            ("1.2.3", since + day - 1, true),
+            ("1.2.3", since + day, false),
+            ("1.2.4", since, false),
+            // Somebody has put the clock back.
+            ("1.2.3", since - 1, false),
+        ] {
+            assert_eq!(put_off.holds(version, now), holds, "{version} at {now}");
         }
     }
 }

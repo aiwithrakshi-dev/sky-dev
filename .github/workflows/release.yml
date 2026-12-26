@@ -35,6 +35,8 @@ jobs:
     env:
       IS_RELEASE: ${{ github.event_name == 'push' }}
       HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      HAS_OTHER_FOUR: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,23 +54,29 @@ jobs:
           [ $IS_RELEASE = false ] && exit 0
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, and Cargo.toml says $version"; exit 1; }
           [ $HAS_KEY = true ] || { echo "::error::There is no key for updates yet: see docs/RELEASING.md"; exit 1; }
+          if [ $HAS_APPLE_CERTIFICATE = true ] && [ $HAS_OTHER_FOUR = false ]; then
+            echo "::error::One of the five secrets for macOS is missing: see docs/RELEASING.md"; exit 1
+          fi
 
   installers:
     needs: version
     uses: ./.github/workflows/installers.yml
     with:
       signed: ${{ github.event_name == 'push' }}
-    secrets: inherit
+    # Not the key for updates: only the job after this one needs it.
+    secrets:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
-  draft:
+  updates:
     needs: [version, installers]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write
-      # Lets anybody check that a file was built here, from this source.
-      id-token: write
-      attestations: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -109,17 +117,33 @@ jobs:
           ls -l release
           cat release/latest.json release/SHA256SUMS.txt
 
-      - if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
-          name: rehearsal
-          path: |
-            release/latest.json
-            release/SHA256SUMS.txt
+          name: ${{ github.event_name == 'push' && 'release' || 'rehearsal' }}
+          path: release/*
           if-no-files-found: error
+          retention-days: 5
 
-      - if: github.event_name == 'push'
-        uses: actions/attest-build-provenance@v4
+  # The only job that may write anything. So it runs nothing from the repository,
+  # and only for a tag.
+  draft:
+    if: github.event_name == 'push'
+    needs: [version, updates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      # Lets anybody check that a file was built here, from this source.
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             release/*.exe
@@ -127,12 +151,11 @@ jobs:
             release/*.dmg
             release/*.tar.gz
       - name: Write the draft
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node -e 'console.log(JSON.parse(require("fs").readFileSync("release/latest.json")).notes)' > notes.md
+          jq --raw-output .notes release/latest.json > notes.md
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "Sky-Dev $VERSION" --notes-file notes.md release/*
           echo "The draft is ready: look at it, then press Publish: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

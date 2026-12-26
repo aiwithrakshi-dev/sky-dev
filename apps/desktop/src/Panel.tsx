@@ -77,6 +77,8 @@ export function Panel() {
   const [pending, setPending] = useState<string | null>(null);
   /** The user has put the finished task away. */
   const [putAway, setPutAway] = useState(false);
+  /** The user has chosen the update in the menu of the icon. */
+  const [asked, setAsked] = useState(false);
   const { busy, outcome, run } = useAction();
   const hasKeyboard = useKeyboard();
   const allowedBefore = useRef<boolean | null>(null);
@@ -101,6 +103,13 @@ export function Panel() {
       }),
       listen<Voice>("voice", ({ payload }) => {
         setVoice(payload);
+      }),
+      listen("update-asked", () => {
+        void run(async () => {
+          await load();
+          setAsked(true);
+          return null;
+        });
       }),
     ];
     // The user may come back from the settings.
@@ -177,6 +186,8 @@ export function Panel() {
     !options &&
     (task.phase === "idle" || putAway) &&
     others.every((card) => card === null);
+  // Until it is put off or gone.
+  if (asked && setup.update === null) setAsked(false);
 
   // At the bottom of a display the cards are above the pill, which stays where
   // it is. For the keyboard and for screen readers it still comes first.
@@ -297,9 +308,9 @@ export function Panel() {
           </div>
         )}
         {/* Only its own card knows whether a Mac still has to allow something. */}
-        <div className="peer-not-empty:hidden">
+        <div className={asked ? undefined : "peer-not-empty:hidden"}>
           <UpdateNotice
-            version={canOffer ? setup.update : null}
+            version={canOffer || asked ? setup.update : null}
             onPress={() => pill.current?.querySelector("textarea")?.focus()}
             onChange={load}
           />

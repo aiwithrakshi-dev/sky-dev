@@ -70,10 +70,7 @@ impl TrayCommand {
             Self::OpenPanel => panel::show(app),
             Self::StopTask => agent::stop(app),
             Self::ClearMarks => agent::marks::clear(app),
-            Self::Update => {
-                update::offer_again(app);
-                panel::show(app);
-            }
+            Self::Update => update::offer_now(app),
             Self::OpenSettings => settings_window::show(app),
             Self::Quit => app.exit(0),
         }

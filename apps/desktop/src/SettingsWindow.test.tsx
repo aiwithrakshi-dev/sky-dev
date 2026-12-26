@@ -993,7 +993,10 @@ test("says why it could not look for a newer version, and can try again", async 
   fireEvent.click(await about.findByRole("button", { name: "Look for updates" }));
   expect(await about.findByText(refusal)).toBeTruthy();
   await ready(about.getByRole("button", { name: "Look for updates" }));
-  expect(about.getByText("Sky-Dev has not looked for a newer version yet.")).toBeTruthy();
+  // Nobody knows now whether this is the newest one, also if it was the last time.
+  await comeBack({ state: "none", checked: LOOKED_AT });
+  expect(about.queryByText("You have the newest version.")).toBeNull();
+  expect(about.queryByText(/Last looked/)).toBeNull();
 
   // They look at their connection, and come back. It still says what was wrong.
   await comeBack(update);

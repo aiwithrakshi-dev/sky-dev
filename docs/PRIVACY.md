@@ -224,6 +224,9 @@ the same for everybody. GitHub learns your internet address, as with every downl
 the updater of an app asks. The request says nothing about you, your version or your tasks.
 If you press **Update**, the installer is downloaded from the same place.
 
+It also asks one minute after a start, if it knew of a newer version before that is not
+installed yet. If GitHub does not answer, it tries again after an hour.
+
 Sky-Dev only does this after you have allowed it to use your computer. You can turn it off
 under General. Then it only looks when you press the button.
 

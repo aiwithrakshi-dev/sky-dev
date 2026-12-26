@@ -184,8 +184,9 @@ with **Speech on this computer**.
 
 ## New versions
 
-Only with a published release. Everything but the last line is also tested by the workflow
-*Release*, on Windows and on a Mac.
+Only with a published release. The workflow *Release* updates an older version on Windows and
+on a Mac, and removes Sky-Dev on Windows while it runs. It does not test the bar, and not
+what a computer says about a new download.
 
 | Do | Then |
 |---|---|

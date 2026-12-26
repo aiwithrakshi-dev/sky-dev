@@ -21,7 +21,8 @@ if [ "${1:-}" = --pretend ]; then
 fi
 
 printf %s "$APPLE_CERTIFICATE" | base64 --decode > "$folder/certificate.p12"
-keychain="$RUNNER_TEMP/sky-dev.keychain-db"
+# A release has a real one and one for the test of the update.
+keychain="$RUNNER_TEMP/$(basename "$folder").keychain-db"
 password=$(uuidgen)
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 7200 "$keychain"

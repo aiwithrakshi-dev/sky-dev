@@ -115,51 +115,67 @@ export function UpdateNotice({ version, onPress, onChange }: Props) {
   const sentence = useId();
   const { update, busy, outcome, run, install } = useUpdate();
   const isOnItsWay = update?.state === "downloading" || update?.state === "installing";
+  // It was no good, so the core has forgotten it. Only the reason is left to say.
+  const isDropped = update?.state === "none" && outcome !== null;
 
   return (
     // Always there, so that screen readers say when it offers something.
     <div role="status">
-      {version !== null && (
+      {(version !== null || isDropped) && (
         <section aria-label="Update" className={sheet}>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p id={sentence} className="mr-auto min-w-0">
-              {sentenceOf(isOnItsWay ? update : { state: "ready", version, notes: "" })}
-            </p>
-            {update?.state === "downloading" && (
-              <Downloaded label={sentence} percent={update.percent} />
-            )}
-            {!isOnItsWay && (
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className={button}
-                  disabled={busy}
-                  onClick={() => {
-                    onPress();
-                    void install(version);
-                  }}
-                >
-                  Update
-                </button>
-                <button
-                  type="button"
-                  className={quietButton}
-                  disabled={busy}
-                  onClick={() => {
-                    onPress();
-                    void run(async () => {
-                      await putOffUpdate();
-                      await onChange();
-                      return null;
-                    });
-                  }}
-                >
-                  Later
-                </button>
-              </div>
-            )}
-          </div>
+          {version !== null && !isDropped && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <p id={sentence} className="mr-auto min-w-0">
+                {sentenceOf(isOnItsWay ? update : { state: "ready", version, notes: "" })}
+              </p>
+              {update?.state === "downloading" && (
+                <Downloaded label={sentence} percent={update.percent} />
+              )}
+              {!isOnItsWay && (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className={button}
+                    disabled={busy}
+                    onClick={() => {
+                      onPress();
+                      void install(version).then((worked) => (worked ? null : onChange()));
+                    }}
+                  >
+                    Update
+                  </button>
+                  <button
+                    type="button"
+                    className={quietButton}
+                    disabled={busy}
+                    onClick={() => {
+                      onPress();
+                      void run(async () => {
+                        await putOffUpdate();
+                        await onChange();
+                        return null;
+                      });
+                    }}
+                  >
+                    Later
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           <OutcomeText outcome={outcome} />
+          {isDropped && (
+            <button
+              type="button"
+              className={`${quietButton} mt-3`}
+              onClick={() => {
+                onPress();
+                void run(() => Promise.resolve(null));
+              }}
+            >
+              OK
+            </button>
+          )}
         </section>
       )}
     </div>

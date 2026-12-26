@@ -29,17 +29,20 @@ function Get-Version {
   (Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
 }
 
-# --- Removing it takes away everything, also the keys.
-Get-Process sky-dev -ErrorAction SilentlyContinue | Stop-Process -Force
-if (-not (cmdkey /list | Select-String -SimpleMatch $id)) { throw 'The test before has saved no key' }
-Start-Process "$place\uninstall.exe" '/S', '/DELETEAPPDATA'
-Wait-Until 'The app is removed' { -not (Test-Path $place) }
-foreach ($left in "$env:APPDATA\$id", "$env:LOCALAPPDATA\$id") {
-  if (Test-Path $left) { throw "Removing the app has left $left" }
+# Removing it takes away everything, also the keys and also while it runs.
+function Remove-App {
+  if (-not (Get-Process sky-dev -ErrorAction SilentlyContinue)) { Start-Process $exe; Start-Sleep 3 }
+  Start-Process "$place\uninstall.exe" '/S', '/DELETEAPPDATA'
+  Wait-Until 'The app is removed' { -not (Test-Path $place) }
+  foreach ($data in "$env:APPDATA\$id", "$env:LOCALAPPDATA\$id") {
+    Wait-Until "Nothing is left in $data" { -not (Test-Path $data) } 15
+  }
+  if (cmdkey /list | Select-String -SimpleMatch $id) { throw 'Removing the app has left a key' }
+  $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  if ($run.'Sky-Dev') { throw 'Removing the app has left it among those that start by themselves' }
 }
-if (cmdkey /list | Select-String -SimpleMatch $id) { throw 'Removing the app has left a key' }
-$run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-if ($run.'Sky-Dev') { throw 'Removing the app has left it among those that start by themselves' }
+if (-not (cmdkey /list | Select-String -SimpleMatch $id)) { throw 'The test before has saved no key' }
+Remove-App
 
 # --- An older version, signed like a real one.
 $null = Start-Process $Older '/S' -Wait
@@ -161,4 +164,4 @@ Wait-Until 'Windows has not started the installer' {
 }
 if ((Get-Version) -ne '0.0.1') { throw 'It has installed something broken' }
 Stop-Process $server
-Get-Process sky-dev | Stop-Process -Force
+Remove-App

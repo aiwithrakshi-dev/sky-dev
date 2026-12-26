@@ -1018,6 +1018,60 @@ test("an update can wait until another day", async () => {
   expect(await screen.findByText("Sky-Dev 1.2.3 is ready.")).toBeTruthy();
 });
 
+test("offers an update beside everything else if the user has asked for it", async () => {
+  const { answer } = core({ update: "1.2.3", missing: "Choose a Planner model first." });
+  render(<Panel />);
+  await box();
+  expect(offer()).toBeNull();
+  // They choose it in the menu of the icon.
+  await act(() => emit("update-asked"));
+  expect(await screen.findByText("Sky-Dev 1.2.3 is ready.")).toBeTruthy();
+  const result = { worked: true, text: "The mail to Ana is sent." };
+  await show({ ...IDLE, phase: "ended", request: "Reply to Ana", result });
+  expect(offer()).toBeTruthy();
+  expect(screen.getByText(result.text)).toBeTruthy();
+
+  // From then on it waits for its turn again.
+  answer.update = null;
+  press("Later");
+  await vi.waitFor(() => {
+    expect(offer()).toBeNull();
+  });
+  answer.update = "1.2.4";
+  answer.missing = null;
+  fireEvent.focus(window);
+  await vi.waitFor(() => {
+    expect(screen.queryByText("Choose a Planner model first.")).toBeNull();
+  });
+  expect(offer()).toBeNull();
+  press("Clear");
+  expect(screen.getByText("Sky-Dev 1.2.4 is ready.")).toBeTruthy();
+});
+
+test("does not offer an update again that was no good", async () => {
+  const refusal = "The signature of the update is wrong, so it was not installed.";
+  const { answer } = core(
+    { update: "1.2.3" },
+    {
+      install_update: () => {
+        answer.update = null;
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+        throw refusal;
+      },
+      update_status: () => ({ state: "none", checked: 1_798_300_000 }),
+    },
+  );
+  render(<Panel />);
+  const line = await box();
+  press("Update");
+  expect(await screen.findByText(refusal)).toBeTruthy();
+  expect(screen.queryByText("Sky-Dev 1.2.3 is ready.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+  press("OK");
+  expect(offer()).toBeNull();
+  expect(document.activeElement).toBe(line);
+});
+
 test("updates from the bar, and shows in the same line how far it is", async () => {
   let update: Update = { state: "downloading", version: "1.2.3", percent: null };
   const { calls, called } = core(

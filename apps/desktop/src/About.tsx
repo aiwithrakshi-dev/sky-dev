@@ -97,6 +97,9 @@ function Updates({ choices, save }: ChoiceProps) {
   const group = useRef<HTMLDivElement>(null);
   const { update, busy, outcome, look, check, install } = useUpdate();
   const { outcome: looked, run } = useAction();
+  // It could not look, or what it found was no good. So this may not be the newest
+  // version, and the reason below says why.
+  const isUnknown = update?.state === "none" && outcome !== null;
 
   useEffect(() => {
     const load = () => void run(look);
@@ -129,9 +132,9 @@ function Updates({ choices, save }: ChoiceProps) {
         <div className="mt-1 flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
           <div className="mr-auto min-w-0">
             <p id={`${id}-sentence`} role="status">
-              {sentenceOf(update)}
+              {!isUnknown && sentenceOf(update)}
             </p>
-            {update.state === "none" && update.checked !== null && (
+            {update.state === "none" && update.checked !== null && !isUnknown && (
               <LastLooked at={new Date(update.checked * 1000)} />
             )}
           </div>

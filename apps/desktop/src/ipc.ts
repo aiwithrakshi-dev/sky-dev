@@ -426,7 +426,7 @@ export const getUpdate = () => invoke<Update>("update_status");
 export const checkForUpdate = () => invoke<Update>("check_for_update");
 /** Downloads it, installs it and opens the new version. Only ends if that fails. */
 export const installUpdate = () => invoke<null>("install_update");
-/** The bar does not offer this version again today. */
+/** The bar does not offer this version again for a day. */
 export const putOffUpdate = () => invoke<null>("put_off_update");
 
 export const startListening = () => invoke("listen");
