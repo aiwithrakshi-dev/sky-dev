@@ -36,8 +36,9 @@ use crate::{failed, last_front, process};
 
 /// The taskbar on the main display and on the others.
 const TASKBARS: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
-/// Show small pictures of other windows: Alt+Tab and the overview of all
-/// windows, on Windows 11 and 10, and the taskbar.
+/// Show small pictures of other windows: Alt+Tab, the overview of all windows and
+/// the taskbar, on Windows 11 and 10. Some of them are as large as the display,
+/// with nothing in most of it.
 const PREVIEWS: [&str; 3] = [
     "XamlExplorerHostIslandWindow",
     "MultitaskingViewFrame",
@@ -306,13 +307,14 @@ fn layers() -> Result<Vec<Layer>> {
     let layers = all.rev().filter_map(|(window, is_above)| {
         let kind = class(window);
         let is_taskbar = TASKBARS.contains(&&*kind);
-        let is_shell = is_taskbar || is_desktop(window) || PREVIEWS.contains(&&*kind);
+        let is_shell = is_taskbar || is_desktop(window);
+        let is_overlay = is_above || PREVIEWS.contains(&&*kind);
         let is_used = is_for_people(window);
         // These are in no picture, which shows what is behind them.
         let is_drawing = process::id_of(window) == std::process::id()
             && [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE].contains(&&*title(window));
         // Some programs keep an empty window over the whole display.
-        let is_empty = !is_shell && !is_above && !is_used && area(window).is_none();
+        let is_empty = !is_shell && !is_overlay && !is_used && area(window).is_none();
         if is_drawing || is_empty {
             return None;
         }
@@ -327,8 +329,8 @@ fn layers() -> Result<Vec<Layer>> {
             window: id(window).0,
             area: seen_area(window)?,
             may_be_seen,
-            is_for_people: is_shell || is_used && !is_above,
-            is_solid: !is_above && is_solid(window, is_used),
+            is_for_people: is_shell || is_used && !is_overlay,
+            is_solid: !is_overlay && is_solid(window, is_used),
             fades_for: Duration::ZERO,
         })
     });
@@ -388,8 +390,10 @@ fn is_solid(window: HWND, is_for_people: bool) -> bool {
     }
     let style = ex_style(window);
     // Browsers and others draw all their windows like this. If people work in
-    // one it is solid, and if it is a small one nobody can tell.
-    let may_be_clear = !is_for_people && style.contains(WS_EX_NOREDIRECTIONBITMAP);
+    // one it is solid, and if it is a small one nobody can tell. The window of
+    // the Terminal can be see-through, and does not say so.
+    let may_be_clear = style.contains(WS_EX_NOREDIRECTIONBITMAP)
+        && (!is_for_people || class(window) == "CASCADIA_HOSTING_WINDOW_CLASS");
     if may_be_clear || style.contains(WS_EX_TRANSPARENT) {
         return false;
     }

@@ -28,7 +28,12 @@ const TIME_TO_OPEN: Duration = Duration::from_secs(40);
 pub fn check(platform: &Platform) -> Result<(), String> {
     let checked = Eyes::open(platform).and_then(|eyes| {
         eyes.check_apps()?;
-        eyes.check_search()?;
+        if MAC {
+            eyes.check_system("the search", &[Key::Meta, Key::Space])?;
+        } else {
+            eyes.check_system("the search", &[Key::Meta])?;
+            eyes.check_system("the overview", &[Key::Meta, Key::Tab])?;
+        }
         eyes.check_overlays()
     });
     set_sight(Sight::default());
@@ -187,26 +192,24 @@ impl<'a> Eyes<'a> {
         self.to_front(&self.editor)
     }
 
-    /// What the system itself shows over every app is not of the only one.
-    fn check_search(&self) -> Result<(), String> {
+    /// What the system itself shows over every app is not of the only one, and
+    /// leaves no black hole in it.
+    fn check_system(&self, name: &str, keys: &[Key]) -> Result<(), String> {
         let app = self.editor.app.as_str();
         let input = &self.platform.input;
-        let keys: &[Key] = if MAC {
-            &[Key::Meta, Key::Space]
-        } else {
-            &[Key::Meta]
-        };
-        let before = self.look("before the search", Sight::default())?;
+        println!("  {name}:");
+        let before = self.look("before", Sight::default())?;
         let private_before = self.look("the same, private", only(app))?;
         input.press_keys(keys).map_err(text)?;
         thread::sleep(3 * SETTLE);
-        let open = self.look("the search", Sight::default());
+        let open = self.look("open", Sight::default());
         // Where there is something of it.
         let search = self.platform.accessibility.read(Which::InFront);
-        let private = self.look("the search, private", only(app));
+        let private = self.look("open, private", only(app));
+        let covered = self.look("open, the other app hidden", without(&self.other.app));
         input.press_keys(&[Key::Escape]).map_err(text)?;
         thread::sleep(SETTLE);
-        let (open, private) = (open?, private?);
+        let (open, private, covered) = (open?, private?, covered?);
 
         let (mut new, mut seen) = (0, 0);
         for control in search.map_err(text)?.elements {
@@ -227,9 +230,19 @@ impl<'a> Eyes<'a> {
                 }
             }
         }
-        println!("  {seen} of {new} places of the search can be seen");
+        println!("  {seen} of {new} places of it can be seen");
         // The app itself looks a little different without the keyboard.
-        expect(seen * 20 <= new, "the search can be seen in private mode")
+        expect(
+            seen * 20 <= new,
+            format!("{name} can be seen in private mode"),
+        )?;
+        for picture in [private, covered] {
+            expect(
+                at(&picture, self.place) != Some(BLACK),
+                format!("{name} makes the app black"),
+            )?;
+        }
+        Ok(())
     }
 
     /// Other programs draw over everything, often nothing that can be seen.

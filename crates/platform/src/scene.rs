@@ -52,10 +52,10 @@ impl Scene {
     /// what belongs to none of them.
     #[must_use]
     pub fn new(display: Rect, ground: Part, windows: &[Layer]) -> Self {
-        let mut scene = Self {
-            parts: vec![(display, ground)],
-            wait: Duration::ZERO,
-        };
+        let mut wait = Duration::ZERO;
+        let mut parts = vec![(display, ground)];
+        // The same as if there were no overlays that must not be seen.
+        let mut plain = parts.clone();
         for (index, window) in windows.iter().enumerate() {
             let area = window.area.within(&display);
             if !area.has_size() {
@@ -64,34 +64,34 @@ impl Scene {
             if !window.may_be_seen {
                 if window.is_for_people {
                     // It may still be on its way from the taskbar, or to it.
-                    scene.wait = scene.wait.max(window.fades_for);
-                    scene.parts.push((area, Part::Black));
+                    wait = wait.max(window.fades_for);
+                    parts.push((area, Part::Black));
+                    plain.push((area, Part::Black));
                 } else {
                     // Whoever works in the window behind it hardly sees it.
-                    scene.parts.extend(behind(area, &windows[..index]));
+                    parts.extend(behind(area, &windows[..index]));
                 }
                 continue;
             }
             // Otherwise it covers something that must not be seen.
-            if scene.shows_all_of(area) {
+            if shows_all_of(&parts, area) {
                 continue;
             }
             if window.is_solid && window.fades_for.is_zero() {
-                scene.parts.push((area, Part::Screen));
+                parts.push((area, Part::Screen));
+                plain.push((area, Part::Screen));
             } else if window.is_for_people {
-                scene.parts.push((area, Part::Window(window.window)));
+                parts.push((area, Part::Window(window.window)));
+                plain.push((area, Part::Window(window.window)));
+            } else if let Some((place, Part::Screen)) = front(&plain, area) {
+                // A menu in front of an overlay. Behind it, there is only the
+                // window that it belongs to.
+                parts.push((area.within(place), Part::Screen));
             } else if window.is_solid {
-                scene.wait = scene.wait.max(window.fades_for);
+                wait = wait.max(window.fades_for);
             }
         }
-        scene
-    }
-
-    /// Whether a part of the screen can be seen anyway, whatever comes over it.
-    fn shows_all_of(&self, area: Rect) -> bool {
-        let is_there = |(place, _): &&(Rect, Part)| place.within(&area).has_size();
-        let front = self.parts.iter().rev().find(is_there);
-        front.is_some_and(|(place, part)| *part == Part::Screen && area.within(place) == area)
+        Self { parts, wait }
     }
 
     /// The windows whose own pictures are needed.
@@ -101,6 +101,18 @@ impl Scene {
             Part::Screen | Part::Black => None,
         })
     }
+}
+
+/// The part that is in front in an area, or in some of it.
+fn front(parts: &[(Rect, Part)], area: Rect) -> Option<&(Rect, Part)> {
+    let mut front_first = parts.iter().rev();
+    front_first.find(|(place, _)| place.within(&area).has_size())
+}
+
+/// Whether an area can be seen anyway, whatever comes over it.
+fn shows_all_of(parts: &[(Rect, Part)], area: Rect) -> bool {
+    front(parts, area)
+        .is_some_and(|(place, part)| *part == Part::Screen && area.within(place) == area)
 }
 
 /// What an overlay lies over, from back to front: the windows behind it as they
@@ -304,6 +316,24 @@ mod tests {
         // Somebody works in this one: it is really there, and black.
         let other = [window(1, ALL), hidden(9, MIDDLE)];
         let scene = Scene::new(SCREEN, Part::Screen, &other);
+        assert_eq!(at(&scene, 50.0, 50.0), Part::Black);
+    }
+
+    #[test]
+    fn a_menu_is_seen_in_front_of_an_overlay() {
+        // Browsers draw their menus so that nobody can tell what is solid.
+        let menu = glass(window(5, (30.0, 30.0, 40.0, 60.0)));
+        let overlay = glass(hidden(9, MIDDLE));
+        let windows = [window(1, (0.0, 0.0, 100.0, 80.0)), overlay, menu];
+        let scene = Scene::new(SCREEN, Part::Black, &windows);
+        assert_eq!(at(&scene, 50.0, 50.0), Part::Screen);
+        assert_eq!(at(&scene, 27.0, 50.0), Part::Window(1));
+        // Beyond its own app, nobody knows what shines through it.
+        assert_eq!(at(&scene, 50.0, 85.0), Part::Black);
+
+        // Something else may shine through this one.
+        let windows = [hidden(1, ALL), overlay, menu];
+        let scene = Scene::new(SCREEN, Part::Screen, &windows);
         assert_eq!(at(&scene, 50.0, 50.0), Part::Black);
     }
 

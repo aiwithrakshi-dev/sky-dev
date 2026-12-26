@@ -74,17 +74,28 @@ impl Capture for ScreenCapture {
     }
 
     fn capture(&self, display: &Display) -> Result<Frame> {
+        const TRIES: usize = 3;
         require_permission()?;
-        let content = shareable_content()?;
-        let Some(filter) = filter(&content, display)? else {
-            return black(display);
-        };
-        let mut frame = frame(first_picture(&filter, display)?, display)?;
-        // Nothing of a window that was left out is in the picture. Without this,
-        // it would show what is behind, as if nothing were in the way.
-        let scene = Scene::new(display.bounds, Part::Screen, &layers(&content));
-        frame.show_only(&scene.parts, &HashMap::new());
-        Ok(frame)
+        for _ in 0..TRIES {
+            let before = apps::on_screen();
+            let content = shareable_content()?;
+            let Some(filter) = filter(&content, display)? else {
+                break;
+            };
+            let mut frame = frame(first_picture(&filter, display)?, display)?;
+            // An app that was started a moment ago could not be left out by name.
+            let after = apps::on_screen();
+            let mut new = after.difference(&before);
+            if !sees_one_app() && new.any(|process| apps::is_hidden_process(*process)) {
+                continue;
+            }
+            // Nothing of a window that was left out is in the picture. Without
+            // this, it would show what is behind, as if nothing were in the way.
+            let scene = Scene::new(display.bounds, Part::Screen, &layers(&content));
+            frame.show_only(&scene.parts, &HashMap::new());
+            return Ok(frame);
+        }
+        black(display)
     }
 
     fn capture_window(&self, window: WindowId) -> Result<Frame> {

@@ -1,7 +1,7 @@
 //! Starts apps, and lists and raises their windows.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     process::Command,
     sync::Arc,
     thread,
@@ -363,6 +363,24 @@ pub fn name(app: &NSRunningApplication) -> String {
 pub fn is_hidden(app: &NSRunningApplication) -> bool {
     let shown = app.localizedName().map(|name| name.to_string());
     is_hidden_by_names(&[&name(app), &shown.unwrap_or_default()])
+}
+
+/// The same for a process.
+pub fn is_hidden_process(process: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(process)
+        .is_some_and(|app| is_hidden(&app))
+}
+
+/// The processes that have a window on the screen.
+pub fn on_screen() -> HashSet<i32> {
+    // SAFETY: a text that is always there.
+    let owner = unsafe { kCGWindowOwnerPID };
+    list(CGWindowListOption::OptionOnScreenOnly, kCGNullWindowID)
+        .map(|windows| {
+            let owners = windows.iter().filter_map(|window| number(&window, owner));
+            owners.collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The windows of ordinary apps from back to front, and whether people work in

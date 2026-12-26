@@ -241,8 +241,11 @@ What voice cannot do:
 - What shines through is not seen either. Where a window is see-through or still fades in
   over a hidden one, the picture shows that window's own picture, which has nothing else
   in it. If there is none, it is black there.
-- The overview of all windows, and Alt+Tab, show small pictures of every app. They are
-  black while a hidden app is open.
+- The overview of all windows, Alt+Tab and the taskbar show small pictures of every app.
+  While a hidden app is open, they are not in the pictures.
+- Windows does not say of every window whether it is see-through. The Windows Terminal is
+  treated as if it always were. Behind another one that does not say so, a hidden app could
+  shine through.
 - Sky-Dev does nothing in an app that it may not see, password managers included: a click,
   a key or a text there is refused before the safety gate is asked. Opening another app is
   possible.
