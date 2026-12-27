@@ -3,7 +3,7 @@
 use std::{
     sync::mpsc::{self, Receiver, Sender, SyncSender},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use cpal::{
@@ -12,13 +12,21 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 
-use crate::{Detector, Heard, Pace, Resampler, VoiceError};
+use crate::{
+    Attention, Detector, Earlier, Echo, Heard, Pace, Resampler, Spotters, VoiceError,
+    echo::Canceller,
+};
 
 /// How long the system gets to hand over the microphone.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Changing device this often without any sound in between is not a person
 /// plugging in a headset.
 const MOST_RESTARTS: usize = 5;
+/// A Mac does not tell when another microphone was chosen, so it is asked this often while
+/// sound arrives.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+/// When a microphone is gone, the system takes a moment to choose the next one.
+const TO_CHOOSE: Duration = Duration::from_millis(300);
 
 /// An open microphone. Sound is listened to until this is dropped.
 pub struct Microphone {
@@ -29,18 +37,24 @@ pub struct Microphone {
 enum Message {
     /// One channel, at the rate of the device.
     Sound(Vec<f32>),
-    Hold {
+    Hold(Earlier),
+    Release {
+        counts: bool,
+    },
+    Pace(Pace),
+    Attend {
+        attention: Attention,
         anew: bool,
     },
-    Release,
-    Pace(Pace),
     Failed(cpal::Error),
     Close,
 }
 
 impl Microphone {
     /// Opens the microphone that is chosen in the system's sound settings, and
-    /// follows that choice when it changes.
+    /// follows that choice when it changes. What is written to `echo` is left
+    /// out of what it hears. Every word is listened to until
+    /// [`attend`](Self::attend) says otherwise.
     ///
     /// `tell` is called on the microphone's own thread, so it has to return
     /// quickly.
@@ -48,7 +62,11 @@ impl Microphone {
     /// # Errors
     /// When there is no microphone, or it cannot be used. The message says
     /// what to do.
-    pub fn open(tell: impl FnMut(Heard) + Send + 'static) -> Result<Self, VoiceError> {
+    pub fn open(
+        spotters: Spotters,
+        echo: Echo,
+        tell: impl FnMut(Heard) + Send + 'static,
+    ) -> Result<Self, VoiceError> {
         let (messages, inbox) = mpsc::channel();
         let (ready, opened) = mpsc::sync_channel(1);
         let for_device = messages.clone();
@@ -56,7 +74,7 @@ impl Microphone {
         // on the thread that made it.
         thread::Builder::new()
             .name("microphone".to_owned())
-            .spawn(move || run(&inbox, &for_device, &ready, tell))
+            .spawn(move || run(spotters, echo, &inbox, &for_device, &ready, tell))
             .map_err(|_| VoiceError::NoAnswer)?;
         match opened.recv_timeout(PATIENCE) {
             Ok(Ok(name)) => Ok(Self { name, messages }),
@@ -77,18 +95,27 @@ impl Microphone {
     }
 
     /// The talk key went down: what comes now is said to Sky-Dev, until
-    /// [`release`](Self::release). `anew` leaves out what was heard before
-    /// that, also if it goes on.
-    pub fn hold(&self, anew: bool) {
-        self.send(Message::Hold { anew });
+    /// [`release`](Self::release). `earlier` says what becomes of what someone is saying
+    /// already.
+    pub fn hold(&self, earlier: Earlier) {
+        self.send(Message::Hold(earlier));
     }
 
-    pub fn release(&self) {
-        self.send(Message::Release);
+    /// The talk key came up. `counts` says whether what was heard meanwhile does.
+    pub fn release(&self, counts: bool) {
+        self.send(Message::Release { counts });
     }
 
     pub fn set_pace(&self, pace: Pace) {
         self.send(Message::Pace(pace));
+    }
+
+    /// Changes what the microphone cares about. If someone is speaking and now
+    /// everything matters, [`Heard::Started`] comes at once, and nothing of what
+    /// they said so far is lost. `anew` leaves out what was heard before this: that
+    /// was Sky-Dev itself.
+    pub fn attend(&self, attention: Attention, anew: bool) {
+        self.send(Message::Attend { attention, anew });
     }
 
     fn send(&self, message: Message) {
@@ -106,11 +133,14 @@ impl Drop for Microphone {
 /// A device that is delivering sound. Dropping it lets go of the device.
 struct Input {
     name: String,
+    device: Device,
     resampler: Resampler,
     _stream: Stream,
 }
 
 fn run(
+    spotters: Spotters,
+    echo: Echo,
     inbox: &Receiver<Message>,
     messages: &Sender<Message>,
     ready: &SyncSender<Result<String, VoiceError>>,
@@ -127,33 +157,50 @@ fn run(
         return;
     }
 
-    let mut detector = Detector::default();
+    let mut detector = Detector::new(spotters);
+    let mut canceller = Canceller::new(echo.clone());
     let mut sound = Vec::new();
+    let mut cleaned = Vec::new();
     let mut restarts = 0;
+    let mut looked = Instant::now();
     while let Ok(message) = inbox.recv() {
         match message {
             Message::Sound(samples) => {
                 restarts = 0;
+                if cfg!(target_os = "macos") && looked.elapsed() >= LOOK_AGAIN {
+                    looked = Instant::now();
+                    if !input.is_chosen() {
+                        let _ = messages.send(Message::Failed(ErrorKind::DeviceChanged.into()));
+                    }
+                }
                 sound.clear();
                 input.resampler.push(&samples, &mut sound);
-                detector.hear(&sound, &mut tell);
+                cleaned.clear();
+                canceller.push(&sound, &mut cleaned);
+                detector.hear(&cleaned, &mut tell);
             }
-            Message::Hold { anew } => detector.hold(anew, &mut tell),
-            Message::Release => detector.release(&mut tell),
+            Message::Hold(earlier) => detector.hold(earlier, &mut tell),
+            Message::Release { counts } => detector.release(counts, &mut tell),
             Message::Pace(pace) => detector.set_pace(pace),
+            Message::Attend { attention, anew } => detector.attend(attention, anew, &mut tell),
             Message::Failed(error) => match error.kind() {
                 // A buffer came late or was lost. The next one is fine again.
                 ErrorKind::Xrun | ErrorKind::RealtimeDenied => {}
-                // Another device became the microphone, a headset for
-                // example. It can have another rate, so everything starts
-                // over with it.
-                ErrorKind::DeviceChanged | ErrorKind::StreamInvalidated
+                // Another device became the microphone, or this one is gone: a
+                // headset for example. The next one can have another rate, so
+                // everything starts over with it.
+                kind @ (ErrorKind::DeviceChanged
+                | ErrorKind::StreamInvalidated
+                | ErrorKind::DeviceNotAvailable)
                     if restarts < MOST_RESTARTS =>
                 {
                     restarts += 1;
-                    tracing::info!("the microphone changed, opening the new one");
+                    tracing::info!(?kind, "the microphone changed, opening the new one");
                     // The old device is let go of before the new one is taken.
                     drop(input);
+                    if kind == ErrorKind::DeviceNotAvailable {
+                        thread::sleep(TO_CHOOSE);
+                    }
                     input = match Input::open(messages) {
                         Ok(input) => input,
                         Err(error) => {
@@ -161,6 +208,8 @@ fn run(
                             return;
                         }
                     };
+                    // It stands elsewhere, so it hears the speakers differently.
+                    canceller = Canceller::new(echo.clone());
                 }
                 kind => {
                     tracing::warn!(?kind, "the microphone stopped");
@@ -178,6 +227,8 @@ impl Input {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or(VoiceError::NoMicrophone)?;
+        // A Mac without a microphone names one that does not exist.
+        device.id().map_err(|_| VoiceError::NoMicrophone)?;
         let name = device
             .description()
             .map(|description| description.name().to_owned())
@@ -214,9 +265,16 @@ impl Input {
         );
         Ok(Self {
             name,
+            device,
             resampler: Resampler::new(config.sample_rate),
             _stream: stream,
         })
+    }
+
+    /// Whether this is still the microphone that is chosen in the system.
+    fn is_chosen(&self) -> bool {
+        let chosen = cpal::default_host().default_input_device();
+        chosen.is_none_or(|chosen| chosen == self.device)
     }
 }
 

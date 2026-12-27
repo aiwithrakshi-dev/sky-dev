@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Sky-Dev listens when its bar is open, while it works on a task and while you hold the talk shortcut, so you can say what you want done. You can turn this off in its settings.</string>
+  <string>Sky-Dev listens for its name if you have given it one, and to what you say while it is open, while it works on a task and while you hold the talk shortcut. It finds its name on this Mac. You can turn this off in its settings.</string>
 </dict>
 </plist>

@@ -52,7 +52,7 @@ pub struct Choice {
 }
 
 impl Choice {
-    fn log_speed(&self, what: &str, timing: Timing) {
+    pub fn log_speed(&self, what: &str, timing: Timing) {
         log_speed(what, self.provider.name(), &self.model.id, timing);
     }
 }
@@ -127,6 +127,33 @@ impl Models {
         Ok(self.database.save_setting(SETTING, &settings)?)
     }
 
+    pub fn has_key(&self, provider: ProviderId) -> Result<bool> {
+        Ok(self.key(provider)?.is_some())
+    }
+
+    /// Uses a model for a role from now on. `tested` says that it has just shown that it
+    /// can do it.
+    pub fn choose(
+        &self,
+        role: Role,
+        provider: ProviderId,
+        model: sky_providers::ModelInfo,
+        tested: bool,
+    ) -> Result<()> {
+        self.change(|settings| {
+            let choice = Choice {
+                provider,
+                model,
+                tested,
+            };
+            settings.roles.insert(role, choice);
+            // Whoever chooses a provider for this wants it to be used.
+            if role == Role::Transcriber {
+                settings.speech_here.model = None;
+            }
+        })
+    }
+
     fn key(&self, provider: ProviderId) -> Result<Option<SecretString>> {
         Ok(self.keys.load(key_name(provider))?)
     }
@@ -189,6 +216,7 @@ const fn key_name(provider: ProviderId) -> &'static str {
         ProviderId::Anthropic => "anthropic",
         ProviderId::OpenAi => "openai",
         ProviderId::OpenRouter => "openrouter",
+        ProviderId::ElevenLabs => "elevenlabs",
         ProviderId::Compatible => "compatible",
     }
 }

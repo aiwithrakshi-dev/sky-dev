@@ -41,7 +41,7 @@ pub(crate) struct Here {
     /// When the last step was over.
     done_at: Option<Instant>,
     /// Since when no window has been in front: the system itself asks for
-    /// something, or the bar has the keyboard.
+    /// something, or the card has the keyboard.
     hidden_since: Option<Instant>,
     /// The step is for going to another app, and that one may be on another
     /// desktop.

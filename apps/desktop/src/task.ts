@@ -1,7 +1,19 @@
-import type { Step, Task } from "./ipc";
+import type { Step, Task, Voice } from "./ipc";
 
-export const isRunning = ({ phase }: Task) =>
+export const isRunning = ({ phase }: Pick<Task, "phase">) =>
   phase === "working" || phase === "yourTurn" || phase === "paused";
+
+/** Nothing happens until the user says so, and no time runs out. */
+export const isHeld = ({ phase, questionWaits }: Pick<Task, "phase" | "questionWaits">) =>
+  phase === "paused" || questionWaits;
+
+/** Why a paused task waits, and how it goes on. Nobody can say anything to a deaf one. */
+export function whyPaused({ continuesAlone }: Task, { state }: Voice) {
+  if (continuesAlone) return "Paused while you use the computer.";
+  return state === "off"
+    ? "Paused. Click the agent to go on."
+    : "Paused. Say “continue”, or click the agent.";
+}
 
 /** The step that the user is to do, and what was explained just before it. */
 export function currentStep({ steps }: Task) {

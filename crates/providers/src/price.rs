@@ -33,7 +33,9 @@ impl Price {
         let table = match provider {
             ProviderId::Anthropic => ANTHROPIC,
             ProviderId::OpenAi => OPENAI,
-            ProviderId::OpenRouter | ProviderId::Compatible => return None,
+            ProviderId::OpenRouter | ProviderId::ElevenLabs | ProviderId::Compatible => {
+                return None;
+            }
         };
         table
             .iter()

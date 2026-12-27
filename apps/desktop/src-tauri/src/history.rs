@@ -14,10 +14,13 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
+    agent,
     models::{Models, ModelsError, Result, blocking},
     preferences::{Choices, ModeName, Preferences},
 };
 
+/// The way of working for something that needed no work. Also in ipc.ts.
+const TALK: &str = "talk";
 /// Where the pictures of tasks are, if the user wants them kept.
 const PICTURES: &str = "task-pictures";
 /// Of so many tasks. They are large.
@@ -63,6 +66,27 @@ pub async fn begin(
     })
     .await
     .inspect_err(|error| tracing::warn!(%error, "could not begin the history of a task"))
+    .ok()
+}
+
+/// Notes something that was only talked about. Returns its number.
+pub async fn add_talk(
+    app: &AppHandle,
+    choices: &Choices,
+    said: &str,
+    answered: &str,
+) -> Option<i64> {
+    if !choices.keeps_history {
+        return None;
+    }
+    let (said, answered) = (said.to_owned(), answered.to_owned());
+    blocking(app, move |models| {
+        let id = models.database.begin_task(&said, TALK)?;
+        models.database.end_task(id, &[], true, &answered)?;
+        Ok(id)
+    })
+    .await
+    .inspect_err(|error| tracing::warn!(%error, "could not note what was talked about"))
     .ok()
 }
 
@@ -121,6 +145,8 @@ pub async fn history(app: AppHandle) -> Result<Vec<PastTask>> {
 /// Takes away everything that says what the user has done.
 #[tauri::command]
 pub async fn wipe_history(app: AppHandle) -> Result<()> {
+    // What was said lately goes along with the next request, so it is a history too.
+    agent::talk::forget(&app);
     let pictures = pictures(&app).ok();
     blocking(&app, move |models| {
         models.database.wipe_tasks()?;

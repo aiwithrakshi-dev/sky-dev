@@ -25,8 +25,8 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{NSPoint, NSString};
 use sky_platform::{
-    Apps, MARKS_TITLE, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId,
-    is_hidden_by_names, is_password_manager,
+    Apps, MARKS_TITLE, ORB_TITLE, OVERLAY_TITLE, OpenWindow, PANEL_TITLE, PlatformError, Point,
+    Result, WindowId, is_hidden_by_names, is_password_manager,
 };
 
 use crate::ax::{self, KnownWindows, attribute, text};
@@ -116,11 +116,24 @@ impl Apps for SystemApps {
         Ok(Some(who_is_at(point) == Some(Owner::Us)))
     }
 
+    fn stay_when_hidden(&self) -> Result<()> {
+        run_on_main(|mtm| {
+            for window in NSApplication::sharedApplication(mtm).windows().iter() {
+                let title = window.title().to_string();
+                if [ORB_TITLE, PANEL_TITLE].contains(&title.as_str()) {
+                    window.setCanHide(false);
+                }
+            }
+        });
+        Ok(())
+    }
+
     fn lift_drawings(&self) -> Result<()> {
         run_on_main(|mtm| {
             for window in NSApplication::sharedApplication(mtm).windows().iter() {
                 let title = window.title().to_string();
                 if [OVERLAY_TITLE, MARKS_TITLE].contains(&title.as_str()) {
+                    window.setCanHide(false);
                     // Above the Dock, the menu bar and open menus.
                     window.setLevel(NSScreenSaverWindowLevel);
                     // Also where another app fills the display.
@@ -165,7 +178,7 @@ impl Apps for SystemApps {
             CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
         // SAFETY: texts that are always there.
         let (layer, owner) = unsafe { (kCGWindowLayer, kCGWindowOwnerPID) };
-        // The bar, the Dock and open menus are in layers of their own.
+        // The agent and its card, the Dock and open menus are in layers of their own.
         let next = list(shown, kCGNullWindowID).and_then(|windows| {
             let window = windows
                 .iter()
@@ -193,7 +206,7 @@ impl Apps for SystemApps {
         while front().is_none_or(|app| app.processIdentifier() != process) {
             if start.elapsed() > RAISE_TIMEOUT {
                 return Err(PlatformError::system(
-                    "Leaving the bar",
+                    "Leaving the card",
                     "macOS did not allow it",
                 ));
             }

@@ -38,6 +38,9 @@ jobs:
       - name: Install Rust from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      # The build would download these libraries by itself, but not look at what it gets.
+      - name: Fetch what hears its name
+        run: node .github/scripts/speech-parts.mjs speech-parts x86_64-pc-windows-msvc >> "$GITHUB_ENV"
 
       - name: Install packages
         working-directory: apps/desktop
@@ -110,6 +113,13 @@ jobs:
           SKY_WHISPER_SPEECH: ${{ github.workspace }}/speech/words.wav
           SKY_WHISPER_WORDS: scroll down open calculator
         run: cargo test --locked -p sky-whisper --test speech -- --ignored --nocapture
+      - name: Record how it is called
+        shell: pwsh
+        run: .github/scripts/record-names.ps1 speech/names
+      - name: Its name
+        env:
+          SKY_WAKE_SPEECH: ${{ github.workspace }}/speech/names
+        run: cargo test --locked -p sky-wake --test real -- --ignored --nocapture
       - name: Build app
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle

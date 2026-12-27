@@ -7,7 +7,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 
 use crate::{
-    ModelInfo, ProviderError, Result, Usage,
+    ModelInfo, ProviderError, ProviderId, Result, Usage,
     wire::{count, list, text},
 };
 
@@ -24,23 +24,44 @@ pub struct Form {
     pub body: Vec<u8>,
 }
 
-/// The form OpenAI takes a sound file in. Nothing else is set: the reply then
-/// is JSON, and the model finds out the language by itself.
-pub fn form(model: &str, wav: &[u8]) -> Form {
-    let boundary = boundary(&[model.as_bytes(), wav]);
-    let mut body = Vec::with_capacity(wav.len() + 512);
+/// The form OpenAI takes a sound file in. The reply to it is JSON.
+pub fn openai_form(provider: ProviderId, model: &str, language: Option<&str>, wav: &[u8]) -> Form {
+    let mut fields = vec![("model", model)];
+    fields.extend(language.map(|language| (language_field(provider, model), language)));
+    form(&fields, "speech.wav", "audio/wav", wav)
+}
+
+/// OpenAI's newest model takes several languages, and refuses the field that
+/// all the others have.
+/// <https://developers.openai.com/api/docs/guides/speech-to-text>
+fn language_field(provider: ProviderId, model: &str) -> &'static str {
+    if provider == ProviderId::OpenAi && model.starts_with("gpt-transcribe") {
+        "languages[]"
+    } else {
+        "language"
+    }
+}
+
+/// A form with these fields and a file in it. Servers may tell the kind of
+/// sound from the ending of `name`.
+pub fn form(fields: &[(&str, &str)], name: &str, kind: &str, file: &[u8]) -> Form {
+    let mut parts: Vec<&[u8]> = fields.iter().map(|(_, value)| value.as_bytes()).collect();
+    parts.push(file);
+    let boundary = boundary(&parts);
+    let mut body = Vec::with_capacity(file.len() + 1024);
     let mut add = |text: &str| body.extend_from_slice(text.as_bytes());
+    for (field, value) in fields {
+        add(&format!("--{boundary}{LINE}"));
+        add(&format!(
+            "Content-Disposition: form-data; name=\"{field}\"{LINE}{LINE}{value}{LINE}"
+        ));
+    }
     add(&format!("--{boundary}{LINE}"));
     add(&format!(
-        "Content-Disposition: form-data; name=\"model\"{LINE}{LINE}"
+        "Content-Disposition: form-data; name=\"file\"; filename=\"{name}\"{LINE}"
     ));
-    add(&format!("{model}{LINE}--{boundary}{LINE}"));
-    // Servers tell the kind of sound from the ending of the file name.
-    add(&format!(
-        "Content-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"{LINE}"
-    ));
-    add(&format!("Content-Type: audio/wav{LINE}{LINE}"));
-    body.extend_from_slice(wav);
+    add(&format!("Content-Type: {kind}{LINE}{LINE}"));
+    body.extend_from_slice(file);
     body.extend_from_slice(format!("{LINE}--{boundary}--{LINE}").as_bytes());
     Form {
         content_type: format!("multipart/form-data; boundary={boundary}"),
@@ -67,11 +88,15 @@ fn first_unused(mut candidates: impl Iterator<Item = String>, parts: &[&[u8]]) -
         .unwrap_or_default()
 }
 
-pub fn openrouter_body(model: &str, wav: &[u8]) -> Value {
-    json!({
+pub fn openrouter_body(model: &str, language: Option<&str>, wav: &[u8]) -> Value {
+    let mut body = json!({
         "model": model,
         "input_audio": { "data": BASE64_STANDARD.encode(wav), "format": "wav" },
-    })
+    });
+    if let Some(language) = language {
+        body["language"] = json!(language);
+    }
+    body
 }
 
 /// What was said, and what it cost. Silence comes back as an empty text.
@@ -129,9 +154,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_form_holds_the_model_and_the_file() {
+    fn a_form_holds_the_fields_and_the_file() {
         let wav = [b'R', b'I', b'F', b'F', 0, 255, 13, 10];
-        let form = form("whisper-1", &wav);
+        let form = openai_form(ProviderId::OpenAi, "whisper-1", Some("hi"), &wav);
         let boundary = form
             .content_type
             .strip_prefix("multipart/form-data; boundary=")
@@ -140,6 +165,7 @@ mod tests {
 
         let mut expected = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n\
+             --{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nhi\r\n\
              --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n\
              Content-Type: audio/wav\r\n\r\n"
         )
@@ -147,6 +173,20 @@ mod tests {
         expected.extend_from_slice(&wav);
         expected.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
         assert_eq!(form.body, expected);
+    }
+
+    #[test]
+    fn each_model_is_told_the_language_in_its_own_way() {
+        for (provider, model, field) in [
+            (ProviderId::OpenAi, "gpt-transcribe", "languages[]"),
+            (ProviderId::OpenAi, "gpt-4o-mini-transcribe", "language"),
+            (ProviderId::OpenAi, "whisper-1", "language"),
+            (ProviderId::Compatible, "whisper-large-v3", "language"),
+        ] {
+            assert_eq!(language_field(provider, model), field, "{model}");
+        }
+        let form = openai_form(ProviderId::OpenAi, "whisper-1", None, b"");
+        assert!(!String::from_utf8_lossy(&form.body).contains("language"));
     }
 
     #[test]
@@ -169,9 +209,10 @@ mod tests {
     #[test]
     fn openrouter_takes_the_sound_as_text() {
         assert_eq!(
-            openrouter_body("openai/whisper-1", &[1, 2, 3]),
+            openrouter_body("openai/whisper-1", Some("kn"), &[1, 2, 3]),
             json!({
                 "model": "openai/whisper-1",
+                "language": "kn",
                 "input_audio": { "data": "AQID", "format": "wav" },
             })
         );

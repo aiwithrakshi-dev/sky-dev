@@ -5,22 +5,26 @@ import {
   chooseSpeechModel,
   deleteSpeechModel,
   downloadSpeechModel,
+  getPreferences,
   getSpeechHere,
-  setSpeechLanguage,
   testSpeechModel,
+  type Language,
   type SpeechHere as Status,
   type SpeechModel,
 } from "./ipc";
-import { button, card, field, good, muted, quietButton } from "./ui";
+import { button, card, good, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 /** How often it looks how far a download is. */
 const LOOK_EVERY_MS = 500;
+/** The largest model. It gets 38 of 100 words wrong, and the others all of them. */
+const KNOWS_SOME_HINDI = "small";
 
 /** Speech recognition on this computer: getting a model for it and using it. */
 export function SpeechHere({ onChange }: { onChange: () => Promise<unknown> }) {
   const heading = useId();
   const [status, setStatus] = useState<Status | null>(null);
+  const [language, setLanguage] = useState<Language | null>(null);
   // Its button stays busy until the model is there. The others still work.
   const download = useAction();
   const { busy, outcome, run } = useAction();
@@ -30,7 +34,10 @@ export function SpeechHere({ onChange }: { onChange: () => Promise<unknown> }) {
     return null;
   }, []);
   useEffect(() => {
-    void run(look);
+    void run(async () => {
+      setLanguage((await getPreferences()).language);
+      return look();
+    });
   }, [run, look]);
 
   const downloading = status?.models.find((model) => model.received !== null);
@@ -94,26 +101,18 @@ export function SpeechHere({ onChange }: { onChange: () => Promise<unknown> }) {
           ))}
         </ul>
       )}
-      {status?.problem === null && status.model !== null && (
-        <label className="mt-3 block text-sm">
-          The language you speak
-          <select
-            className={`${field} mt-1 block w-full`}
-            value={status.language ?? ""}
-            disabled={busy}
-            onChange={(event) => {
-              const language = event.target.value || null;
-              void run(() => change(() => setSpeechLanguage(language)));
-            }}
-          >
-            <option value="">Find it out each time (takes twice as long)</option>
-            {status.languages.map(({ code, name }) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
+      {status?.problem === null && language === "kannada" && (
+        <p className="mt-3 text-sm">
+          You talk to Sky-Dev in Kannada, and these models do not know it well enough. Use
+          ElevenLabs under Voice, or a Transcriber below.
+        </p>
+      )}
+      {status?.problem === null && language === "hindi" && status.model !== KNOWS_SOME_HINDI && (
+        <p className="mt-3 text-sm">
+          You talk to Sky-Dev in Hindi, and only the largest of these models knows some of it. With
+          the other two, nearly every word is wrong. Use the largest one, ElevenLabs under Voice, or
+          a Transcriber below.
+        </p>
       )}
       <OutcomeText outcome={download.outcome} />
       <OutcomeText outcome={outcome} />

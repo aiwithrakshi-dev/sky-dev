@@ -1,7 +1,7 @@
 //! Changes how many samples a second sound has.
 //!
 //! A microphone delivers what the system mixes at, usually 44,100 or 48,000
-//! samples a second. Every sample that goes out is a weighted sum of the
+//! samples a second, and speakers want the same. Every sample that goes out is a weighted sum of the
 //! samples around that moment, with weights that also remove the pitches the
 //! lower rate cannot carry. Left in, those would come out as other pitches.
 
@@ -15,11 +15,11 @@ const REACH: f64 = 12.0;
 /// The highest pitch that is kept, as a part of the highest pitch that fits.
 /// The rest is the room the weights need to finish cutting.
 const KEPT: f64 = 0.92;
-/// A rate that is no simple fraction of [`RATE`] is taken for the nearest of
+/// A rate that is no simple fraction of the other one is taken for the nearest of
 /// this many. Nobody hears being off by a thousandth.
 const MOST_PHASES: u64 = 1024;
 
-/// Takes sound at one rate and gives it back at [`RATE`].
+/// Takes sound at one rate and gives it back at another.
 pub struct Resampler {
     /// Nothing to do when the sound already has the right rate.
     filter: Option<Filter>,
@@ -42,11 +42,18 @@ struct Filter {
 }
 
 impl Resampler {
-    /// For sound that comes in at `from` samples a second.
+    /// For sound that comes in at `from` samples a second, and goes out at
+    /// [`RATE`].
     #[must_use]
     pub fn new(from: u32) -> Self {
+        Self::between(from, RATE)
+    }
+
+    /// For sound that comes in at `from` samples a second and goes out at `to`.
+    #[must_use]
+    pub fn between(from: u32, to: u32) -> Self {
         Self {
-            filter: (from != RATE).then(|| Filter::new(from.max(1))),
+            filter: (from != to).then(|| Filter::new(from.max(1), to.max(1))),
         }
     }
 
@@ -62,8 +69,8 @@ impl Resampler {
 }
 
 impl Filter {
-    fn new(from: u32) -> Self {
-        let (from, to) = (u64::from(from), u64::from(RATE));
+    fn new(from: u32, to: u32) -> Self {
+        let (from, to) = (u64::from(from), u64::from(to));
         let shared = shared_divisor(from, to);
         let (mut step, mut phases) = (from / shared, to / shared);
         if phases > MOST_PHASES {
@@ -155,6 +162,7 @@ fn shared_divisor(mut a: u64, mut b: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PLAY_RATE;
 
     fn tone(rate: u32, pitch: f64, seconds: f64) -> Vec<f32> {
         (0..(f64::from(rate) * seconds) as usize)
@@ -233,6 +241,24 @@ mod tests {
     fn sound_at_the_right_rate_is_left_alone() {
         let sound = tone(RATE, 440.0, 0.1);
         assert_eq!(resample(RATE, &sound), sound);
+    }
+
+    #[test]
+    fn speech_fits_any_speakers() {
+        let speech = tone(PLAY_RATE, 1000.0, 1.0);
+        for rate in [44_100, 48_000, 96_000, 192_000, 16_000, 8_000] {
+            let mut out = Vec::new();
+            Resampler::between(PLAY_RATE, rate).push(&speech, &mut out);
+            let missing = rate as usize - out.len();
+            assert!(missing <= rate as usize / 500, "{rate}: {missing} missing");
+            let loudness = loudness(&out);
+            assert!(
+                (loudness - TONE_LOUDNESS).abs() < 0.01,
+                "{rate}: {loudness}"
+            );
+            let waves = waves(&out) as f64;
+            assert!((waves - 1000.0).abs() <= 3.0, "{rate}: {waves} waves");
+        }
     }
 
     #[test]

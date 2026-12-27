@@ -72,6 +72,13 @@ pub trait Apps: Send + Sync {
         Ok(None)
     }
 
+    /// Keeps the agent and what belongs to it on the screen when the user hides the app: on
+    /// a Mac, Command and H is meant for the settings. Call this once these windows are
+    /// there.
+    fn stay_when_hidden(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Puts Sky-Dev's drawings above everything else, also above a menu that
     /// was opened after them. Clicks go through them, so they are in nobody's
     /// way.
@@ -98,8 +105,8 @@ pub trait Apps: Send + Sync {
         Ok(false)
     }
 
-    /// Whether the next window behind the bar is another one of Sky-Dev's own,
-    /// such as the settings. Then that is where the user was before the bar.
+    /// Whether the next window behind the card is another one of Sky-Dev's own,
+    /// such as the settings. Then that is where the user was before.
     fn ours_is_next(&self) -> Result<bool> {
         Ok(false)
     }

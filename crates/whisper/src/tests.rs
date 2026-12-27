@@ -243,9 +243,14 @@ fn on_disk(folder: &Folder, files: &[(&'static str, &[u8])], idle: Duration) -> 
 }
 
 async fn listen(whisper: &Arc<Whisper>, model: &str) -> sky_providers::Result<String> {
-    let transcriber = LocalTranscriber::new(Arc::clone(whisper), Some("en".to_owned()));
+    let transcriber = LocalTranscriber::new(Arc::clone(whisper));
     let transcript = transcriber
-        .transcribe(model, &sky_voice::test_sound(), &CancellationToken::new())
+        .transcribe(
+            model,
+            Some("en"),
+            &sky_voice::test_sound(),
+            &CancellationToken::new(),
+        )
         .await?;
     assert_eq!(transcript.usage, sky_providers::Usage::default());
     Ok(transcript.text)
@@ -495,11 +500,11 @@ async fn without_the_right_file_the_user_is_told_what_to_do() {
 async fn nobody_waits_so_the_calculation_ends() {
     let folder = Folder::new();
     let whisper = on_disk(&folder, &[("a", b"endless")], PATIENCE);
-    let transcriber = LocalTranscriber::new(Arc::clone(&whisper), None);
+    let transcriber = LocalTranscriber::new(Arc::clone(&whisper));
     let sound = sky_voice::test_sound();
 
     let cancel = CancellationToken::new();
-    let (result, ()) = tokio::join!(transcriber.transcribe("a", &sound, &cancel), async {
+    let (result, ()) = tokio::join!(transcriber.transcribe("a", None, &sound, &cancel), async {
         sleep(Duration::from_millis(50)).await;
         cancel.cancel();
     });
@@ -511,7 +516,7 @@ async fn nobody_waits_so_the_calculation_ends() {
 
     // Here nobody says so. They just stop waiting.
     let cancel = CancellationToken::new();
-    let work = transcriber.transcribe("a", &sound, &cancel);
+    let work = transcriber.transcribe("a", None, &sound, &cancel);
     assert!(timeout(Duration::from_millis(50), work).await.is_err());
     until("the end after giving up", || {
         ENDED.load(Ordering::Relaxed) == 2
@@ -541,10 +546,10 @@ async fn a_model_nobody_waited_for_is_freed_as_well() {
     let folder = Folder::new();
     // The endless one of the other test would confuse its count.
     let whisper = on_disk(&folder, &[("a", b"slow")], Duration::from_millis(200));
-    let transcriber = LocalTranscriber::new(Arc::clone(&whisper), None);
+    let transcriber = LocalTranscriber::new(Arc::clone(&whisper));
     let cancel = CancellationToken::new();
     let sound = sky_voice::test_sound();
-    let work = transcriber.transcribe("a", &sound, &cancel);
+    let work = transcriber.transcribe("a", None, &sound, &cancel);
     assert!(timeout(Duration::from_millis(20), work).await.is_err());
     until("loading the model", || whisper.is_loaded()).await;
     until("freeing the memory", || !whisper.is_loaded()).await;
@@ -554,7 +559,7 @@ async fn a_model_nobody_waited_for_is_freed_as_well() {
 async fn a_model_can_be_ready_before_anyone_speaks() {
     let folder = Folder::new();
     let whisper = on_disk(&folder, &[("a", b"first")], Duration::from_millis(200));
-    let transcriber = LocalTranscriber::new(Arc::clone(&whisper), None);
+    let transcriber = LocalTranscriber::new(Arc::clone(&whisper));
     transcriber.prepare("a").await.unwrap();
     assert!(whisper.is_loaded());
     // Nobody said anything after all.

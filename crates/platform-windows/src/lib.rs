@@ -8,6 +8,7 @@ mod input;
 mod last_front;
 mod open_windows;
 mod permissions;
+mod presence;
 mod process;
 mod speech;
 mod watch;
@@ -28,6 +29,7 @@ pub fn platform() -> Platform {
         permissions: Box::new(permissions::SystemPermissions),
         watch: Box::new(watch::InputWatch),
         speech: Box::new(speech::SystemVoice::start()),
+        presence: Box::new(presence::SystemPresence::start()),
     }
 }
 

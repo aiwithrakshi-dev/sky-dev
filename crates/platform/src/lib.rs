@@ -1,6 +1,6 @@
 //! What Sky-Dev needs from an operating system: capture, input, accessibility,
-//! apps, permissions and a voice. `sky-platform-windows` and
-//! `sky-platform-macos` implement these traits.
+//! apps, permissions, a voice, and whether anybody can be there.
+//! `sky-platform-windows` and `sky-platform-macos` implement these traits.
 //!
 //! **Screen units.** Positions use the coordinates the system itself uses for
 //! the mouse: physical pixels on Windows, points on macOS.
@@ -46,6 +46,8 @@ pub use watch::{KNOWS_WHERE_CLICKS_GO, UserEvent, UserInput, Watch, Watching};
 pub const OVERLAY_TITLE: &str = "Sky-Dev Overlay";
 pub const PANEL_TITLE: &str = "Ask Sky-Dev";
 pub const MARKS_TITLE: &str = "Sky-Dev Marks";
+/// The round agent.
+pub const ORB_TITLE: &str = "Sky-Dev";
 
 /// Marks every input event Sky-Dev sends, so it can be told apart from the
 /// user's own.
@@ -153,13 +155,28 @@ pub trait Permissions: Send + Sync {
     fn request(&self, permission: Permission) -> Result<()>;
 }
 
+/// How many samples a second [`Speech::voice`] makes.
+pub const SPEECH_RATE: u32 = 24_000;
+
 /// The voice that comes with the system.
 pub trait Speech: Send + Sync {
-    /// Says the text aloud with the voice chosen in the system's settings,
-    /// and returns when it has been said. Setting `stop` cuts it short within
-    /// a moment, which is not an error. One thing is said at a time: a second
-    /// call waits for the first.
-    fn say(&self, text: &str, stop: &AtomicBool) -> Result<()>;
+    /// Turns a text into sound, one channel at [`SPEECH_RATE`], without playing it. English
+    /// gets the voice chosen in the system's settings. Another `language`, such as "hi",
+    /// gets a voice that knows it, or [`PlatformError::NoVoice`] if there is none. Setting
+    /// `stop` ends it within a moment, and then it returns nothing. One text is taken at a
+    /// time: a second call waits for the first.
+    fn voice(&self, text: &str, language: &str, stop: &AtomicBool) -> Result<Vec<i16>>;
+}
+
+/// Whether somebody can be in front of the screen.
+pub trait Presence: Send + Sync {
+    /// The computer is locked, or another user has it. Whoever speaks then may not use what
+    /// is open here. False if the system does not tell.
+    fn is_locked(&self) -> bool;
+
+    /// The displays are off, or a laptop without another one is closed. False if the system
+    /// does not tell.
+    fn is_dark(&self) -> bool;
 }
 
 /// One operating system's implementation.
@@ -171,4 +188,5 @@ pub struct Platform {
     pub permissions: Box<dyn Permissions>,
     pub watch: Box<dyn Watch>,
     pub speech: Box<dyn Speech>,
+    pub presence: Box<dyn Presence>,
 }

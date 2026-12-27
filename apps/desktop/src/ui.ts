@@ -6,7 +6,7 @@ export const button =
 export const quietButton =
   "shrink-0 rounded-md border border-neutral-400 px-3 py-1.5 text-sm hover:bg-neutral-100 disabled:cursor-default disabled:border-neutral-200 disabled:text-neutral-500 dark:border-neutral-500 dark:hover:bg-neutral-800 dark:disabled:border-neutral-700 dark:disabled:text-neutral-400";
 
-/** A card beside the pill: under it, or above it at the bottom of a display. */
+/** A card above the agent. */
 export const sheet =
   "my-1 rounded-2xl border border-neutral-200 bg-white p-4 shadow-lg shadow-black/20 dark:border-neutral-700 dark:bg-neutral-900";
 
@@ -22,3 +22,6 @@ export const link = "shrink-0 underline text-neutral-600 dark:text-neutral-400";
 export const muted = "text-neutral-600 dark:text-neutral-400";
 export const good = "text-green-800 dark:text-green-400";
 export const bad = "text-red-700 dark:text-red-400";
+
+/** A text of somebody else that may be a whole letter. */
+export const inFull = "overflow-y-auto wrap-break-word whitespace-pre-wrap";

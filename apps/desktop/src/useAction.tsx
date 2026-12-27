@@ -32,7 +32,12 @@ export function useAction() {
     }
   }, []);
 
-  return { busy, outcome, run };
+  /** What was said about the last thing is over. */
+  const clear = useCallback(() => {
+    setOutcome(null);
+  }, []);
+
+  return { busy, outcome, run, clear };
 }
 
 /** Always present, so that screen readers announce changes. */

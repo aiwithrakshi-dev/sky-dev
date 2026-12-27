@@ -22,8 +22,9 @@ use std::{
 };
 
 use sky_core::{
-    Access, Agent, BackgroundHands, Caution, ControlHands, Desktop, HandedOver, Mode, Observation,
-    Outcome, Pace, Secrets, Session, Settings, StepReport, look_at_screen, look_at_window,
+    Access, Agent, BackgroundHands, Caution, ControlHands, Desktop, HandedOver, Manner, Mode,
+    Observation, Outcome, Pace, Secrets, Session, Settings, StepReport, look_at_focus,
+    look_at_screen, look_at_window,
 };
 use sky_fake_desktop::{FakePerson, ScriptedDecider, ScriptedPlanner};
 use sky_platform::{Platform, PlatformError, Point, WindowContents};
@@ -60,6 +61,13 @@ impl Desktop for RealDesktop {
     async fn what_is_at(&self, at: Point) -> Result<WindowContents, PlatformError> {
         let platform = self.platform.clone();
         tokio::task::spawn_blocking(move || platform.accessibility.read_at(at))
+            .await
+            .unwrap()
+    }
+
+    async fn focus(&self) -> Option<WindowContents> {
+        let platform = self.platform.clone();
+        tokio::task::spawn_blocking(move || look_at_focus(&platform).window)
             .await
             .unwrap()
     }
@@ -191,6 +199,7 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             caution: Caution::Always,
             pace: Pace::Normal,
             instructions: String::new(),
+            manner: Manner::default(),
             only_app: None,
         },
     };

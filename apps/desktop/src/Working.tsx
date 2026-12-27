@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 
 import { setStartsAtLogin, startsAtLogin, type Choices, type Pace } from "./ipc";
+import { ModePicker } from "./ModePicker";
 import { NumberField } from "./NumberField";
 import { button, card, field, muted, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
@@ -31,7 +32,7 @@ const NEARLY_FULL = 1500;
 /** One of the parts below. */
 const part = "mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700";
 
-/** When Sky-Dev starts, how fast it works, what it always gets told and when it ends. */
+/** What Sky-Dev does, when it starts, how fast it works, what it is told and when it ends. */
 export function Working({ choices, outcome, save }: ReturnType<typeof useChoices>) {
   const heading = useId();
   return (
@@ -40,6 +41,7 @@ export function Working({ choices, outcome, save }: ReturnType<typeof useChoices
         How Sky-Dev works
       </h2>
       <OutcomeText outcome={outcome} />
+      <ModePicker />
       <Start />
       <Speed choices={choices} save={save} />
       <Instructions saved={choices?.instructions} save={save} />
@@ -67,8 +69,8 @@ function Start() {
   }, [run, look]);
 
   return (
-    <>
-      <label className="mt-3 flex items-start gap-3">
+    <div className={part}>
+      <label className="flex items-start gap-3">
         <input
           type="checkbox"
           className={`mt-0.5 ${tick}`}
@@ -85,7 +87,7 @@ function Start() {
         Start Sky-Dev when I sign in to my computer
       </label>
       <OutcomeText outcome={outcome} />
-    </>
+    </div>
   );
 }
 

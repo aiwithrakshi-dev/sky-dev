@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use sky_voice::{Heard, Microphone, VoiceError};
+use sky_voice::{Echo, Heard, Microphone, Spotters, VoiceError};
 use tauri::AppHandle;
 use tokio::{sync::mpsc, time::timeout};
 
@@ -23,7 +23,7 @@ pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
 
     let (send, mut events) = mpsc::unbounded_channel();
     let microphone = tauri::async_runtime::spawn_blocking(move || {
-        Microphone::open(move |event| {
+        Microphone::open(Spotters::default(), Echo::default(), move |event| {
             // Nobody listens any more once the check is over.
             let _ = send.send(event);
         })

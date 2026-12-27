@@ -4,7 +4,10 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use super::{VoiceSettings, talk_keys, with};
-use crate::models::Models;
+use crate::{
+    models::{self, Models},
+    preferences::Preferences,
+};
 
 /// The key with the system's own sign on it.
 const SYSTEM_KEY: &str = if cfg!(target_os = "macos") {
@@ -42,15 +45,30 @@ const TAKEN: [Code; 6] = [
 /// Reads how the user wants to talk, and makes the talk key work. Called once,
 /// when the app starts.
 pub fn start(app: &AppHandle) {
-    let settings = VoiceSettings::load(&app.state::<Models>()).unwrap_or_else(|error| {
+    let models = app.state::<Models>();
+    let mut settings = VoiceSettings::load(&models).unwrap_or_else(|error| {
         tracing::error!(%error, "could not read the voice settings");
         VoiceSettings::default()
     });
+    if settings.listened_on_open.take() == Some(false)
+        && let Err(error) = ask_before_listening(&models, &settings)
+    {
+        tracing::error!(%error, "could not take over that nobody is to be listened to");
+    }
     let problem = register(app, &settings.shortcut).err();
     with(app, |inner| {
         inner.settings = settings;
         inner.shortcut_problem = problem;
     });
+}
+
+/// Whoever did not want to be listened to as soon as Sky-Dev opens is asked before it does
+/// so now. Their old answer is gone after that, so this happens once.
+fn ask_before_listening(models: &Models, settings: &VoiceSettings) -> models::Result<()> {
+    let mut preferences = Preferences::load(models)?;
+    preferences.hears = false;
+    preferences.save(models)?;
+    settings.save(models)
 }
 
 /// Lets go of the talk key, so that the settings or Doctor can hear it.

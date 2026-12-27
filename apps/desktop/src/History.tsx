@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { cost } from "./cost";
 import { getHistory, openPictures, wipeHistory, type Choices, type PastTask } from "./ipc";
 import { MODES } from "./modes";
-import { bad, card, good, link, muted, quietButton, tick } from "./ui";
+import { bad, card, good, inFull, link, muted, quietButton, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
@@ -188,9 +188,6 @@ function Tasks({ keeps }: { keeps: boolean }) {
   );
 }
 
-/** What was typed or answered may be a whole letter. */
-const inFull = "max-h-40 overflow-y-auto wrap-break-word whitespace-pre-wrap";
-
 function Row({ task }: { task: PastTask }) {
   const name = useId();
   const action = useId();
@@ -200,7 +197,7 @@ function Row({ task }: { task: PastTask }) {
   return (
     <li className="px-4 py-3">
       <div className="flex items-baseline gap-3">
-        <p id={name} className={`min-w-0 flex-1 font-medium ${inFull}`}>
+        <p id={name} className={`min-w-0 flex-1 font-medium max-h-40 ${inFull}`}>
           {task.request}
         </p>
         {task.steps.length > 0 && (
@@ -221,12 +218,12 @@ function Row({ task }: { task: PastTask }) {
       </div>
       <p className={`mt-0.5 ${muted}`}>
         <time dateTime={began.toISOString()}>{WHEN.format(began)}</time>
-        {` · ${MODES.find(({ id }) => id === task.mode)?.name ?? ""} · Cost: ${cost(task.cost)}`}
+        {` · ${task.mode === "talk" ? "Talk" : (MODES.find(({ id }) => id === task.mode)?.name ?? "")} · Cost: ${cost(task.cost)}`}
       </p>
       {task.worked === null ? (
         <p className="mt-1">Sky-Dev was closed before it ended.</p>
       ) : (
-        <div className={`mt-1 ${inFull}`}>
+        <div className={`mt-1 max-h-40 ${inFull}`}>
           <span className={task.worked ? good : bad}>
             {task.worked ? "✓ Finished" : "Not finished"}
           </span>

@@ -5,35 +5,49 @@ import { muted, quietButton } from "./ui";
 
 interface Props {
   question: Question;
-  /** The task is paused. */
+  /** No time runs out: the task is paused, or the question waits by itself. */
   held: boolean;
-  /** The pill is below the card. */
-  below: boolean;
+  /** The line to type in is below the card, and stays in sight as well. */
+  hasLine: boolean;
 }
 
-export function QuestionCard({ question, held, below }: Props) {
+export function QuestionCard({ question, held, hasLine }: Props) {
   // In sight as well if the display is too low for the whole card.
-  const buttons = `sticky mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900 ${below ? "bottom-21" : "bottom-0"}`;
+  const buttons = `sticky mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900 ${hasLine ? "bottom-15" : "bottom-0"}`;
   const reply = (button: Parameters<typeof answer>[1]) => () => void answer(question.id, button);
 
+  // The card comes up without the keyboard. Screen readers say an alert all the same, but an
+  // alert dialog only to whoever is in it. The seconds that go by are not part of it.
   if (question.permission) {
-    const { reason, seconds, onlyShows } = question.permission;
+    const { reason, seconds, onlyShows, number } = question.permission;
     return (
-      <section role="alertdialog" aria-labelledby="question">
-        <h2 id="question" className={title}>
-          {onlyShows && "The next step is: "}
-          {question.text}
-        </h2>
-        {onlyShows ? (
-          <>
-            <p className="mt-1">Do you want to see how? Sky-Dev asks because {reason}.</p>
-            {/* Also said aloud, in agent/person.rs. */}
-            <p className="mt-1 text-amber-800 dark:text-amber-300">
-              Web pages and callers who want this are often trying to trick you.
-            </p>
-          </>
-        ) : (
-          <p className="mt-1">Allow this? Sky-Dev asks because {reason}.</p>
+      <section aria-labelledby="question">
+        <div role="alert">
+          <h2 id="question" className={title}>
+            {onlyShows && "The next step is: "}
+            {question.text}
+          </h2>
+          {onlyShows ? (
+            <>
+              <p className="mt-1">Do you want to see how? Sky-Dev asks because {reason}.</p>
+              {/* Also said aloud, in agent/person.rs. */}
+              <p className="mt-1 text-amber-800 dark:text-amber-300">
+                Web pages and callers who want this are often trying to trick you.
+              </p>
+            </>
+          ) : (
+            <p className="mt-1">Allow this? Sky-Dev asks because {reason}.</p>
+          )}
+        </div>
+        {number !== null && (
+          // Never read out by Sky-Dev itself: whoever says it has seen the question. It is
+          // outside of the alert, or a screen reader would tell it to the microphone.
+          <p className="mt-2">
+            To allow it with your voice, say yes and{" "}
+            <strong className="rounded-md bg-neutral-200 px-2 py-0.5 text-base tracking-wide tabular-nums dark:bg-neutral-700">
+              {number}
+            </strong>
+          </p>
         )}
         <Countdown seconds={seconds} held={held} />
         <div className={buttons}>
@@ -50,13 +64,15 @@ export function QuestionCard({ question, held, below }: Props) {
   if (question.budget) {
     const { limit, spent } = question.budget;
     return (
-      <section role="alertdialog" aria-labelledby="question">
-        <h2 id="question" className={title}>
-          {question.text}
-        </h2>
-        <p className="mt-1">
-          Today you have spent {spent} of {limit}. The task waits for you.
-        </p>
+      <section aria-labelledby="question">
+        <div role="alert">
+          <h2 id="question" className={title}>
+            {question.text}
+          </h2>
+          <p className="mt-1">
+            Today you have spent {spent} of {limit}. The task waits for you.
+          </p>
+        </div>
         <div className={buttons}>
           <button type="button" className={quietButton} onClick={reply("no")}>
             Stop here
@@ -68,19 +84,20 @@ export function QuestionCard({ question, held, below }: Props) {
       </section>
     );
   }
-  // An answer is typed in the bar, where the cursor is anyway.
   const { theirs } = question;
-  let how = "Type your answer in the bar, or hold the talk shortcut and say it.";
+  let how = "Say your answer, or type it below.";
   if (theirs === "surely")
     how = "Do it in the app itself. Sky-Dev does not take passwords or codes.";
   else if (theirs)
     how = "Enter passwords and codes only in the app itself. Sky-Dev does not take them.";
   return (
     <section aria-labelledby="question">
-      <h2 id="question" className={title}>
-        {question.text}
-      </h2>
-      <p className="mt-1">{how}</p>
+      <div role="alert">
+        <h2 id="question" className={title}>
+          {question.text}
+        </h2>
+        <p className="mt-1">{how}</p>
+      </div>
       <div className={buttons}>
         <button type="button" className={quietButton} onClick={reply("no")}>
           {theirs === "perhaps" ? "No" : "Skip"}
@@ -123,7 +140,7 @@ function Countdown({ seconds, held }: { seconds: number; held: boolean }) {
   return (
     <p className={`mt-1 tabular-nums ${muted}`}>
       {held
-        ? "Take your time. The question waits until you press Play."
+        ? "Take your time. The question waits."
         : `No answer in ${left.toString()} seconds means no.`}
     </p>
   );

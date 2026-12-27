@@ -7,6 +7,7 @@
 mod anthropic;
 mod chat;
 mod client;
+mod elevenlabs;
 mod error;
 mod openai;
 mod price;
@@ -16,12 +17,12 @@ mod types;
 mod wire;
 
 pub use client::Client;
-pub use error::ProviderError;
+pub use error::{Permission, ProviderError};
 pub use price::{PRICES_FROM, Price};
 pub use tokio_util::sync::CancellationToken;
 pub use types::{
-    Decision, Input, ModelInfo, ProviderId, Question, Reply, Request, Stop, Timing, Tool, ToolCall,
-    ToolResult, Transcript, Turn, Usage,
+    Decision, Input, ModelInfo, ProviderId, Question, Reply, Request, Spoken, Stop, Timing, Tool,
+    ToolCall, ToolResult, Transcript, Turn, Usage, VoiceInfo,
 };
 
 pub type Result<T> = std::result::Result<T, ProviderError>;
@@ -55,18 +56,26 @@ pub trait Decider: Send + Sync {
 #[async_trait::async_trait]
 pub trait Transcriber: Send + Sync {
     /// `wav` is a complete sound file. Silence gives an empty text.
+    /// `language` is what is spoken in it, such as "en", "hi" or "kn". `None`
+    /// if the model has to find that out.
     async fn transcribe(
         &self,
         model: &str,
+        language: Option<&str>,
         wav: &[u8],
         cancel: &CancellationToken,
     ) -> Result<Transcript>;
 }
 
-/// Says text aloud.
+/// Turns text into speech.
 #[async_trait::async_trait]
 pub trait Speaker: Send + Sync {
-    /// Returns when the text has been said. `cancel` ends it in the middle of
-    /// a word, which is not an error.
-    async fn speak(&self, text: &str, cancel: &CancellationToken) -> Result<()>;
+    /// `on_sound` gets the samples as they are made, one channel at 24 kHz. Returns when
+    /// all of them were handed over. After `cancel` there are no more.
+    async fn speak(
+        &self,
+        text: &str,
+        on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
+        cancel: &CancellationToken,
+    ) -> Result<()>;
 }

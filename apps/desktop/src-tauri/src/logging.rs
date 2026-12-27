@@ -83,9 +83,10 @@ impl Redactor {
     fn new() -> Result<Self, regex::Error> {
         Ok(Self {
             rules: [
-                // Keys with a known shape: OpenAI, Anthropic, OpenRouter, Google.
+                // Keys with a known shape: OpenAI, Anthropic, OpenRouter, ElevenLabs,
+                // Google.
                 (
-                    Regex::new(r"\bsk-[A-Za-z0-9_-]{8,}|\bAIza[A-Za-z0-9_-]{20,}")?,
+                    Regex::new(r"\bsk[-_][A-Za-z0-9_-]{8,}|\bAIza[A-Za-z0-9_-]{20,}")?,
                     "[REDACTED]",
                 ),
                 (
@@ -167,6 +168,7 @@ mod tests {
             ("OpenAI key", concat!("sk", "-proj-CANARY0123456789")),
             ("Anthropic key", concat!("sk", "-ant-api03-CANARY_01-23")),
             ("OpenRouter key", concat!("sk", "-or-v1-CANARY0123456789")),
+            ("ElevenLabs key", concat!("sk", "_CANARY0123456789abcdef")),
             (
                 "Google key",
                 concat!("AI", "zaCANARY0123456789012345678901"),
@@ -193,6 +195,7 @@ mod tests {
             r#"{"level":"INFO","fields":{"message":"started","version":"0.1.0"}}"#,
             "input_tokens=1200 output_tokens=80",
             "task-list opened, risk-free action",
+            "risk_of_the_step, task_id=12345678, disk_is_nearly_full",
         ] {
             assert_eq!(redactor.redact(line), line);
         }

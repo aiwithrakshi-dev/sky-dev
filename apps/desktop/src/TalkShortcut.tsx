@@ -1,13 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
-import {
-  getVoiceStatus,
-  holdTalkShortcut,
-  setTalkShortcut,
-  setVoiceOptions,
-  type VoiceStatus,
-} from "./ipc";
-import { bad, card, field, muted, quietButton, tick } from "./ui";
+import { holdTalkShortcut, setTalkShortcut, type VoiceStatus } from "./ipc";
+import { bad, field, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 /** Keys that only count together with another one. */
@@ -55,9 +49,14 @@ function pressed(event: KeyboardEvent, byLabel: boolean) {
   return keys.join("+");
 }
 
-/** How the user talks to Sky-Dev: when it listens, and the talk shortcut. */
-export function VoiceSettings() {
-  const [status, setStatus] = useState<VoiceStatus | null>(null);
+interface Props {
+  status: VoiceStatus | null;
+  /** Asks the core again how things are. */
+  load: () => Promise<unknown>;
+}
+
+/** The keys that are held down to talk. */
+export function TalkShortcut({ status, load }: Props) {
   const [recording, setRecording] = useState(false);
   const { busy, outcome, run } = useAction();
   /** New keys are waited for. The core has let go of the old ones meanwhile. */
@@ -66,21 +65,15 @@ export function VoiceSettings() {
   const focusBack = useRef(false);
   const keysField = useRef<HTMLInputElement>(null);
   const changeButton = useRef<HTMLButtonElement>(null);
-  const heading = useId();
   const hint = useId();
 
-  const load = useCallback(async () => {
-    setStatus(await getVoiceStatus());
-    return null;
-  }, []);
-
-  useEffect(() => {
-    void run(load);
-    return () => {
+  useEffect(
+    () => () => {
       // Whatever happens to this page, the talk shortcut comes back.
       if (waiting.current) void holdTalkShortcut(false).catch(() => undefined);
-    };
-  }, [run, load]);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (recording) keysField.current?.focus();
@@ -89,16 +82,6 @@ export function VoiceSettings() {
       changeButton.current?.focus();
     }
   }, [recording, busy]);
-
-  /** Saves the choices with one of them changed. */
-  const choose = (change: Partial<Pick<VoiceStatus, "onOpen" | "whileWorking" | "speaks">>) => {
-    if (!status) return;
-    const { onOpen, whileWorking, speaks } = { ...status, ...change };
-    void run(async () => {
-      await setVoiceOptions({ onOpen, whileWorking, speaks });
-      return load();
-    });
-  };
 
   const record = () =>
     void run(async () => {
@@ -137,59 +120,8 @@ export function VoiceSettings() {
     finish(event.key === "Escape" ? null : pressed(event, status?.keysByLabel ?? false));
   };
 
-  const box = `mt-0.5 ${tick}`;
   return (
-    <section aria-labelledby={heading} className={`${card} mt-6 text-sm`}>
-      <h2 id={heading} className="font-medium">
-        Voice
-      </h2>
-      <p className={`mt-1 ${muted}`}>
-        Something has to turn what you say into text. Under Models, download a speech model for this
-        computer or choose a Transcriber.
-      </p>
-      <label className="mt-3 flex items-start gap-3">
-        <input
-          type="checkbox"
-          className={box}
-          checked={status?.onOpen ?? false}
-          disabled={status === null || busy}
-          onChange={(event) => {
-            choose({ onOpen: event.target.checked });
-          }}
-        />
-        Listen as soon as the bar opens
-      </label>
-      <label className="mt-2 flex items-start gap-3">
-        <input
-          type="checkbox"
-          className={box}
-          checked={status?.whileWorking ?? false}
-          disabled={status === null || busy}
-          onChange={(event) => {
-            choose({ whileWorking: event.target.checked });
-          }}
-        />
-        Keep listening for “stop”, “pause” and “continue” while Sky-Dev works
-      </label>
-      <label className="mt-2 flex items-start gap-3">
-        <input
-          type="checkbox"
-          className={box}
-          checked={status?.speaks ?? false}
-          disabled={status === null || busy}
-          onChange={(event) => {
-            choose({ speaks: event.target.checked });
-          }}
-        />
-        <span>
-          Say answers aloud when you ask by voice
-          <span className={`block ${muted}`}>
-            With your system’s voice, which sends nothing anywhere. People near you can hear it.
-            Whether something is allowed, you still answer with a button.
-          </span>
-        </span>
-      </label>
-
+    <>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-700">
         <div className="min-w-0">
           <h3 className="font-medium">Talk shortcut</h3>
@@ -236,6 +168,6 @@ export function VoiceSettings() {
         </p>
       )}
       <OutcomeText outcome={outcome} />
-    </section>
+    </>
   );
 }

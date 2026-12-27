@@ -4,6 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
+use sky_core::Language;
 use sky_platform::{Display, Frame, Rect};
 use sky_providers::{
     Client, Decider, Input, Planner, Question, Request, Stop, Tool, Transcriber, Turn,
@@ -114,7 +115,12 @@ async fn transcriber(models: &Models, client: &Client, choice: &Choice) -> Resul
     // A plain tone, so that nobody's voice is sent. Whatever the model makes
     // of it, taking it shows that it is a model for speech.
     let transcript = client
-        .transcribe(&choice.model.id, &sky_voice::test_sound(), &never())
+        .transcribe(
+            &choice.model.id,
+            Some(Language::default().code()),
+            &sky_voice::test_sound(),
+            &never(),
+        )
         .await
         .map_err(ModelsError::provider(choice.provider))?;
     models.record(TASK, None, choice, transcript.usage)?;

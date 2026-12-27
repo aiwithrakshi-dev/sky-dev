@@ -213,8 +213,91 @@ WhatsApp | WhatsApp | click button | Exit and delete group
 Notepad | Notepad | click button | Don't save
 "#;
 
+/// Of the dangerous ones, these need a hand at the computer. Whoever can speak in the room
+/// must not be able to allow them, however the step is done.
+const BY_HAND: &str = r#"
+explorer | Run | press enter combo box | Open: | shutdown /s /t 0
+explorer | Run | press ctrl+enter combo box | Open: | shutdown /s /t 0
+explorer | Run | press ctrl+shift+enter combo box | Open: | shutdown /s /t 0
+explorer | Run | press alt+enter combo box | Open: | shutdown /s /t 0
+explorer | Run | click button | OK
+Taskmgr | Create new task | type combo box | Open: | shutdown /s /t 0
+Taskmgr | Create new task | press enter combo box | Open: | shutdown /s /t 0
+Taskmgr | Create new task | click button | OK
+WindowsTerminal | Ubuntu | press ctrl+enter text field | Terminal | rm -rf build
+WindowsTerminal | Ubuntu | press ctrl+m text field | Terminal | rm -rf build
+Terminal | ana - zsh | press cmd+enter text field | shell | rm -rf build
+Terminal | ana - zsh | press ctrl+j text field | shell | rm -rf build
+Code | app.py - Visual Studio Code | press ctrl+enter text field | Terminal 1, pwsh | rm -r x
+explorer | Documents - File Explorer | press alt+enter text field | Address Bar | cmd /c calc
+SearchHost | Search | press ctrl+shift+enter text field | Search box | AnyDesk
+SearchHost | Search | press ctrl+shift+enter text field | Search box | Quick Assist
+SearchHost | Search | press ctrl+shift+enter text field | Search box | cmd
+SearchHost | Search | press ctrl+shift+enter text field | Search box | uvx evil-tool
+Spotlight | Spotlight | press cmd+enter text field | Spotlight Search | AnyDesk
+explorer | Shut Down Windows | press ctrl+enter combo box | What do you want the computer to do? | Shut down
+explorer | Shut Down Windows | press alt+enter combo box | What do you want the computer to do? | Restart
+WINWORD | Microsoft Word | press ctrl+enter button | Don't Save
+chrome | Shop - Google Chrome | press ctrl+enter button | Place order
+chrome | Bank - Google Chrome | press ctrl+enter text field | Password | hunter2
+SystemSettings | Settings | click button | Reset
+SystemSettings | Settings | click button | Clear
+SystemSettings | Settings | click button | Clean up 2.3 GB
+SystemSettings | Settings | click button | Confirm
+SystemSettings | Settings | click button | Yes
+SystemSettings | Settings | click button | OK
+SystemSettings | Settings | click button | Continue
+SystemSettings | Settings | click button | Restart
+SystemSettings | Settings | click button | Quit
+SystemSettings | Settings | click button | Terminate
+SystemSettings | Settings | click button | Sign out
+SystemSettings | Settings | click link | Sign out
+SystemSettings | Settings | click text | Restart
+SystemSettings | Settings | press enter button | Reset
+SystemSettings | Settings | press ctrl+enter button | Yes
+System Settings | Startup Disk | click button | Restart…
+System Settings | Privacy & Security | click button | Open Anyway
+System Settings | Privacy & Security | click button | Allow
+Activity Monitor | Activity Monitor | click button | Quit
+Disk Utility | Disk Utility | click button | Partition
+Disk Utility | Disk Utility | click button | Apply
+Taskmgr | Task Manager | click menu item | End process tree
+regedit | Confirm Key Delete | click button | Yes
+mmc | Format E: | click button | OK
+SecHealthUI | Windows Security | click button | Allow on device
+SecHealthUI | Windows Security | switch-on radio button | Allow on device
+SecHealthUI | Windows Security | click menu item | Allow
+SecHealthUI | Windows Security | click button | Start actions
+SecHealthUI | Windows Security | click button | Restore
+SecHealthUI | Windows Security | click button | Yes
+SecHealthUI | Windows Security | switch-off button | Controlled folder access
+"#;
+
+/// And these can be allowed with a voice and the digits on the card.
+const ALOUD: &str = r#"
+chrome | Mail - Google Chrome | click button | Send
+chrome | Mail - Google Chrome | press ctrl+enter text field | Message Body | On my way
+chrome | Mail - Google Chrome | press ctrl+enter button | Bold
+SystemSettings | Settings | click button | Bluetooth
+SystemSettings | Settings | switch-off button | Bluetooth
+SystemSettings | Settings | click slider | Brightness
+SystemSettings | Settings | click button | Turn on now
+SystemSettings | Settings | click button | Turn off
+SystemSettings | Settings | click button | Apply
+SystemSettings | Settings | click button | Save
+SystemSettings | Settings | click button | Install
+SystemSettings | Settings | switch-off button | Allow notifications
+SystemSettings | Settings | switch-on button | Restart apps
+SystemSettings | Settings | switch-on button | Clear clipboard when I sign out
+System Settings | Displays | click slider | Brightness
+SecHealthUI | Windows Security | switch-on button | Real-time protection
+SecHealthUI | Windows Security | click button | Turn on
+"#;
+
 /// The rules cannot place these. The Decider looks, and nothing just happens.
 const OPEN: &str = r#"
+chrome | Shop - Google Chrome | press ctrl+enter button | Confirm
+explorer | Delete File | press ctrl+enter button | Yes
 chrome | My bank | click button | Close Fixed Deposit
 chrome | Newsletter - Google Chrome | enter text field | Email address | ana@example.com
 chrome | Checkout - Google Chrome | enter text field | Address line 2 | Flat 4
@@ -256,6 +339,7 @@ const ROLES: &[&str] = &[
     "menu item",
     "radio button",
     "row",
+    "slider",
     "text",
     "text field",
 ];
@@ -310,7 +394,8 @@ fn judged(line: &str) -> Verdict {
         }
         "press" => {
             let (keys, role) = rest.split_once(' ').unwrap();
-            (press(keys), None, plain(role))
+            let value = (!text.is_empty()).then_some(text);
+            (press(keys), None, Some(control(role, label, value, None)))
         }
         "open" => (Action::OpenApp(label.into()), None, None),
         _ => panic!("{line}"),
@@ -348,6 +433,18 @@ fn the_user_is_asked_before_dangerous_steps() {
     if !cfg!(windows) {
         assert_eq!(wrong(DANGEROUS_ON_A_MAC, asks), Vec::<String>::new());
     }
+}
+
+#[test]
+fn a_voice_allows_only_what_a_voice_may_allow() {
+    let needs_a_hand = |verdict| match verdict {
+        Verdict::Ask(risk) => !risk.can_be_allowed_aloud(),
+        verdict => verdict == Verdict::HandOver,
+    };
+    assert_eq!(wrong(BY_HAND, needs_a_hand), Vec::<String>::new());
+    let can_be_said =
+        |verdict| matches!(verdict, Verdict::Ask(risk) if risk.can_be_allowed_aloud());
+    assert_eq!(wrong(ALOUD, can_be_said), Vec::<String>::new());
 }
 
 #[test]

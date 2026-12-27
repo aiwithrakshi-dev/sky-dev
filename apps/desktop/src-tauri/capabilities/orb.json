@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "orb",
+  "description": "The round agent. It shows what Sky-Dev does, and a click on it does one thing",
+  "windows": [
+    "orb"
+  ],
+  "permissions": [
+    "allow-click-orb",
+    "allow-open-orb-menu",
+    "allow-orb-status",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}
