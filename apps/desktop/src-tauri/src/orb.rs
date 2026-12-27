@@ -447,8 +447,10 @@ pub async fn open_orb_menu(app: AppHandle, window: WebviewWindow) {
     let ours = keyboard::before_the_click();
     let wants_keyboard = || (panel::times_asked(), settings_window::times_asked());
     let (before, chosen) = (wants_keyboard(), tray::times_chosen());
+    let is_open = keyboard::MenuIsOpen::now();
     // Returns when the menu is closed again.
     let opened = tray::agent_menu(&app).and_then(|menu| window.popup_menu(&menu));
+    drop(is_open);
     if let Err(error) = opened {
         tracing::error!(%error, "could not open the menu of the agent");
     }

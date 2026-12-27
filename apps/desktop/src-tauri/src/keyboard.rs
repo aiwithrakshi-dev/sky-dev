@@ -3,7 +3,10 @@
 //! clock. The next key is for them.
 
 use std::{
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -15,6 +18,32 @@ use crate::{agent::give_keyboard_back, panel, platform::System, settings_window}
 const CLICK: Duration = Duration::from_secs(1);
 
 static LAST: Mutex<Option<Stay>> = Mutex::new(None);
+/// The menu of the agent is open.
+static HAS_MENU: AtomicBool = AtomicBool::new(false);
+
+/// The menu of the agent is open for as long as somebody keeps this. Windows closes a
+/// menu as soon as another window gets the keyboard, and a click on it is lost then. So
+/// nothing that Sky-Dev does by itself may move the keyboard meanwhile: a card that comes
+/// or goes, or the next step of a guide. Whoever has opened the menu gives it back.
+pub struct MenuIsOpen(());
+
+impl MenuIsOpen {
+    pub fn now() -> Self {
+        HAS_MENU.store(true, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+impl Drop for MenuIsOpen {
+    fn drop(&mut self) {
+        HAS_MENU.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Whether the keyboard has to stay where it is.
+pub fn belongs_to_a_menu() -> bool {
+    HAS_MENU.load(Ordering::SeqCst)
+}
 
 /// The last one of our windows that had the keyboard.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +174,16 @@ pub async fn leaves_the_taskbar(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_keeps_the_keyboard_until_it_is_closed() {
+        assert!(!belongs_to_a_menu());
+        {
+            let _menu = MenuIsOpen::now();
+            assert!(belongs_to_a_menu());
+        }
+        assert!(!belongs_to_a_menu());
+    }
 
     #[test]
     fn whoever_had_the_keyboard_before_a_click_is_known() {

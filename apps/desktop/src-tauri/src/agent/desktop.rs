@@ -20,6 +20,7 @@ use tokio::time::sleep;
 
 use super::{Task, aside, marks};
 use crate::{
+    keyboard,
     models::Models,
     platform::System,
     preferences::{Choices, ModeName, Preferences},
@@ -197,8 +198,12 @@ impl Desktop for ScreenDesktop {
 }
 
 /// After the user has used the card, their keys go to the app that they work in
-/// again. Returns whether one of our windows had the keyboard.
+/// again. Returns whether one of our windows had the keyboard and has given it away. An
+/// open menu keeps it.
 pub async fn give_keyboard_back(app: &AppHandle) -> bool {
+    if keyboard::belongs_to_a_menu() {
+        return false;
+    }
     let given = System::run(app, |platform| {
         let had_it = platform.apps.ours_in_front()?;
         leave_our_window(platform)?;

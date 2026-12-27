@@ -3,6 +3,11 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.14.1
+
+- A click in the menu of the agent is not lost any more when a card comes or goes at the same
+  moment.
+
 ## 0.14.0
 
 Every screen of the design is in Sky-Dev now.
