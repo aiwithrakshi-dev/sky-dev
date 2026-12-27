@@ -1172,7 +1172,7 @@ fn contains_any(text: &str, list: &[&str]) -> bool {
 }
 
 /// Whether a text contains something that is written like a card number.
-fn has_card_number(text: &str) -> bool {
+pub(crate) fn has_card_number(text: &str) -> bool {
     text.split(|character: char| !(character.is_ascii_digit() || [' ', '-'].contains(&character)))
         .map(|part| part.chars().filter_map(|c| c.to_digit(10)).collect())
         .any(|digits: Vec<u32>| {

@@ -94,6 +94,15 @@ Planner the loop asks `Person::may_spend`. If the money for today is used up, th
 question on the card, and it waits. A yes allows the same amount once more for that day.
 What was only talked about is kept like a task without steps, with the mode "talk".
 
+## What it learns
+
+`memory.rs` in sky-core asks the Planner after a task, or after something was told, what will
+still help weeks later (`Learn`). The words of the user stand in lines of their own, and steps
+and answers in quotation marks, because a page may have written them. `checked` keeps out
+secrets. `memory.rs` in the app does that in the background, one after the other and never over
+the budget, and saves it in the table `lesson`. `that_help` chooses what goes along with a
+wish (`Manner::known`). It is part of the prompt only: nothing in `gate.rs` knows of it.
+
 ## New versions
 
 `update.rs` in the app looks once a day and holds what it finds. `Status` is all that the

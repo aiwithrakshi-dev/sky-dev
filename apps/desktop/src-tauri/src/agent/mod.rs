@@ -30,7 +30,7 @@ use tokio::time::sleep;
 
 use crate::{
     doctor::Turn,
-    history,
+    history, memory,
     models::{Choice, Models, ModelsError, Role, blocking},
     platform::System,
     preferences::{Choices, ModeName, Preferences},
@@ -623,7 +623,7 @@ async fn start(
         caution: preferences.caution,
         pace: choices.pace,
         instructions: choices.instructions.clone(),
-        manner: talk::manner(app),
+        manner: talk::manner(app, &text).await,
         only_app: choices.only_app.as_ref().map(|app| app.name.clone()),
     };
     let person = PanelPerson::new(app.clone(), name(&text, &choices), ready, false, spoken);
@@ -651,8 +651,26 @@ async fn start(
         )
         .await;
         view::update(&app, |view| view.end(ending.worked, ending.text.clone()));
+        let (wish, steps) = view::read(&app, |view| (view.wish().to_owned(), view.told()));
+        // Whoever stops a task says nothing about how it is done.
+        if !task.session.is_stopped() && !steps.is_empty() {
+            memory::learn(
+                &app,
+                memory::Happened {
+                    said: wish,
+                    steps: steps.clone(),
+                    answered: ending.text.clone(),
+                    worked: ending.worked,
+                    title: if task.person.kept().is_some() {
+                        name(&text, &choices)
+                    } else {
+                        String::new()
+                    },
+                    kept: task.person.kept(),
+                },
+            );
+        }
         if let Some(id) = task.person.kept() {
-            let steps = view::read(&app, View::told);
             history::end(&app, id, steps, ending.worked, ending.text.clone()).await;
         }
         app.state::<Current>().end();

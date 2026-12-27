@@ -41,12 +41,23 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE usage ADD COLUMN task_id INTEGER;
     CREATE INDEX usage_task ON usage (task_id);
 ",
+    "
+    CREATE TABLE lesson (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL DEFAULT (unixepoch()),
+        is_way INTEGER NOT NULL,
+        text TEXT NOT NULL UNIQUE
+    ) STRICT;
+",
 ];
 
 /// Tasks in the history. The oldest make room for new ones.
 const MOST_TASKS: u32 = 500;
 
-/// Settings, usage and the history of tasks. Never holds a key.
+/// Things that Sky-Dev has learned. The oldest ways to do something make room first.
+const MOST_LESSONS: u32 = 200;
+
+/// Settings, usage, the history of tasks and what was learned. Never holds a key.
 pub struct Database(Mutex<Connection>);
 
 /// The usage of one request to a model.
@@ -91,6 +102,18 @@ pub struct PastTask {
     pub worked: Option<bool>,
     pub outcome: String,
     pub cost: Totals,
+}
+
+/// Something that Sky-Dev has learned for good.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptLesson {
+    pub id: i64,
+    /// When it was learned, in seconds since 1970.
+    pub at: i64,
+    /// How something is done. Otherwise it is about the user.
+    pub is_way: bool,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -292,6 +315,52 @@ impl Database {
         Ok(self.connection().execute_batch(
             "DELETE FROM task; UPDATE usage SET task = '', task_id = NULL; VACUUM;",
         )?)
+    }
+}
+
+impl Database {
+    /// What was learned, the newest first.
+    pub fn lessons(&self) -> Result<Vec<KeptLesson>> {
+        let connection = self.connection();
+        let mut query =
+            connection.prepare("SELECT id, at, is_way, text FROM lesson ORDER BY id DESC")?;
+        let rows = query.query_map([], |row| {
+            Ok(KeptLesson {
+                id: row.get(0)?,
+                at: row.get(1)?,
+                is_way: row.get(2)?,
+                text: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Forgets some lessons and keeps others, both or neither. Each new one says whether it
+    /// is a way to do something.
+    pub fn learn(&self, add: &[(bool, String)], forget: &[i64]) -> Result<()> {
+        let mut connection = self.connection();
+        let change = connection.transaction()?;
+        for id in forget {
+            change.execute("DELETE FROM lesson WHERE id = ?1", [id])?;
+        }
+        for (is_way, text) in add {
+            change.execute(
+                "INSERT OR IGNORE INTO lesson (is_way, text) VALUES (?1, ?2)",
+                params![is_way, text],
+            )?;
+        }
+        change.execute(
+            "DELETE FROM lesson WHERE id NOT IN
+                 (SELECT id FROM lesson ORDER BY is_way, id DESC LIMIT ?1)",
+            [MOST_LESSONS],
+        )?;
+        Ok(change.commit()?)
+    }
+
+    pub fn forget_lessons(&self) -> Result<()> {
+        Ok(self
+            .connection()
+            .execute_batch("DELETE FROM lesson; VACUUM;")?)
     }
 }
 
@@ -520,6 +589,40 @@ mod tests {
         assert_eq!(nameless.totals.requests, 5);
         let everything = database.usage_today().unwrap();
         assert_eq!(everything.requests, u64::from(MOST_TASKS) + 6);
+    }
+
+    #[test]
+    fn lessons_are_kept_replaced_and_forgotten() {
+        let database = database();
+        let words = || -> Vec<String> {
+            let lessons = database.lessons().unwrap();
+            lessons.into_iter().map(|lesson| lesson.text).collect()
+        };
+        let add = |is_way, text: &str| (is_way, text.to_owned());
+        let first = [
+            add(false, "Lives in Mysuru"),
+            add(true, "Bills are in Mail"),
+        ];
+        database.learn(&first, &[]).unwrap();
+        // Twice is once.
+        database.learn(&first[..1], &[]).unwrap();
+        assert_eq!(words(), ["Bills are in Mail", "Lives in Mysuru"]);
+        let old = database.lessons().unwrap()[1].id;
+        database
+            .learn(&[add(false, "Lives in Hubli")], &[old])
+            .unwrap();
+        assert_eq!(words(), ["Lives in Hubli", "Bills are in Mail"]);
+
+        // Ways make room before what is known about the user.
+        let many: Vec<_> = (0..MOST_LESSONS)
+            .map(|n| add(true, &n.to_string()))
+            .collect();
+        database.learn(&many, &[]).unwrap();
+        assert_eq!(words().len(), MOST_LESSONS as usize);
+        assert!(words().contains(&"Lives in Hubli".to_owned()));
+        assert!(!words().contains(&"Bills are in Mail".to_owned()));
+        database.forget_lessons().unwrap();
+        assert!(words().is_empty());
     }
 
     #[test]

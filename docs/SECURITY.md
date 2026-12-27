@@ -105,6 +105,9 @@ judges the control that would be used, not the reason the model gives. What was 
 earlier in a conversation goes along with your next request in quotation marks. So a mail
 that Sky-Dev has read to you does not look like something that you have said.
 
+What Sky-Dev has learned is information for the model and nothing else. The gate never sees
+it, so no sentence in the memory can allow a step or make Sky-Dev ask less.
+
 A step that names a place in a picture is judged by the control that is really there.
 A menu may lie over the control that the list of the window has at that place. If
 nothing there has a name of its own, the Decider is asked. A step that names a control

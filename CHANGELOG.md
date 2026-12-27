@@ -3,6 +3,16 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.11.0
+
+Sky-Dev learns, and does not forget it.
+
+- It remembers what will help next time: names, how you like things done, and what worked on
+  your computer. Tell it "remember that…" or "forget that…", or let it learn from your tasks.
+- The new page Memory in the settings shows all of it. You can take away each thing, or turn
+  it off. It stays on your computer.
+- A task with a model of Anthropic no longer ends with an error as soon as one step fails.
+
 ## 0.10.0
 
 Now you talk with Sky-Dev as you would with a person.

@@ -61,6 +61,7 @@ const CHOICES: Choices = {
   hiddenApps: [],
   onlyApp: null,
   keepsHistory: true,
+  learns: true,
   keepsPictures: false,
   budgetCents: null,
   looksForUpdates: true,

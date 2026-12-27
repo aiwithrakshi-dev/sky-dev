@@ -332,6 +332,15 @@ impl Language {
         )
     }
 
+    /// It has learned something that it will still know next time.
+    #[must_use]
+    pub fn remembered(self, lesson: &str) -> String {
+        format!(
+            "{} {lesson}",
+            self.pick("Remembered:", "याद रख लिया:", "ನೆನಪಿಟ್ಟುಕೊಂಡೆ:")
+        )
+    }
+
     /// Something was said during a task that may have been for somebody else.
     #[must_use]
     pub fn say_my_name(self, name: &str) -> String {

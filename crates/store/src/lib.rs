@@ -7,7 +7,7 @@
 mod database;
 mod keys;
 
-pub use database::{Database, PastTask, TaskTotal, Totals, UsageRecord};
+pub use database::{Database, KeptLesson, PastTask, TaskTotal, Totals, UsageRecord};
 pub use keys::Keys;
 
 pub type Result<T> = std::result::Result<T, StoreError>;

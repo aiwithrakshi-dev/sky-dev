@@ -475,6 +475,26 @@ Part 'Work becomes a task, and its own voice is no request' {
   Wait-ForAgent '*is listening*'
 }
 
+Part 'What it is told to remember stays, until it is forgotten' {
+  Wake-Agent
+  Ask 'Can you remember that my sister is called Anu?'
+  Wait-ForCard 'Remembered: They say that my sister is called Anu.' 30
+  Write-Card 'It has learned something'
+  Ask 'What do you know about my family?'
+  Wait-Until 'It was sent along' { @(Read-Requests 'talk')[-1].knows } 15 { @(Read-Requests 'talk')[-1] | ConvertTo-Json -Compress }
+  if (@(Read-Requests 'learn' | Where-Object pictures).Count) { throw 'A picture was sent for learning' }
+  Open-Settings 'Memory'
+  Wait-ForPage 'They say that my sister is called Anu.'
+  Photograph 'windows-memory.png'
+  Press 'Forget everything'
+  Press 'Forget'
+  Wait-ForPage 'Nothing yet.'
+  Close-Settings
+  Ask 'What do you know about my family now?'
+  Wait-Until 'It was asked again' { @(Read-Requests 'talk')[-1].said -like '*now?' } 15 { @(Read-Requests 'talk')[-1].said }
+  if (@(Read-Requests 'talk')[-1].knows) { throw 'It still knows what it was to forget' }
+}
+
 Part 'Bye closes it' {
   Wake-Agent
   Say 'Bye Jarvis' -As 'close'
