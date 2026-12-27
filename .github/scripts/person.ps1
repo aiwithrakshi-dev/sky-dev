@@ -327,7 +327,7 @@ function Choose-FromAgent($item) {
 
 # A right click on the icon next to the clock. Windows may hide the icon behind an arrow, so
 # the click comes as Windows tells the app of it.
-function Open-Menu {
+function Open-IconMenu {
   $icon = $nothing
   do {
     $icon = [Win32.User]::FindWindowExW($nothing, $icon, 'tray_icon_app', [NullString]::Value)

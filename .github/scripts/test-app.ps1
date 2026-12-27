@@ -951,7 +951,7 @@ Part 'Nothing that was said or typed is in its log' {
 # --- Opening and closing
 
 Part 'The menu of its icon changes how it works, and closes again' {
-  Open-Menu
+  Open-IconMenu
   foreach ($text in 'Preview', 'Background', 'Control', 'Guide', 'Private mode', 'Today', 'Quit Sky-Dev') { Wait-ForText $theMenu $text }
   Photograph 'windows-menu.png'
   Press 'Preview*' $theMenu
