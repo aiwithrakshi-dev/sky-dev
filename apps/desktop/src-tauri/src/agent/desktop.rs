@@ -1,27 +1,27 @@
 //! This computer's screen, and the overlay that shows steps on it.
 
-use std::time::{Duration, Instant};
+use std::{sync::Arc, time::Duration};
 
 use serde::Serialize;
-use sky_core::{Desktop, Observation, Shot, StepReport};
-use sky_platform::{Platform, PlatformError, Point, Rect, Result, Whose};
+use sky_core::{BackgroundHands, Desktop, Observation, StepReport, look_at_screen, look_at_window};
+use sky_platform::{Point, Rect, Result};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 use tokio::time::sleep;
 
-use crate::platform::System;
+use super::Task;
+use crate::{platform::System, preferences::ModeName};
 
-/// The size and quality of the pictures that models get.
-const LONGEST_EDGE: u32 = 1280;
-const QUALITY: u8 = 80;
-/// For the list of controls, on top of the pictures.
-const LIST_TOKENS: usize = 2000;
-/// So that the user can follow.
-const TIME_PER_STEP: Duration = Duration::from_millis(900);
+/// So that the user can follow a preview.
+const TIME_PER_STEP: Duration = Duration::from_millis(700);
+/// Before a step that really happens.
+const NOTICE: Duration = Duration::from_millis(150);
 const EVENT: &str = "mark";
 
 pub struct ScreenDesktop {
     app: AppHandle,
     overlays: Vec<WebviewWindow>,
+    mode: ModeName,
+    background: Arc<BackgroundHands>,
 }
 
 /// Where a step happens, in the units of one overlay's page.
@@ -35,18 +35,39 @@ struct Mark {
 }
 
 impl ScreenDesktop {
-    pub fn new(app: AppHandle, overlays: Vec<WebviewWindow>) -> Self {
-        Self { app, overlays }
+    pub fn new(app: AppHandle, overlays: Vec<WebviewWindow>, task: &Task) -> Self {
+        Self {
+            app,
+            overlays,
+            mode: task.mode,
+            background: Arc::clone(&task.background),
+        }
+    }
+
+    fn in_background(&self) -> bool {
+        self.mode == ModeName::Background && self.background.in_background()
     }
 }
 
 #[async_trait::async_trait]
 impl Desktop for ScreenDesktop {
     async fn observe(&self) -> Result<Observation> {
-        System::run(&self.app, observe).await
+        if self.in_background() {
+            let background = Arc::clone(&self.background);
+            System::run(&self.app, move |platform| {
+                look_at_window(platform, &background)
+            })
+            .await
+        } else {
+            System::run(&self.app, look_at_screen).await
+        }
     }
 
     async fn point_out(&self, report: &StepReport) {
+        // The user is looking at something else, and may have covered it.
+        if self.in_background() {
+            return;
+        }
         for overlay in &self.overlays {
             // `None` clears the marks of the step before.
             let mark = report
@@ -56,44 +77,13 @@ impl Desktop for ScreenDesktop {
                 tracing::error!(%error, "could not draw on the overlay");
             }
         }
-        sleep(TIME_PER_STEP).await;
+        sleep(if self.mode == ModeName::Preview {
+            TIME_PER_STEP
+        } else {
+            NOTICE
+        })
+        .await;
     }
-}
-
-fn observe(platform: &Platform) -> Result<Observation> {
-    let start = Instant::now();
-    let mut frames = Vec::new();
-    for display in platform.capture.displays()? {
-        match platform.capture.capture(&display) {
-            Ok(frame) => frames.push(frame),
-            // It was unplugged a moment ago.
-            Err(PlatformError::DisplayGone) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    let captured = start.elapsed();
-
-    let start = Instant::now();
-    let shots = (1..)
-        .zip(&frames)
-        .map(|(number, frame)| Shot::new(number, frame, LONGEST_EDGE, QUALITY))
-        .collect::<Result<Vec<_>>>()?;
-    let encoded = start.elapsed();
-
-    let start = Instant::now();
-    // The agent can work from the pictures alone.
-    let window = platform
-        .accessibility
-        .front_window(Whose::OtherApps, LIST_TOKENS)
-        .inspect_err(|error| tracing::warn!(%error, "could not read the window"))
-        .ok();
-    tracing::info!(
-        capture_ms = captured.as_millis() as u64,
-        encode_ms = encoded.as_millis() as u64,
-        read_ms = start.elapsed().as_millis() as u64,
-        "looked"
-    );
-    Ok(Observation { shots, window })
 }
 
 /// `None` if the step is on another display.

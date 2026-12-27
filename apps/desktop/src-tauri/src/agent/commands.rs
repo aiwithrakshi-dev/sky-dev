@@ -7,7 +7,10 @@ use super::{
     Current, ready,
     view::{self, View},
 };
-use crate::models::{ModelsError, blocking};
+use crate::{
+    models::{ModelsError, blocking},
+    preferences::{ModeName, Preferences},
+};
 
 const LONGEST_REQUEST: usize = 4000;
 
@@ -17,48 +20,44 @@ pub struct PanelStatus {
     task: View,
     /// What is missing before the first task, in words for the user.
     missing: Option<String>,
-    /// Who gets the screen, if the user has not agreed to that yet.
-    consent_for: Vec<&'static str>,
+    /// Who gets what Sky-Dev sees.
+    receivers: Vec<&'static str>,
+    #[serde(flatten)]
+    preferences: Preferences,
 }
 
 #[tauri::command]
 pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
     let task = view::current(&app);
     blocking(&app, |models| {
-        let (missing, consent_for) = match ready(models) {
+        let (missing, receivers) = match ready(models) {
             Err(ModelsError::Told(missing)) => (Some(missing), Vec::new()),
             Err(error) => return Err(error),
             Ok(ready) => {
                 let providers = ready.providers();
-                let names = if models.has_consent(&providers)? {
-                    Vec::new()
-                } else {
-                    providers.iter().map(|provider| provider.name()).collect()
-                };
-                (None, names)
+                (None, providers.iter().map(|id| id.name()).collect())
             }
         };
         Ok(PanelStatus {
             task,
             missing,
-            consent_for,
+            receivers,
+            preferences: Preferences::load(models)?,
         })
     })
     .await
 }
 
-/// The user read what is sent, and to whom.
+/// The user pressed Allow. It is asked once, and covers seeing the screen,
+/// sending it to the chosen provider, and using the mouse and keyboard.
 #[tauri::command]
 pub async fn agree(app: AppHandle) -> Result<(), ModelsError> {
-    blocking(&app, |models| {
-        models.save_consent(&ready(models)?.providers())
-    })
-    .await
+    blocking(&app, |models| Preferences::allow(models, true)).await
 }
 
 #[tauri::command]
-pub async fn start_task(app: AppHandle, text: String) -> Result<(), ModelsError> {
-    super::start(&app, checked(&text)?).await
+pub async fn start_task(app: AppHandle, text: String, mode: ModeName) -> Result<(), ModelsError> {
+    super::start(&app, checked(&text)?, mode).await
 }
 
 /// Changes the running task.
@@ -69,8 +68,8 @@ pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> 
         .state::<Current>()
         .task()
         .ok_or_else(|| ModelsError::Told("That task has already ended.".to_owned()))?;
-    task.used_panel();
     task.session.instruct(text);
+    task.resume(&app);
     Ok(())
 }
 
@@ -78,17 +77,23 @@ pub async fn tell_task(app: AppHandle, text: String) -> Result<(), ModelsError> 
 #[tauri::command]
 pub async fn answer(app: AppHandle, id: u64, text: Option<String>) {
     if let Some(task) = app.state::<Current>().task() {
-        task.used_panel();
         task.person.receive(id, text);
-        task.session.resume();
+        task.resume(&app);
     }
 }
 
 #[tauri::command]
 pub async fn continue_task(app: AppHandle) {
     if let Some(task) = app.state::<Current>().task() {
-        task.used_panel();
-        task.session.resume();
+        task.resume(&app);
+    }
+}
+
+/// Until the user presses Play.
+#[tauri::command]
+pub async fn pause_task(app: AppHandle) {
+    if let Some(task) = app.state::<Current>().task() {
+        task.pause(&app);
     }
 }
 

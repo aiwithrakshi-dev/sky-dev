@@ -9,11 +9,12 @@ use std::{
 };
 
 use serde_json::json;
-use sky_core::{Agent, Event, Mode, Outcome, Session, Settings};
+use sky_core::{Agent, Caution, Event, Hands, Mode, Move, Outcome, Session, Settings};
 use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
     says,
 };
+use sky_platform::PlatformError;
 use sky_providers::ProviderError;
 use tokio::time::{sleep, timeout};
 
@@ -46,6 +47,7 @@ impl Test {
                 most_steps: 40,
                 most_time: Duration::from_secs(20),
                 time_to_confirm: Duration::from_millis(300),
+                caution: Caution::Always,
             },
         }
     }
@@ -429,28 +431,119 @@ async fn pictures_are_only_sent_when_something_changed() {
     assert!(!news.contains("Its controls"), "{news}");
 }
 
+/// Several calls in one reply.
+fn together(calls: Vec<(&'static str, serde_json::Value)>) -> Script {
+    let calls = calls.into_iter().map(|(name, mut arguments)| {
+        if !["done", "ask_user"].contains(&name) {
+            arguments["purpose"] = json!("p");
+        }
+        (name, arguments)
+    });
+    Script::Call(calls.collect())
+}
+
 #[tokio::test]
-async fn only_the_first_of_several_calls_is_carried_out() {
+async fn steps_from_one_reply_are_carried_out_in_order() {
     let test = Test::new(
         Answers::Yes,
         [
-            Script::Call(vec![
-                (
-                    "click",
-                    json!({ "element_id": "$New message", "purpose": "p" }),
-                ),
-                (
-                    "click",
-                    json!({ "element_id": "$Delete all mail", "purpose": "p" }),
-                ),
+            call("click", json!({ "element_id": "$New message" })),
+            together(vec![
+                ("click", json!({ "element_id": "$To" })),
+                ("type_text", json!({ "text": "sam@example.com" })),
+                ("click", json!({ "element_id": "$Message" })),
+                ("type_text", json!({ "text": "See you at 5" })),
+                ("click", json!({ "element_id": "$Send" })),
+            ]),
+            call("done", json!({ "summary": "Sent." })),
+        ],
+    );
+    assert_eq!(test.run().await, finished("Sent."));
+    assert_eq!(
+        test.mail.sent(),
+        [("sam@example.com".to_owned(), "See you at 5".to_owned())]
+    );
+    // Three replies instead of seven. The gate still looked at every step,
+    // and asked about the one that sends.
+    assert_eq!(test.planner.requests().len(), 3);
+    assert_eq!(test.person.confirmations().len(), 1);
+    assert_eq!(test.mail.shown().len(), 6);
+}
+
+#[tokio::test]
+async fn the_rest_of_a_reply_is_skipped_once_a_step_fails() {
+    let test = Test::new(
+        Answers::Yes,
+        [
+            together(vec![
+                ("click", json!({ "element_id": "$Nothing" })),
+                ("click", json!({ "element_id": "$Delete all mail" })),
+            ]),
+            // Finishing has to wait until the steps were seen.
+            together(vec![
+                ("click", json!({ "element_id": "$New message" })),
+                ("done", json!({ "summary": "x" })),
+            ]),
+            call("done", json!({ "summary": "x" })),
+        ],
+    );
+    assert_eq!(test.run().await, finished("x"));
+    assert_eq!(test.mail.clicked(), ["New message"]);
+    // Every call gets a result, or the provider refuses the conversation.
+    let (news, _) = test.planner.news(1);
+    assert!(news.contains("no control 9999"), "{news}");
+    assert!(news.contains("a step before it"), "{news}");
+    let (news, _) = test.planner.news(2);
+    assert!(news.contains("call this tool alone"), "{news}");
+}
+
+#[tokio::test]
+async fn a_place_in_a_picture_is_only_used_while_the_picture_is_right() {
+    let test = Test::new(
+        Answers::Yes,
+        [
+            together(vec![
+                // Sync, the new message, and Sync again.
+                ("click", json!({ "x": 150, "y": 90 })),
+                ("click", json!({ "x": 150, "y": 30 })),
+                ("click", json!({ "x": 150, "y": 90 })),
             ]),
             call("done", json!({ "summary": "x" })),
         ],
     );
     test.run().await;
-    assert_eq!(test.mail.clicked(), ["New message"]);
-    // Every call gets a result, or the provider refuses the conversation.
-    assert!(test.planner.news(1).0.contains("one tool at a time"));
+    // Syncing changes nothing to see. The new message does.
+    assert_eq!(test.mail.clicked(), ["Sync", "New message"]);
+    let (news, _) = test.planner.news(1);
+    assert!(news.contains("screen has changed"), "{news}");
+}
+
+#[tokio::test]
+async fn the_user_decides_how_often_to_be_asked() {
+    let script = || {
+        [
+            // May replace a file, is unclear, is dangerous, and is never done.
+            call("press_keys", json!({ "keys": "ctrl+s" })),
+            call("click", json!({ "element_id": "$Sync" })),
+            call("click", json!({ "element_id": "$Delete all mail" })),
+            call("click", json!({ "element_id": "$Password" })),
+            call("done", json!({ "summary": "x" })),
+        ]
+    };
+    for (caution, asked, decider_asked) in [
+        (Caution::Always, 3, 1),
+        (Caution::Dangerous, 2, 1),
+        (Caution::Never, 0, 0),
+    ] {
+        let mut test = Test::new(Answers::No, script());
+        test.settings.caution = caution;
+        test.run().await;
+        assert_eq!(test.person.confirmations().len(), asked, "{caution:?}");
+        assert_eq!(test.decider.questions().len(), decider_asked, "{caution:?}");
+        assert_eq!(test.mail.emptied(), caution == Caution::Never);
+        // Whatever the level, the password field is left alone.
+        assert!(!test.mail.clicked().contains(&"Password"), "{caution:?}");
+    }
 }
 
 #[tokio::test]
@@ -462,4 +555,81 @@ async fn plain_answers_and_errors_end_the_task() {
         test.run().await,
         Outcome::PlannerFailed(ProviderError::NoCredit)
     );
+}
+
+/// For an app that offers nothing in the background.
+struct Helpless;
+
+#[async_trait::async_trait]
+impl Hands for Helpless {
+    async fn act(&self, _: &Move) -> Result<(), PlatformError> {
+        Err(PlatformError::NeedsControl)
+    }
+}
+
+#[tokio::test]
+async fn the_background_asks_once_before_it_uses_the_mouse() {
+    for (answers, allowed_in_settings, asked) in [
+        (Answers::Yes, true, 1),
+        (Answers::No, true, 1),
+        (Answers::Never, true, 1),
+        (Answers::Yes, false, 0),
+    ] {
+        let test = Test::new(
+            answers,
+            [
+                call("click", json!({ "element_id": "$New message" })),
+                call("click", json!({ "element_id": "$To" })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        let agent = Agent {
+            mode: Mode::Background {
+                hands: Arc::new(Helpless),
+                control: allowed_in_settings.then(|| test.mail.clone() as Arc<dyn Hands>),
+            },
+            ..test.agent()
+        };
+        agent.run("Write to Sam", &test.session).await;
+
+        let confirmations = test.person.confirmations().clone();
+        assert_eq!(confirmations.len(), asked, "{answers:?}");
+        if asked > 0 {
+            assert!(confirmations[0].step.contains("mouse and keyboard"));
+        }
+        let expected = if answers == Answers::Yes && allowed_in_settings {
+            2
+        } else {
+            0
+        };
+        assert_eq!(test.mail.moves().len(), expected, "{answers:?}");
+        assert!(test.planner.requests()[0].system.contains("background"));
+    }
+}
+
+#[tokio::test]
+async fn a_plan_from_before_the_user_took_over_is_not_carried_out() {
+    // The user uses the computer while Sky-Dev asks for permission, and only
+    // then says yes.
+    let test = Test {
+        settings: Settings {
+            time_to_confirm: Duration::from_secs(5),
+            ..Test::new(Answers::Yes, []).settings
+        },
+        ..Test::new(
+            Answers::Yes,
+            [
+                call("click", json!({ "element_id": "$Delete all mail" })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        )
+    };
+    let session = test.session.clone();
+    test.person.when_asked(move || {
+        session.pause();
+        session.resume();
+    });
+    test.run().await;
+    assert!(!test.mail.emptied());
+    assert!(test.planner.news(1).0.contains("in the meantime"));
 }

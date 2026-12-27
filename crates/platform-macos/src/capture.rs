@@ -5,7 +5,10 @@
 
 use std::{
     ptr::NonNull,
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, SyncSender},
+    },
     time::Duration,
 };
 
@@ -30,15 +33,19 @@ use objc2_screen_capture_kit::{
     SCStreamOutputType, SCWindow,
 };
 use sky_platform::{
-    Capture, Display, Frame, OVERLAY_TITLE, PANEL_TITLE, PlatformError, Rect, Result,
+    Capture, Display, Frame, OVERLAY_TITLE, PANEL_TITLE, PlatformError, Rect, Result, WindowId,
     is_password_manager,
 };
+
+use crate::ax::{self, KnownWindow, KnownWindows, attribute};
 
 const ACTION: &str = "Screen capture";
 const TIMEOUT: Duration = Duration::from_secs(3);
 const MOST_DISPLAYS: usize = 16;
 
-pub struct ScreenCapture;
+pub struct ScreenCapture {
+    pub known: Arc<KnownWindows>,
+}
 
 impl Capture for ScreenCapture {
     fn displays(&self) -> Result<Vec<Display>> {
@@ -63,22 +70,83 @@ impl Capture for ScreenCapture {
     }
 
     fn capture(&self, display: &Display) -> Result<Frame> {
-        // Without permission macOS delivers the wallpaper alone, which would
-        // look like success.
-        if !CGPreflightScreenCaptureAccess() {
-            return Err(PlatformError::NotAllowed("see the screen"));
-        }
+        require_permission()?;
         let content = shareable_content()?;
         let filter = filter(&content, display)?;
-        let picture = first_picture(&filter, display)?;
-        Frame::from_bgra(
-            display.clone(),
-            picture.width as u32,
-            picture.height as u32,
-            picture.stride,
-            &picture.bytes,
-        )
+        frame(first_picture(&filter, display)?, display)
     }
+
+    fn capture_window(&self, window: WindowId) -> Result<Frame> {
+        require_permission()?;
+        let known = self.known.find(window).ok_or(PlatformError::NoWindow)?;
+        let content = shareable_content()?;
+        let (shared, bounds) = find(&content, &known).ok_or(PlatformError::NoWindow)?;
+        let middle = bounds.center();
+        let display = Display {
+            id: window.0,
+            name: String::new(),
+            bounds,
+            scale: self
+                .displays()?
+                .iter()
+                .find(|display| display.bounds.contains(middle))
+                .map_or(1.0, |display| display.scale),
+            primary: false,
+        };
+        // SAFETY: the window is valid.
+        let filter = unsafe {
+            SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &shared)
+        };
+        frame(first_picture(&filter, &display)?, &display)
+    }
+}
+
+/// Without permission macOS delivers the wallpaper alone, which would look like
+/// success.
+fn require_permission() -> Result<()> {
+    if CGPreflightScreenCaptureAccess() {
+        Ok(())
+    } else {
+        Err(PlatformError::NotAllowed("see the screen"))
+    }
+}
+
+fn frame(picture: Picture, display: &Display) -> Result<Frame> {
+    Frame::from_bgra(
+        display.clone(),
+        picture.width as u32,
+        picture.height as u32,
+        picture.stride,
+        &picture.bytes,
+    )
+}
+
+/// Screen capture and accessibility number windows differently, so the same
+/// window is found by its app and its place.
+fn find(content: &SCShareableContent, known: &KnownWindow) -> Option<(Retained<SCWindow>, Rect)> {
+    let bounds = ax::bounds(
+        attribute(&known.element.0, "AXPosition"),
+        attribute(&known.element.0, "AXSize"),
+    )?;
+    // SAFETY: plain reads of objects macOS just gave us.
+    unsafe { content.windows() }
+        .iter()
+        .find(|window| {
+            // SAFETY: as above.
+            let (app, frame) = unsafe { (window.owningApplication(), window.frame()) };
+            let close = |a: f64, b: f64| (a - b).abs() < 2.0;
+            app.is_some_and(|app| {
+                // SAFETY: as above.
+                unsafe {
+                    app.processID() == known.process
+                        && !is_password_manager(&app.applicationName().to_string())
+                }
+            }) && close(frame.origin.x, bounds.x)
+                && close(frame.origin.y, bounds.y)
+                && close(frame.size.width, bounds.width)
+                && close(frame.size.height, bounds.height)
+        })
+        .map(|window| (window, bounds))
 }
 
 fn describe(id: CGDirectDisplayID, number: usize) -> Display {

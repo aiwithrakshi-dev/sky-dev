@@ -13,7 +13,7 @@ use sky_providers::{
 use tokio::time::{sleep, timeout};
 
 use crate::{
-    Observation, Risk, Session, Verdict,
+    Caution, Observation, Risk, Session, Verdict,
     action::{Action, ClickKind, Direction, Place, Step, parse, tools},
     gate::judge,
     prompt,
@@ -25,6 +25,10 @@ const REPLY_TOKENS: u32 = 16_000;
 const MOST_MISTAKES: u32 = 5;
 /// The same step again and again gets nowhere.
 const MOST_REPEATS: u32 = 3;
+/// Steps from one reply. More would be a model that does not look where it
+/// is going.
+const MOST_AT_ONCE: usize = 5;
+const SKIPPED: &str = "Not done: a step before it in the same reply was not done.";
 
 /// Looks at the computer, and draws on it.
 #[async_trait::async_trait]
@@ -58,6 +62,8 @@ pub trait Person: Send + Sync {
 pub enum Move {
     Click {
         at: Point,
+        /// The control there, as it was when the step was checked.
+        element: Option<Element>,
         button: MouseButton,
         count: u8,
     },
@@ -67,6 +73,7 @@ pub enum Move {
     },
     Scroll {
         at: Option<Point>,
+        element: Option<Element>,
         right: i32,
         down: i32,
     },
@@ -129,7 +136,15 @@ pub enum Outcome {
 pub enum Mode {
     /// Plans and shows. There is nothing here that could act.
     Preview,
+    /// Uses the mouse and keyboard.
     Control(Arc<dyn Hands>),
+    /// Leaves them to the user.
+    Background {
+        hands: Arc<dyn Hands>,
+        /// To continue with if a step needs the mouse or keyboard and the user
+        /// allows it.
+        control: Option<Arc<dyn Hands>>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +155,8 @@ pub struct Settings {
     pub most_time: Duration,
     /// No answer within this time means no.
     pub time_to_confirm: Duration,
+    /// When to ask the user first.
+    pub caution: Caution,
 }
 
 pub struct Agent {
@@ -149,6 +166,14 @@ pub struct Agent {
     pub person: Arc<dyn Person>,
     pub mode: Mode,
     pub settings: Settings,
+}
+
+/// What the agent works with right now.
+struct Reach<'a> {
+    /// `None` in a preview.
+    hands: Option<&'a Arc<dyn Hands>>,
+    /// What the user can still allow.
+    control: Option<&'a Arc<dyn Hands>>,
 }
 
 /// How a step ended, in words for the model.
@@ -193,11 +218,25 @@ impl Agent {
     async fn work(&self, task: &str, session: &Session) -> Outcome {
         let mut request = Request {
             model: self.settings.planner_model.clone(),
-            system: prompt::system(matches!(self.mode, Mode::Preview)),
+            system: prompt::system(&self.mode),
             turns: Vec::new(),
             tools: tools(),
             answer_schema: None,
             max_tokens: REPLY_TOKENS,
+        };
+        let mut reach = match &self.mode {
+            Mode::Preview => Reach {
+                hands: None,
+                control: None,
+            },
+            Mode::Control(hands) => Reach {
+                hands: Some(hands),
+                control: None,
+            },
+            Mode::Background { hands, control } => Reach {
+                hands: Some(hands),
+                control: control.as_ref(),
+            },
         };
         // What the user wants, including later changes.
         let mut wishes = vec![task.to_owned()];
@@ -218,6 +257,7 @@ impl Agent {
                 wishes.push(wish);
             }
 
+            let pauses = session.pauses();
             self.person.tell(Event::Looking);
             let now = match self.desktop.observe().await {
                 Ok(now) => now,
@@ -244,7 +284,7 @@ impl Agent {
             let calls = reply.calls.clone();
             let (stop, text) = (reply.stop, reply.text.clone());
             request.turns.push(Turn::Model(reply));
-            let Some((call, others)) = calls.split_first() else {
+            if calls.is_empty() {
                 if stop == Stop::Finished && !text.trim().is_empty() {
                     return Outcome::Finished(text);
                 }
@@ -253,46 +293,91 @@ impl Agent {
                     return Outcome::Stuck;
                 }
                 news.push(Input::Text(
-                    "That reply was cut off or empty. Call one tool.".to_owned(),
+                    "That reply was cut off or empty. Call a tool.".to_owned(),
                 ));
                 continue;
-            };
+            }
 
-            let after = match parse(call) {
-                Ok(step) => {
-                    if repeats(&mut last_step, &step.action) >= MOST_REPEATS {
-                        return Outcome::Stuck;
-                    }
-                    // Finishing is always possible.
-                    if !matches!(step.action, Action::Done(_)) {
-                        if steps == self.settings.most_steps {
-                            return Outcome::TooManySteps(steps);
+            // Steps from one reply are carried out in order, until one of
+            // them cannot be. Every call gets a result, or the provider
+            // refuses the conversation.
+            let model_saw: &Observation = current;
+            let mut now: Option<Observation> = None;
+            let mut skip: Option<&'static str> = None;
+            for (index, call) in calls.iter().enumerate() {
+                if index == MOST_AT_ONCE {
+                    skip = Some("Not done: at most five tools in one reply.");
+                }
+                if let Some(reason) = skip {
+                    results.push(result(call, reason.to_owned(), true));
+                    continue;
+                }
+                let step = match parse(call) {
+                    Ok(step) => step,
+                    Err(problem) => {
+                        mistakes += 1;
+                        if mistakes >= MOST_MISTAKES {
+                            return Outcome::Stuck;
                         }
-                        steps += 1;
+                        results.push(result(call, format!("Invalid call: {problem}."), true));
+                        skip = Some(SKIPPED);
+                        continue;
                     }
-                    mistakes = 0;
-                    session.until_running().await;
-                    if session.has_instructions() {
-                        After::failed("Not done: the person has just said something new.")
-                    } else {
-                        self.take_step(steps, step, current, &wishes).await
-                    }
+                };
+                if repeats(&mut last_step, &step.action) >= MOST_REPEATS {
+                    return Outcome::Stuck;
                 }
-                Err(problem) => {
-                    mistakes += 1;
-                    if mistakes >= MOST_MISTAKES {
-                        return Outcome::Stuck;
-                    }
-                    After::failed(format!("Invalid call: {problem}."))
+                let alone = matches!(step.action, Action::Done(_) | Action::AskUser(_));
+                if index > 0 && alone {
+                    let reason =
+                        "Not done: call this tool alone, once you have seen what your steps did.";
+                    results.push(result(call, reason.to_owned(), true));
+                    skip = Some(SKIPPED);
+                    continue;
                 }
-            };
-            match after {
-                After::End(outcome) => return outcome,
-                After::Result { text, failed } => {
-                    results.push(result(call, text, failed));
-                    results.extend(others.iter().map(|call| {
-                        result(call, "Not done: call one tool at a time.".to_owned(), true)
-                    }));
+                // The steps before may have changed what is there, so this
+                // one is judged by a fresh look. A preview changes nothing.
+                if index > 0 && reach.hands.is_some() {
+                    let fresh = match self.desktop.observe().await {
+                        Ok(fresh) => fresh,
+                        Err(error) => return Outcome::ScreenFailed(error),
+                    };
+                    let moved = fresh.changed_since(Some(model_saw)).next().is_some();
+                    if moved && step.action.uses_pixels() {
+                        let reason = "Not done: the screen has changed since your picture, so the place may be wrong. Look at the new picture.";
+                        results.push(result(call, reason.to_owned(), true));
+                        skip = Some(SKIPPED);
+                        continue;
+                    }
+                    now = Some(fresh);
+                }
+                // Finishing is always possible.
+                if !matches!(step.action, Action::Done(_)) {
+                    if steps == self.settings.most_steps {
+                        return Outcome::TooManySteps(steps);
+                    }
+                    steps += 1;
+                }
+                mistakes = 0;
+                session.until_running().await;
+                let after = if session.has_instructions() {
+                    After::failed("Not done: the person has just said something new.")
+                } else {
+                    let taken_over = || session.pauses() != pauses;
+                    let screen = now.as_ref().unwrap_or(model_saw);
+                    self.take_step(steps, step, screen, &wishes, &mut reach, &taken_over)
+                        .await
+                };
+                match after {
+                    After::End(outcome) => return outcome,
+                    After::Result { text, failed } => {
+                        results.push(result(call, text, failed));
+                        if failed {
+                            skip = Some(SKIPPED);
+                        } else if alone {
+                            skip = Some("Not done: plan again, now that the person has answered.");
+                        }
+                    }
                 }
             }
         }
@@ -311,6 +396,8 @@ impl Agent {
         step: Step,
         screen: &Observation,
         wishes: &[String],
+        reach: &mut Reach<'_>,
+        taken_over: &(dyn Fn() -> bool + Send + Sync),
     ) -> After {
         match &step.action {
             Action::Done(summary) => return After::End(Outcome::Finished(summary.clone())),
@@ -343,7 +430,7 @@ impl Agent {
             for_the_user: false,
         };
 
-        let verdict = match judge(&step.action, &target) {
+        let verdict = match self.settings.caution.apply(judge(&step.action, &target)) {
             Verdict::Unsure => {
                 let place = format!("app {:?}, window {:?}", target.app, target.window);
                 self.consult(
@@ -358,19 +445,19 @@ impl Agent {
         };
         tracing::info!(number, ?verdict, "step checked");
 
-        let (Mode::Control(hands), Some(movement)) = (&self.mode, located.movement) else {
+        let (Some(hands), Some(movement)) = (reach.hands, located.movement) else {
             report.would_ask = match verdict {
                 Verdict::Ask(risk) => Some(risk.reason()),
                 _ => None,
             };
             report.for_the_user = verdict == Verdict::HandOver;
             self.show(report).await;
-            return After::worked(match (&self.mode, verdict) {
-                (Mode::Control(_), _) => "Shown to the person.",
-                (Mode::Preview, Verdict::HandOver) => {
+            return After::worked(match (reach.hands, verdict) {
+                (Some(_), _) => "Shown to the person.",
+                (None, Verdict::HandOver) => {
                     "Preview: shown to the person as a step only they may do. Continue as if they had done it."
                 }
-                (Mode::Preview, _) => {
+                (None, _) => {
                     "Preview: shown to the person and not carried out. Continue as if it had worked."
                 }
             });
@@ -384,13 +471,7 @@ impl Agent {
                 );
             }
             Verdict::Ask(risk) => {
-                let confirmation = Confirmation {
-                    step: description,
-                    reason: risk.reason(),
-                    time: self.settings.time_to_confirm,
-                };
-                let answer = timeout(confirmation.time, self.person.confirm(&confirmation)).await;
-                if answer != Ok(true) {
+                if !self.may(description, risk.reason()).await {
                     return After::failed(
                         "Not done: the person did not allow this. Do not try to reach the same result another way.",
                     );
@@ -401,14 +482,55 @@ impl Agent {
         }
 
         self.show(report).await;
+        // Showing and asking take time.
+        if taken_over() {
+            return After::failed(
+                "Not done: the person used the computer in the meantime. Look at the screen again.",
+            );
+        }
         let start = Instant::now();
-        match hands.act(&movement).await {
+        let mut result = hands.act(&movement).await;
+        if result == Err(PlatformError::NeedsControl) {
+            // Asked once. After a no, the task goes on without.
+            let Some(control) = reach.control.take() else {
+                return After::failed(
+                    "Not done: this needs the mouse or keyboard, which Sky-Dev may not use for this task. Find another way, or end the task and say what is missing.",
+                );
+            };
+            let allowed = self
+                .may(
+                    "Use your mouse and keyboard for the rest of this task".to_owned(),
+                    "the next step is not possible in the background",
+                )
+                .await;
+            if !allowed {
+                return After::failed(
+                    "Not done: the person wants to keep the mouse and keyboard. Find another way, or end the task and say what is missing.",
+                );
+            }
+            reach.hands = Some(control);
+            result = control.act(&movement).await;
+        }
+        match result {
             Ok(()) => {
                 tracing::info!(number, ms = start.elapsed().as_millis() as u64, "acted");
                 After::worked("Done. Check the effect.")
             }
-            Err(error) => After::failed(format!("Not done: {error}")),
+            Err(error) => {
+                tracing::info!(number, %error, "not done");
+                After::failed(format!("Not done: {error}"))
+            }
         }
+    }
+
+    /// Asks the user for permission. No answer in time means no.
+    async fn may(&self, step: String, reason: &'static str) -> bool {
+        let confirmation = Confirmation {
+            step,
+            reason,
+            time: self.settings.time_to_confirm,
+        };
+        timeout(confirmation.time, self.person.confirm(&confirmation)).await == Ok(true)
     }
 
     async fn show(&self, report: StepReport) {
@@ -530,7 +652,12 @@ fn locate<'a>(action: &Action, screen: &'a Observation) -> Result<Located<'a>, S
             Located {
                 at: Some(at),
                 element,
-                movement: Some(Move::Click { at, button, count }),
+                movement: Some(Move::Click {
+                    at,
+                    element: element.cloned(),
+                    button,
+                    count,
+                }),
             }
         }
         Action::Drag { from, to } => {
@@ -556,10 +683,16 @@ fn locate<'a>(action: &Action, screen: &'a Observation) -> Result<Located<'a>, S
                 Direction::Right => (steps, 0),
             };
             let at = found.map(|(at, _)| at);
+            let element = found.and_then(|(_, element)| element);
             Located {
                 at,
-                element: found.and_then(|(_, element)| element),
-                movement: Some(Move::Scroll { at, right, down }),
+                element,
+                movement: Some(Move::Scroll {
+                    at,
+                    element: element.cloned(),
+                    right,
+                    down,
+                }),
             }
         }
         Action::Annotate { place, .. } => {

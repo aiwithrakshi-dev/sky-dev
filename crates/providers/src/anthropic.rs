@@ -43,8 +43,9 @@ pub fn body(request: &Request) -> Value {
                 })
             })
             .collect();
-        // Each action is checked before the next one.
-        body["tool_choice"] = json!({ "type": "auto", "disable_parallel_tool_use": true });
+        // Several calls may come in one reply. The agent still checks each
+        // one before it happens.
+        body["tool_choice"] = json!({ "type": "auto" });
     }
     if let Some(schema) = &request.answer_schema {
         body["output_config"] = json!({ "format": { "type": "json_schema", "schema": schema } });

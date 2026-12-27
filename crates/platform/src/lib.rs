@@ -1,5 +1,5 @@
-//! What Sky-Dev needs from an operating system: capture, input, accessibility
-//! and permissions. `sky-platform-windows` and `sky-platform-macos` implement
+//! What Sky-Dev needs from an operating system: capture, input, accessibility,
+//! apps and permissions. `sky-platform-windows` and `sky-platform-macos` implement
 //! these traits.
 //!
 //! **Screen units.** Positions use the coordinates the system itself uses for
@@ -7,6 +7,7 @@
 //!
 //! Every method may block, so call them away from the UI thread.
 
+mod apps;
 mod element;
 mod error;
 mod frame;
@@ -16,6 +17,7 @@ mod permission;
 mod secrets;
 mod watch;
 
+pub use apps::{Apps, Gesture, OpenWindow, Which, WindowId};
 pub use element::{Element, ElementIds, Found, WindowContents};
 pub use error::{PlatformError, Result};
 pub use frame::{Frame, FrameMap, fit_within};
@@ -41,6 +43,10 @@ pub trait Capture: Send + Sync {
     /// One picture of a display, at full resolution, without the overlay, the
     /// panel, the mouse pointer or the windows of password managers.
     fn capture(&self, display: &Display) -> Result<Frame>;
+
+    /// One picture of a single window, even if others cover it. Refuses the
+    /// windows of password managers.
+    fn capture_window(&self, window: WindowId) -> Result<Frame>;
 }
 
 pub trait Input: Send + Sync {
@@ -62,23 +68,24 @@ pub trait Input: Send + Sync {
 }
 
 pub trait Accessibility: Send + Sync {
-    /// The controls of the window in front, cut off at about `token_budget`
-    /// model tokens. Never contains the value of a password field, or anything
-    /// from a password manager.
-    fn front_window(&self, whose: Whose, token_budget: usize) -> Result<WindowContents>;
+    /// The controls of a window, cut off at about `token_budget` model tokens.
+    /// Never contains the value of a password field, or anything from a
+    /// password manager.
+    fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents>;
+
+    /// A control from the latest [`read`](Self::read), as it is right now.
+    fn check(&self, control: u32) -> Result<Element>;
+
+    /// Whether what is typed now would go into a password field.
+    fn typing_is_secret(&self) -> Result<bool>;
+
+    /// Works without the pointer and the keyboard, and without bringing the
+    /// window to the front. Fails with [`PlatformError::NeedsControl`] if the
+    /// app does not offer it.
+    fn perform(&self, control: u32, gesture: &Gesture) -> Result<()>;
 
     /// Titles of open windows the system will not let Sky-Dev control.
     fn blocked_windows(&self) -> Result<Vec<String>>;
-}
-
-/// Which windows to look at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Whose {
-    /// Whatever is in front.
-    Anyones,
-    /// The front window that is not Sky-Dev's own. The user has just typed in
-    /// ours, but means the one behind it.
-    OtherApps,
 }
 
 pub trait Permissions: Send + Sync {
@@ -95,6 +102,7 @@ pub struct Platform {
     pub capture: Box<dyn Capture>,
     pub input: Box<dyn Input>,
     pub accessibility: Box<dyn Accessibility>,
+    pub apps: Box<dyn Apps>,
     pub permissions: Box<dyn Permissions>,
     pub watch: Box<dyn Watch>,
 }

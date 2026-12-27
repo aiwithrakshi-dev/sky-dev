@@ -7,7 +7,7 @@ use sky_core::StepReport;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::Current;
-use crate::panel;
+use crate::{panel, preferences::ModeName};
 
 const EVENT: &str = "task";
 
@@ -15,6 +15,9 @@ const EVENT: &str = "task";
 #[serde(rename_all = "camelCase")]
 pub struct View {
     phase: Phase,
+    /// A pause that ends when the user stops using the computer.
+    continues_alone: bool,
+    mode: ModeName,
     /// What the user asked for.
     request: String,
     /// What is happening right now.
@@ -68,9 +71,10 @@ struct TaskResult {
 }
 
 impl View {
-    pub fn start(&mut self, request: &str) {
+    pub fn start(&mut self, request: &str, mode: ModeName) {
         *self = Self {
             phase: Phase::Working,
+            mode,
             request: request.to_owned(),
             activity: "Starting…".to_owned(),
             ..Self::default()
@@ -92,12 +96,17 @@ impl View {
         activity.clone_into(&mut self.activity);
     }
 
-    pub fn set_paused(&mut self, paused: bool) {
-        match (paused, self.phase) {
-            (true, Phase::Working) => self.phase = Phase::Paused,
-            (false, Phase::Paused) => self.phase = Phase::Working,
-            // The task may have ended in the meantime.
-            _ => {}
+    pub fn pause(&mut self, continues_alone: bool) {
+        // The task may have ended in the meantime.
+        if [Phase::Working, Phase::Paused].contains(&self.phase) {
+            self.phase = Phase::Paused;
+            self.continues_alone = continues_alone;
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if self.phase == Phase::Paused {
+            self.phase = Phase::Working;
         }
     }
 

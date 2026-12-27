@@ -2,7 +2,7 @@ use std::{collections::HashMap, hash::Hash};
 
 use serde::Serialize;
 
-use crate::Rect;
+use crate::{Rect, WindowId};
 
 /// Longer labels and values are cut, so one large text box cannot use up the
 /// whole budget.
@@ -23,8 +23,9 @@ pub struct Element {
     pub secure: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WindowContents {
+    pub window: WindowId,
     pub app: String,
     pub title: String,
     /// In reading order.
@@ -36,8 +37,9 @@ pub struct WindowContents {
 impl WindowContents {
     /// For a window whose contents are nobody's business.
     #[must_use]
-    pub fn withheld(app: String) -> Self {
+    pub fn withheld(window: WindowId, app: String) -> Self {
         Self {
+            window,
             app,
             title: "(hidden)".to_owned(),
             elements: Vec::new(),
@@ -62,6 +64,29 @@ pub struct Found<K> {
     pub secure: bool,
 }
 
+impl<K> Found<K> {
+    /// Shortens long texts, and drops the value of a password field.
+    pub fn into_element(self, id: u32) -> (K, Element) {
+        let label = shorten(&self.label);
+        let value = self
+            .value
+            .filter(|_| !self.secure)
+            .map(|value| shorten(&value))
+            .filter(|value| !value.is_empty() && *value != label);
+        let element = Element {
+            id,
+            role: self.role,
+            label,
+            value,
+            bounds: self.bounds,
+            enabled: self.enabled,
+            focused: self.focused,
+            secure: self.secure,
+        };
+        (self.key, element)
+    }
+}
+
 /// Gives controls short, stable numbers.
 #[derive(Debug)]
 pub struct ElementIds<K> {
@@ -79,6 +104,14 @@ impl<K> Default for ElementIds<K> {
 }
 
 impl<K: Eq + Hash> ElementIds<K> {
+    /// The control with this number, if the latest snapshot had it.
+    #[must_use]
+    pub fn key(&self, id: u32) -> Option<&K> {
+        self.known
+            .iter()
+            .find_map(|(key, known)| (*known == id).then_some(key))
+    }
+
     /// Keeps what is useful to a model, up to about `token_budget` tokens.
     /// Returns whether anything useful was left out.
     pub fn snapshot(
@@ -92,41 +125,29 @@ impl<K: Eq + Hash> ElementIds<K> {
         let mut truncated = false;
 
         for item in found {
-            let label = shorten(&item.label);
-            let value = item
-                .value
-                .filter(|_| !item.secure)
-                .map(|value| shorten(&value))
-                .filter(|value| !value.is_empty() && *value != label);
             let visible = item.bounds.width >= 1.0 && item.bounds.height >= 1.0;
-            let has_text = !label.is_empty() || value.is_some();
-            if !visible || !(item.interactive || has_text) || seen.contains_key(&item.key) {
+            let interactive = item.interactive;
+            let (key, mut element) = item.into_element(0);
+            let has_text = !element.label.is_empty() || element.value.is_some();
+            if !visible || !(interactive || has_text) || seen.contains_key(&key) {
                 continue;
             }
 
             // Roughly four characters to a token, plus the role, number and
             // position.
-            tokens += 16 + (label.len() + value.as_ref().map_or(0, String::len)) / 4;
+            tokens +=
+                16 + (element.label.len() + element.value.as_ref().map_or(0, String::len)) / 4;
             if tokens > token_budget {
                 truncated = true;
                 break;
             }
 
-            let id = self.known.get(&item.key).copied().unwrap_or_else(|| {
+            element.id = self.known.get(&key).copied().unwrap_or_else(|| {
                 self.last += 1;
                 self.last
             });
-            seen.insert(item.key, id);
-            elements.push(Element {
-                id,
-                role: item.role,
-                label,
-                value,
-                bounds: item.bounds,
-                enabled: item.enabled,
-                focused: item.focused,
-                secure: item.secure,
-            });
+            seen.insert(key, element.id);
+            elements.push(element);
         }
 
         self.known = seen;
@@ -173,6 +194,9 @@ mod tests {
         assert_eq!(ids(&first), [1, 2]);
         assert_eq!(ids(&second), [2, 3]);
         assert_eq!(ids(&third), [4]);
+        // Only what was in the latest snapshot can be used.
+        assert_eq!(names.key(4), Some(&7));
+        assert_eq!(names.key(2), None);
     }
 
     #[test]

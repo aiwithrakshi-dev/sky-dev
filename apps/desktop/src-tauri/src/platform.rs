@@ -5,7 +5,6 @@ use std::sync::Arc;
 use sky_platform::{Platform, PlatformError, Result};
 use tauri::{AppHandle, Manager};
 
-#[derive(Clone)]
 pub struct System(Arc<Platform>);
 
 impl System {
@@ -17,12 +16,16 @@ impl System {
         Self(Arc::new(platform))
     }
 
+    pub fn platform(app: &AppHandle) -> Arc<Platform> {
+        Arc::clone(&app.state::<Self>().0)
+    }
+
     /// Runs blocking work on a thread where it cannot freeze the windows.
     pub async fn run<T: Send + 'static>(
         app: &AppHandle,
         work: impl FnOnce(&Platform) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let Self(platform) = app.state::<Self>().inner().clone();
+        let platform = Self::platform(app);
         tauri::async_runtime::spawn_blocking(move || work(&platform))
             .await
             .map_err(|error| PlatformError::system("The check", error))?

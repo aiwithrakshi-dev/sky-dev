@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 mod accessibility;
+mod apps;
 mod capture;
 mod input;
 mod open_windows;
@@ -19,6 +20,7 @@ pub fn platform() -> Platform {
         capture: Box::new(capture::ScreenCapture::start()),
         input: Box::new(input::SystemInput::default()),
         accessibility: Box::new(accessibility::WindowReader::start()),
+        apps: Box::new(apps::SystemApps::start()),
         permissions: Box::new(permissions::SystemPermissions),
         watch: Box::new(watch::InputWatch),
     }

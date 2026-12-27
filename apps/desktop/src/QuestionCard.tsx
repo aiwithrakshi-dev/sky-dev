@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 
 import { Composer } from "./Composer";
 import { answer, type Question } from "./ipc";
-import { card, muted, quietButton } from "./ui";
+import { muted, quietButton } from "./ui";
 
 export function QuestionCard({ question }: { question: Question }) {
   const reply = (text: string | null) => answer(question.id, text);
 
   if (question.permission) {
     return (
-      <section role="alertdialog" aria-labelledby="question" className={`${card} text-sm`}>
+      <section role="alertdialog" aria-labelledby="question">
         <h2 id="question" className="font-medium wrap-break-word">
           {question.text}
         </h2>
@@ -27,7 +27,7 @@ export function QuestionCard({ question }: { question: Question }) {
     );
   }
   return (
-    <section aria-labelledby="question" className={`${card} text-sm`}>
+    <section aria-labelledby="question">
       <h2 id="question" className="font-medium wrap-break-word">
         {question.text}
       </h2>
@@ -52,7 +52,5 @@ function Countdown({ seconds }: { seconds: number }) {
       clearInterval(timer);
     };
   }, []);
-  return (
-    <p className={`mt-1 tabular-nums ${muted}`}>No answer in {left} seconds means no.</p>
-  );
+  return <p className={`mt-1 tabular-nums ${muted}`}>No answer in {left} seconds means no.</p>;
 }

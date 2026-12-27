@@ -4,7 +4,12 @@ body {
   font-family: system-ui, sans-serif;
 }
 
-/* The overlay has no background, so the desktop shows through. */
+/* The overlay and the pill have no background, so the desktop shows through. */
+.floating {
+  @apply text-neutral-900 antialiased dark:text-neutral-100;
+  color-scheme: light dark;
+}
+
 .window {
   @apply bg-white text-neutral-900 antialiased dark:bg-neutral-900 dark:text-neutral-100;
   color-scheme: light dark;

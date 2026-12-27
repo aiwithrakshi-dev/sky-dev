@@ -1,6 +1,7 @@
 //! Mouse and keyboard input through CGEvent.
 
 use std::{
+    collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
@@ -13,6 +14,10 @@ use objc2_core_graphics::{
 };
 use sky_platform::{INPUT_TAG, Input, Key, MouseButton, PlatformError, Point, Result};
 
+use crate::layout;
+
+const ENTER: CGKeyCode = 36;
+const TAB: CGKeyCode = 48;
 const ACTION: &str = "Mouse and keyboard input";
 /// macOS ignores the rest of a longer string.
 const LONGEST_STRING: usize = 20;
@@ -26,7 +31,7 @@ pub struct SystemInput {
 
 #[derive(Default)]
 struct Held {
-    keys: Vec<Key>,
+    keys: Vec<CGKeyCode>,
     buttons: Vec<MouseButton>,
 }
 
@@ -127,18 +132,24 @@ impl Input for SystemInput {
     }
 
     fn press_keys(&self, keys: &[Key]) -> Result<()> {
-        // Checked first, so nothing is left half pressed.
-        for key in keys {
-            key_code(*key)?;
+        let layout = if keys.iter().any(|key| matches!(key, Key::Char(_))) {
+            layout::keys()
+        } else {
+            HashMap::new()
+        };
+        // Found first, so nothing is left half pressed.
+        let codes = keys
+            .iter()
+            .map(|key| key_code(*key, &layout))
+            .collect::<Result<Vec<_>>>()?;
+        for (index, code) in codes.iter().enumerate() {
+            self.held().keys.push(*code);
+            post_key(*code, true, modifiers(&keys[..=index]))?;
         }
-        for (index, key) in keys.iter().enumerate() {
-            self.held().keys.push(*key);
-            post_key(*key, true, modifiers(&keys[..=index]))?;
+        for (index, code) in codes.iter().enumerate().rev() {
+            post_key(*code, false, modifiers(&keys[..index]))?;
         }
-        for (index, key) in keys.iter().enumerate().rev() {
-            post_key(*key, false, modifiers(&keys[..index]))?;
-        }
-        self.held().keys.retain(|held| !keys.contains(held));
+        self.held().keys.retain(|held| !codes.contains(held));
         Ok(())
     }
 
@@ -146,8 +157,8 @@ impl Input for SystemInput {
         let mut units = Vec::new();
         for character in text.chars() {
             let key = match character {
-                '\n' => Some(Key::Enter),
-                '\t' => Some(Key::Tab),
+                '\n' => Some(ENTER),
+                '\t' => Some(TAB),
                 _ => None,
             };
             if key.is_some() || units.len() + character.len_utf16() > LONGEST_STRING {
@@ -197,8 +208,8 @@ fn post(event: Option<CFRetained<CGEvent>>) -> Result<()> {
     Ok(())
 }
 
-fn post_key(key: Key, pressed: bool, flags: CGEventFlags) -> Result<()> {
-    let event = CGEvent::new_keyboard_event(source()?.as_deref(), key_code(key)?, pressed);
+fn post_key(key: CGKeyCode, pressed: bool, flags: CGEventFlags) -> Result<()> {
+    let event = CGEvent::new_keyboard_event(source()?.as_deref(), key, pressed);
     // Set even when empty, so keys the user holds do not change the result.
     CGEvent::set_flags(event.as_deref(), flags);
     post(event)
@@ -261,25 +272,19 @@ fn up(button: MouseButton) -> CGEventType {
     }
 }
 
-/// Key numbers of an ANSI keyboard. Letters are in different places on some
-/// other layouts, which Phase 4 has to handle before Control mode ships.
-fn key_code(key: Key) -> Result<CGKeyCode> {
-    const LETTERS: [CGKeyCode; 26] = [
-        0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16,
-        6,
-    ];
-    const DIGITS: [CGKeyCode; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
+/// `layout` says where the characters are. An American keyboard is assumed for
+/// those it does not have.
+fn key_code(key: Key, layout: &HashMap<char, CGKeyCode>) -> Result<CGKeyCode> {
     const FUNCTION: [CGKeyCode; 20] = [
         122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
     ];
-
     let code = match key {
         Key::Control => Some(59),
         Key::Shift => Some(56),
         Key::Alt => Some(58),
         Key::Meta => Some(55),
-        Key::Enter => Some(36),
-        Key::Tab => Some(48),
+        Key::Enter => Some(ENTER),
+        Key::Tab => Some(TAB),
         Key::Escape => Some(53),
         Key::Space => Some(49),
         Key::Backspace => Some(51),
@@ -295,27 +300,39 @@ fn key_code(key: Key) -> Result<CGKeyCode> {
         Key::F(number) => usize::from(number)
             .checked_sub(1)
             .and_then(|index| FUNCTION.get(index).copied()),
-        Key::Char(character) => match character {
-            'a'..='z' => Some(LETTERS[character as usize - 'a' as usize]),
-            '0'..='9' => Some(DIGITS[character as usize - '0' as usize]),
-            '=' | '+' => Some(24),
-            '-' => Some(27),
-            ']' => Some(30),
-            '[' => Some(33),
-            '\'' => Some(39),
-            ';' => Some(41),
-            '\\' => Some(42),
-            ',' => Some(43),
-            '/' => Some(44),
-            '.' => Some(47),
-            '`' => Some(50),
-            _ => None,
-        },
+        Key::Char(character) => layout
+            .get(&character)
+            .copied()
+            .or_else(|| american(character)),
     };
     code.ok_or(PlatformError::NoSuchKey(match key {
         Key::Char(character) => character,
         _ => '?',
     }))
+}
+
+fn american(character: char) -> Option<CGKeyCode> {
+    const LETTERS: [CGKeyCode; 26] = [
+        0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16,
+        6,
+    ];
+    const DIGITS: [CGKeyCode; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
+    match character {
+        'a'..='z' => Some(LETTERS[character as usize - 'a' as usize]),
+        '0'..='9' => Some(DIGITS[character as usize - '0' as usize]),
+        '=' | '+' => Some(24),
+        '-' => Some(27),
+        ']' => Some(30),
+        '[' => Some(33),
+        '\'' => Some(39),
+        ';' => Some(41),
+        '\\' => Some(42),
+        ',' => Some(43),
+        '/' => Some(44),
+        '.' => Some(47),
+        '`' => Some(50),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -334,8 +351,20 @@ mod tests {
             (Key::F(1), 122),
             (Key::F(20), 90),
         ] {
-            assert_eq!(key_code(key), Ok(code), "{key:?}");
+            assert_eq!(key_code(key, &HashMap::new()), Ok(code), "{key:?}");
         }
-        assert_eq!(key_code(Key::Char('é')), Err(PlatformError::NoSuchKey('é')));
+        assert_eq!(
+            key_code(Key::Char('é'), &HashMap::new()),
+            Err(PlatformError::NoSuchKey('é'))
+        );
+    }
+
+    #[test]
+    fn the_keyboard_layout_decides() {
+        // On a German keyboard, Z and Y are swapped.
+        let german = HashMap::from([('z', 16), ('y', 6), ('ü', 33)]);
+        assert_eq!(key_code(Key::Char('z'), &german), Ok(16));
+        assert_eq!(key_code(Key::Char('ü'), &german), Ok(33));
+        assert_eq!(key_code(Key::Char('a'), &german), Ok(0));
     }
 }

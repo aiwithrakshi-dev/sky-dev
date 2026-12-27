@@ -16,7 +16,6 @@ use tauri::Manager;
 /// The name next to the keys in Keychain Access and Credential Manager.
 const KEY_SERVICE: &str = "com.aiwithrakshi.Sky-Dev";
 const SETTING: &str = "models";
-const CONSENT: &str = "consent";
 
 /// What a model is used for. Speech arrives with voice in Phase 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -49,7 +48,7 @@ pub struct ModelSettings {
 
 pub struct Models {
     keys: Keys,
-    database: Database,
+    pub database: Database,
 }
 
 /// Why a command did not work, in words the user can act on.
@@ -89,26 +88,6 @@ impl Models {
     /// The model for a role, if one was chosen.
     pub fn choice(&self, role: Role) -> Result<Option<Choice>> {
         Ok(self.settings()?.roles.remove(&role))
-    }
-
-    /// Whether the user agreed to send their screen to these providers.
-    pub fn has_consent(&self, providers: &[ProviderId]) -> Result<bool> {
-        let agreed = self.agreed()?;
-        Ok(providers.iter().all(|provider| agreed.contains(provider)))
-    }
-
-    pub fn save_consent(&self, providers: &[ProviderId]) -> Result<()> {
-        let mut agreed = self.agreed()?;
-        for provider in providers {
-            if !agreed.contains(provider) {
-                agreed.push(*provider);
-            }
-        }
-        Ok(self.database.save_setting(CONSENT, &agreed)?)
-    }
-
-    fn agreed(&self) -> Result<Vec<ProviderId>> {
-        Ok(self.database.setting(CONSENT)?.unwrap_or_default())
     }
 
     fn settings(&self) -> Result<ModelSettings> {

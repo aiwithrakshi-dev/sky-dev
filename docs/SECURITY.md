@@ -32,6 +32,16 @@ Every step a model plans passes through it. Fixed rules decide first:
 | Scrolls, waits or shows a note | Allowed |
 | Anything the rules do not cover | The Decider model may allow it. If it is unsure or fails, Sky-Dev asks you |
 
+You choose in the settings how often Sky-Dev asks:
+
+| Level | Asks before |
+|---|---|
+| Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command and changing system settings. Also whatever the Decider finds risky |
+| Before every risky step | The same, and closing something or saving over a file |
+| Never | Nothing. A mistake, or a page that tricks the model, can then cost money or files |
+
+Passwords and one-time codes are left to you at every level.
+
 The rules look for English words in the names of controls. In an app in another
 language or with unusual names they often find nothing, and then only the Decider
 stands in between. That is why Sky-Dev also has to
@@ -47,9 +57,23 @@ Press Esc twice within a second, use Stop in the panel, or Stop in the tray menu
 Using the mouse or keyboard yourself pauses a task. If the system does not let
 Sky-Dev listen for Esc, a preview says so. Control mode will refuse to start.
 
-## Planned
+## Control and Background mode
 
-Sky-Dev only plans and shows. Control mode, where it acts, arrives with Phase 4.
+- Sky-Dev does nothing until you press Allow, once. That one permission covers
+  seeing the screen, sending it to your provider, and using the mouse and
+  keyboard. You can take it back in the settings.
+- Control does not start if Sky-Dev cannot hear the Esc key.
+- A model may send up to five steps in one reply. The gate still judges each one,
+  against a fresh look at the screen. The rest are dropped as soon as one is not
+  done, the screen no longer matches, or you take over.
+- In Control, a pause lasts until you press Play.
+- Sky-Dev only opens apps that are installed, by name. It never runs a file or a
+  command to do so.
+- It cannot click its own panel or settings, so it cannot give itself permission.
+- Background mode does not pause when you use the computer, because it does not
+  need your mouse. Esc twice and Stop still work.
+- On Windows, apps that run as administrator cannot be controlled. Sky-Dev does not
+  ask for those rights.
 
 ## Reporting a problem
 

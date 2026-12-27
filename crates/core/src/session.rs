@@ -2,7 +2,10 @@
 
 use std::{
     collections::VecDeque,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use sky_providers::CancellationToken;
@@ -13,6 +16,8 @@ use tokio::sync::{Notify, watch};
 pub struct Session {
     cancel: CancellationToken,
     paused: watch::Sender<bool>,
+    /// How often it was paused.
+    pauses: AtomicU64,
     instructions: Mutex<VecDeque<String>>,
     arrived: Notify,
 }
@@ -22,6 +27,7 @@ impl Default for Session {
         Self {
             cancel: CancellationToken::new(),
             paused: watch::Sender::new(false),
+            pauses: AtomicU64::new(0),
             instructions: Mutex::default(),
             arrived: Notify::new(),
         }
@@ -37,11 +43,23 @@ impl Session {
     /// Lets the current step finish thinking, but does nothing until
     /// [`resume`](Self::resume).
     pub fn pause(&self) {
+        self.pauses.fetch_add(1, Ordering::Relaxed);
         self.paused.send_replace(true);
     }
 
     pub fn resume(&self) {
         self.paused.send_replace(false);
+    }
+
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    /// Changes when the user takes over. What was planned before may be wrong
+    /// after that.
+    pub(crate) fn pauses(&self) -> u64 {
+        self.pauses.load(Ordering::Relaxed)
     }
 
     #[must_use]

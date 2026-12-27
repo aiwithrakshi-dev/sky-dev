@@ -6,7 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_platform::{Capture, Display, Frame, PlatformError, Rect, Result};
+use sky_platform::{
+    Capture, Display, Frame, PlatformError, Rect, Result, WindowId, is_password_manager,
+};
 use windows::{
     Foundation::TypedEventHandler,
     Graphics::{
@@ -14,7 +16,7 @@ use windows::{
         DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
     },
     Win32::{
-        Foundation::{HMODULE, LPARAM, RECT},
+        Foundation::{HMODULE, HWND, LPARAM, RECT},
         Graphics::{
             Direct3D::{
                 D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN,
@@ -26,6 +28,7 @@ use windows::{
                 D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
                 ID3D11Texture2D,
             },
+            Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Dxgi::{
                 Common::{DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED},
                 CreateDXGIFactory1, DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter, IDXGIDevice,
@@ -41,13 +44,13 @@ use windows::{
         },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            WindowsAndMessaging::MONITORINFOF_PRIMARY,
+            WindowsAndMessaging::{IsIconic, MONITORINFOF_PRIMARY, SW_SHOWNOACTIVATE, ShowWindow},
         },
     },
     core::{BOOL, IInspectable, Interface, factory},
 };
 
-use crate::{failed, open_windows, worker::Worker};
+use crate::{failed, open_windows, process, worker::Worker};
 
 const ACTION: &str = "Screen capture";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
@@ -84,7 +87,7 @@ impl Capture for ScreenCapture {
         let mut secrets = open_windows::secret_areas()?;
         let mut frame = self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {
             let monitor = handle(id);
-            match capture_with(gpu, monitor, &display) {
+            match capture_with(gpu, Source::Display(monitor), &display) {
                 Ok(frame) => Ok(frame),
                 Err(error) => {
                     // The device is lost after sleep or a driver update.
@@ -100,6 +103,61 @@ impl Capture for ScreenCapture {
         }
         Ok(frame)
     }
+
+    fn capture_window(&self, window: WindowId) -> Result<Frame> {
+        let secret = |window| {
+            process::name(process::id_of(window)).is_ok_and(|name| is_password_manager(&name))
+        };
+        if secret(open_windows::handle(window)) {
+            return Err(PlatformError::NoWindow);
+        }
+        self.worker.run(FRAME_TIMEOUT * 3, move |gpu| {
+            let handle = open_windows::handle(window);
+            // SAFETY: an invalid window makes both fail.
+            unsafe {
+                // There is no picture of a minimised window.
+                if IsIconic(handle).as_bool() {
+                    // Returns whether it was visible before.
+                    let _ = ShowWindow(handle, SW_SHOWNOACTIVATE);
+                }
+            }
+            let display = Display {
+                id: window.0,
+                name: open_windows::title(handle),
+                bounds: visible_bounds(handle)?,
+                scale: 1.0,
+                primary: false,
+            };
+            capture_with(gpu, Source::Window(handle), &display).inspect_err(|_| *gpu = None)
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Display(HMONITOR),
+    Window(HWND),
+}
+
+/// Without the invisible border that Windows counts as part of a window.
+fn visible_bounds(window: HWND) -> Result<Rect> {
+    let mut area = RECT::default();
+    // SAFETY: the size passed is the size of `area`.
+    unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut area).cast(),
+            size_of::<RECT>() as u32,
+        )
+    }
+    .map_err(|_| PlatformError::NoWindow)?;
+    Ok(Rect::new(
+        area.left.into(),
+        area.top.into(),
+        (area.right - area.left).into(),
+        (area.bottom - area.top).into(),
+    ))
 }
 
 /// Displays are numbered by their Windows handle.
@@ -209,20 +267,25 @@ impl Gpu {
     }
 }
 
-fn capture_with(gpu: &mut Option<Gpu>, monitor: HMONITOR, display: &Display) -> Result<Frame> {
+fn capture_with(gpu: &mut Option<Gpu>, source: Source, display: &Display) -> Result<Frame> {
     let gpu = match gpu {
         Some(gpu) => gpu,
         None => gpu.insert(Gpu::new().map_err(failed(ACTION))?),
     };
-    let texture = next_frame(gpu, monitor)?;
+    let texture = next_frame(gpu, source)?;
     read(&gpu.device, &gpu.context, &texture, display.clone())
 }
 
-fn next_frame(gpu: &Gpu, monitor: HMONITOR) -> Result<ID3D11Texture2D> {
+fn next_frame(gpu: &Gpu, source: Source) -> Result<ID3D11Texture2D> {
     let start = || -> windows::core::Result<_> {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        // SAFETY: Windows reports an error if the display is gone.
-        let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor)? };
+        // SAFETY: Windows reports an error if the display or window is gone.
+        let item: GraphicsCaptureItem = unsafe {
+            match source {
+                Source::Display(monitor) => interop.CreateForMonitor(monitor)?,
+                Source::Window(window) => interop.CreateForWindow(window)?,
+            }
+        };
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &gpu.winrt,
             DirectXPixelFormat::B8G8R8A8UIntNormalized,
