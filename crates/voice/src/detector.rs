@@ -162,6 +162,13 @@ impl Utterance {
         self.pause
     }
 
+    /// The sound itself, from -1 to 1.
+    #[must_use]
+    pub fn sound(&self) -> Vec<f32> {
+        let samples = self.samples.iter();
+        samples.map(|sample| f32::from(*sample) / 32768.0).collect()
+    }
+
     /// The sound as a WAV file.
     #[must_use]
     pub fn wav(&self) -> Vec<u8> {

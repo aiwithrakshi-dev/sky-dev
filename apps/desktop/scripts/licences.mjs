@@ -88,6 +88,12 @@ const INSIDE = {
       address: "https://github.com/cmusphinx/cmudict",
       textIn: (folder) => read(path.join(folder, "en.phone.licence.txt")),
     },
+    {
+      name: "WeSpeaker ResNet34, trained with VoxCeleb",
+      licence: "CC-BY-4.0",
+      address: "https://github.com/wenet-e2e/wespeaker",
+      textIn: () => usual("WeSpeaker"),
+    },
   ],
   // Ready-made libraries in C++. What is in those of 2.0.4 is known from the names of the
   // files in them, and from the source code of each part. Look again when there is a new

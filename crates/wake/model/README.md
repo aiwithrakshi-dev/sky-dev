@@ -1,4 +1,4 @@
-# The model that hears the name
+# The models that hear the name and know the voice
 
 `sky-wake` listens for the name with these files. The installer brings the whole
 folder along, as `wake`.
@@ -7,15 +7,43 @@ folder along, as `wake`.
   small model that hears single sounds of English and Chinese.
 - `tokens.txt` lists these sounds with their numbers.
 - `en.phone` says how 126,052 English words sound.
+- `wespeaker_en_voxceleb_resnet34.onnx` tells voices apart. It is another model, see below.
 
-They are unchanged from the archive
+The others are unchanged from the archive
 `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2`, which the makers of
 sherpa-onnx [share on GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models).
 Its SHA-256 is `68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6`.
 
+## The voice of the user
+
+`wespeaker_en_voxceleb_resnet34.onnx` is
+[ResNet34 of WeSpeaker](https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md),
+unchanged from
+[the models of sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+
+It was the best of five models in recordings of 56 people who speak Kannada
+([OpenSLR 79](https://www.openslr.org/79)) and 40 who speak English
+([OpenSLR 12](https://www.openslr.org/12)). Each of them taught it three sentences. "Missed" is
+how often they were not known again, and "taken" how often each of the others was taken for
+them, at a likeness of 0.40 for two seconds and more, 0.35 for one second:
+
+| | Kannada: missed, taken | English: missed, taken |
+|---|---|---|
+| 1 second, quiet | 0 %, 10.8 % | 1 %, 1.1 % |
+| 1 second, others talk behind it | 5 %, 6.5 % | 8 %, 0.9 % |
+| 2 seconds, quiet | 0 %, 8.6 % | 0 %, 0.6 % |
+| 2 seconds, others talk behind it | 0 %, 5.6 % | 2 %, 0.5 % |
+| 3 seconds, others talk behind it | 1 %, 7.3 % | 1 %, 0.7 % |
+
+"Behind it" is a tenth as strong. All of them were recorded in the same way. A television in a
+room sounds more different.
+
 ## Licence
 
-- **All files** are under the
+- **The model of WeSpeaker** is under the
+  [Creative Commons Attribution 4.0 licence](https://creativecommons.org/licenses/by/4.0/), as
+  VoxCeleb is, the recordings that it was trained with.
+- **All other files** are under the
   [Apache License 2.0](../../../apps/desktop/scripts/licences/Apache-2.0.txt). The archive
   does not say so. The
   [author of the model](https://www.modelscope.cn/models/pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20)

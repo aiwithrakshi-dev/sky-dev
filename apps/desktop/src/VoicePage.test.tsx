@@ -28,6 +28,8 @@ function answer(answers: Record<string, unknown>) {
     talksOver: false,
     showsAsleep: true,
     hasKey: false,
+    knowsMe: false,
+    onlyMe: false,
     voice: null,
     hearing: { by: "this computer", problem: null },
   };
@@ -406,4 +408,55 @@ test("shows why the talk shortcut does not work", async () => {
   voice.shortcutProblem = "Another app or the system already uses Ctrl+Space.";
   render(<VoicePage onModels={() => {}} />);
   expect((await screen.findByRole("alert")).textContent).toContain("already uses Ctrl+Space");
+});
+
+test("learns the voice of the user from three sentences", async () => {
+  let reads = 0;
+  const calls = answer({
+    teach_voice: ({ sentence }: { sentence: number }) => {
+      reads += 1;
+      // The second one goes wrong once.
+      if (reads === 2) refuse("That was too short. Read the whole sentence in one go.")();
+      if (sentence === 2) Object.assign(voice, { knowsMe: true, onlyMe: true });
+      return sentence === 2;
+    },
+    set_only_me: ({ onlyMe }: { onlyMe: boolean }) => {
+      voice.onlyMe = onlyMe;
+      return null;
+    },
+    forget_my_voice: () => {
+      Object.assign(voice, { knowsMe: false, onlyMe: false });
+      return null;
+    },
+  });
+  render(<VoicePage onModels={() => undefined} />);
+  const mine = await card("Your voice");
+  const start = mine.getByRole("button", { name: "Teach it my voice" });
+  await ready(start);
+  fireEvent.click(start);
+  const read = () => fireEvent.click(mine.getByRole("button", { name: "Read it" }));
+  expect(mine.getByText(/^This is my voice/)).toBeTruthy();
+  read();
+  expect(await mine.findByText(/^Sentence 2 of 3/)).toBeTruthy();
+  read();
+  expect(await mine.findByText(/That was too short/)).toBeTruthy();
+  read();
+  expect(await mine.findByText(/^Sentence 3 of 3/)).toBeTruthy();
+  read();
+  expect(await mine.findByText(/listens only to you/)).toBeTruthy();
+  const sent = calls.filter(([name]) => name === "teach_voice").map(([, payload]) => payload);
+  expect(sent).toEqual([0, 1, 1, 2].map((sentence) => ({ sentence })));
+
+  const only = await mine.findByRole("checkbox", { name: "Listen only to me" });
+  expect(only).toHaveProperty("checked", true);
+  fireEvent.click(only);
+  await vi.waitFor(() => {
+    expect(calls).toContainEqual(["set_only_me", { onlyMe: false }]);
+  });
+  const forget = mine.getByRole("button", { name: "Forget my voice" });
+  await ready(forget);
+  fireEvent.click(forget);
+  expect(await mine.findByText(/^Your voice is forgotten/)).toBeTruthy();
+  expect(mine.queryByText(/listens only to you/)).toBeNull();
+  expect(await mine.findByRole("button", { name: "Teach it my voice" })).toBeTruthy();
 });

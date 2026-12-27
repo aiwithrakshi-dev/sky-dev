@@ -1,0 +1,11 @@
+The model wespeaker_en_voxceleb_resnet34.onnx was made by the authors of WeSpeaker
+(https://github.com/wenet-e2e/wespeaker) and trained with VoxCeleb
+(https://mm.kaist.ac.kr/datasets/voxceleb/), by Arsha Nagrani, Joon Son Chung and Andrew
+Zisserman. It is unchanged.
+
+It is licensed under the Creative Commons Attribution 4.0 International License:
+https://creativecommons.org/licenses/by/4.0/legalcode
+
+You may share and adapt it for any purpose, also a commercial one, as long as you say who
+made it, link to the licence and say whether you have changed it. It comes without any
+warranty.

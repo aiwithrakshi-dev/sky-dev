@@ -9,6 +9,7 @@
 pub mod allow;
 pub mod commands;
 mod names;
+pub mod owner;
 mod shortcut;
 mod speak;
 mod wake;
@@ -26,6 +27,7 @@ use sky_core::Language;
 use sky_platform::{Access, Permission, Point};
 use sky_providers::{CancellationToken, ProviderError, ProviderId, Timing, Usage};
 use sky_voice::{Attention, Earlier, Echo, Heard, Microphone, Pace, Utterance, VoiceError};
+use sky_wake::Voiceprint;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -39,6 +41,7 @@ use crate::{
     platform::System,
     preferences::Preferences,
 };
+use owner::Who;
 use wake::Ear;
 use words::{Action, Now, Why};
 
@@ -117,6 +120,8 @@ pub struct VoiceSettings {
     pub talks_over: bool,
     /// It stays in its corner while it sleeps.
     pub shows_asleep: bool,
+    /// Only the voice of the user counts, once it knows that.
+    pub only_me: bool,
     /// The voice of ElevenLabs that speaks. `None` for the one of the computer.
     pub voice: Option<ChosenVoice>,
     /// Version 0.9 had a switch for listening as soon as it opens. This is only read, and
@@ -143,6 +148,7 @@ impl Default for VoiceSettings {
             speaks: true,
             talks_over: false,
             shows_asleep: true,
+            only_me: false,
             voice: None,
             listened_on_open: None,
         }
@@ -352,8 +358,14 @@ struct Inner {
     called: Option<Instant>,
     /// The settings wait for somebody to say the name. That wakes nobody.
     trial: Option<oneshot::Sender<()>>,
+    /// They wait for somebody to read a sentence, to learn how they sound.
+    teacher: Option<oneshot::Sender<Utterance>>,
+    /// How the user sounds, if they have taught it that.
+    owner: Option<Voiceprint>,
     /// When somebody last said, heard or did something.
     last_sign: Option<Instant>,
+    /// When that was, before the one who speaks now began.
+    sign_before: Option<Instant>,
 
     key_down: bool,
     /// What was said with the talk key down is still on its way.
@@ -498,6 +510,9 @@ impl Inner {
     fn wants(&self) -> Option<Attention> {
         if self.is_locked || self.is_dark && !self.awake {
             return None;
+        }
+        if self.teacher.is_some() {
+            return Some(Attention::All);
         }
         // Whoever is called, or has asked something, listens.
         let expects = self.asked.is_some() || self.called.is_some();
@@ -1374,6 +1389,7 @@ async fn hear(
                 began = Instant::now();
                 during(&app, turn, |inner| {
                     inner.hearing = Some(began);
+                    inner.sign_before = inner.last_sign;
                     inner.has_happened();
                     inner.view.heard = None;
                     // They talk over it, and it hears them. If it listens for a few words
@@ -1392,6 +1408,16 @@ async fn hear(
                 }
             }),
             Heard::Called(word) => was_called(&app, turn, word),
+            Heard::Spoke(utterance) if with(&app, |inner| inner.teacher.is_some()) => {
+                // It is only about how they sound.
+                during(&app, turn, |inner| {
+                    inner.hearing = None;
+                    if let Some(teacher) = inner.teacher.take() {
+                        // Nobody may be waiting for it any more.
+                        let _ = teacher.send(utterance);
+                    }
+                })
+            }
             Heard::Spoke(utterance) => {
                 let ended = Instant::now();
                 let pointer = System::run(&app, |platform| platform.input.pointer())
@@ -1527,16 +1553,47 @@ async fn understand_all(
         // With the talk key down, or after its name, the user is the one who speaks.
         let is_theirs = held || said.called;
         let own = !is_theirs && with(&app, |inner| inner.heard_itself(said.began, last_sound));
+        // The talk key is only down for the user. Without it, everybody in the room and the
+        // television sound alike to whoever turns speech into text, so they never get there.
+        let who = if held || own {
+            Who::Them
+        } else {
+            let ends = with(&app, |inner| {
+                inner.at_work || inner.asked.is_some() || inner.thinking.is_some()
+            });
+            owner::who(&app, &said.utterance, ends).await
+        };
+        if who == Who::SomebodyElse {
+            with(&app, Inner::was_somebody_else);
+        }
         let outcome = if own {
             tracing::info!("dropped what was heard while Sky-Dev spoke");
             Outcome::Done
+        } else if who == Who::SomebodyElse {
+            if said.called {
+                // Perhaps it was the user after all.
+                Outcome::Told {
+                    note: language(&app).another_voice(&shortcut(&app)),
+                    aloud: false,
+                }
+            } else {
+                Outcome::Done
+            }
         } else if taken_back.is_some_and(|at| said.ended <= at) {
             tracing::info!("dropped what was said before Esc");
             Outcome::Done
         } else {
             let was_only_called = !held && with(&app, |inner| inner.was_only_called(last_sound));
             let cancel = cancel.child_token();
-            let understood = understand(&app, listener, &cancel, &mut sent, &said, was_only_called);
+            let understood = understand(
+                &app,
+                listener,
+                &cancel,
+                &mut sent,
+                &said,
+                was_only_called,
+                who,
+            );
             // It says that it is thinking from here on, and no task hears Esc yet.
             let (watching, outcome) = if agent::situation(&app) == Situation::Idle {
                 tokio::join!(agent::hears_esc(&app, &cancel), understood)
@@ -1558,7 +1615,9 @@ async fn understand_all(
         let mut answer = None;
         let going = during(&app, turn, |inner| {
             inner.pending = inner.pending.saturating_sub(1);
-            inner.has_happened();
+            if who != Who::SomebodyElse {
+                inner.has_happened();
+            }
             if held && !inner.key_down {
                 inner.key_speech = false;
             }
@@ -1585,6 +1644,7 @@ async fn understand_all(
 }
 
 /// `was_only_called` says that hardly more can have been said than its name.
+#[allow(clippy::too_many_arguments)]
 async fn understand(
     app: &AppHandle,
     listener: &Listener,
@@ -1592,6 +1652,7 @@ async fn understand(
     sent: &mut VecDeque<Instant>,
     said: &Said,
     was_only_called: bool,
+    who: Who,
 ) -> Outcome {
     let (utterance, ended) = (&said.utterance, said.ended);
     let held = utterance.was_held();
@@ -1696,6 +1757,13 @@ async fn understand(
     let ends = matches!(action, Action::Stop | Action::Pause | Action::Close);
     let is_nothing = matches!(action, Action::Ignore(Why::Nothing));
     let is_clear = ends || matches!(action, Action::Resume);
+    // A "stop" and a "no" count, whoever says them.
+    let is_for_everybody = matches!(action, Action::Stop | Action::Pause)
+        || agent::is_asking_for_a_yes(app) && allow::is_refused(text, false);
+    if who == Who::Perhaps && !is_for_everybody {
+        record(app, listener, transcript.usage, transcript.timing);
+        return Outcome::Done;
+    }
     if was_called && (is_nothing || was_only_called && !is_clear) {
         // They have said its name, and not yet what they want.
         change(app, |inner| inner.called = Some(ended));

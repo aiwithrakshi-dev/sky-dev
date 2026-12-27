@@ -5,7 +5,7 @@
 use std::{
     sync::{
         Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -49,6 +49,8 @@ const TIME_TO_LEAVE: Duration = Duration::from_millis(300);
 static HEIGHT: Mutex<f64> = Mutex::new(0.0);
 /// How often the user has asked for the line to type in.
 static ASKED_FOR: AtomicU32 = AtomicU32::new(0);
+/// The latest word of the page about the height.
+static TURN: AtomicU64 = AtomicU64::new(0);
 
 /// Makes the card, hidden until it is needed.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -137,7 +139,18 @@ pub async fn show_beside(app: &AppHandle) {
     }
 }
 
+/// Brings the card. What it was for may be over before the window is there: whoever wanted it
+/// away then saw nothing to put away, and an empty window would stay in front of the apps.
 async fn appear(app: &AppHandle) {
+    bring(app).await;
+    if size().is_none()
+        && let Some(window) = app.get_webview_window(LABEL)
+    {
+        put_away(app, &window).await;
+    }
+}
+
+async fn bring(app: &AppHandle) {
     let asked = ASKED_FOR.load(Ordering::Relaxed);
     let in_settings = settings_window::has_the_keyboard(app).await;
     settings_window::show_quietly(app, LABEL);
@@ -154,9 +167,13 @@ async fn appear(app: &AppHandle) {
     // that of every system, and a Mac takes its time.
     let start = Instant::now();
     loop {
-        // By now the user may have asked for it.
+        // By now the user may have asked for it, or it may have nothing to show any more.
         let is_wanted = ASKED_FOR.load(Ordering::Relaxed) != asked;
-        if is_wanted || give_keyboard_back(app).await || start.elapsed() >= TIME_TO_GET_IT {
+        if is_wanted
+            || size().is_none()
+            || give_keyboard_back(app).await
+            || start.elapsed() >= TIME_TO_GET_IT
+        {
             return;
         }
         sleep(LOOK_AGAIN).await;
@@ -210,9 +227,13 @@ pub fn settle(app: &AppHandle) {
     }
 }
 
-/// The page tells how high it wants the card, and 0 if it has nothing to show.
+/// The page tells how high it wants the card, and 0 if it has nothing to show. Two of these
+/// that come right after each other may overtake each other, so each has a later `turn`.
 #[tauri::command]
-pub async fn fit_panel(app: AppHandle, height: f64) {
+pub async fn fit_panel(app: AppHandle, height: f64, turn: u64) {
+    if TURN.fetch_max(turn, Ordering::Relaxed) > turn {
+        return;
+    }
     let wanted = if height > 0.0 {
         height.clamp(LOWEST, HIGHEST)
     } else {

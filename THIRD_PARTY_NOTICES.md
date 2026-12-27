@@ -1,8 +1,8 @@
 # Third-party notices
 
-No third-party source code has been copied into this repository. It does hold a small
-model and a dictionary by others, in the folder
-[crates/wake/model](crates/wake/model/README.md). Sky-Dev hears its name with them, so the
+No third-party source code has been copied into this repository. It does hold two small
+models and a dictionary by others, in the folder
+[crates/wake/model](crates/wake/model/README.md). Sky-Dev hears its name and knows voices with them, so the
 installer brings them along.
 
 The packages Sky-Dev depends on are listed in `Cargo.lock` and
@@ -19,10 +19,12 @@ Microsoft, under the MIT licence. Both come ready-made from the release of sherp
 and more than forty other parts are in them. The page in the app names each one with its
 licence. None is under the GPL.
 
-Two more things come along as files:
+Three more things come along as files:
 
 - [sherpa-onnx-kws-zipformer-zh-en-3M](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models),
   the model, under the Apache License 2.0
+- [ResNet34 of WeSpeaker](https://github.com/wenet-e2e/wespeaker), which tells voices apart,
+  under the Creative Commons Attribution 4.0 licence
 - the [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) by Carnegie Mellon
   University, under [its own licence](crates/wake/model/en.phone.licence.txt), which is like
   the BSD licence with two conditions

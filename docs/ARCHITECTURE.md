@@ -514,6 +514,15 @@ the device.
 - **Nothing that was said is logged.** `VoiceView`, `Utterance`, `Transcript` and `Exchange`
   print without their contents. Tests hold the first and the last to it.
 
+## Knowing the voice
+
+`People` in sky-wake turns speech into a `Voiceprint`, and `voice/owner.rs` compares it with the
+one that the user has taught. `understand_all` asks that before anything becomes text. Another
+voice (`Who::SomebodyElse`) is dropped there and keeps nobody awake. Something short during a
+task or a question is `Who::Perhaps`: only a "stop", a "pause" or a "no" in it counts. With the
+talk key nobody is compared. The numbers in `THEIRS` come from the measurement in
+crates/wake/model/README.md.
+
 ## Hearing the name
 
 `sky-wake` makes a `Spotter` for whatever name somebody types, without training anything. Its

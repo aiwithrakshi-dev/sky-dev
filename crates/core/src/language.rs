@@ -332,6 +332,22 @@ impl Language {
         )
     }
 
+    /// Right after its name, somebody spoke whose voice it does not know.
+    #[must_use]
+    pub fn another_voice(self, shortcut: &str) -> String {
+        match self {
+            Self::English => format!(
+                "That sounded like somebody else. If it was you, hold {shortcut} while you speak."
+            ),
+            Self::Hindi => {
+                format!("यह किसी और की आवाज़ लगी। अगर आप थे, तो बोलते समय {shortcut} दबाए रखिए।")
+            }
+            Self::Kannada => {
+                format!("ಇದು ಬೇರೆಯವರ ಧ್ವನಿಯಂತೆ ಕೇಳಿಸಿತು. ನೀವೇ ಆಗಿದ್ದರೆ, ಮಾತನಾಡುವಾಗ {shortcut} ಒತ್ತಿ ಹಿಡಿಯಿರಿ.")
+            }
+        }
+    }
+
     /// It has learned something that it will still know next time.
     #[must_use]
     pub fn remembered(self, lesson: &str) -> String {
