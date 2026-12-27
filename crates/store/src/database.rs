@@ -49,6 +49,9 @@ const MIGRATIONS: &[&str] = &[
         text TEXT NOT NULL UNIQUE
     ) STRICT;
 ",
+    "
+    ALTER TABLE task ADD COLUMN ended INTEGER;
+",
 ];
 
 /// The usage of tasks that are no longer in the history says nothing about them.
@@ -105,6 +108,8 @@ pub struct PastTask {
     /// `None` if Sky-Dev was closed in the middle of it.
     pub worked: Option<bool>,
     pub outcome: String,
+    /// How many seconds it took, if that is known.
+    pub seconds: Option<i64>,
     pub cost: Totals,
 }
 
@@ -351,7 +356,8 @@ impl Database {
     /// Nothing happens if the user has wiped the history in the meantime.
     pub fn end_task(&self, id: i64, steps: &[String], worked: bool, outcome: &str) -> Result<()> {
         self.connection().execute(
-            "UPDATE task SET steps = ?2, worked = ?3, outcome = ?4 WHERE id = ?1",
+            "UPDATE task SET steps = ?2, worked = ?3, outcome = ?4, ended = unixepoch()
+             WHERE id = ?1",
             params![id, serde_json::to_string(steps)?, worked, outcome],
         )?;
         Ok(())
@@ -361,7 +367,8 @@ impl Database {
     pub fn tasks(&self) -> Result<Vec<PastTask>> {
         let connection = self.connection();
         let mut query = connection.prepare(&format!(
-            "SELECT task.id, task.at, request, mode, steps, worked, outcome, {COSTS}
+            "SELECT task.id, task.at, request, mode, steps, worked, outcome,
+                    max(ended - task.at, 0), {COSTS}
              FROM task LEFT JOIN usage ON usage.task_id = task.id
              GROUP BY task.id ORDER BY task.id DESC"
         ))?;
@@ -376,7 +383,8 @@ impl Database {
                     steps: Vec::new(),
                     worked: row.get(5)?,
                     outcome: row.get(6)?,
-                    cost: totals(row, 7)?,
+                    seconds: row.get(7)?,
+                    cost: totals(row, 8)?,
                 },
             ))
         })?;
@@ -696,6 +704,12 @@ mod tests {
         assert_eq!((oldest.cost.requests, oldest.cost.nanodollars), (3, 12));
         assert_eq!(oldest.cost.unpriced_requests, 1);
         assert!(oldest.at > 1_700_000_000);
+        assert_eq!(newest.seconds, None);
+        assert!(
+            oldest
+                .seconds
+                .is_some_and(|seconds| (0..60).contains(&seconds))
+        );
     }
 
     #[test]

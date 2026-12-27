@@ -33,18 +33,20 @@ interface ChipProps {
   hue: Hue;
   /** Without one it gets a dot. */
   icon?: LucideIcon;
+  /** Stands in the place of the dot. */
+  sign?: ReactNode;
   children: ReactNode;
 }
 
 /** A state in one or two words. */
-export const Chip = ({ hue, icon: Sign, children }: ChipProps) => (
+export const Chip = ({ hue, icon: Sign, sign, children }: ChipProps) => (
   <span
     className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium ${TINTS[hue]}`}
   >
     {Sign ? (
       <Sign aria-hidden="true" className="size-3" />
     ) : (
-      <span aria-hidden="true" className={`size-1.5 rounded-full ${SOLID[hue]}`} />
+      (sign ?? <span aria-hidden="true" className={`size-1.5 rounded-full ${SOLID[hue]}`} />)
     )}
     {children}
   </span>

@@ -16,7 +16,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use crate::Caution;
+use crate::{Asks, Caution};
 
 /// Of what the user does. Only the end of it says whether a step is over, so
 /// the oldest is forgotten first.
@@ -47,6 +47,7 @@ pub struct Session {
     /// How often they want to be asked, if they have changed that since the task
     /// began.
     caution: Mutex<Option<Caution>>,
+    asks: Mutex<Option<Asks>>,
     /// Where the pointer was when they last said something, for "this" and
     /// "here".
     pointer: Mutex<Option<Point>>,
@@ -120,6 +121,7 @@ impl Default for Session {
             instructions: Mutex::default(),
             arrived: Notify::new(),
             caution: Mutex::default(),
+            asks: Mutex::default(),
             pointer: Mutex::default(),
             guided: Mutex::default(),
         }
@@ -192,6 +194,15 @@ impl Session {
     /// From the next step on, the user is asked this often.
     pub fn set_caution(&self, caution: Caution) {
         *self.caution.lock().unwrap_or_else(PoisonError::into_inner) = Some(caution);
+    }
+
+    /// The same for what it asks about.
+    pub fn set_asks(&self, asks: Asks) {
+        *self.asks.lock().unwrap_or_else(PoisonError::into_inner) = Some(asks);
+    }
+
+    pub(crate) fn asks(&self) -> Option<Asks> {
+        *self.asks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn caution(&self) -> Option<Caution> {

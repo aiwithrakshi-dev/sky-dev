@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import {
+  getAppInfo,
   getVoiceStatus,
   openPanel,
   setStartsAtLogin,
   startsAtLogin,
   type Appearance,
   type Choices,
+  type Language,
+  type Place,
   type VoiceStatus,
 } from "./ipc";
 import { Page, Row, Section, Segmented, Switch, type Option } from "./kit";
 import { TalkShortcut } from "./TalkShortcut";
-import { button, quietButton } from "./ui";
+import { button, field, quietButton } from "./ui";
+import { sentenceOf, useUpdate } from "./UpdateNotice";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
@@ -21,8 +25,25 @@ const LOOKS: Option<Appearance>[] = [
   { id: "light", name: "Light" },
 ];
 
+const LANGUAGES: { id: Language; name: string }[] = [
+  { id: "english", name: "English" },
+  { id: "hindi", name: "Hindi – हिन्दी" },
+  { id: "kannada", name: "Kannada – ಕನ್ನಡ" },
+];
+const PLACES: { id: Place; name: string }[] = [
+  { id: "middle", name: "Bottom middle" },
+  { id: "right", name: "Bottom right" },
+  { id: "left", name: "Bottom left" },
+];
+
+interface Props {
+  onWelcome: () => void;
+  /** Opens the page with the updates. */
+  onAbout: () => void;
+}
+
 /** How Sky-Dev starts, looks and opens. */
-export function General({ onWelcome }: { onWelcome: () => void }) {
+export function General({ onWelcome, onAbout }: Props) {
   const { choices, outcome, save } = useChoices();
   return (
     <Page
@@ -38,9 +59,25 @@ export function General({ onWelcome }: { onWelcome: () => void }) {
       <Section label="Start and look">
         <Start />
         <Looks choices={choices} save={save} />
+        <ChoiceSelect
+          option="language"
+          title="Language"
+          about="Sky-Dev listens, answers and speaks only in this one"
+          options={LANGUAGES}
+          choices={choices}
+          save={save}
+        />
       </Section>
       <Section label="Opening it">
         <Keys />
+        <ChoiceSelect
+          option="place"
+          title="Where it talks with you"
+          about="While it works, it is always in a corner"
+          options={PLACES}
+          choices={choices}
+          save={save}
+        />
         <ChoiceSwitch
           option="keepsCard"
           label="Keep the card open after a task"
@@ -56,6 +93,16 @@ export function General({ onWelcome }: { onWelcome: () => void }) {
           save={save}
         />
       </Section>
+      <Section label="Updates">
+        <ChoiceSwitch
+          option="looksForUpdates"
+          label="Look for updates by itself"
+          about="Once a day. It asks you before it installs one."
+          choices={choices}
+          save={save}
+        />
+        <Version onAbout={onAbout} />
+      </Section>
       <Section label="Setting up">
         <Row
           title="The first steps"
@@ -67,6 +114,92 @@ export function General({ onWelcome }: { onWelcome: () => void }) {
         </Row>
       </Section>
     </Page>
+  );
+}
+
+interface SelectProps<Name extends "language" | "place"> extends PartProps {
+  option: Name;
+  title: string;
+  about: string;
+  options: { id: Choices[Name]; name: string }[];
+}
+
+/** One of the choices that are a list. */
+function ChoiceSelect<Name extends "language" | "place">({
+  option,
+  title,
+  about,
+  options,
+  choices,
+  save,
+}: SelectProps<Name>) {
+  const id = useId();
+  const { outcome, run } = useAction();
+  return (
+    <Row
+      title={<label htmlFor={id}>{title}</label>}
+      about={about}
+      aboutId={`${id}-about`}
+      below={<OutcomeText outcome={outcome} />}
+    >
+      <select
+        id={id}
+        aria-describedby={`${id}-about`}
+        className={`${field} w-52`}
+        disabled={choices === null}
+        value={choices?.[option] ?? ""}
+        onChange={(event) => {
+          const chosen = options.find(({ id }) => id === event.target.value);
+          if (!chosen) return;
+          void run(async () => {
+            await save({ [option]: chosen.id });
+            return null;
+          });
+        }}
+      >
+        {options.map(({ id, name }) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </Row>
+  );
+}
+
+const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** Which version this is, and whether there is a newer one. */
+function Version({ onAbout }: { onAbout: () => void }) {
+  const [version, setVersion] = useState("");
+  const { update, busy, outcome, look, check } = useUpdate();
+  const { outcome: looked, run } = useAction();
+  useEffect(() => {
+    void run(async () => {
+      setVersion((await getAppInfo()).version);
+      return look();
+    });
+  }, [run, look]);
+  if (!update) return <OutcomeText outcome={looked} />;
+  const checked = update.state === "none" ? update.checked : null;
+  return (
+    <Row
+      title={`Sky-Dev ${version}`}
+      about={`${sentenceOf(update)}${checked === null ? "" : ` Last looked: ${WHEN.format(checked * 1000)}.`}`}
+      below={<OutcomeText outcome={outcome} />}
+    >
+      {update.state === "none" ? (
+        <button type="button" className={quietButton} disabled={busy} onClick={() => void check()}>
+          Check now
+        </button>
+      ) : (
+        update.state === "ready" && (
+          <button type="button" className={button} onClick={onAbout}>
+            See what is new
+          </button>
+        )
+      )}
+    </Row>
   );
 }
 
@@ -155,7 +288,13 @@ function Keys() {
 
 interface ChoiceSwitchProps extends PartProps {
   option:
-    "keepsCard" | "showsBird" | "learns" | "keepsHistory" | "keepsPictures" | "looksForUpdates";
+    | "keepsCard"
+    | "showsBird"
+    | "followsInstructions"
+    | "learns"
+    | "keepsHistory"
+    | "keepsPictures"
+    | "looksForUpdates";
   label: string;
   about: string;
 }

@@ -3,7 +3,7 @@
 
 use sky_platform::{Element, Rect, is_secret_field, parse_keys};
 
-use super::{Caution, Target, Verdict, judge};
+use super::{Asks, Caution, Target, Verdict, judge};
 use crate::action::{Action, ClickKind, Place};
 
 /// The rules do not trouble the user with these.
@@ -407,7 +407,7 @@ fn judged(line: &str) -> Verdict {
         focused: focused.as_ref(),
         unfolded: false,
     };
-    Caution::Dangerous.apply(judge(&action, &target))
+    Caution::Dangerous.apply(Asks::default(), judge(&action, &target))
 }
 
 /// The lines for which this does not hold.

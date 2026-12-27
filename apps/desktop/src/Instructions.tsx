@@ -1,14 +1,14 @@
+import { Pencil, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 
 import { type AppNote, type Choices } from "./ipc";
+import { ChoiceSwitch } from "./General";
 import { Page, Section } from "./kit";
-import { button, field, ghostButton, muted, quietButton } from "./ui";
+import { button, field, ghostButton, iconButton, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
 const LONGEST = 2000;
-/** From here on, the user sees how much is used. */
-const NEARLY_FULL = 1500;
 /** As many as in preferences.rs. */
 const MOST_NOTES = 30;
 
@@ -21,7 +21,7 @@ export function Instructions() {
       about="What Sky-Dev follows in every task, so that you do not have to repeat it."
     >
       <OutcomeText outcome={outcome} />
-      <Always saved={choices?.instructions} save={save} />
+      <Always choices={choices} save={save} />
       <Notes notes={choices?.appNotes ?? []} disabled={choices === null} save={save} />
       <p className={`text-xs ${muted}`}>
         Instructions cannot turn off when Sky-Dev asks you first. That is under Modes & safety.
@@ -30,7 +30,8 @@ export function Instructions() {
   );
 }
 
-function Always({ saved, save }: { saved: string | undefined; save: Save }) {
+function Always({ choices, save }: { choices: Choices | null; save: Save }) {
+  const saved = choices?.instructions;
   const { busy, outcome, run } = useAction();
   const about = useId();
   /** `null` until they change something. */
@@ -40,6 +41,13 @@ function Always({ saved, save }: { saved: string | undefined; save: Save }) {
 
   return (
     <Section label="Your instructions">
+      <ChoiceSwitch
+        option="followsInstructions"
+        label="Follow my instructions"
+        about="Off keeps the text, but Sky-Dev does not use it"
+        choices={choices}
+        save={save}
+      />
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -68,10 +76,23 @@ function Always({ saved, save }: { saved: string | undefined; save: Save }) {
         </label>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <p id={about} className={`min-w-0 flex-1 text-xs ${muted}`}>
-            Sky-Dev sends this to your AI provider with every task, so do not write a password here.
-            {text.length > NEARLY_FULL &&
-              ` You have used ${text.length.toString()} of ${LONGEST.toString()} characters.`}
+            <span className="font-mono tabular-nums">
+              {text.length.toLocaleString("en-US")} of {LONGEST.toLocaleString("en-US")} characters
+            </span>
+            . Sky-Dev sends this to your AI provider with every task, so do not write a password
+            here.
           </p>
+          <button
+            type="button"
+            className={ghostButton}
+            aria-label="Undo what you have changed in the instructions"
+            disabled={!changed || busy}
+            onClick={() => {
+              setTyped(null);
+            }}
+          >
+            Reset
+          </button>
           <button
             type="submit"
             className={button}
@@ -99,6 +120,12 @@ function Notes({ notes, disabled, save }: NotesProps) {
   const { busy, outcome, run } = useAction();
   /** The one that is being written. */
   const [draft, setDraft] = useState<AppNote | null>(null);
+  /** The number of the one that is being changed. A new one has none. */
+  const [changing, setChanging] = useState<number | null>(null);
+  const stop = () => {
+    setDraft(null);
+    setChanging(null);
+  };
   const isFull = notes.length >= MOST_NOTES;
 
   const keep = (appNotes: AppNote[], message: string) =>
@@ -135,9 +162,23 @@ function Notes({ notes, disabled, save }: NotesProps) {
           <p className="min-w-40 flex-1 wrap-break-word text-soft">{one.note}</p>
           <button
             type="button"
-            className={ghostButton}
+            className={iconButton}
+            title="Change"
+            aria-label={`Change the note for ${one.app}: ${one.note}`}
+            disabled={busy || draft !== null}
+            onClick={() => {
+              setDraft(one);
+              setChanging(index);
+            }}
+          >
+            <Pencil aria-hidden="true" className="size-4" />
+          </button>
+          <button
+            type="button"
+            className={`${iconButton} -ml-2`}
+            title="Remove"
             aria-label={`Remove the note for ${one.app}: ${one.note}`}
-            disabled={busy}
+            disabled={busy || draft !== null}
             onClick={() =>
               void keep(
                 notes.filter((_, other) => other !== index),
@@ -145,7 +186,7 @@ function Notes({ notes, disabled, save }: NotesProps) {
               )
             }
           >
-            Remove
+            <Trash2 aria-hidden="true" className="size-4" />
           </button>
         </div>
       ))}
@@ -155,8 +196,12 @@ function Notes({ notes, disabled, save }: NotesProps) {
           onSubmit={(event) => {
             event.preventDefault();
             const note = { app: draft.app.trim(), note: draft.note.trim() };
-            void keep([...notes, note], "Saved.").then((worked) => {
-              if (worked) setDraft(null);
+            const all =
+              changing === null
+                ? [...notes, note]
+                : notes.map((one, index) => (index === changing ? note : one));
+            void keep(all, "Saved.").then((worked) => {
+              if (worked) stop();
             });
           }}
         >
@@ -188,13 +233,7 @@ function Notes({ notes, disabled, save }: NotesProps) {
               }}
             />
           </label>
-          <button
-            type="button"
-            className={ghostButton}
-            onClick={() => {
-              setDraft(null);
-            }}
-          >
+          <button type="button" className={ghostButton} onClick={stop}>
             Cancel
           </button>
           <button

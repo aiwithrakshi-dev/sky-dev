@@ -1,17 +1,20 @@
-import { useEffect, useId, useState } from "react";
+import { EyeOff, Plus, X } from "lucide-react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
+import { ChoiceSwitch } from "./General";
+import { EraseHistory } from "./History";
 import { getOpenApps, type Choices, type KnownApp } from "./ipc";
-import { Page } from "./kit";
-import { button, card, dot, field, muted, quietButton } from "./ui";
+import { Chip, Page, Row, Section, Switch } from "./kit";
+import { button, field, iconButton, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
 /** The longer side of a picture, in pixels. */
 const SIZES = [
-  { size: 1024, name: "Small. Cheapest and fastest." },
-  { size: 1280, name: "Normal. Right for most screens." },
-  { size: 1568, name: "Sharp. For small text." },
-  { size: 1920, name: "Very sharp. Costs most." },
+  { size: 1024, name: "1024 px, cheapest" },
+  { size: 1280, name: "1280 px, recommended" },
+  { size: 1568, name: "1568 px, for small text" },
+  { size: 1920, name: "1920 px, costs most" },
 ];
 
 /** To people, two programs with one name are one app: the old and the new Outlook. */
@@ -48,7 +51,16 @@ export function Privacy() {
         <div className="space-y-4">
           <Sight choices={choices} open={open} save={save} />
           <NeverSeen choices={choices} open={open} save={save} />
-          <Pictures choices={choices} save={save} />
+          <Section label="What is kept">
+            <ChoiceSwitch
+              option="keepsPictures"
+              label="Keep the pictures of each task, to find mistakes"
+              about="Off at first. They show what was on your screen, and stay on this computer."
+              choices={choices}
+              save={save}
+            />
+            <EraseHistory />
+          </Section>
         </div>
       )}
     </Page>
@@ -62,91 +74,87 @@ interface PartProps {
   save: Save;
 }
 
-/** Everything but a few apps, or nothing but one. */
+/** Private mode: nothing but one app. And how large the pictures are. */
 function Sight({ choices, open, save }: PartProps) {
-  const heading = useId();
-  const about = useId();
-  const note = useId();
+  const size = useId();
   const { outcome, run } = useAction();
   /** They want only one app, and have not said yet which. */
   const [choosing, setChoosing] = useState(false);
-  const only = choices.onlyApp;
-  const isOnlyOne = choosing || only !== null;
+  const { onlyApp: only, lastOnlyApp: last } = choices;
+  const isPrivate = choosing || only !== null;
   const isAlsoHidden = only !== null && choices.hiddenApps.some((app) => isSame(app, only));
   // The one that is saved may not be open now.
-  const apps = only ? [only, ...(open ?? []).filter((app) => !isSame(app, only))] : open;
+  const known = only ?? last;
+  const apps = known ? [known, ...(open ?? []).filter((app) => !isSame(app, known))] : open;
 
-  const keep = (onlyApp: KnownApp | null) =>
+  const keep = (change: Partial<Choices>) =>
     void run(async () => {
-      await save({ onlyApp });
+      await save(change);
       return null;
     });
 
   return (
-    <section aria-labelledby={heading} className={card}>
-      <h2 id={heading} className="font-medium">
-        What Sky-Dev may see
-      </h2>
-      <div role="radiogroup" aria-labelledby={heading} className="mt-2 space-y-2.5">
-        <label className="flex items-center gap-3">
-          <input
-            type="radio"
-            name="sight"
-            className={dot}
-            checked={!isOnlyOne}
-            onChange={() => {
-              setChoosing(false);
-              if (only) keep(null);
-            }}
-          />
-          Everything except the apps below
-        </label>
-        <div>
-          <label className="flex items-center gap-3">
-            <input
-              type="radio"
-              name="sight"
-              className={dot}
-              aria-describedby={about}
-              checked={isOnlyOne}
-              onChange={() => {
-                setChoosing(true);
-              }}
-            />
-            Only one app
-          </label>
-          <p id={about} className={`pl-7 ${muted}`}>
-            In all pictures everything else is black, and Sky-Dev is not told what it is.
-          </p>
-        </div>
-      </div>
-      {isOnlyOne && (
-        <div className="mt-3 pl-7">
-          <AppSelect
-            label="The app that Sky-Dev may see"
-            about={note}
-            apps={apps}
-            chosen={only}
-            onChoose={keep}
-          />
-          <p id={note} className={`mt-1 empty:hidden ${muted}`}>
-            {!only && "Nothing changes until you choose an app."}
-            {isAlsoHidden &&
-              `${only.name} is also on the list below, so Sky-Dev sees nothing at all.`}
-          </p>
-        </div>
-      )}
-      <OutcomeText outcome={outcome} />
-    </section>
+    <Section label="What Sky-Dev may see">
+      <Switch
+        label="Private mode"
+        about="Sky-Dev sees only the windows of one app. In all pictures everything else is black, and it is not told what it is."
+        checked={isPrivate}
+        onChange={(isOn) => {
+          setChoosing(isOn && last === null);
+          if (isOn ? last !== null : only !== null) keep({ onlyApp: isOn ? last : null });
+        }}
+      />
+      <Row
+        title="App to see"
+        about={
+          isAlsoHidden
+            ? `${only.name} is also on the list below, so Sky-Dev sees nothing at all.`
+            : isPrivate && only === null
+              ? "Nothing changes until you choose an app"
+              : "Used while private mode is on. Open the app to find it here."
+        }
+        below={<OutcomeText outcome={outcome} />}
+      >
+        <AppSelect
+          label="The app that Sky-Dev may see"
+          apps={apps}
+          chosen={only ?? last}
+          disabled={!isPrivate}
+          onChoose={(onlyApp) => {
+            setChoosing(false);
+            keep({ onlyApp });
+          }}
+        />
+      </Row>
+      <Row
+        title={<label htmlFor={size}>Picture size</label>}
+        about="Smaller is faster and cheaper. Sharper is better for small text."
+      >
+        <select
+          id={size}
+          className={`${field} w-60`}
+          value={choices.pictureSize}
+          onChange={(event) => {
+            keep({ pictureSize: Number(event.target.value) });
+          }}
+        >
+          {SIZES.map(({ size, name }) => (
+            <option key={size} value={size}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </Row>
+    </Section>
   );
 }
 
 function NeverSeen({ choices, open, save }: PartProps) {
-  const heading = useId();
   const spelling = useId();
   const { busy, outcome, run } = useAction();
   const [picked, setPicked] = useState<KnownApp | null>(null);
   const [typed, setTyped] = useState("");
+  const [isAdding, setIsAdding] = useState(false);
   const { hiddenApps } = choices;
   const isHidden = (app: KnownApp) => hiddenApps.some((other) => isSame(app, other));
   const others = open?.filter((app) => !isHidden(app)) ?? null;
@@ -172,159 +180,162 @@ function NeverSeen({ choices, open, save }: PartProps) {
     });
 
   return (
-    <section aria-labelledby={heading} className={card}>
-      <h2 id={heading} className="font-medium">
-        Apps that are never seen
-      </h2>
-      <p className={`mt-1 ${muted}`}>
-        Their windows are black in all pictures. Password managers are always left out as well.
-      </p>
-      {hiddenApps.length === 0 ? (
-        <p className="mt-3 text-soft">You have not added any app.</p>
-      ) : (
-        <ul className="mt-2 divide-y divide-line">
-          {hiddenApps.map((app) => (
-            <li key={app.id} className="flex items-center justify-between gap-3 py-2">
-              <span className="min-w-0 wrap-break-word">{app.name}</span>
-              <button
-                type="button"
-                className={quietButton}
-                aria-label={`Remove ${app.name}`}
-                disabled={busy}
-                onClick={() => {
-                  remove(app);
-                }}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <form
-        className="mt-3 flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (chosen)
-            void add(chosen).then((worked) => {
-              if (worked) setPicked(null);
-            });
-        }}
-      >
-        <AppSelect label="Add an app" apps={others} chosen={chosen} onChoose={setPicked} />
+    <Section
+      title="Always hidden apps"
+      about="Their windows are black in every picture, before it leaves your computer"
+      action={
         <button
-          type="submit"
-          className={button}
-          aria-label="Add the app that you have chosen"
-          disabled={chosen === null || busy}
+          type="button"
+          className={quietButton}
+          aria-expanded={isAdding}
+          onClick={() => {
+            setIsAdding(!isAdding);
+          }}
         >
-          Add
+          {isAdding ? (
+            "Close"
+          ) : (
+            <>
+              <Plus aria-hidden="true" className="size-4" />
+              Add an app
+            </>
+          )}
         </button>
-      </form>
-      <form
-        className="mt-3 flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const name = typed.trim();
-          void add({ id: name, name }).then((worked) => {
-            if (worked) setTyped((newer) => (newer === typed ? "" : newer));
-          });
-        }}
-      >
-        <label className="min-w-0 flex-1">
-          An app that is not open
-          <input
-            className={`${field} mt-1 block w-full`}
-            aria-describedby={spelling}
-            spellCheck={false}
-            value={typed}
-            onChange={(event) => {
-              setTyped(event.target.value);
+      }
+    >
+      {isAdding && (
+        <div className="space-y-3">
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (chosen)
+                void add(chosen).then((worked) => {
+                  if (worked) setPicked(null);
+                });
             }}
-          />
-        </label>
-        <button
-          type="submit"
-          className={button}
-          aria-label="Add the app that you have typed"
-          disabled={typed.trim() === "" || busy}
-        >
-          Add
-        </button>
-      </form>
-      <p id={spelling} className={`mt-1 ${muted}`}>
-        Write the name exactly as the app shows it.
-      </p>
+          >
+            <div className="min-w-0 flex-1 text-xs font-medium">
+              <span aria-hidden="true">An app that is open</span>
+              <AppSelect
+                label="An app that is open"
+                apps={others}
+                chosen={chosen}
+                onChoose={setPicked}
+              />
+            </div>
+            <button
+              type="submit"
+              className={button}
+              aria-label="Add the app that you have chosen"
+              disabled={chosen === null || busy}
+            >
+              Add
+            </button>
+          </form>
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = typed.trim();
+              void add({ id: name, name }).then((worked) => {
+                if (worked) setTyped((newer) => (newer === typed ? "" : newer));
+              });
+            }}
+          >
+            <label className="min-w-0 flex-1 text-xs font-medium">
+              An app that is not open
+              <input
+                className={`${field} mt-1 block w-full font-normal`}
+                aria-describedby={spelling}
+                spellCheck={false}
+                value={typed}
+                onChange={(event) => {
+                  setTyped(event.target.value);
+                }}
+              />
+            </label>
+            <button
+              type="submit"
+              className={button}
+              aria-label="Add the app that you have typed"
+              disabled={typed.trim() === "" || busy}
+            >
+              Add
+            </button>
+          </form>
+          <p id={spelling} className={`text-xs ${muted}`}>
+            Write the name exactly as the app shows it.
+          </p>
+        </div>
+      )}
+      <Hidden name="Password managers" about="1Password, Bitwarden, KeePass and others" />
+      {hiddenApps.map((app) => (
+        <Hidden key={app.id} name={app.name}>
+          <button
+            type="button"
+            className={iconButton}
+            title="Remove"
+            aria-label={`Remove ${app.name}`}
+            disabled={busy}
+            onClick={() => {
+              remove(app);
+            }}
+          >
+            <X aria-hidden="true" className="size-4" />
+          </button>
+        </Hidden>
+      ))}
       <OutcomeText outcome={outcome} />
-    </section>
+    </Section>
   );
 }
+
+interface HiddenProps {
+  name: string;
+  about?: string;
+  /** What can be done about it. Those that are always hidden have nothing. */
+  children?: ReactNode;
+}
+
+const Hidden = ({ name, about, children }: HiddenProps) => (
+  <div className="flex min-h-8 items-center gap-3">
+    <EyeOff aria-hidden="true" className="size-4 shrink-0 text-faint" />
+    <p className="min-w-0 flex-1 font-medium wrap-break-word">
+      {name}
+      {about !== undefined && <span className={`ml-2 text-xs font-normal ${muted}`}>{about}</span>}
+    </p>
+    <Chip hue="violet">Hidden</Chip>
+    {children ?? <span className="w-8" />}
+  </div>
+);
 
 interface SelectProps {
   label: string;
-  /** The id of what else there is to say about it. */
-  about?: string;
   apps: KnownApp[] | null;
   chosen: KnownApp | null;
+  disabled?: boolean;
   onChoose: (app: KnownApp) => void;
 }
 
-function AppSelect({ label, about, apps, chosen, onChoose }: SelectProps) {
-  return (
-    <label className="block min-w-0 flex-1">
-      {label}
-      <select
-        aria-describedby={about}
-        className={`${field} mt-1 block w-full`}
-        value={chosen?.id ?? ""}
-        onChange={(event) => {
-          const app = apps?.find(({ id }) => id === event.target.value);
-          if (app) onChoose(app);
-        }}
-      >
-        <option value="" disabled>
-          {apps?.length === 0 ? "No other app is open" : "Choose an app"}
-        </option>
-        {apps?.map(({ id, name }) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function Pictures({ choices, save }: Pick<PartProps, "choices" | "save">) {
-  const heading = useId();
-  const { outcome, run } = useAction();
-  return (
-    <section aria-labelledby={heading} className={card}>
-      <h2 id={heading} className="font-medium">
-        Pictures
-      </h2>
-      <label className="mt-2 block">
-        How sharp the pictures are that a model gets
-        <select
-          className={`${field} mt-1 block w-full`}
-          value={choices.pictureSize}
-          onChange={(event) => {
-            const pictureSize = Number(event.target.value);
-            void run(async () => {
-              await save({ pictureSize });
-              return null;
-            });
-          }}
-        >
-          {SIZES.map(({ size, name }) => (
-            <option key={size} value={size}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p className={`mt-1 ${muted}`}>Sharper pictures cost more tokens.</p>
-      <OutcomeText outcome={outcome} />
-    </section>
-  );
-}
+const AppSelect = ({ label, apps, chosen, disabled = false, onChoose }: SelectProps) => (
+  <select
+    aria-label={label}
+    className={`${field} mt-1 block w-60 max-w-full font-normal`}
+    disabled={disabled}
+    value={chosen?.id ?? ""}
+    onChange={(event) => {
+      const app = apps?.find(({ id }) => id === event.target.value);
+      if (app) onChoose(app);
+    }}
+  >
+    <option value="" disabled>
+      {apps?.length === 0 ? "No other app is open" : "Choose an app"}
+    </option>
+    {apps?.map(({ id, name }) => (
+      <option key={id} value={id}>
+        {name}
+      </option>
+    ))}
+  </select>
+);

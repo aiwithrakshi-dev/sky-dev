@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "menu",
+  "description": "The menu of the icon next to the clock",
+  "windows": [
+    "menu"
+  ],
+  "permissions": [
+    "allow-choose-in-menu",
+    "allow-fit-menu",
+    "allow-menu-status",
+    "allow-set-mode",
+    "allow-set-private",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

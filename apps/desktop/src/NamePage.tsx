@@ -187,7 +187,7 @@ function VoiceCard({ status, load }: CardProps) {
     <Section label="Its voice">
       <div>
         <Key
-          provider={{ id: "elevenLabs", name: "ElevenLabs", hasKey }}
+          provider={{ id: "elevenLabs", name: "ElevenLabs", hasKey, tested: null }}
           about={
             voice
               ? `Sky-Dev speaks with ${voice.name || "your voice"} from ElevenLabs.`

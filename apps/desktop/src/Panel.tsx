@@ -30,7 +30,7 @@ import { QuestionCard } from "./QuestionCard";
 import { SystemPermissions } from "./SystemPermissions";
 import { isHeld, isRunning, wordsOf } from "./task";
 import { asksInWords, TypeLine } from "./TypeLine";
-import { AgentName, Sheet, stateOf } from "./Sheet";
+import { AgentName, Planner, Sheet, stateOf } from "./Sheet";
 import { button, muted } from "./ui";
 import { UpdateNotice } from "./UpdateNotice";
 import { OutcomeText, useAction } from "./useAction";
@@ -384,114 +384,127 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
     >
       <h1 className="sr-only">{setup.name}</h1>
       <AgentName value={setup.name}>
-        <div ref={measure} className="mr-[calc(100%-100vw)] flex shrink-0 flex-col px-3 pt-1 pb-3">
-          {isOpen && setup.missing !== null && !running && (
-            <Sheet state={{ hue: "violet", label: "Set up" }} aria-labelledby="set-up">
-              <div className="flex gap-3.5">
-                <Tile hue="violet" icon={KeyRound} />
-                <div className="min-w-0 flex-1">
-                  <h2 id="set-up" className="text-base font-medium">
-                    Set up Sky-Dev first
-                  </h2>
-                  <p className={`mt-0.5 ${muted}`}>{setup.missing}</p>
+        <Planner value={setup.planner}>
+          <div
+            ref={measure}
+            className="mr-[calc(100%-100vw)] flex shrink-0 flex-col px-3 pt-1 pb-3"
+          >
+            {isOpen && setup.missing !== null && !running && (
+              <Sheet state={{ hue: "violet", label: "Set up" }} aria-labelledby="set-up">
+                <div className="flex gap-3.5">
+                  <Tile hue="violet" icon={KeyRound} />
+                  <div className="min-w-0 flex-1">
+                    <h2 id="set-up" className="text-base font-medium">
+                      Set up Sky-Dev first
+                    </h2>
+                    <p className={`mt-0.5 ${muted}`}>{setup.missing}</p>
+                  </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                className={`${button} mt-3 ml-auto flex`}
-                onClick={() => void openSettings("Providers & models")}
-              >
-                Open Settings
-              </button>
-            </Sheet>
-          )}
-          {isOpen && setup.missing === null && !setup.allowed && !running && (
-            <Allow
-              receivers={setup.receivers}
-              speech={setup.speech}
-              speechHere={setup.speechHere}
-              voiceBy={setup.voiceBy}
-              caution={setup.caution}
-              pending={pending}
-              busy={busy}
-              onAllow={allow}
-            />
-          )}
-          <div className="peer">{isOpen && setup.allowed && !running && <SystemPermissions />}</div>
-          {isListed && (
-            <Progress
+                <button
+                  type="button"
+                  className={`${button} mt-3 ml-auto flex`}
+                  onClick={() => void openSettings("Providers & models")}
+                >
+                  Open Settings
+                </button>
+              </Sheet>
+            )}
+            {isOpen && setup.missing === null && !setup.allowed && !running && (
+              <Allow
+                receivers={setup.receivers}
+                speech={setup.speech}
+                speechHere={setup.speechHere}
+                voiceBy={setup.voiceBy}
+                caution={setup.caution}
+                pending={pending}
+                busy={busy}
+                onAllow={allow}
+              />
+            )}
+            <div className="peer">
+              {isOpen && setup.allowed && !running && <SystemPermissions />}
+            </div>
+            {isListed && (
+              <Progress
+                task={task}
+                state={state}
+                voice={voice}
+                folded={running && task.mode === "guide" && !hasKeyboard && task.warning === null}
+                onTouch={setIsRead}
+                onPutAway={() => {
+                  setPutAway(true);
+                  // What the answer was about goes with it.
+                  if (task.marks) void clearMarks();
+                }}
+                onTryAgain={tryAgain}
+              />
+            )}
+            {task.mode === "guide" && <StepAloud task={task} />}
+            {task.question && (
+              <QuestionCard
+                key={task.question.id}
+                question={task.question}
+                held={isHeld(task)}
+                hasLine={hasLine}
+              />
+            )}
+            <Captions
+              captions={shown}
               task={task}
               state={state}
-              voice={voice}
-              folded={running && task.mode === "guide" && !hasKeyboard && task.warning === null}
-              onTouch={setIsRead}
-              onPutAway={() => {
-                setPutAway(true);
-                // What the answer was about goes with it.
-                if (task.marks) void clearMarks();
-              }}
+              isWorking={task.phase === "working" && task.question === null}
+              showsBird={setup.showsBird}
+              lang={codeOf(setup.language)}
+              onTouch={touch}
               onTryAgain={tryAgain}
-            />
-          )}
-          {task.mode === "guide" && <StepAloud task={task} />}
-          {task.question && (
-            <QuestionCard
-              key={task.question.id}
-              question={task.question}
-              held={isHeld(task)}
-              hasLine={hasLine}
-            />
-          )}
-          <Captions
-            captions={shown}
-            state={state}
-            isWorking={task.phase === "working" && task.question === null}
-            showsBird={setup.showsBird}
-            lang={codeOf(setup.language)}
-            onTouch={touch}
-            onTryAgain={tryAgain}
-          />
-          {/* Without the first permission, the card for that one asks for both. */}
-          {trouble && (setup.allowed || trouble.help !== "agree") && (
-            <Listening
-              problem={trouble}
-              speech={setup.speech}
-              speechHere={setup.speechHere}
-              onPutAway={() => {
-                setSilenced(trouble.text);
+              onNewTask={() => {
+                setIsAsked(true);
+                setNotFor(null);
+                setAsked((asked) => asked + 1);
               }}
             />
-          )}
-          {outcome && (isOpen || running || hasLine) && (
-            <Sheet state={{ hue: "red", label: "Did not work" }} aria-label="What went wrong">
-              <OutcomeText outcome={outcome} />
-            </Sheet>
-          )}
-          {/* Only its own card knows whether a Mac still has to allow something. */}
-          <div className={updateAsked ? undefined : "peer-not-empty:hidden"}>
-            <UpdateNotice
-              version={canOffer || updateAsked ? setup.update : null}
-              onPress={() => {
-                (page.current?.querySelector("textarea") ?? page.current)?.focus();
-              }}
-              onChange={load}
-            />
+            {/* Without the first permission, the card for that one asks for both. */}
+            {trouble && (setup.allowed || trouble.help !== "agree") && (
+              <Listening
+                problem={trouble}
+                speech={setup.speech}
+                speechHere={setup.speechHere}
+                onPutAway={() => {
+                  setSilenced(trouble.text);
+                }}
+              />
+            )}
+            {outcome && (isOpen || running || hasLine) && (
+              <Sheet state={{ hue: "red", label: "Did not work" }} aria-label="What went wrong">
+                <OutcomeText outcome={outcome} />
+              </Sheet>
+            )}
+            {/* Only its own card knows whether a Mac still has to allow something. */}
+            <div className={updateAsked ? undefined : "peer-not-empty:hidden"}>
+              <UpdateNotice
+                version={canOffer || updateAsked ? setup.update : null}
+                onPress={() => {
+                  (page.current?.querySelector("textarea") ?? page.current)?.focus();
+                }}
+                onChange={load}
+              />
+            </div>
+            {hasLine && (
+              <TypeLine
+                task={task}
+                text={text}
+                onText={setText}
+                onUse={(isTyping) => {
+                  // It hears again in a moment, and must not take the line out of their hands.
+                  if (isTyping || reason === "deaf") setIsAsked(true);
+                }}
+                busy={busy}
+                asked={isAsked ? asked : 0}
+                onSend={send}
+              />
+            )}
           </div>
-          {hasLine && (
-            <TypeLine
-              task={task}
-              text={text}
-              onText={setText}
-              onUse={(isTyping) => {
-                // It hears again in a moment, and must not take the line out of their hands.
-                if (isTyping || reason === "deaf") setIsAsked(true);
-              }}
-              busy={busy}
-              asked={isAsked ? asked : 0}
-              onSend={send}
-            />
-          )}
-        </div>
+        </Planner>
       </AgentName>
     </main>
   );

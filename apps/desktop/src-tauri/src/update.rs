@@ -185,6 +185,12 @@ pub fn offered(app: &AppHandle) -> Option<String> {
     (!is_put_off).then(|| version.clone())
 }
 
+/// The newer version that is known, if there is one.
+pub fn newer(app: &AppHandle) -> Option<String> {
+    let state = state(app);
+    state.found.as_ref().map(|found| found.version.clone())
+}
+
 /// The user has chosen it in the menu of the tray icon. So the card shows it, whatever
 /// else is there.
 pub fn offer_now(app: &AppHandle) {
@@ -357,7 +363,7 @@ async fn look(app: &AppHandle) -> Result<()> {
         version
     };
     tracing::info!(newer = version.as_deref(), "looked for a newer version");
-    tray::offer(app, version.as_deref());
+    tray::renew(app);
     let found = version.is_some();
     remember(app, move |remembered| {
         remembered.checked = Some(seconds_now());
@@ -461,7 +467,7 @@ async fn failed(app: &AppHandle, error: Error) -> ModelsError {
     let message = told(&error);
     if has_wrong_signature(&error) {
         state(app).found = None;
-        tray::offer(app, None);
+        tray::renew(app);
         let _ = remember(app, |remembered| {
             remembered.found = false;
             remembered.refused = true;

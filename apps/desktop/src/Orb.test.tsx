@@ -10,6 +10,13 @@ import { Orb } from "./Orb";
 
 vi.mock("./drawOrb", () => ({ SIZE: 168, drawOrb: vi.fn() }));
 
+const NO_USE = {
+  requests: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  nanodollars: 0,
+  unpricedRequests: 0,
+};
 const IDLE: Task = {
   mode: "control",
   phase: "idle",
@@ -23,6 +30,7 @@ const IDLE: Task = {
   question: null,
   questionWaits: false,
   result: null,
+  used: NO_USE,
   isPast: false,
   marks: false,
 };

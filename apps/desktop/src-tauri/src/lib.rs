@@ -7,6 +7,7 @@ mod history;
 mod keyboard;
 mod logging;
 mod memory;
+mod menu;
 mod models;
 mod orb;
 mod overlay;
@@ -57,6 +58,7 @@ pub fn run() -> tauri::Result<()> {
         .manage(agent::Current::default())
         .manage(agent::talk::Conversation::default())
         .manage(agent::marks::Marks::default())
+        .manage(menu::Opened::default())
         .manage(orb::Orb::default())
         .manage(voice::Voice::default())
         .manage(update::Updates::default())
@@ -66,6 +68,7 @@ pub fn run() -> tauri::Result<()> {
         })
         .on_window_event(settings_window::hide_on_close)
         .on_window_event(keyboard::follow)
+        .on_window_event(menu::hide_when_left)
         .invoke_handler(tauri::generate_handler![
             agent::commands::agree,
             agent::commands::answer,
@@ -101,6 +104,10 @@ pub fn run() -> tauri::Result<()> {
             memory::forget_everything,
             memory::forget_lesson,
             memory::lessons,
+            menu::choose_in_menu,
+            menu::fit_menu,
+            menu::menu_status,
+            menu::set_private,
             voice::owner::forget_my_voice,
             voice::owner::set_only_me,
             voice::owner::teach_voice,
@@ -134,6 +141,7 @@ pub fn run() -> tauri::Result<()> {
             preferences::open_apps,
             preferences::preferences,
             preferences::save_choices,
+            preferences::set_asks,
             preferences::set_caution,
             preferences::set_mode,
             preferences::set_starts_at_login,
@@ -203,6 +211,13 @@ fn start(app: &mut App) {
     let platform = platform::System::platform(app.handle());
     if let Err(error) = platform.apps.stay_when_hidden() {
         tracing::warn!(%error, "hiding the settings may hide the agent as well");
+    }
+
+    // Without this window, the icon has a menu of the system.
+    if cfg!(windows)
+        && let Err(error) = menu::create(app.handle())
+    {
+        tracing::warn!(%error, "could not create the menu of the tray icon");
     }
 
     // Without a tray icon there would be no way to reopen or quit the app.

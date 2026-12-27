@@ -9,13 +9,19 @@ import {
   checkShortcut,
   checkSpeech,
   checkStop,
+  getModelsStatus,
   getVoiceStatus,
+  testConnection,
+  type ModelsStatus,
   type Report,
 } from "./ipc";
-import { Page, Tile } from "./kit";
+import { ago } from "./Key";
+import { Chip, Page, Section, Tile } from "./kit";
 import { Permissions } from "./Permissions";
 import { button, card, ghostButton, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
+
+const LAST_RUN = "doctor-last-run";
 
 interface Test {
   title: string;
@@ -23,6 +29,13 @@ interface Test {
   run: () => Promise<Report>;
   /** The user has to press something in it, so it does not run with all others. */
   needsThem?: boolean;
+}
+
+/** The checks have run now. */
+function remember() {
+  const now = Math.floor(Date.now() / 1000);
+  localStorage.setItem(LAST_RUN, now.toString());
+  return now;
 }
 
 /** `talk` is the talk shortcut as it is printed on the keyboard, once it is known. */
@@ -82,6 +95,10 @@ export function Doctor() {
   const [running, setRunning] = useState<string | null>(null);
   const [reports, setReports] = useState<Partial<Record<string, Report>>>({});
   const [talk, setTalk] = useState<string | null>(null);
+  const [models, setModels] = useState<ModelsStatus | null>(null);
+  /** What came of asking a provider, if it did not work. */
+  const [refusals, setRefusals] = useState<Partial<Record<string, string>>>({});
+  const [lastRun, setLastRun] = useState(() => Number(localStorage.getItem(LAST_RUN)) || null);
   const copying = useAction();
 
   useEffect(() => {
@@ -91,6 +108,13 @@ export function Doctor() {
         if (current) setTalk(status.shortcutName);
       },
       // The check itself says what is wrong.
+      () => undefined,
+    );
+    getModelsStatus().then(
+      (status) => {
+        if (current) setModels(status);
+      },
+      // Its own page says what is wrong.
       () => undefined,
     );
     return () => {
@@ -106,9 +130,25 @@ export function Doctor() {
     setReports((reports) => ({ ...reports, [title]: report }));
     setRunning(null);
   };
+  const providers =
+    models?.providers.filter(({ id, hasKey }) =>
+      id === "compatible" ? models.serverAddress !== null : hasKey,
+    ) ?? [];
+  const ask = async ({ id, name }: Provider) => {
+    setRunning(name);
+    const refusal = await testConnection(id).then(
+      () => undefined,
+      (error: unknown) => (typeof error === "string" ? error : "It did not answer. Try again."),
+    );
+    setRefusals((refusals) => ({ ...refusals, [id]: refusal }));
+    setModels(await getModelsStatus().catch(() => models));
+    setRunning(null);
+  };
   // They share the mouse and the screen, so one runs after the other.
   const startAll = async () => {
     for (const test of tests) if (!test.needsThem) await start(test);
+    for (const provider of providers) await ask(provider);
+    setLastRun(remember());
   };
 
   const done = tests.flatMap(({ title }) => reports[title] ?? []);
@@ -131,7 +171,7 @@ export function Doctor() {
   return (
     <Page
       title="Doctor"
-      about="Checks what Sky-Dev can do on this computer. Nothing runs until you press a button, and nothing is sent anywhere."
+      about="Checks what Sky-Dev can do on this computer. Nothing runs until you press a button. Only the providers are asked something over the internet: which models they have."
     >
       <div className={`${card} flex flex-wrap items-center gap-3`}>
         <Tile hue={hue} icon={Activity} />
@@ -144,6 +184,7 @@ export function Doctor() {
                 : `${passed.toString()} of ${done.length.toString()} checks passed`}
           </p>
           <p className={`text-xs ${muted}`}>
+            {lastRun !== null && `Checked last ${ago(lastRun)}. `}
             Two checks need you to press keys. Start those below.
           </p>
         </div>
@@ -166,7 +207,21 @@ export function Doctor() {
 
       <Permissions />
 
-      <h2 className="pt-2 font-medium">Checks</h2>
+      {providers.length > 0 && (
+        <Section title="Providers">
+          {providers.map((provider) => (
+            <Answers
+              key={provider.id}
+              provider={provider}
+              refusal={refusals[provider.id]}
+              running={running}
+              onStart={() => void ask(provider)}
+            />
+          ))}
+        </Section>
+      )}
+
+      <h2 className="pt-2 font-medium">On this computer</h2>
       <div className="space-y-3">
         {tests.map((test) => (
           <Check
@@ -182,6 +237,46 @@ export function Doctor() {
   );
 }
 
+type Provider = ModelsStatus["providers"][number];
+
+interface AnswersProps {
+  provider: Provider;
+  refusal: string | undefined;
+  running: string | null;
+  onStart: () => void;
+}
+
+/** Whether a provider answers, and how fast. */
+const Answers = ({ provider: { name, tested }, refusal, running, onStart }: AnswersProps) => (
+  <div>
+    <div className="flex items-center gap-3">
+      <p className="min-w-0 flex-1 font-medium">{name}</p>
+      {tested && (
+        <span className="font-mono text-xs text-faint tabular-nums">
+          {tested.ms.toString()} ms · {ago(tested.at)}
+        </span>
+      )}
+      <Chip hue={refusal !== undefined ? "red" : tested ? "emerald" : "amber"}>
+        {refusal !== undefined ? "No answer" : tested ? "Answers" : "Not tested"}
+      </Chip>
+      <button
+        type="button"
+        className={quietButton}
+        aria-label={`Test ${name}`}
+        disabled={running !== null}
+        onClick={onStart}
+      >
+        {running === name ? "Testing…" : "Test"}
+      </button>
+    </div>
+    {refusal !== undefined && (
+      <p role="alert" className="mt-1 text-bad">
+        {refusal}
+      </p>
+    )}
+  </div>
+);
+
 interface CheckProps {
   test: Test;
   running: string | null;
@@ -196,8 +291,15 @@ function Check({ test: { title, description }, running, report, onStart }: Check
     <section aria-labelledby={heading} className={card}>
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 id={heading} className="font-medium">
+          <h3 id={heading} className="flex items-center gap-2 font-medium">
             {title}
+            {report && (
+              <span aria-hidden="true">
+                <Chip hue={report.passed ? "emerald" : "red"}>
+                  {report.passed ? "Passed" : "Failed"}
+                </Chip>
+              </span>
+            )}
           </h3>
           <p className={`mt-0.5 text-xs ${muted}`}>{description}</p>
         </div>

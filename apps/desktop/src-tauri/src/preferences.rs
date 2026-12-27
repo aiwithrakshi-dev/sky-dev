@@ -3,7 +3,7 @@
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
-use sky_core::{Caution, Language, Pace, is_a_bare_secret};
+use sky_core::{Asks, Caution, Language, Pace, is_a_bare_secret};
 use sky_platform::{Sight, app_known_as, app_name, set_sight, set_speech_speed};
 use tauri::{AppHandle, Manager, Theme};
 use tauri_plugin_autostart::ManagerExt;
@@ -11,8 +11,10 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::{
     agent, history,
     models::{Models, ModelsError, Result, blocking},
+    orb,
+    places::Place,
     platform::System,
-    voice,
+    tray, voice,
 };
 
 const SETTING: &str = "preferences";
@@ -100,6 +102,8 @@ pub struct Choices {
     pub language: Language,
     /// What the user always wants, in their own words.
     pub instructions: String,
+    /// They count. Otherwise they are only kept.
+    pub follows_instructions: bool,
     /// The same, but each only for one app.
     pub app_notes: Vec<AppNote>,
     pub pace: Pace,
@@ -111,6 +115,8 @@ pub struct Choices {
     pub hidden_apps: Vec<KnownApp>,
     /// Private mode: Sky-Dev sees nothing but this app.
     pub only_app: Option<KnownApp>,
+    /// The app of the private mode, also while that is off.
+    pub last_only_app: Option<KnownApp>,
     pub keeps_history: bool,
     /// Older tasks go by themselves. `None` keeps them all.
     pub history_days: Option<u32>,
@@ -123,6 +129,8 @@ pub struct Choices {
     /// Asks GitHub once a day whether there is a newer version.
     pub looks_for_updates: bool,
     pub appearance: Appearance,
+    /// Where the agent is while it talks with the user.
+    pub place: Place,
     /// The kingfisher flies in the card while it works.
     pub shows_bird: bool,
     /// The card stays after a task until the user puts it away.
@@ -137,6 +145,7 @@ impl Default for Choices {
         Self {
             language: Language::default(),
             instructions: String::new(),
+            follows_instructions: true,
             app_notes: Vec::new(),
             pace: Pace::default(),
             most_steps: 40,
@@ -144,6 +153,7 @@ impl Default for Choices {
             picture_size: 1280,
             hidden_apps: Vec::new(),
             only_app: None,
+            last_only_app: None,
             keeps_history: true,
             history_days: None,
             learns: true,
@@ -151,6 +161,7 @@ impl Default for Choices {
             budget_cents: None,
             looks_for_updates: true,
             appearance: Appearance::default(),
+            place: Place::default(),
             shows_bird: true,
             keeps_card: false,
             speech_speed: SpeechSpeed::default(),
@@ -192,6 +203,10 @@ impl Choices {
             .min_by_key(|size| size.abs_diff(wanted))
             .unwrap_or(wanted);
         self.only_app = self.only_app.and_then(KnownApp::checked);
+        self.last_only_app = self
+            .only_app
+            .clone()
+            .or(self.last_only_app.and_then(KnownApp::checked));
         let mut hidden: Vec<KnownApp> = Vec::new();
         for app in self.hidden_apps.into_iter().filter_map(KnownApp::checked) {
             // The old and the new Outlook are one app to people.
@@ -212,7 +227,7 @@ impl Choices {
             .iter()
             .map(|AppNote { app, note }| format!("Only while you work in {app:?}: {note}"));
         let all: Vec<_> = Some(self.instructions.clone())
-            .filter(|words| !words.is_empty())
+            .filter(|words| self.follows_instructions && !words.is_empty())
             .into_iter()
             .chain(notes)
             .collect();
@@ -228,6 +243,7 @@ impl Choices {
             Appearance::Dark => Some(Theme::Dark),
             Appearance::Light => Some(Theme::Light),
         });
+        orb::use_place(app, self.place);
         voice::use_microphone(app, self.microphone.clone());
         voice::set_language(app, self.language);
     }
@@ -289,6 +305,8 @@ pub struct Preferences {
     pub mode: ModeName,
     /// When to ask before a step.
     pub caution: Caution,
+    /// About what, if it asks before what is dangerous.
+    pub asks: Asks,
     #[serde(flatten)]
     pub choices: Choices,
 }
@@ -301,6 +319,7 @@ impl Default for Preferences {
             // Without the permission, nothing happens in any of them.
             mode: ModeName::Control,
             caution: Caution::Dangerous,
+            asks: Asks::default(),
             choices: Choices::default(),
         }
     }
@@ -387,7 +406,9 @@ pub async fn allow_microphone(app: AppHandle, allowed: bool) -> Result<()> {
 /// What Sky-Dev does with a task from now on.
 #[tauri::command]
 pub async fn set_mode(app: AppHandle, mode: ModeName) -> Result<()> {
-    blocking(&app, move |models| Preferences::choose(models, mode)).await
+    blocking(&app, move |models| Preferences::choose(models, mode)).await?;
+    tray::renew(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -402,6 +423,38 @@ pub async fn set_caution(app: AppHandle, caution: Caution) -> Result<()> {
         .save(models)
     })
     .await
+}
+
+/// About what it asks, from the next step on.
+#[tauri::command]
+pub async fn set_asks(app: AppHandle, asks: Asks) -> Result<()> {
+    agent::set_asks(&app, asks);
+    blocking(&app, move |models| {
+        Preferences {
+            asks,
+            ..Preferences::load(models)?
+        }
+        .save(models)
+    })
+    .await
+}
+
+pub async fn is_private(app: &AppHandle) -> Result<bool> {
+    let preferences = blocking(app, Preferences::load).await?;
+    Ok(preferences.choices.only_app.is_some())
+}
+
+/// Switches the private mode on, with the app that it was for last, or off. Returns
+/// whether there is such an app.
+pub async fn set_private(app: &AppHandle, is_private: bool) -> Result<bool> {
+    let preferences = blocking(app, Preferences::load).await?;
+    let mut choices = preferences.choices;
+    if is_private && choices.last_only_app.is_none() {
+        return Ok(false);
+    }
+    choices.only_app = choices.last_only_app.clone().filter(|_| is_private);
+    save_choices(app.clone(), choices).await?;
+    Ok(true)
 }
 
 /// Takes over what the user has set, and returns what that is: a number out of
@@ -424,6 +477,7 @@ pub async fn save_choices(app: AppHandle, choices: Choices) -> Result<Choices> {
     .await?;
     // From the next word on.
     saved.apply(&app);
+    tray::renew(&app);
     Ok(saved)
 }
 

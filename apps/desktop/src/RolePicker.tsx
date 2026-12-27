@@ -12,7 +12,7 @@ import {
   type Role,
 } from "./ipc";
 import { Chip } from "./kit";
-import { button, card, field, muted, quietButton } from "./ui";
+import { button, field, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 interface Props {
@@ -35,7 +35,7 @@ export function RolePicker({ job, title, description, note, choice, providers, r
   const providerName = providers.find((provider) => provider.id === choice?.provider)?.name;
 
   return (
-    <section aria-labelledby={heading} className={card}>
+    <section aria-labelledby={heading}>
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h3 id={heading} className="text-sm font-medium">

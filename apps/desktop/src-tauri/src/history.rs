@@ -156,7 +156,7 @@ pub fn forget_the_old(models: &Models) {
 pub async fn export_history(app: AppHandle) -> Result<String> {
     save_table(&app, "tasks", |models| {
         let mut table = Table::new(&[
-            "Began", "Request", "Way", "Steps", "Finished", "Outcome", "Dollars",
+            "Began", "Request", "Way", "Seconds", "Steps", "Finished", "Outcome", "Dollars",
         ]);
         for task in models.database.tasks()? {
             let finished = match task.worked {
@@ -168,6 +168,7 @@ pub async fn export_history(app: AppHandle) -> Result<String> {
                 &models.database.local_time(Some(task.at))?,
                 &task.request,
                 &task.mode,
+                &task.seconds.map(|it| it.to_string()).unwrap_or_default(),
                 &task.steps.join("\n"),
                 finished,
                 &task.outcome,
@@ -343,6 +344,34 @@ pub async fn spent(app: &AppHandle) -> Option<Spent> {
     (spent >= limit).then(|| Spent {
         limit: dollars(limit),
         spent: dollars(spent),
+    })
+}
+
+/// What today has cost, and of how much, in words for the user.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Today {
+    spent: String,
+    /// `None` without a budget.
+    limit: Option<String>,
+    /// How much of the budget is used, from 0 to 1.
+    part: f64,
+}
+
+pub fn today(models: &Models) -> Result<Today> {
+    let Some((budget, spent, day)) = budget_today(models)? else {
+        let spent = models.database.usage_today()?.nanodollars;
+        return Ok(Today {
+            spent: dollars(spent),
+            limit: None,
+            part: 0.0,
+        });
+    };
+    let more = *MORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let limit = limit(budget, day, more);
+    Ok(Today {
+        spent: dollars(spent),
+        limit: Some(dollars(limit)),
+        part: (spent as f64 / limit.max(1) as f64).min(1.0),
     })
 }
 

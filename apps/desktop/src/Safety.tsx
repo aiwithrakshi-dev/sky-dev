@@ -4,7 +4,9 @@ import {
   allowControl,
   allowMicrophone,
   getPreferences,
+  setAsks,
   setCaution,
+  type Asks,
   type Caution,
   type Choices,
   type Pace,
@@ -33,10 +35,20 @@ const LEVELS: { id: Caution; name: string; description: string }[] = [
   },
   {
     id: "never",
-    name: "Never",
+    name: "Never, except for payments",
     description:
-      "Sky-Dev does everything without asking. A mistake, or a web page that tricks it, can then cost you money or files. And anybody who can speak to Sky-Dev can have it do everything.",
+      "Sky-Dev does everything else without asking. A mistake, or a web page that tricks it, can then cost you files or reach other people. And anybody who can speak to Sky-Dev can have it do everything.",
   },
+];
+
+/** What it asks about at the usual level. */
+const QUESTIONS: { id: keyof Asks | null; name: string; about: string }[] = [
+  { id: "send", name: "Sending", about: "Messages, emails, posts and forms" },
+  { id: "delete", name: "Deleting", about: "Files, messages and anything else that is gone then" },
+  { id: null, name: "Payments", about: "Always on. Sky-Dev never pays without your OK." },
+  { id: null, name: "Passwords and codes", about: "Always on. You type them yourself." },
+  { id: "close", name: "Closing apps or tabs", about: "Something that is not saved could be lost" },
+  { id: "shell", name: "Running commands", about: "In a terminal or the Run window" },
 ];
 
 const PACES: (Option<Pace> & { description: string })[] = [
@@ -151,10 +163,33 @@ function Access() {
             </div>
           ))}
         </div>
-        <p className={`text-xs ${muted}`}>
-          Whatever you choose, Sky-Dev never types passwords or codes. It leaves those to you.
-        </p>
         <OutcomeText outcome={outcome} />
+      </Section>
+      <Section
+        title="Always ask before"
+        about={
+          preferences?.caution === "dangerous"
+            ? "Signing in, restarting and changing the system also ask, and have no switch"
+            : "These switches count if Sky-Dev asks before dangerous steps"
+        }
+      >
+        {QUESTIONS.map(({ id, name, about }) => (
+          <Switch
+            key={name}
+            label={name}
+            about={about}
+            checked={
+              id === null ||
+              preferences?.caution === "always" ||
+              (preferences?.caution === "dangerous" && preferences.asks[id])
+            }
+            disabled={preferences?.caution !== "dangerous" || busy || id === null}
+            onChange={(isOn) => {
+              if (preferences && id !== null)
+                change(() => setAsks({ ...preferences.asks, [id]: isOn }));
+            }}
+          />
+        ))}
       </Section>
     </>
   );

@@ -21,7 +21,7 @@ use sky_providers::{
 use tokio::time::{self, sleep, timeout};
 
 use crate::{
-    Caution, Exchange, Glance, Manner, Observation, Pace, Risk, Session, Target, Verdict,
+    Asks, Caution, Exchange, Glance, Manner, Observation, Pace, Risk, Session, Target, Verdict,
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
     gate::{
@@ -225,11 +225,22 @@ impl Move {
     }
 }
 
+/// The app and the window of a step, as people know them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Whereabouts {
+    pub app: String,
+    pub window: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Confirmation {
     /// Exactly what would happen, and to what.
     pub step: String,
+    /// Where it would happen. Both are empty for a question about no single step.
+    pub place: Whereabouts,
     pub reason: &'static str,
+    /// What kind of risk that is, if it is about one.
+    pub risk: Option<Risk>,
     pub time: Duration,
     /// Nothing happens after a yes. The user is only shown how to do it.
     pub only_shows: bool,
@@ -397,6 +408,8 @@ pub struct Settings {
     pub patience: Duration,
     /// When to ask the user first.
     pub caution: Caution,
+    /// What it asks about, if it asks before what is dangerous.
+    pub asks: Asks,
     pub pace: Pace,
     /// What the user always wants, in their own words. May be empty.
     pub instructions: String,
@@ -626,6 +639,14 @@ impl Aim {
             element: self.element.as_ref(),
             focused: self.focused.as_ref(),
             unfolded: self.unfolded,
+        }
+    }
+
+    /// The same for the user.
+    fn whereabouts(&self) -> Whereabouts {
+        Whereabouts {
+            app: app_in_words(&self.app, &self.window).to_owned(),
+            window: self.window.clone(),
         }
     }
 
@@ -1536,7 +1557,8 @@ impl Agent {
         let starts_it = allowed.is_some_and(|it| it.is_started_by(&step.action, &target));
         let command = Command::typed(&step.action, &target);
         let caution = session.caution().unwrap_or(self.settings.caution);
-        let by_rules = match caution.apply(judge(&step.action, &target)) {
+        let asks = session.asks().unwrap_or(self.settings.asks);
+        let by_rules = match caution.apply(asks, judge(&step.action, &target)) {
             Verdict::Ask(Risk::Shell) if starts_it => Verdict::Allow,
             verdict => verdict,
         };
@@ -1574,7 +1596,16 @@ impl Agent {
             Verdict::Ask(risk) => {
                 // They see which place it is about while they decide.
                 self.desktop.point_out(&report).await;
-                let refusal = match self.may(session, description, risk.reason(), false).await {
+                let refusal = match self
+                    .may(
+                        session,
+                        description,
+                        aim.whereabouts(),
+                        risk.reason(),
+                        false,
+                    )
+                    .await
+                {
                     // It is allowed for the place that the question has named.
                     Permission::Yes if !self.still_reaches(screen, &aim, &movement).await => {
                         Some(Refusal::TakenOver)
@@ -1616,6 +1647,7 @@ impl Agent {
                 .may(
                     session,
                     "Let Sky-Dev use your mouse and keyboard for the rest of this task".to_owned(),
+                    Whereabouts::default(),
                     "the next step is not possible in the background",
                     false,
                 )
@@ -1714,7 +1746,13 @@ impl Agent {
         if let Verdict::Ask(risk) = verdict {
             if risk.is_a_common_trick() {
                 match self
-                    .may(session, report.description.clone(), risk.reason(), true)
+                    .may(
+                        session,
+                        report.description.clone(),
+                        aim.whereabouts(),
+                        risk.reason(),
+                        true,
+                    )
                     .await
                 {
                     Permission::Yes => {
@@ -2072,16 +2110,20 @@ impl Agent {
         &self,
         session: &Session,
         step: String,
+        place: Whereabouts,
         reason: &'static str,
         only_shows: bool,
     ) -> Permission {
+        let risk = Risk::of(reason);
         let time = self.settings.time_to_confirm;
         let confirmation = Confirmation {
             time: time + self.person.time_to_hear(&step, reason, only_shows),
             step,
+            place,
             reason,
+            risk,
             only_shows,
-            can_be_said: !only_shows && Risk::of(reason).is_some_and(Risk::can_be_allowed_aloud),
+            can_be_said: !only_shows && risk.is_some_and(Risk::can_be_allowed_aloud),
         };
         tokio::select! {
             biased;

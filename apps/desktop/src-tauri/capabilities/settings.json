@@ -50,6 +50,7 @@
     "allow-save-choices",
     "allow-save-name",
     "allow-save-voice",
+    "allow-set-asks",
     "allow-set-caution",
     "allow-set-ear",
     "allow-set-mode",
@@ -72,6 +73,12 @@
     "allow-voice-status",
     "allow-wipe-history",
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "core:window:allow-close",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-minimize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-toggle-maximize"
   ]
 }

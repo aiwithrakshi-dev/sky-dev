@@ -272,7 +272,7 @@ computer. Keys are not in it: they are in your computer's password store.
 last 500 tasks. What you only talked about is in it as well, with the answers. It is called
 "Talk" there. A step can hold what was typed, such as a letter. Passwords and codes
 are not in it, because Sky-Dev never gets them. You can turn the history off on its page.
-Then the Usage page has only numbers. **Delete the history** takes all of it away, and
+Then the Usage page has only numbers. **Erase all history** takes all of it away, and
 overwrites it in the file. What was spent stays, without a name, because the budget needs
 it.
 
@@ -295,7 +295,7 @@ because it may be a "stop".
 tomorrow?" means. That is so without a history, too. After ten minutes without a word it is
 not used any more, and it is gone when you quit Sky-Dev.
 
-**Pictures of tasks** are only kept if you turn that on under History. They are exactly
+**Pictures of tasks** are only kept if you turn that on under Privacy or History. They are exactly
 what the model got, for the last 20 tasks, in a folder on this computer. They are
 deleted together with the history.
 

@@ -8,7 +8,7 @@ use std::sync::{
 use sky_platform::Rect;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Window, WindowEvent};
 
-use crate::{orb, panel, places::brought_back, platform::System, voice, windows};
+use crate::{menu, orb, panel, places::brought_back, platform::System, voice, windows};
 
 pub const LABEL: &str = "settings";
 const PAGE_EVENT: &str = "settings-page";
@@ -181,6 +181,10 @@ pub fn hide_on_close(window: &Window, event: &WindowEvent) {
         orb::LABEL | panel::LABEL => {
             api.prevent_close();
             voice::go_to_sleep(app);
+        }
+        menu::LABEL => {
+            api.prevent_close();
+            menu::hide(app);
         }
         _ => {}
     }

@@ -376,3 +376,61 @@
     rotate: 4deg;
   }
 }
+
+/* The bar while it works. Nobody knows how many steps there will be. */
+.goes-on {
+  animation: goes-on 1.8s ease-in-out infinite;
+}
+@keyframes goes-on {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+/* It hears somebody. */
+.wave {
+  width: 2px;
+  height: 4px;
+  border-radius: 1px;
+  background: currentColor;
+  animation: wave 0.9s ease-in-out infinite alternate;
+}
+.wave-2 {
+  animation-delay: -0.3s;
+}
+.wave-3 {
+  animation-delay: -0.7s;
+}
+.wave-4 {
+  animation-delay: -0.5s;
+}
+@keyframes wave {
+  to {
+    height: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .goes-on,
+  .wave {
+    animation: none;
+  }
+}
+
+/* A message of the settings comes from below. */
+.toast {
+  animation: toast 180ms ease-out;
+}
+@keyframes toast {
+  from {
+    translate: 0 8px;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}

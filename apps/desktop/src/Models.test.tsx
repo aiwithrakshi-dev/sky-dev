@@ -38,11 +38,11 @@ const speechModel = (id: string, bytes: number): SpeechModel => ({
 function core(commands: Record<string, (args: never) => unknown>) {
   const status: ModelsStatus = {
     providers: [
-      { id: "anthropic", name: "Anthropic", hasKey: false },
-      { id: "openAi", name: "OpenAI", hasKey: true },
-      { id: "openRouter", name: "OpenRouter", hasKey: false },
-      { id: "elevenLabs", name: "ElevenLabs", hasKey: true },
-      { id: "compatible", name: "Your server", hasKey: false },
+      { id: "anthropic", name: "Anthropic", hasKey: false, tested: null },
+      { id: "openAi", name: "OpenAI", hasKey: true, tested: null },
+      { id: "openRouter", name: "OpenRouter", hasKey: false, tested: null },
+      { id: "elevenLabs", name: "ElevenLabs", hasKey: true, tested: null },
+      { id: "compatible", name: "Your server", hasKey: false, tested: null },
     ],
     roles: {},
     serverAddress: null,
@@ -77,13 +77,17 @@ afterEach(() => {
 test("pastes a key without the page ever seeing it", async () => {
   const { status, calls } = core({
     paste_key: () => {
-      status.providers = status.providers.map((provider) => ({ ...provider, hasKey: true }));
+      status.providers = status.providers.map((provider) => ({
+        ...provider,
+        hasKey: true,
+        tested: null,
+      }));
       return "Connected. 12 models are available.";
     },
   });
   render(<Models onVoice={() => {}} />);
   const card = await section("Anthropic");
-  expect(card.getByText("No key")).toBeTruthy();
+  expect(card.getByText("Not connected")).toBeTruthy();
   fireEvent.click(card.getByRole("button", { name: "Paste key for Anthropic" }));
 
   expect(await card.findByText("Connected. 12 models are available.")).toBeTruthy();
@@ -105,7 +109,7 @@ test("shows why a key was refused and keeps the old state", async () => {
   const card = await section("Anthropic");
   fireEvent.click(card.getByRole("button", { name: "Paste key for Anthropic" }));
   expect(await card.findByText("Anthropic did not accept this key.")).toBeTruthy();
-  expect(card.getByText("No key")).toBeTruthy();
+  expect(card.getByText("Not connected")).toBeTruthy();
 });
 
 test("connects a server on this computer", async () => {
