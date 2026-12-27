@@ -259,6 +259,7 @@ function YourVoiceCard({ status, load }: CardProps) {
             disabled={other.busy}
             onClick={() =>
               void other.run(async () => {
+                teaching.clear();
                 await forgetMyVoice();
                 await load();
                 return "Your voice is forgotten. Sky-Dev listens to everybody again.";

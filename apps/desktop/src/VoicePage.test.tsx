@@ -453,6 +453,10 @@ test("learns the voice of the user from three sentences", async () => {
   await vi.waitFor(() => {
     expect(calls).toContainEqual(["set_only_me", { onlyMe: false }]);
   });
-  fireEvent.click(mine.getByRole("button", { name: "Forget my voice" }));
+  const forget = mine.getByRole("button", { name: "Forget my voice" });
+  await ready(forget);
+  fireEvent.click(forget);
+  expect(await mine.findByText(/^Your voice is forgotten/)).toBeTruthy();
+  expect(mine.queryByText(/listens only to you/)).toBeNull();
   expect(await mine.findByRole("button", { name: "Teach it my voice" })).toBeTruthy();
 });
