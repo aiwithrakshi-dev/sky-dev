@@ -1,26 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 
 import { GuideStep, GuideTurn } from "./GuideStep";
-import type { Task } from "./ipc";
+import type { Task, Voice } from "./ipc";
 import { MODES } from "./modes";
-import { isRunning, wordsOf } from "./task";
+import { isRunning, whyPaused, wordsOf } from "./task";
 import { bad, inFull, link, muted, sheet } from "./ui";
 
-function status(task: Task) {
+function status(task: Task, voice: Voice) {
   if (task.phase === "yourTurn") {
     return "Do this step yourself. Sky-Dev sees when it is done, and shows the next one.";
   }
-  if (task.phase === "paused") {
-    return task.continuesAlone
-      ? "Paused while you use the computer."
-      : "Paused. Say “continue”, or click the agent.";
-  }
+  if (task.phase === "paused") return whyPaused(task, voice);
   return task.question ? "Waiting for you." : task.activity;
 }
 
 interface Props {
   /** A guide or a preview. */
   task: Task;
+  voice: Voice;
   /**
    * The step stands beside what it is about. While the user works in their app,
    * the card covers as little of it as it can.
@@ -33,7 +30,7 @@ interface Props {
 }
 
 /** A guide or a preview, with its steps. */
-export function Progress({ task, folded, onTouch, onPutAway, onTryAgain }: Props) {
+export function Progress({ task, voice, folded, onTouch, onPutAway, onTryAgain }: Props) {
   const list = useRef<HTMLOListElement>(null);
   const [picked, setPicked] = useState<boolean | null>(null);
   // In a preview, the steps are what it is about.
@@ -96,7 +93,7 @@ export function Progress({ task, folded, onTouch, onPutAway, onTryAgain }: Props
       )}
       {!folded && (
         <p role="status" className={`mt-1 empty:hidden ${muted}`}>
-          {task.result ? null : status(task)}
+          {task.result ? null : status(task, voice)}
         </p>
       )}
       {guides && !folded && <GuideStep task={task} />}

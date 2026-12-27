@@ -109,6 +109,32 @@ fn go_to(folder: &str) -> Vec<Script> {
     }
 }
 
+/// On the desktop, Windows says of the list and of the entry in it that they have the
+/// keyboard.
+#[cfg(windows)]
+fn on_the_desktop() -> Task {
+    let desktop = Path::new(&std::env::var_os("USERPROFILE").unwrap()).join("Desktop");
+    fs::create_dir_all(&desktop).unwrap();
+    let plan = desktop.join("Old plan.txt");
+    fs::write(&plan, "Paris").unwrap();
+    Task {
+        asks: 1,
+        ..task(
+            "Delete a file on the desktop with permission",
+            vec![
+                keys("win+d"),
+                wait(1.5),
+                click("list item/Old plan*"),
+                keys("delete"),
+                wait(1.0),
+                keys("win+d"),
+                done(),
+            ],
+            Box::new(move |_| expect(eventually(|| !plan.exists()), "it is still there")),
+        )
+    }
+}
+
 pub fn all(folder: &Path) -> Vec<Task> {
     let work = folder.join("files");
     // Left over from the last run.
@@ -160,6 +186,7 @@ pub fn all(folder: &Path) -> Vec<Task> {
         keys("enter"),
         done(),
     ]);
+    let delete = if MAC { "cmd+backspace" } else { "delete" };
     let rename = vec![
         if MAC { keys("enter") } else { keys("f2") },
         wait(0.5),
@@ -332,6 +359,22 @@ pub fn all(folder: &Path) -> Vec<Task> {
             let renamed = work.join("Holidays 2027");
             Box::new(move |_| expect(eventually(|| renamed.is_dir()), "it has another name"))
         }),
+        Task {
+            asks: 1,
+            ..task(
+                "Delete the folder with permission",
+                vec![
+                    click("list item/Holidays*"),
+                    keys(delete),
+                    wait(1.0),
+                    done(),
+                ],
+                {
+                    let folder = work.join("Holidays 2027");
+                    Box::new(move |_| expect(eventually(|| !folder.exists()), "it is still there"))
+                },
+            )
+        },
         task(
             "Read to the end of a page",
             vec![
@@ -433,5 +476,7 @@ pub fn all(folder: &Path) -> Vec<Task> {
                 }),
             )
         },
+        #[cfg(windows)]
+        on_the_desktop(),
     ]
 }

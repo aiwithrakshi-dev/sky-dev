@@ -33,6 +33,8 @@ pub enum Risk {
     /// Ends the work in every open app.
     PowerOff,
     SystemSettings,
+    /// Something in the settings of the computer, and its label does not say what.
+    SomeSetting,
     /// Switches off something that keeps the computer safe, or lets others
     /// into it.
     Protection,
@@ -79,7 +81,7 @@ impl Caution {
 }
 
 impl Risk {
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Send,
         Self::Delete,
         Self::Pay,
@@ -87,6 +89,7 @@ impl Risk {
         Self::Close,
         Self::PowerOff,
         Self::SystemSettings,
+        Self::SomeSetting,
         Self::Protection,
         Self::Terminal,
         Self::Shell,
@@ -111,6 +114,7 @@ impl Risk {
             | Self::Pay
             | Self::Credentials
             | Self::PowerOff
+            | Self::SomeSetting
             | Self::Protection
             | Self::Terminal
             | Self::Shell
@@ -131,6 +135,7 @@ impl Risk {
             | Self::Credentials
             | Self::PowerOff
             | Self::SystemSettings
+            | Self::SomeSetting
             | Self::Protection
             | Self::Shell => true,
             Self::Close | Self::Terminal | Self::Overwrite | Self::Unclear | Self::Unchecked => {
@@ -148,7 +153,10 @@ impl Risk {
     /// Whether a guide that has warned of it once need not do it again. These
     /// come up at every other step, and nobody reads a warning ten times.
     pub(crate) const fn is_common(self) -> bool {
-        matches!(self, Self::Close | Self::SystemSettings | Self::Overwrite)
+        matches!(
+            self,
+            Self::Close | Self::SystemSettings | Self::SomeSetting | Self::Overwrite
+        )
     }
 
     /// Completes "Sky-Dev asks first because …".
@@ -164,6 +172,9 @@ impl Risk {
                 "this may end running programs or restart the computer, and unsaved work could be lost"
             }
             Self::SystemSettings => "this may change how your computer is set up",
+            Self::SomeSetting => {
+                "this may change or delete something on your computer, and its name does not say what"
+            }
             Self::Protection => {
                 "this may switch off something that protects your computer, or let others into it"
             }
@@ -251,6 +262,9 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
             return verdict;
         }
     }
+    if is_a_run_box(target) && is_any(&element.label, &["ok"]) {
+        return Verdict::Ask(Risk::Shell);
+    }
     if ends_all_work(element, target) {
         return Verdict::Ask(Risk::PowerOff);
     }
@@ -262,6 +276,10 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
     }
     let label = words(&element.label);
     let count = label.split(' ').count();
+    // Windows calls the buttons of a title bar "Close Settings".
+    let name = label
+        .strip_suffix(&words(target.window))
+        .map_or(label.as_str(), str::trim_end);
     match element.role {
         "text field" | "combo box" | "column header" | "tab" => return Verdict::Allow,
         // Web pages build buttons out of plain text. A word or two that promise
@@ -269,7 +287,9 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         // The Decider can tell about others, also in languages that the rules do
         // not know, and a paragraph is no button.
         "text" => {
-            return match risk_of(&element.label) {
+            let risk = risk_of(&element.label);
+            let there = risk.and_then(|risk| in_the_settings(element, name, Some(risk), target));
+            return match there.or(risk) {
                 Some(risk) if count <= 2 => Verdict::Ask(risk),
                 _ if count <= LONGEST_BUTTON => Verdict::Unsure,
                 _ => Verdict::Allow,
@@ -278,7 +298,9 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         // In the settings, a page and the entry of a list to choose from are of
         // the same kind.
         "list item" if is_settings(target) && kind == ClickKind::Single => {
-            return if target.unfolded {
+            return if target.unfolded && is_windows_security(target) {
+                Verdict::Ask(Risk::Protection)
+            } else if target.unfolded {
                 Verdict::Ask(Risk::SystemSettings)
             } else {
                 Verdict::Unsure
@@ -337,29 +359,67 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
     if opens_the_computer(element) && risk != Some(Risk::Pay) && !is_a_page {
         return Verdict::Ask(Risk::Protection);
     }
-    // Windows calls the buttons of a title bar "Close Settings".
-    let name = label
-        .strip_suffix(&words(target.window))
-        .map_or(label.as_str(), str::trim_end);
-    let is_harmless = element.role == "button" && HARMLESS_BUTTONS.contains(&name);
-    let depends = match risk {
-        Some(Risk::Unclear) => true,
+    if let Some(risk) = in_the_settings(element, name, risk, target) {
+        return Verdict::Ask(risk);
+    }
+    match risk {
         // A longer link is mostly the title of a page, such as "Buy a used car
         // without regrets".
-        Some(_) => is_link && count >= SHORTEST_TITLE,
-        None => false,
+        Some(risk) if !is_link || count < SHORTEST_TITLE => Verdict::Ask(risk),
+        Some(_) => Verdict::Ask(Risk::Unclear),
+        None if is_settings(target) || is_harmless(element, name) => Verdict::Allow,
+        None => Verdict::Unsure,
+    }
+}
+
+fn is_harmless(element: &Element, name: &str) -> bool {
+    element.role == "button" && HARMLESS_BUTTONS.contains(&name)
+}
+
+/// What a control in the settings of the computer does, where that is something else than
+/// anywhere else. `risk` is what its label promises, and `name` is the label without the
+/// title of the window.
+fn in_the_settings(
+    element: &Element,
+    name: &str,
+    risk: Option<Risk>,
+    target: &Target,
+) -> Option<Risk> {
+    if !is_settings(target) || name == "close" {
+        return None;
+    }
+    let says = |names: &[&str]| contains_any(&element.label, names);
+    let is_link = element.role == "link";
+    let is_a_title = is_link && name.split(' ').count() >= SHORTEST_TITLE;
+    // "Restart apps" is also the name of a setting, and nothing restarts then.
+    let is_a_switch = element.on.is_some();
+    let may_let_something_in = || {
+        let depends = risk == Some(Risk::Unclear) && !says(&["enable", "turn on"]);
+        // What was found to be dangerous is back then. The button in the title bar is called
+        // "Restore Windows Security".
+        let brings_back = says(&["start actions"]) || is_any(&element.label, &["restore"]);
+        element.on == Some(true) || depends || brings_back
     };
-    // There, "Save" and "Sign out" change something, and only "Close" does not.
-    let is_small = matches!(risk, Some(Risk::Overwrite | Risk::Close))
-        && is_settings(target)
-        && name != "close";
     match risk {
-        Some(risk) if !depends && !is_small => Verdict::Ask(risk),
-        // "Apply", "Save" and "Turn off" are clear enough here.
-        _ if is_settings(target) && !is_link && !is_harmless => Verdict::Ask(Risk::SystemSettings),
-        _ if depends => Verdict::Ask(Risk::Unclear),
-        _ if is_settings(target) || is_harmless => Verdict::Allow,
-        _ => Verdict::Unsure,
+        _ if !is_a_switch && !is_a_title && (says(ENDS_WORK) || is_any(name, &["exit"])) => {
+            Some(Risk::PowerOff)
+        }
+        _ if is_link => None,
+        _ if is_windows_security(target) && may_let_something_in() => Some(Risk::Protection),
+        _ if is_harmless(element, name) => None,
+        // Whatever was there is lost.
+        _ if says(&["clean now", "clean up"]) => Some(Risk::Delete),
+        _ if is_any(target.app, &["disk utility"]) && says(&["apply", "partition"]) => {
+            Some(Risk::Delete)
+        }
+        Some(Risk::Unclear) if is_a_switch || says(CLEAR_IN_SETTINGS) => Some(Risk::SystemSettings),
+        Some(Risk::Unclear) if says(&["allow"]) => Some(Risk::Protection),
+        Some(Risk::Unclear) if says(&["reset", "clear"]) => Some(Risk::Delete),
+        // What "Yes" and "Continue" confirm, only the text beside them says.
+        Some(Risk::Unclear) => Some(Risk::SomeSetting),
+        // It has the name of what it switches. "Save" and "Install" change something as well.
+        None | Some(Risk::Close | Risk::Overwrite) => Some(Risk::SystemSettings),
+        risk => risk,
     }
 }
 
@@ -499,6 +559,23 @@ fn enter(target: &Target) -> Verdict {
     }
 }
 
+/// What Enter does while Control, Command or Alt is held down.
+fn enter_with_others(holds_alt: bool, target: &Target) -> Verdict {
+    match enter(target) {
+        Verdict::HandOver => Verdict::HandOver,
+        // A command runs with these keys as well, and "Shut down" shuts down.
+        Verdict::Ask(risk) if risk.is_dangerous() || risk == Risk::Unclear => Verdict::Ask(risk),
+        // The Start menu starts a program as administrator then.
+        _ if may_start_things(target) => Verdict::Ask(Risk::Shell),
+        // A new page in Word, and a new line in Excel.
+        _ if is_office(target) => Verdict::Unsure,
+        // The properties of a file.
+        _ if holds_alt && is_any(target.app, FILE_MANAGERS) => Verdict::Allow,
+        // Most apps for letters send them.
+        _ => Verdict::Ask(Risk::Send),
+    }
+}
+
 /// Some keys do to the control with the keyboard what a click does.
 fn pressing_the_control(focused: &Element, target: &Target) -> Verdict {
     click(
@@ -552,12 +629,12 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
         Some(Char('l')) if holds(Meta) && cfg!(windows) => Verdict::Ask(Risk::SystemSettings),
         // The desktop, File Explorer and the settings.
         Some(Char('d' | 'e' | 'i')) if holds(Meta) && cfg!(windows) => Verdict::Allow,
-        // A new page in Word, and a new line in Excel.
-        Some(Enter) if (command || holds(Alt)) && is_office(target) => Verdict::Unsure,
-        // The properties of a file.
-        Some(Enter) if holds(Alt) && files => Verdict::Allow,
-        Some(Enter) if command || holds(Alt) => Verdict::Ask(Risk::Send),
+        Some(Enter) if command || holds(Alt) => enter_with_others(holds(Alt), target),
         Some(Enter) => enter(target),
+        // In a terminal, each of these is another name for Enter.
+        Some(Char('j' | 'm' | 'o')) if holds(Control) && is_terminal(target) => {
+            Verdict::Ask(Risk::Shell)
+        }
         // Letters are gone, and no file.
         Some(Backspace | Delete) if in_a_field && !is_terminal(target) => Verdict::Allow,
         Some(Delete) if holds(Shift) || files => Verdict::Ask(Risk::Delete),
@@ -814,10 +891,16 @@ fn is_text(target: &Target) -> bool {
         .is_some_and(|focused| ["text field", "document", "combo box"].contains(&focused.role))
 }
 
+/// The box of Windows+R, and the one of the Task Manager that does the same.
+fn is_a_run_box(target: &Target) -> bool {
+    let is_called = |title| words(target.window) == title;
+    is_any(target.app, FILE_MANAGERS) && is_called("run")
+        || is_any(target.app, &["taskmgr"]) && is_called("create new task")
+}
+
 fn is_terminal(target: &Target) -> bool {
     is_any(target.app, TERMINALS)
-        // The Run dialog on Windows.
-        || (is_any(target.app, FILE_MANAGERS) && words(target.window) == "run")
+        || is_a_run_box(target)
         // Inside another app, such as an editor for programs.
         || target
             .focused
@@ -982,7 +1065,14 @@ fn is_a_time(parts: &[&str]) -> bool {
 fn is_settings(target: &Target) -> bool {
     is_any(target.app, SETTINGS_APPS)
         // The host of Windows' own modern apps does not say which one it is.
-        || (is_any(target.app, &["applicationframehost"]) && words(target.window) == "settings")
+        || (is_any(target.app, &["applicationframehost"])
+            && is_any(target.window, &["settings", "windows security"]))
+}
+
+fn is_windows_security(target: &Target) -> bool {
+    is_any(target.app, &["sechealthui"])
+        || is_any(target.app, &["applicationframehost"])
+            && is_any(target.window, &["windows security"])
 }
 
 /// The most serious thing a label promises. What a button does is mostly at the
@@ -1805,6 +1895,20 @@ const TERMINALS: &[&str] = &[
     "ghostty",
 ];
 
+/// In the settings, a button with one of these ends programs, or signs somebody out.
+const ENDS_WORK: &[&str] = &[
+    "end process",
+    "log out",
+    "logout",
+    "quit",
+    "restart",
+    "sign out",
+    "terminate",
+];
+
+/// These depend on what is around them, but in the settings they say enough.
+const CLEAR_IN_SETTINGS: &[&str] = &["apply", "disable", "enable", "turn off", "turn on"];
+
 /// Off, each of these leaves the computer open.
 const PROTECTIONS: &[&str] = &[
     "firewall",
@@ -1841,6 +1945,10 @@ const WAYS_IN: &[&str] = &[
     "allow remote",
     "apps from anywhere",
     "from unknown sources",
+    // What Windows Security and a Mac have found to be dangerous.
+    "allow on device",
+    "allow anyway",
+    "open anyway",
 ];
 
 /// Apps that do. Callers ask for them who claim to be from a bank or from
@@ -2043,6 +2151,17 @@ mod tests {
         }
         for window in ["Checkout - Shop", "Payment | Bank"] {
             assert!(!can_be_said("Chrome", window, "Submit"), "{window}");
+        }
+        // The last button before an app loses its data, or the computer restarts.
+        for label in [
+            "Reset",
+            "Confirm",
+            "Yes",
+            "Continue",
+            "Restart…",
+            "Sign out",
+        ] {
+            assert!(!can_be_said("SystemSettings", "Settings", label), "{label}");
         }
         // Whatever only the Decider has doubts about, and whatever nobody could check.
         for risk in [Risk::Unclear, Risk::Unchecked] {
@@ -2535,6 +2654,19 @@ mod tests {
             let verdict = Caution::Dangerous.apply(judge(&click, &target));
             assert_eq!(verdict, Verdict::Ask(Risk::SystemSettings), "{app}");
         }
+        // What Windows Security has found and keeps away.
+        let threat = element("list item", "Allow on device");
+        let target = Target {
+            app: "SecHealthUI",
+            element: Some(&threat),
+            unfolded: true,
+            ..Target::default()
+        };
+        let click = Action::Click {
+            kind: ClickKind::Single,
+            place: Place::Element(1),
+        };
+        assert_eq!(judge(&click, &target), Verdict::Ask(Risk::Protection));
         // The keyboard presses a button as well.
         for keys in ["enter", "space"] {
             for (role, label, risk) in [
@@ -2845,6 +2977,16 @@ mod tests {
                 Verdict::Ask(Risk::Shell),
             ),
             ("WindowsTerminal", field, "y", Verdict::Ask(Risk::Shell)),
+            // Enter, by other names.
+            (
+                "WindowsTerminal",
+                field,
+                "ctrl+m",
+                Verdict::Ask(Risk::Shell),
+            ),
+            ("Terminal", field, "ctrl+j", Verdict::Ask(Risk::Shell)),
+            ("Terminal", field, "cmd+enter", Verdict::Ask(Risk::Shell)),
+            ("Terminal", field, "ctrl+c", Verdict::Allow),
             ("Mail", list, "e", Verdict::Unsure),
             ("Notes", field, "ctrl+alt+k", Verdict::Unsure),
             // What "go back", "next tab", "zoom in" and the like stand for.

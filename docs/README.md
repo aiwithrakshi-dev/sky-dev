@@ -137,6 +137,9 @@ clearly**.
 
 - As long as it sleeps, it listens for this name and for nothing else, on your computer.
 - You can say what you want in the same breath: "Hey Jarvis, open my mail".
+- Many words sound like a short name. So say "Hey" before a name such as "Neha" also while
+  Sky-Dev works, most of all if you have typed the name in English letters and speak Hindi or
+  Kannada.
 - It cannot tell your voice from another one. [SECURITY](SECURITY.md) says what follows from
   that.
 - If you turn off **Open when I say its name**, the microphone is off while it sleeps.
@@ -227,7 +230,8 @@ that on top.
 - Deleting, paying, signing in, running a command, and switching off the computer or
   something that protects it always need a click. So does a step of which nobody can say what
   it does. The card shows no digits then.
-- "No" always works, without digits.
+- "No" always works, without digits. With its name before it, you can also say what you want
+  instead: "Jarvis, not Ana, Bob".
 
 Sky-Dev never types passwords or codes. When one is needed, it asks you to enter it in the
 app. After that, say "done" or press **I have done it**.

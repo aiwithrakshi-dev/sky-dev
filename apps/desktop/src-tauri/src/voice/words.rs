@@ -3,7 +3,7 @@
 //! do. While a task runs that needs more care: a microphone also hears the
 //! people and the screens around it.
 
-use sky_core::{ClickKind, Direction, Place, Step};
+use sky_core::{ClickKind, Direction, Place, Step, digit_named};
 use sky_platform::{Key, parse_keys};
 
 use crate::{agent::Situation, preferences::ModeName};
@@ -356,6 +356,62 @@ const CONDITIONS: &[&str] = &[
     "अगर",
     "जब",
     "यदि",
+];
+/// Whoever names a short time wants it to wait, and not to stop: "एक मिनट रुकिए".
+const MOMENTS: &[&str] = &[
+    "देर",
+    "पल",
+    "मिनट",
+    "सेकंड",
+    "सेकेंड",
+    "ಕ್ಷಣ",
+    "ನಿಮಿಷ",
+    "ಸೆಕೆಂಡ್",
+    "ಹೊತ್ತು",
+];
+/// By itself, only a moment as short as this: "पाँच मिनट" is for a timer.
+const ONE_OR_TWO: &[&str] = &["1", "2", "१", "२", "೧", "೨", "एक", "दो", "ಒಂದು", "ಎರಡು"];
+/// "A little" makes a wait of "stand still". With "stop it" it is only polite: "ज़रा रोको".
+const A_LITTLE: &[&str] = &["swalpa", "thoda", "zara", "ज़रा", "थोड़ा", "थोड़ी", "ಸ್ವಲ್ಪ"];
+const STAND_STILL: &[&str] = &[
+    "nillu",
+    "ruk",
+    "rukiye",
+    "ruko",
+    "रुक",
+    "रुकिए",
+    "रुको",
+    "ನಿಲ್ಲಿ",
+    "ನಿಲ್ಲು",
+];
+/// "Cancel it", "that's enough" and "that's all" end a task, but they also answer "Shall I
+/// keep it?" and "Anything else?" So does one of the [`MOMENTS`], if it asks for how long.
+const ALSO_ANSWERS: &[&str] = &[
+    "abort",
+    "all",
+    "bas",
+    "cancel",
+    "close",
+    "dismiss",
+    "enough",
+    "exit",
+    "quit",
+    "saaku",
+    "saku",
+    "कैंसल",
+    "कैंसिल",
+    "काफी",
+    "क्लोज",
+    "बस",
+    "बहुत",
+    "रद्द",
+    "ಕ್ಯಾನ್ಸಲ್",
+    "ಕ್ಲೋಸ್",
+    "ಮುಚ್ಚಿ",
+    "ಮುಚ್ಚು",
+    "ರದ್ದು",
+    "ಸಾಕು",
+    "ಹೋಗು",
 ];
 /// Where one thing that somebody says ends and the next one begins.
 pub(super) const BETWEEN_PIECES: [char; 11] =
@@ -920,6 +976,9 @@ impl Action {
     #[must_use]
     pub fn answering(self, text: &str) -> Self {
         match self {
+            Self::Stop | Self::Pause | Self::Close if may_be_an_answer(text) => {
+                Self::Tell(text.trim().to_owned())
+            }
             // Nothing goes wrong while it waits, and a letter may have a "stop" in it.
             Self::Stop if command_in(text) != Some(Command::Stop) => {
                 Self::Tell(text.trim().to_owned())
@@ -1071,6 +1130,9 @@ fn command(all: &[Word<'_>], plain: &[&str]) -> Option<Command> {
     let is_repeated = plain.len() > 1 && plain.iter().all(|word| word == first);
     let words = if is_repeated { &plain[..1] } else { plain };
     let is_short = |longest| is_repeated || all.len() <= longest;
+    if is_short(LONGEST_INDIAN_COMMAND) && is_a_wait(all) {
+        return Some(Command::Pause);
+    }
     if !first.is_ascii() && is_short(LONGEST_INDIAN_COMMAND) {
         // "आप करो" is "you do it", and "आप?" is only "you?".
         let says_do = || all.iter().any(|word| is_in(DOES, &word.plain));
@@ -1134,11 +1196,58 @@ fn command(all: &[Word<'_>], plain: &[&str]) -> Option<Command> {
     })
 }
 
+/// Whether somebody only wants it to wait for a moment, in Hindi or Kannada and in whatever
+/// form: "ज़रा रुकिए", "रुको ज़रा", "1 मिनट रुको".
+fn is_a_wait(all: &[Word<'_>]) -> bool {
+    let has = |list: &[&str]| all.iter().any(|word| is_in(list, &word.plain));
+    let names_a_time = has(MOMENTS);
+    if !names_a_time && !has(A_LITTLE) {
+        return false;
+    }
+    let is_a_number =
+        |word: &str| digit_named(word).is_some() || word.chars().all(char::is_numeric);
+    let says_how_long = |word: &str| {
+        is_in(MOMENTS, word) || is_in(A_LITTLE, word) || names_a_time && is_a_number(word)
+    };
+    let mut rest: Vec<&str> = all.iter().map(|word| word.plain.as_str()).collect();
+    rest.retain(|word| !says_how_long(word));
+    let ends = matches!(
+        command_in(&rest.join(" ")),
+        Some(Command::Stop | Command::Pause)
+    );
+    let stops_it = |word: &Word<'_>| is_in(STOPS, &word.plain) && !is_in(STAND_STILL, &word.plain);
+    if names_a_time {
+        ends || rest.iter().all(|word| is_filler(word)) && has(ONE_OR_TWO)
+    } else {
+        ends && has(STAND_STILL) && !all.iter().any(stops_it)
+    }
+}
+
+/// Whether something that ends or pauses a task may as well be the answer to a question of
+/// Sky-Dev. "Enough, stop!" leaves no doubt.
+fn may_be_an_answer(text: &str) -> bool {
+    let is_an_answer =
+        |word: &Word<'_>| is_in(ALSO_ANSWERS, &word.plain) || is_in(MOMENTS, &word.plain);
+    let ends = |word: &Word<'_>| {
+        let command = command_in(&word.plain);
+        matches!(command, Some(Command::Stop | Command::Pause))
+    };
+    let is_clear =
+        |word: &Word<'_>| !is_an_answer(word) && (is_in(STOPS, &word.plain) || ends(word));
+    let all = words(text);
+    all.iter().any(is_an_answer) && !all.iter().any(is_clear)
+}
+
 /// The command that somebody cries out, with more words around it than one needs: "No, no,
 /// stop it!" One stop too many costs nothing, and one that is missed can cost a lot.
 fn cried_out(text: &str, all: &[Word<'_>]) -> Option<Command> {
     if calls_to_stop(text) && all.iter().all(belongs_to_a_stop) {
-        return Some(Command::Stop);
+        // "No, wait a little!"
+        return Some(if is_a_wait(all) {
+            Command::Pause
+        } else {
+            Command::Stop
+        });
     }
     // "No, turn it off!" and "No, wait!"
     let mut rest = words(text);
@@ -1229,6 +1338,12 @@ pub fn understand(text: &str, now: &Now) -> Said {
     // Nobody cries out if nothing goes on.
     let cried_out = || cried_out(text, &all).filter(|_| now.busy);
     match command(&all, &plain).or_else(cried_out) {
+        // Sky-Dev has just asked "Shall I cancel it?"
+        Some(Command::Stop | Command::Pause)
+            if now.asked && !now.busy && may_be_an_answer(text) =>
+        {
+            return request(None);
+        }
         Some(Command::Stop) => return Said::Stop,
         Some(Command::TurnOff) if now.busy => return Said::Stop,
         // These are the answer to "shall I turn it off?" and "shall I open it?"
@@ -1873,6 +1988,60 @@ mod tests {
         }
     }
 
+    /// However politely somebody says it, the task goes on later.
+    #[test]
+    fn to_wait_a_little_is_not_to_stop() {
+        for text in [
+            "ज़रा रुको।",
+            "ज़रा रुकिए।",
+            "थोड़ा रुकिए।",
+            "रुको ज़रा।",
+            "प्लीज़, ज़रा रुक जाइए।",
+            "अरे ज़रा रुको यार!",
+            "नहीं, ज़रा रुकिए!",
+            "थोड़ी देर रुको।",
+            "एक मिनट।",
+            "एक मिनट रुकिए।",
+            "एक मिनट ठहरिए।",
+            "1 मिनट रुको।",
+            "रुकिए, एक मिनट।",
+            "बस एक मिनट!",
+            "दो मिनट।",
+            "पाँच मिनट रुको।",
+            "ಸ್ವಲ್ಪ ನಿಲ್ಲು.",
+            "ಸ್ವಲ್ಪ ನಿಲ್ಲಿ.",
+            "ಸ್ವಲ್ಪ ಹೊತ್ತು ಇರಿ.",
+            "ಒಂದು ನಿಮಿಷ ಇರಿ.",
+            "ಒಂದು ನಿಮಿಷ ತಡೀರಿ.",
+            "ತಡಿ, ಒಂದು ನಿಮಿಷ.",
+            "Zara ruko.",
+        ] {
+            assert_eq!(understand(text, &busy()), Said::Pause, "{text}");
+        }
+        // "Please stop it" and "be quiet for a while" are polite as well.
+        for text in [
+            "ज़रा रोको!",
+            "ज़रा रोकिए।",
+            "ज़रा चुप रहो।",
+            "ज़रा रुको, stop!",
+            "ಸ್ವಲ್ಪ ನಿಲ್ಲಿಸು.",
+        ] {
+            assert_eq!(understand(text, &busy()), Said::Stop, "{text}");
+        }
+        // These are about something else, or say not to.
+        for text in [
+            "पाँच मिनट।",
+            "थोड़ी देर।",
+            "देर हो गई।",
+            "एक मिनट में भेज दो।",
+            "5 मिनट बाद रुको।",
+            "ज़रा रुको नहीं।",
+            "ಐದು ನಿಮಿಷ.",
+        ] {
+            assert_eq!(understand(text, &busy()), request(text), "{text}");
+        }
+    }
+
     #[test]
     fn the_same_words_exist_in_hindi_and_kannada() {
         let guides = Now {
@@ -2057,6 +2226,29 @@ mod tests {
         // "Shall I turn it off?", "Shall I open it or save it?"
         for text in ["Turn it off.", "बंद करो", "Open.", "Open up.", "खोलो"] {
             assert_eq!(understand(text, &asked), request(text), "{text}");
+        }
+        // "Shall I cancel it?", "Is that enough?", "For how long?" While it still speaks or
+        // works, the same words end that.
+        let still_speaks = Now {
+            busy: true,
+            ..asked.clone()
+        };
+        for (text, said) in [
+            ("Cancel it.", Said::Stop),
+            ("That's enough, thanks.", Said::Stop),
+            ("कैंसिल कर दो।", Said::Stop),
+            ("बस।", Said::Stop),
+            ("ಸಾಕು.", Said::Stop),
+            ("एक मिनट।", Said::Pause),
+        ] {
+            assert!(
+                matches!(understand(text, &asked), Said::Request { step: None, .. }),
+                "{text}"
+            );
+            assert_eq!(understand(text, &still_speaks), said, "{text}");
+        }
+        for text in ["Stop.", "Stop it!", "रुको", "ನಿಲ್ಲಿಸು"] {
+            assert_eq!(understand(text, &asked), Said::Stop, "{text}");
         }
         for text in ["Okay.", "Okay, now.", "ठीक है।", "ಸರಿ."] {
             assert_eq!(understand(text, &asked), request(text), "{text}");
@@ -2606,6 +2798,11 @@ mod tests {
                 Action::Tell("Tell him: stop, that is my chair.".to_owned()),
             ),
             ("Turn it off.", Action::Tell("Turn it off.".to_owned())),
+            ("Enough, stop!", Action::Stop),
+            ("बस, रुको!", Action::Stop),
+            ("ಸಾಕು, ನಿಲ್ಲಿಸು!", Action::Stop),
+            ("ज़रा रुकिए।", Action::Pause),
+            ("एक मिनट रुको।", Action::Pause),
             ("…", Action::Ignore(Why::Nothing)),
             // Speech models write this when there was only noise.
             ("Thank you.", Action::Ignore(Why::Nothing)),
@@ -2614,6 +2811,46 @@ mod tests {
         ] {
             let decided = decide(Situation::Working, understand(text, &busy()), false);
             assert_eq!(decided.answering(text), action, "{text}");
+        }
+        // "Shall I move the call or cancel it?", "Anything else?", "For how long?" Whoever
+        // answers does not want the task to end. At any other time, these do that.
+        for text in [
+            "Cancel it.",
+            "No, cancel that!",
+            "Abort.",
+            "That's enough.",
+            "बस।",
+            "नहीं, बस।",
+            "इतना काफी है।",
+            "बहुत हो गया।",
+            "कैंसिल कर दो।",
+            "रद्द कर दीजिए।",
+            "एक मिनट।",
+            "ಸಾಕು.",
+            "ಇಲ್ಲ, ಸಾಕು.",
+            "ರದ್ದು ಮಾಡಿ.",
+            "ಒಂದು ನಿಮಿಷ.",
+            // With the talk key, these would close it at any other time.
+            "Okay, that's all, thanks.",
+            "Close.",
+            "ಮುಚ್ಚು",
+        ] {
+            let decided = decide(Situation::Working, understand(text, &busy()), true);
+            assert!(
+                matches!(decided, Action::Stop | Action::Pause | Action::Close),
+                "{text}: {decided:?}"
+            );
+            assert_eq!(decided.answering(text), Action::Tell(text.to_owned()));
+        }
+        for text in [
+            "Bye.",
+            "Go to sleep.",
+            "Stop listening.",
+            "बंद हो जाओ।",
+            "ಬಾಯ್",
+        ] {
+            let decided = decide(Situation::Working, understand(text, &busy()), true);
+            assert_eq!(decided.answering(text), Action::Close, "{text}");
         }
     }
 

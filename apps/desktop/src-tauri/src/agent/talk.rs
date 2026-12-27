@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager};
 use tokio::time::sleep;
 
 use super::{
-    Current, Told, after_step,
+    Current, TO_HEAR_BY_ITSELF, Told, after_step,
     commands::{NO_REQUEST, checked_request},
     hears_esc, is_at_work, name, prepare, start, view,
 };
@@ -33,8 +33,9 @@ const FORGOTTEN_AFTER: Duration = Duration::from_secs(10 * 60);
 /// Somebody who reads out a code takes a breath in the middle of it, and Sky-Dev may have
 /// answered by then.
 const A_BREATH: Duration = Duration::from_secs(15);
-/// A task that has begun hears Esc by itself after a moment.
-const TO_HEAR_BY_ITSELF: Duration = Duration::from_secs(1);
+/// But they do not listen to that answer. Whoever does may have been asked for a second
+/// number.
+const AFTER_AN_ANSWER: Duration = Duration::from_secs(4);
 const SPENT: &str = "Your budget for today is used up. You can change it in Settings, under Usage.";
 
 /// What was said lately, and what is being answered right now.
@@ -94,10 +95,12 @@ impl Inner {
     /// Whether this is the rest of a code: "482", and after a breath "913". Each part by
     /// itself looks like nothing.
     fn completes_a_code(&mut self, said: &str, now: Instant) -> bool {
-        let is_fresh = |at: &Instant| now.saturating_duration_since(*at) < A_BREATH;
-        let refused = self.refused.take().filter(|(at, _)| is_fresh(at));
+        let since = |at: &Instant| now.saturating_duration_since(*at);
+        let refused = self.refused.take();
+        let refused = refused.filter(|(at, _)| since(at) < A_BREATH);
         let answers = self.now.as_ref().map(|now| now.said.clone());
-        let answered = self.before.back().filter(|(at, _)| is_fresh(at));
+        let answered = self.before.back();
+        let answered = answered.filter(|(at, _)| since(at) < AFTER_AN_ANSWER);
         let earlier = refused
             .map(|(_, parts)| parts)
             .or(answers)
@@ -435,5 +438,15 @@ mod tests {
         assert!(!inner.completes_a_code("Call that number.", start));
         assert!(inner.completes_a_code("913.", start));
         assert!(!inner.completes_a_code("913.", start + A_BREATH * 2));
+
+        // In a quiz, there is a question before each number.
+        inner.remember(
+            start,
+            Exchange {
+                said: "56.".to_owned(),
+                answered: "Right! What is 9 times 7?".to_owned(),
+            },
+        );
+        assert!(!inner.completes_a_code("63.", start + AFTER_AN_ANSWER));
     }
 }

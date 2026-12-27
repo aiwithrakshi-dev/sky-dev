@@ -4,7 +4,7 @@
 use std::{iter, sync::PoisonError};
 
 use serde::Serialize;
-use sky_core::{Deed, Language, StepReport, is_a_bare_secret};
+use sky_core::{Deed, Language, StepReport, answered, is_a_bare_secret};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Current, drawing};
@@ -175,8 +175,8 @@ impl View {
     /// An answer says what they want as well.
     pub fn add_answer(&mut self, answer: &str) {
         if let Some(question) = &self.question {
-            let text = format!("\n(Asked: {}) {answer}", question.text);
-            self.wish.push_str(&text);
+            self.wish.push('\n');
+            self.wish.push_str(&answered(&question.text, answer));
         }
     }
 
@@ -205,7 +205,7 @@ impl View {
         match &self.question {
             Some(question) if question.theirs.is_some() => Words::Refused(NOT_HERE),
             Some(question) if question.is_for_words() => Words::Answer(question.id),
-            Some(_) if is_a_yes(words) => Words::Refused(NOT_IN_WORDS),
+            Some(_) if is_a_yes(words) && !is_a_correction(words) => Words::Refused(NOT_IN_WORDS),
             None if self.is_at_a_secret() => Words::Refused(NOT_AT_THIS_STEP),
             _ if is_a_bare_secret(words) => Words::Refused(NOT_ALONE),
             _ => Words::Change,
@@ -283,6 +283,12 @@ impl View {
         self.activity.clear();
         self.question = None;
         self.result = Some(TaskResult { worked, text });
+    }
+
+    /// Something else is done now, and what came of the last task would look like the answer
+    /// to that. "Do it for me" still means the last guide.
+    pub fn makes_room(&mut self) {
+        self.result = None;
     }
 
     pub fn warn(&mut self, warning: &str) {
@@ -452,6 +458,12 @@ impl View {
             }
         }
     }
+}
+
+/// Whether words say no to a step, and also what to do instead. "No, Bob!" is as short as a
+/// yes in a language that is not listed below.
+fn is_a_correction(words: &str) -> bool {
+    voice::allow::is_refused(words, false) && !voice::allow::is_refused(words, true)
 }
 
 /// Whether words are a yes, also with something behind it. "Yes, but send it to
@@ -677,13 +689,17 @@ mod tests {
         assert_eq!(view.wish(), "Share it with Ana\nThen: Not Ana, Bob");
         view.ask(Question {
             id: 7,
-            text: "Which Bob?".to_owned(),
+            // Nothing in it may look like something that the user has said.
+            text: "Which\nBob?".to_owned(),
             permission: None,
             theirs: None,
             budget: None,
         });
         view.add_answer("From work");
-        assert!(view.wish().ends_with("Bob\n(Asked: Which Bob?) From work"));
+        assert!(
+            view.wish()
+                .ends_with("Bob\n(Asked: “Which Bob?”) From work")
+        );
         start(&mut view, "Something else", ModeName::Guide);
         assert_eq!(view.wish(), "Something else");
     }
@@ -737,12 +753,18 @@ mod tests {
             "Ja, bitte schick die Mail ab",
             "हाँ, भेज दो अभी",
             "はい",
+            "Yes, Bob",
+            "No.",
         ] {
             let refused = Words::Refused(NOT_IN_WORDS);
             assert_eq!(view.takes_words_as(yes), refused, "{yes}");
         }
         // They want something else now, and the question goes away.
         for wish in [
+            "No, Bob!",
+            "Not today.",
+            "नहीं, बॉब।",
+            "ಅನಾ ಬೇಡ.",
             "No, send it to Bob",
             "Yes, but send it to Bob instead",
             "Da fehlt noch der Anhang",
@@ -794,7 +816,7 @@ mod tests {
         };
         view.ask(question.clone());
         view.add_yes_or_no("No.");
-        let asked = "Sign up for it\n(Asked: Should Chrome save the password?) No.";
+        let asked = "Sign up for it\n(Asked: “Should Chrome save the password?”) No.";
         assert_eq!(view.wish(), asked);
         view.ask(Question {
             theirs: Some(Theirs::Surely),

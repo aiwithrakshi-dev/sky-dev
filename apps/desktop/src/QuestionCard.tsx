@@ -17,7 +17,7 @@ export function QuestionCard({ question, held, hasLine }: Props) {
   const reply = (button: Parameters<typeof answer>[1]) => () => void answer(question.id, button);
 
   // The card comes up without the keyboard. Screen readers say an alert all the same, but an
-  // alert dialog only to whoever is in it. What changes with every second stays outside.
+  // alert dialog only to whoever is in it. The seconds that go by are not part of it.
   if (question.permission) {
     const { reason, seconds, onlyShows, number } = question.permission;
     return (
@@ -40,7 +40,8 @@ export function QuestionCard({ question, held, hasLine }: Props) {
           )}
         </div>
         {number !== null && (
-          // Never read out by Sky-Dev itself: whoever says it has seen the question.
+          // Never read out by Sky-Dev itself: whoever says it has seen the question. It is
+          // outside of the alert, or a screen reader would tell it to the microphone.
           <p className="mt-2">
             To allow it with your voice, say yes and{" "}
             <strong className="rounded-md bg-neutral-200 px-2 py-0.5 text-base tracking-wide tabular-nums dark:bg-neutral-700">

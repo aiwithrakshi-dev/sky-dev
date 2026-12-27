@@ -174,6 +174,8 @@ pub struct VoiceView {
     speaking: bool,
     /// It works out what to answer.
     thinking: bool,
+    /// The computer is locked, so nobody can read anything.
+    locked: bool,
     /// What the user said last.
     heard: Option<String>,
     /// What Sky-Dev answers, also if nobody hears it.
@@ -193,6 +195,7 @@ impl fmt::Debug for VoiceView {
             .field("held", &self.held)
             .field("speaking", &self.speaking)
             .field("thinking", &self.thinking)
+            .field("locked", &self.locked)
             .finish_non_exhaustive()
     }
 }
@@ -810,6 +813,7 @@ impl Inner {
         self.view.held = self.key_down && self.open.is_some();
         self.view.speaking = self.speaking.is_some() && self.is_audible();
         self.view.thinking = self.thinking.is_some();
+        self.view.locked = self.is_locked;
         if self.view == self.shown {
             return;
         }
@@ -1477,6 +1481,8 @@ async fn understand_all(
 ) {
     let mut listener: Option<Listener> = None;
     let mut sent = VecDeque::new();
+    // When the user has pressed Esc twice.
+    let mut taken_back: Option<Instant> = None;
     while let Some(work) = queue.recv().await {
         if !with(&app, |inner| inner.turn == turn) {
             return;
@@ -1512,9 +1518,30 @@ async fn understand_all(
         let outcome = if own {
             tracing::info!("dropped what was heard while Sky-Dev spoke");
             Outcome::Done
+        } else if taken_back.is_some_and(|at| said.ended <= at) {
+            tracing::info!("dropped what was said before Esc");
+            Outcome::Done
         } else {
             let was_only_called = !held && with(&app, |inner| inner.was_only_called(last_sound));
-            understand(&app, listener, &cancel, &mut sent, &said, was_only_called).await
+            let cancel = cancel.child_token();
+            let understood = understand(&app, listener, &cancel, &mut sent, &said, was_only_called);
+            // It says that it is thinking from here on, and no task hears Esc yet.
+            let (watching, outcome) = if agent::situation(&app) == Situation::Idle {
+                tokio::join!(agent::hears_esc(&app, &cancel), understood)
+            } else {
+                (None, understood.await)
+            };
+            if cancel.is_cancelled() {
+                taken_back = Some(Instant::now());
+            }
+            // What begins now hears Esc by itself after a moment.
+            if watching.is_some() {
+                tauri::async_runtime::spawn(async move {
+                    sleep(agent::TO_HEAR_BY_ITSELF).await;
+                    drop(watching);
+                });
+            }
+            outcome
         };
         let mut answer = None;
         let going = during(&app, turn, |inner| {
@@ -1603,6 +1630,10 @@ async fn understand(
         }
     };
 
+    if cancel.is_cancelled() {
+        record(app, listener, transcript.usage, transcript.timing);
+        return Outcome::Done;
+    }
     let arrived = Instant::now();
     let is_own =
         |inner: &mut Inner| inner.has_said(&transcript.text, said.began, said.last_sound());
@@ -1796,14 +1827,15 @@ async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Ins
         Action::Ignore(Why::Nothing) => Outcome::Done,
         Action::Ignore(Why::Elsewhere) => hint(format!(
             "The step is in another app, and Sky-Dev waits until you are back. To go on from here, say “{}” first, or hold {} while you speak.",
-            short_name(app),
+            wake::to_call(&short_name(app)),
             shortcut(app)
         )),
         Action::Ignore(Why::NeedsName) => {
             if let Some(how) = agent::how_to_answer(app) {
                 return hint(how.to_owned());
             }
-            hint(language.say_my_name(&short_name(app)))
+            // Some names only count with a "hey" in the letters of another language.
+            hint(language.say_my_name(&wake::to_call(&short_name(app))))
         }
     }
 }

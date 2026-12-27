@@ -13,6 +13,7 @@ import {
   getPanelStatus,
   leaveLine,
   openSettings,
+  pauseTask,
   startTask,
   tellTask,
   type PanelStatus,
@@ -190,6 +191,8 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
   /** Why the line was there when the user has put it away. */
   const [notFor, setNotFor] = useState<string | null>(null);
   const [before, setBefore] = useState({ awake: false, running: false });
+  /** They were typing when the task began. */
+  const [cutsIn, setCutsIn] = useState(false);
   const hasKeyboard = useKeyboard();
   const page = useRef<HTMLElement>(null);
 
@@ -198,9 +201,11 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
   if (before.awake !== awake || before.running !== running) {
     setBefore({ awake, running });
     const begins = running && !before.running;
+    const hasText = text.trim() !== "";
     // The line makes room for a task, and closing the agent closes it as well. Whoever is
-    // typing keeps it, or the rest would go to the app. Their next letter holds the task.
-    if ((begins && text.trim() === "") || (before.awake && !awake)) setIsAsked(false);
+    // typing keeps it, or the rest would go to the app.
+    if ((begins && !hasText) || (before.awake && !awake)) setIsAsked(false);
+    setCutsIn(begins && hasText && hasKeyboard && task.mode === "control");
     if (begins) setPutAway(false);
     if (before.awake && !awake) {
       setSilenced(null);
@@ -208,7 +213,13 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
       if (!running) setPutAway(true);
     }
   }
-  // Each try begins without a problem, also one that fails a moment later.
+  // The first click of the task would take the keyboard away from them, before their next
+  // letter holds it.
+  useEffect(() => {
+    if (cutsIn) void pauseTask();
+  }, [cutsIn]);
+  // Each try begins without a problem, also one that fails a moment later. So it is over
+  // only when it hears them.
   const hears = voice.state !== "off" && voice.state !== "starting";
   if (hears && problem === null && silenced !== null) setSilenced(null);
 
@@ -294,7 +305,7 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
   const { shown, touch } = useCaptions(
     captionsOf(task, voice, setup.language),
     awake,
-    voice.speaking || isThinking,
+    voice.speaking || isThinking || voice.locked,
   );
 
   const send = (text: string) =>
@@ -322,12 +333,15 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
       return null;
     });
 
-  const isListed = hasSteps(task) && task.phase !== "idle" && !putAway;
+  // What came of it goes as soon as something else is done. Then its steps would look as if
+  // they were still to come.
+  const isListed = hasSteps(task) && (running || task.result !== null) && !putAway;
   // Nothing says that the pointer has left something that is gone.
   if (!isListed && isRead) setIsRead(false);
   // While it sleeps, nobody closes it to be rid of what a task has left. So that goes by
   // itself, as the captions do. In a preview, the steps are what it is about.
-  const isLeft = isListed && !isOpen && !running && !voice.speaking && !isRead && !hasKeyboard;
+  const isKept = voice.speaking || voice.locked || isRead || hasKeyboard;
+  const isLeft = isListed && !isOpen && !running && !isKept;
   const letters = [task.result?.text, ...(task.mode === "preview" ? task.steps.map(wordsOf) : [])];
   const time = readingTime(letters.join("").length);
   useEffect(() => {
@@ -356,9 +370,9 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
     // The card stands on the agent, so the newest is at the bottom. With very
     // large text, a small display may be too low for all of it. Then it scrolls,
     // from there on up. A scroll bar would flicker whenever the window grows,
-    // which is a moment after the page. So there is only one for whoever is asked
-    // for the permission: they are to know that there is more. It lies in the room
-    // for the shadow, and the card is as wide with it as without.
+    // which is a moment after the page. So only whoever is asked for the permission
+    // gets one, because they have to know that there is more. It lies in the room for
+    // the shadow, and the card stays as wide as it is.
     <main
       ref={page}
       tabIndex={-1}
@@ -399,6 +413,7 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
         {isListed && (
           <Progress
             task={task}
+            voice={voice}
             folded={running && task.mode === "guide" && !hasKeyboard && task.warning === null}
             onTouch={setIsRead}
             onPutAway={() => {

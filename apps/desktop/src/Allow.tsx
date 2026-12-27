@@ -26,9 +26,10 @@ const AFTERWARDS: Record<Caution, string> = {
 };
 
 /**
- * The one permission. Keep it in step with docs/PRIVACY.md. Who gets what always stands
- * here, and only the rest in the part that opens. It has to be short: on a laptop with 1920
- * x 1080 at 150 percent there is room for 480 units, and it needs 460 at most.
+ * The one permission. Keep it in step with docs/PRIVACY.md. Who gets what can be read at
+ * once, and only the rest is in the part that opens. It has to be short: a laptop with
+ * 1920 x 1080 at 150 percent has room for 480 units. It takes up to 460, and more only if
+ * something was typed before.
  */
 export function Allow({
   receivers,
@@ -42,13 +43,14 @@ export function Allow({
 }: Props) {
   return (
     <section aria-labelledby="allow">
-      {/* If the display is too low for the card, the question stays in sight, and the list
-          fades out under it. */}
+      {/* On a display that is too low for the card, the question stays in sight, and the
+          list fades out under it. */}
       <h2
         id="allow"
-        className="sticky top-0 -mt-3 bg-white pt-3 text-base font-semibold after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-linear-to-b after:from-white dark:bg-neutral-900 dark:after:from-neutral-900"
+        className="sticky -top-1 -mt-4 bg-white pt-4 text-base font-semibold after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-linear-to-b after:from-white dark:bg-neutral-900 dark:after:from-neutral-900"
       >
-        Allow Sky-Dev to use this computer?
+        {/* The card comes up without the keyboard, and a screen reader has to say so. */}
+        <span role="alert">Allow Sky-Dev to use this computer?</span>
       </h2>
       <ul className="mt-3 space-y-2">
         <Line title="See your screen while it works on a task" />

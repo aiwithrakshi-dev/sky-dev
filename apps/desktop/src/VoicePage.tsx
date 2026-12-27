@@ -136,7 +136,7 @@ function aboutName(status: VoiceStatus | null) {
   }
   const { name, shortName, call, hearsName } = status;
   const closes = `Say “Bye ${shortName}” to close it.`;
-  // While that is off, nobody listens for the name.
+  // While the switch below is off, nobody listens for the name.
   if (!hearsName) return closes;
   const opens = `Say “${call}” to open it, in any app. ${closes}`;
   return call === name ? opens : `${opens} “${name}” by itself works too, but not as surely.`;

@@ -18,12 +18,17 @@ const GREETINGS: &[&str] = &[
     "hello",
     "hey",
     "hi",
+    "namaskar",
+    "namaskara",
+    "namaste",
     "oh",
     "ok",
     "okay",
     "yo",
     "अरे",
     "ओके",
+    "नमस्कार",
+    "नमस्ते",
     "सुनो",
     "हाय",
     "हे",
@@ -32,13 +37,15 @@ const GREETINGS: &[&str] = &[
     "ಏ",
     "ಓಕೆ",
     "ಕೇಳು",
+    "ನಮಸ್ಕಾರ",
+    "ನಮಸ್ತೆ",
     "ಹಲೋ",
-    "ಹಾಯ",
+    "ಹಾಯ್",
     "ಹೇ",
 ];
-/// Of these, each also begins what is said to nobody: "अरे, मेरा फ़ोन कहाँ है?" and "Okay,
-/// any news?"
-const SAID_TO_NOBODY: &[&str] = &["oh", "ok", "okay", "अरे", "ओके", "सुनो", "ಓಕೆ", "ಕೇಳು"];
+/// Of these, each also begins sentences that call nobody: "अरे, मेरा फ़ोन कहाँ है?" and
+/// "Okay, any news?"
+const CALLS_NOBODY: &[&str] = &["oh", "ok", "okay", "अरे", "ओके", "सुनो", "ಓಕೆ", "ಕೇಳು"];
 /// A greeting has no more words than this.
 const MOST_GREETINGS: usize = 2;
 /// Names with fewer consonants have to sound alike, with every vowel: "Veda" is no video.
@@ -64,6 +71,7 @@ const EVERYDAY: &[&str] = &[
     "तुम",
     "मेरा",
     "सर",
+    "ಎಲ್ಲಿ",
     "ನೀನು",
     "ಸರ್",
 ];
@@ -149,9 +157,7 @@ impl<'a> Sentence<'a> {
         // "Hey Neha", and not "Hey, any news?"
         let is_greeted = from.checked_sub(1).is_some_and(|before| {
             let word = &self.words[before];
-            is_greeting(word)
-                && !is_in(SAID_TO_NOBODY, &word.plain)
-                && !self.has_a_mark(before, from)
+            is_greeting(word) && !is_in(CALLS_NOBODY, &word.plain) && !self.has_a_mark(before, from)
         });
         let is_everyday = said.iter().all(is_everyday);
         match likeness {
@@ -266,7 +272,7 @@ fn proper(name: &str) -> (Name, usize) {
 }
 
 fn is_greeting(word: &Word<'_>) -> bool {
-    GREETINGS.contains(&word.plain.as_str())
+    is_in(GREETINGS, &word.plain)
 }
 
 /// Whether a word is said all day, or means something to Sky-Dev itself.
@@ -296,7 +302,8 @@ fn sounds(word: &str) -> String {
         .to_lowercase()
         .chars()
         // These only say how the letters beside them are drawn.
-        .filter(|letter| !matches!(letter, '\u{200c}' | '\u{200d}'))
+        .filter(|letter| !matches!(letter, '\u{200c}' | '\u{200d}' | '\u{300}'..='\u{36f}'))
+        .map(without_marks)
         .collect();
     let mut sounds = String::new();
     for at in 0..letters.len() {
@@ -318,6 +325,23 @@ fn sounds(word: &str) -> String {
         }
     }
     sounds
+}
+
+/// "Zoë" is "Zoe", and "Śakti" is "Shakti".
+const fn without_marks(letter: char) -> char {
+    match letter {
+        'à'..='å' | 'ā' => 'a',
+        'ç' | 'ć' | 'č' => 'c',
+        'è'..='ë' | 'ē' | 'ę' | 'ě' => 'e',
+        'ì'..='ï' | 'ī' => 'i',
+        'ñ' | 'ń' => 'n',
+        'ò'..='ö' | 'ø' | 'ō' => 'o',
+        'ś' | 'ş' | 'š' | 'ṣ' => 's',
+        'ù'..='ü' | 'ū' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        letter => letter,
+    }
 }
 
 /// How a Latin letter sounds in its word. `last` is the sound before it.
@@ -514,6 +538,8 @@ mod tests {
             ("Rishi", ["Rishee", "ऋषि", "ಋಷಿ"]),
             ("Zara", ["Zarah", "ज़ारा", "ಜ಼ಾರಾ"]),
             ("Max", ["Maks", "मैक्स", "ಮ್ಯಾಕ್ಸ್"]),
+            ("Śakti", ["Shakti", "शक्ति", "ಶಕ್ತಿ"]),
+            ("Zoë", ["Zoe", "ज़ोई", "Zoe\u{308}"]),
         ] {
             for other in others {
                 assert!(
@@ -557,6 +583,10 @@ mod tests {
             ("Jar vis, stop", "Jarvis", true, "stop"),
             ("Hey Jarvis.", "Jarvis", true, ""),
             ("Okay, hey Nexus", "Nexus", true, ""),
+            ("Namaste Nexus, stop.", "Nexus", true, "stop."),
+            ("नमस्ते नेहा, मेल खोलो।", "Neha", true, "मेल खोलो।"),
+            ("ನಮಸ್ಕಾರ ನೇಹಾ, ಮೇಲ್ ತೆರೆ.", "Neha", true, "ಮೇಲ್ ತೆರೆ."),
+            ("ಹಾಯ್ ನೇಹಾ, ಮೇಲ್ ತೆರೆ.", "Neha", true, "ಮೇಲ್ ತೆರೆ."),
             ("जार्विस, मेल खोलो।", "Jarvis", true, "मेल खोलो।"),
             ("ಹೇ ಜಾರ್ವಿಸ್, ಮೇಲ್ ತೆರೆ.", "Jarvis", true, "ಮೇಲ್ ತೆರೆ."),
             ("ಬಾಯ್ ಜಾರ್ವಿಸ್", "Jarvis", true, "ಬಾಯ್"),
@@ -704,6 +734,7 @@ mod tests {
             "ಹೇ ನೀನು, ಇಲ್ಲಿ ಬಾ.",
             "ಸರ್, ನಾಳೆ ಕೊಡ್ತೀನಿ.",
             "ಎಲ್ಲಾ ಸರಿ ಇದೆ.",
+            "ಹೇ ಎಲ್ಲಿ ಹೋದೆ?",
             "ಮತ್ತೆ ಏನು ಸಮಾಚಾರ?",
             "ಗೊತ್ತು ಬಿಡು.",
         ] {

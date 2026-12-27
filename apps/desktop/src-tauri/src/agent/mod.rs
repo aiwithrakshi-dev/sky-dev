@@ -61,6 +61,8 @@ const TIME_FOR_A_STEP_TO_END: Duration = Duration::from_secs(2);
 /// "Again" means the command before it only for this long.
 const TIME_TO_REPEAT: Duration = Duration::from_secs(20);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// Whatever has begun hears Esc by itself after this moment.
+pub const TO_HEAR_BY_ITSELF: Duration = Duration::from_secs(1);
 /// What begins this soon after a task belongs to what the user has asked for.
 const STILL_TALKING: Duration = Duration::from_secs(2);
 /// How the user sees a task in the list of usage.
@@ -831,6 +833,7 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
         Some((spoken.step.clone(), Instant::now()));
     // An answer that is still on the screen would be in the way.
     marks::clear(app);
+    view::update(app, View::makes_room);
     // What was being said belongs to what came before.
     voice::hush(app);
 
@@ -1067,7 +1070,7 @@ async fn watch(app: &AppHandle, task: &Task) -> Option<Arc<dyn Watching>> {
 
 /// Listens for Esc while Sky-Dev thinks about something, and there is no task yet. `None`
 /// if the system does not allow it.
-async fn hears_esc(app: &AppHandle, cancel: &CancellationToken) -> Option<Box<dyn Watching>> {
+pub async fn hears_esc(app: &AppHandle, cancel: &CancellationToken) -> Option<Box<dyn Watching>> {
     let (handle, cancel) = (app.clone(), cancel.clone());
     let watch = Mutex::new(TakeoverWatch::default());
     let watching = System::run(app, move |platform| {

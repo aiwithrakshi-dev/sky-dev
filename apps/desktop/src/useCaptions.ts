@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { Language, Task, Voice } from "./ipc";
-import { isRunning, wordsOf } from "./task";
+import { isRunning, whyPaused, wordsOf } from "./task";
 
 export interface Caption {
   kind: "warning" | "heard" | "said" | "done" | "failed" | "step" | "note";
@@ -17,12 +17,7 @@ export const hasSteps = ({ mode }: Task) => mode === "guide" || mode === "previe
 /** Which step it is at, or why it waits. */
 function stepOf(task: Task, voice: Voice, language: Language) {
   if (task.question) return null;
-  if (task.phase === "paused") {
-    if (task.continuesAlone) return "Paused while you use the computer.";
-    return voice.state === "off"
-      ? "Paused. Click the agent to go on."
-      : "Paused. Say “continue”, or click the agent.";
-  }
+  if (task.phase === "paused") return whyPaused(task, voice);
   const latest = task.steps.at(-1);
   if (!latest) return task.activity;
   // Sky-Dev's own words for a step are English.
@@ -37,7 +32,7 @@ export function captionsOf(task: Task, voice: Voice, language: Language): Captio
   };
   const running = isRunning(task);
   const isOwn = !hasSteps(task);
-  // What it was about is over then, and what they talk about now has nothing to do with it.
+  // Below the answer to something else, it would look as if it belonged to that.
   const result = task.phase === "ended" && !task.isPast ? task.result : null;
   // What is read out stands in another card already, or in the line below.
   const elsewhere = [

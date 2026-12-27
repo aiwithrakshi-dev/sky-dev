@@ -21,14 +21,14 @@ const LOOKS: Record<Caption["kind"], string> = {
   step: "font-medium",
   note: muted,
 };
-/** In the language that both speak. What Sky-Dev says about itself is English. */
+/** What the two say to each other is in the language that both speak. */
 const SPOKEN: Caption["kind"][] = ["heard", "said", "done", "failed"];
 
 /** What the user says and what Sky-Dev answers, in full. */
 export function Captions({ captions, lang, onTouch, onTryAgain }: Props) {
   return (
-    // Always there, so that screen readers say the changes. Without the other, they would
-    // say everything that is there with each of them.
+    // Always there, so that screen readers say the changes. A status counts as one piece
+    // otherwise, and they would say all of it with each change.
     <div role="status" aria-atomic="false">
       {captions.length > 0 && (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- it only waits while somebody is there
@@ -81,6 +81,6 @@ function Answer({ text }: { text: string }) {
   if (text !== before) {
     setSentences(text.startsWith(before) ? [...sentences, text.slice(before.length)] : [text]);
   }
-  // They stay as they are and where they are.
+  // None of them changes or moves once it is there.
   return sentences.map((sentence, index) => <span key={index}>{sentence}</span>);
 }

@@ -10,6 +10,7 @@ const VOICE: Voice = {
   held: false,
   speaking: false,
   thinking: false,
+  locked: false,
   heard: null,
   said: null,
   note: null,

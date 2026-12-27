@@ -17,7 +17,7 @@ use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
     says, says_and_calls, together,
 };
-use sky_platform::{HIDDEN, PlatformError, parse_keys};
+use sky_platform::{HIDDEN, PlatformError, Rect, parse_keys};
 use sky_providers::{CancellationToken, Input, ProviderError, Turn};
 use tokio::time::{sleep, timeout};
 
@@ -993,6 +993,9 @@ async fn a_yes_counts_for_the_window_that_the_question_was_about() {
     // They may have added a word.
     let (sent, _) = goes(send(), |mail| drop(mail.is_typed_into("!"))).await;
     assert!(sent);
+    let in_a_list = send();
+    in_a_list.mail.is_a_list();
+    assert!(goes(in_a_list, |_| {}).await.0);
     let elsewhere: [fn(&MailApp); 2] = [
         |mail| mail.is_in("Word", "Letter"),
         |mail| drop(mail.is_tabbed_to("To")),
@@ -1002,6 +1005,75 @@ async fn a_yes_counts_for_the_window_that_the_question_was_about() {
         assert!(!sent);
         assert!(news.contains("in the meantime"), "{news}");
     }
+}
+
+#[tokio::test]
+async fn a_yes_for_one_chat_is_none_for_another_one() {
+    // The line is empty in both, and it is the same window.
+    for (now, is_typed) in [
+        ("Ana | Chat", true),
+        ("(2) Ana | Chat | new messages", true),
+        ("Bob | Chat", false),
+    ] {
+        let test = Test::new(
+            Answers::Yes,
+            [
+                call("click", json!({ "element_id": "$New message" })),
+                call("click", json!({ "element_id": "$Message" })),
+                call("type_text", json!({ "text": "On my way\n" })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        test.mail.is_called("Ana | Chat");
+        let mail = Arc::clone(&test.mail);
+        test.person.when_asked(move || mail.is_called(now));
+        test.run().await;
+        assert_eq!(test.person.confirmations().len(), 1, "{now}");
+        let mut moves = test.mail.moves().into_iter();
+        let typed = moves.any(|step| matches!(step, Move::TypeText(_)));
+        assert_eq!(typed, is_typed, "{now}");
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_clicked_in_a_window_that_came_after_the_question() {
+    for comes in [false, true] {
+        let test = Test::new(
+            Answers::Yes,
+            [
+                call("click", json!({ "x": 150, "y": 60 })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        let mail = Arc::clone(&test.mail);
+        test.person.when_asked(move || {
+            if comes {
+                mail.is_beside("Word", Rect::new(0.0, 0.0, 1280.0, 720.0));
+            }
+        });
+        test.run().await;
+        assert_eq!(test.person.confirmations().len(), 1);
+        assert_eq!(test.mail.moves().is_empty(), comes);
+        assert_eq!(test.mail.emptied(), !comes);
+    }
+}
+
+#[tokio::test]
+async fn what_was_allowed_may_be_dragged_into_another_window() {
+    let drag = call(
+        "drag",
+        json!({ "from_element_id": "$New message", "to_x": 500, "to_y": 300, "purpose": "x" }),
+    );
+    let test = Test::new(
+        Answers::Yes,
+        [drag, call("done", json!({ "summary": "x" }))],
+    );
+    test.mail
+        .is_beside("Word", Rect::new(640.0, 0.0, 640.0, 720.0));
+    test.run().await;
+    assert_eq!(test.person.confirmations().len(), 1);
+    let moves = test.mail.moves();
+    assert!(matches!(moves[..], [Move::Drag { .. }]), "{moves:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1036,7 +1108,7 @@ async fn the_decider_knows_what_a_yes_was_about() {
         }];
         test.run().await;
         let facts = test.decider.questions()[0].facts.clone();
-        let asked = "Does Sam know about dinner?\n(Asked: Shall I write to him?) Write to Sam";
+        let asked = "Does Sam know about dinner?\n(Asked: “Shall I write to him?”) Write to Sam";
         assert_eq!(facts.contains(asked), knows, "{facts}");
         assert!(facts.contains("Write to Sam"), "{facts}");
     }
@@ -1599,7 +1671,7 @@ async fn the_planner_knows_who_it_is_and_what_was_said_before() {
     // words is an instruction.
     let (news, _) = test.planner.news(0);
     assert!(
-        news.contains("- They: Who is Sam?\n- You: Your brother."),
+        news.contains("- They: “Who is Sam?”\n- You: “Your brother.”"),
         "{news}"
     );
     let request = &test.planner.requests()[0];
