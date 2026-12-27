@@ -494,7 +494,7 @@ Part 'What it is told to remember stays, until it is forgotten' {
   Photograph 'windows-memory.png'
   Press 'Forget everything'
   Press 'Forget'
-  Wait-ForPage 'Nothing yet.'
+  Wait-ForPage 'Nothing yet'
   Close-Settings
   Ask 'What do you know about my family now?'
   Wait-Until 'It was asked again' { @(Read-Requests 'talk')[-1].said -like '*now?' } 15 { @(Read-Requests 'talk')[-1].said }
@@ -886,6 +886,8 @@ Part 'Its name and a command in one breath, with nothing made up' {
     try { Say 'Marmalade' 'Hey Jarvis, scroll to the top.' -As 'instant'; break } catch {
       if ($try -eq 3 -or "$_" -notlike "*has made 'start' of*") { throw }
       "$_"
+      # It has begun to work on that, and a click would only pause it.
+      if ((Read-Agent) -match 'is (working|paused)') { Choose-FromAgent 'Stop the task'; Start-Sleep 1 }
       if ((Read-Agent) -notlike '*is asleep*') { Click-Agent }
       Wait-ForAgent '*is asleep*'
     }
