@@ -321,7 +321,7 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
         {
             Risk::Unclear
         }
-        // The last button of a purchase may only be called "Submit".
+        // Some shops call the last button of a purchase only "Submit".
         Risk::Send if contains_any(target.window, CHECKOUTS) => Risk::Pay,
         // "Accept" lets somebody in there.
         Risk::Unclear if contains_any(target.app, WAYS_IN_APPS) => Risk::Protection,

@@ -275,6 +275,8 @@ const AROUND_A_STOP: &[&str] = &[
     "isko",
     "jao",
     "karo",
+    "let",
+    "lets",
     "make",
     "me",
     "mouse",
@@ -292,8 +294,10 @@ const AROUND_A_STOP: &[&str] = &[
     "there",
     "to",
     "typing",
+    "us",
     "wait",
     "want",
+    "we",
     "what",
     "will",
     "working",
@@ -340,8 +344,6 @@ const AROUND_A_STOP: &[&str] = &[
 ];
 /// Right behind a "stop", these say not to: "रुको नहीं".
 const NOT_TO: &[&str] = &["नहीं", "नही"];
-/// These do so in front of it, too.
-const DO_NOT: &[&str] = &["cant", "dont", "never", "not", "wont", "मत"];
 /// "If it costs money, stop" is something to do, and no cry.
 const CONDITIONS: &[&str] = &[
     "after",
@@ -1158,18 +1160,16 @@ fn calls_to_stop(text: &str) -> bool {
     let is_a_stop = |piece: &str| {
         let all = words(piece);
         let is_at = |at: usize, list| all.get(at).is_some_and(|word| is_in(list, &word.plain));
-        let is_stop = |at: &usize| is_at(*at, STOPS) && !is_at(at + 1, NOT_TO);
-        let Some(first) = (0..all.len()).find(is_stop) else {
-            return false;
-        };
-        let last = (0..all.len()).rfind(is_stop).unwrap_or(first);
-        let others: Vec<usize> = (0..all.len())
-            .filter(|at| all.get(*at).is_some_and(|word| !belongs_to_a_stop(word)))
+        let stops: Vec<usize> = (0..all.len())
+            .filter(|at| is_at(*at, STOPS) && !is_at(at + 1, NOT_TO))
             .collect();
-        others.len() <= LONGEST_NAME
-            && others
-                .iter()
-                .all(|at| (first..last).contains(at) && !is_at(*at, DO_NOT))
+        let others: Vec<usize> = (0..)
+            .zip(&all)
+            .filter(|(_, word)| !belongs_to_a_stop(word))
+            .map(|(at, _)| at)
+            .collect();
+        let is_in_between = |at| stops.first() < Some(at) && Some(at) < stops.last();
+        !stops.is_empty() && others.len() <= LONGEST_NAME && others.iter().all(is_in_between)
     };
     text.split(BETWEEN_SENTENCES).any(|sentence| {
         let all = words(sentence);
@@ -1220,8 +1220,8 @@ pub fn understand(text: &str, now: &Now) -> Said {
     match command(&all, &plain).or_else(cried_out) {
         Some(Command::Stop) => return Said::Stop,
         Some(Command::TurnOff) if now.busy => return Said::Stop,
-        // These may also be the answer to "shall I turn it off?" and "shall I open it?"
-        Some(Command::TurnOff | Command::Open) if now.asked => {}
+        // These are the answer to "shall I turn it off?" and "shall I open it?"
+        Some(Command::TurnOff | Command::Open) if now.asked => return request(None),
         Some(Command::TurnOff | Command::Close) => return Said::Close,
         Some(Command::Open) => return Said::Nothing,
         Some(Command::Pause) => return Said::Pause,
@@ -1710,6 +1710,7 @@ mod tests {
             "Make it stop!",
             "Will you stop!",
             "Just stop already!",
+            "Let's stop here.",
             "Stop, wrong!",
             "Halt! Stop!",
             "Cancel, cancel!",
@@ -2043,7 +2044,7 @@ mod tests {
             ..Now::default()
         };
         // "Shall I turn it off?", "Shall I open it or save it?"
-        for text in ["Turn it off.", "बंद करो", "Open.", "खोलो"] {
+        for text in ["Turn it off.", "बंद करो", "Open.", "Open up.", "खोलो"] {
             assert_eq!(understand(text, &asked), request(text), "{text}");
         }
         for text in ["Okay.", "Okay, now.", "ठीक है।", "ಸರಿ."] {

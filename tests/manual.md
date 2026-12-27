@@ -236,8 +236,10 @@ Kannada. Women, men and a child, if you can.
 
 Then leave it on for a day, next to people who talk and next to a television, in English, Hindi
 and Kannada. Count how often it opens by mistake, and write down after which words. Once in
-eight hours is acceptable. If a name does not reach this, note it: the ways to say it are in
-`crates/wake/src/sounds.rs`, and how sure the model has to be is in `crates/wake`.
+eight hours is acceptable. If a name does not reach this, try the other choices of **How it
+hears its name**, and note it: the ways to say it are in `crates/wake/src/sounds.rs`, and how
+sure the model has to be is in `crates/wake`. A name of one word is mostly heard with "Hey" or
+"Open" before it, so also write down how often it is heard without.
 
 ### Falling asleep
 

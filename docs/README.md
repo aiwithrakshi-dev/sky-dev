@@ -126,8 +126,13 @@ long.
 ### Its name
 
 Under Voice you type what you call it, in English, Hindi or Kannada letters. Take a name that
-you do not say otherwise. With "Hey" before it, it is heard more surely. **Try it** shows
-whether it hears you.
+you do not say otherwise. **Try it** shows whether it hears you.
+
+Call it with "Hey" or "Open" before the name. In our tests with voices of computers, it then
+heard about nine of ten calls, and only every fourth one of the name alone. If you type a single
+word, both work: "Hey Nexus" and "Nexus". If it does not hear you, choose **Easily** under **How
+it hears its name**. If it opens although nobody has called it, choose **Only when I say it
+clearly**.
 
 - As long as it sleeps, it listens for this name and for nothing else, on your computer.
 - You can say what you want in the same breath: "Hey Jarvis, open my mail".

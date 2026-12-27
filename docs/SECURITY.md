@@ -221,7 +221,8 @@ is the one to rely on.
   shortcut was held down. The first two seconds of a task that you have asked for aloud are an
   exception: you may still be finishing your sentence.
 - If Sky-Dev asks something that words can answer, whatever is said next is the answer. What
-  somebody began to say before the question is not. Only "stop" and "pause" keep their meaning.
+  somebody began to say before the question is not. Only "stop" and "pause" by themselves keep
+  their meaning.
 - When no task runs, commands such as "copy", "scroll down" or "close window" are taken at
   once, without a model that plans. [README](README.md) lists them. They are a fixed
   table in the code, and the words have to be nothing but the command. The gate

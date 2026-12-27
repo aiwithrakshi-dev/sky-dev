@@ -326,10 +326,7 @@ impl ControlHands {
         self.move_to(at).await?;
         self.access
             .run(move |platform| {
-                // The control may have moved under the agent or its card.
-                if platform.apps.ours_at(at)? == Some(true) {
-                    return Err(PlatformError::OwnWindow);
-                }
+                refuse_our_place(platform, at)?;
                 platform.input.click(button, count)
             })
             .await
@@ -338,7 +335,10 @@ impl ControlHands {
     async fn drag(&self, from: Point, to: Point) -> Result<()> {
         self.move_to(from).await?;
         self.access
-            .run(|platform| platform.input.press_button(MouseButton::Left))
+            .run(move |platform| {
+                refuse_our_place(platform, from)?;
+                platform.input.press_button(MouseButton::Left)
+            })
             .await?;
         for step in 1..=DRAG_STEPS {
             sleep(DRAG_PACE).await;
@@ -423,6 +423,15 @@ pub fn leave_our_window(platform: &Platform) -> Result<()> {
     platform.apps.leave_ours()
 }
 
+/// Nothing that Sky-Dev does with the mouse is meant for itself. What it points at may
+/// have moved under the agent or its card in the meantime.
+fn refuse_our_place(platform: &Platform, at: Point) -> Result<()> {
+    if platform.apps.ours_at(at)? == Some(true) {
+        return Err(PlatformError::OwnWindow);
+    }
+    Ok(())
+}
+
 /// Nothing that Sky-Dev writes belongs into its own card. The user has gone there
 /// to say something.
 fn refuse_our_window(platform: &Platform) -> Result<()> {
@@ -492,7 +501,10 @@ impl Hands for ControlHands {
                 }
                 let (right, down) = (*right, *down);
                 self.access
-                    .run(move |platform| platform.input.scroll(right, down))
+                    .run(move |platform| {
+                        refuse_our_place(platform, platform.input.pointer()?)?;
+                        platform.input.scroll(right, down)
+                    })
                     .await?;
             }
             Move::TypeText(text) => self.type_text(text).await?,

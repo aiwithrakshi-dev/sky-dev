@@ -23,6 +23,8 @@ pub struct Computer {
     pub windows: Vec<OpenWindow>,
     /// Sky-Dev's own panel is in front of them.
     pub ours_in_front: bool,
+    /// Where a window of Sky-Dev lies over everything.
+    pub ours: Option<Rect>,
     pub controls: Vec<Element>,
     /// Where a click reaches a control whose middle is covered.
     pub in_sight: Option<Point>,
@@ -234,6 +236,11 @@ impl Apps for FakeComputer {
 
     fn ours_in_front(&self) -> Result<bool> {
         Ok(self.state().ours_in_front)
+    }
+
+    fn ours_at(&self, point: Point) -> Result<Option<bool>> {
+        let ours = self.state().ours;
+        Ok(Some(ours.is_some_and(|place| place.contains(point))))
     }
 
     fn front(&self) -> Result<Option<OpenWindow>> {

@@ -225,9 +225,10 @@ impl Language {
         let (reason, how) = (self.reason(reason), self.how_to_allow(can_be_said));
         match self {
             // The step comes last, because it may be a whole letter, and the end of
-            // that is not read out.
+            // that is not read out. Nothing in here may sound like "stop": the
+            // microphone may hear it, and "step is" does.
             Self::English => format!(
-                "Do you allow the next step? I ask because {reason}. {how} The step is: {step}."
+                "Do you allow this? I ask because {reason}. {how} It is about this: {step}."
             ),
             Self::Hindi => {
                 format!("क्या अगला कदम उठाया जाए? पूछने का कारण यह है कि {reason}। {how}")
@@ -244,7 +245,7 @@ impl Language {
         let (reason, trick) = (self.reason(reason), self.trick());
         match self {
             Self::English => format!(
-                "Do you want to see how the next step is done? I ask because {reason}. {trick} Answer with a button on the screen. The step is: {step}."
+                "Do you want to see how this is done? I ask because {reason}. {trick} Answer with a button on the screen. It is about this: {step}."
             ),
             Self::Hindi => format!(
                 "क्या अगला कदम दिखाया जाए? पूछने का कारण यह है कि {reason}। {trick} स्क्रीन पर बटन से जवाब दीजिए।"

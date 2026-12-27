@@ -258,6 +258,43 @@ async fn nothing_is_typed_into_the_panel() {
 }
 
 #[tokio::test]
+async fn the_mouse_leaves_the_windows_of_sky_dev_alone() {
+    let test = Test::new();
+    let hands = test.control();
+    let (send, message) = (test.element(0), test.element(1));
+    let (over, beside) = (send.bounds.center(), message.bounds.center());
+    // Its card came up over the button.
+    {
+        let mut state = test.computer.state();
+        state.ours = Some(send.bounds);
+        state.pointer = Some(over);
+    }
+    let scroll = Move::Scroll {
+        at: Some(over),
+        element: None,
+        right: 0,
+        down: 3,
+    };
+    for step in [
+        click(&send),
+        Move::Drag {
+            from: over,
+            to: beside,
+        },
+        scroll.clone(),
+    ] {
+        let result = hands.act(&step).await;
+        assert_eq!(result, Err(PlatformError::OwnWindow), "{step:?}");
+    }
+    assert!(test.input().is_empty(), "{:?}", test.input());
+
+    // The card is gone.
+    test.computer.state().ours = None;
+    hands.act(&scroll).await.unwrap();
+    assert_eq!(test.input(), ["scroll 0,3"]);
+}
+
+#[tokio::test]
 async fn a_drag_lets_go_when_it_is_interrupted() {
     let test = Test::new();
     let hands = test.control();

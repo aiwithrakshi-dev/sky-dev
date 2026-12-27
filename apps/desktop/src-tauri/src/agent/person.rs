@@ -334,7 +334,7 @@ mod tests {
         let said = read_out(&may_i(&permission));
         assert_eq!(
             said,
-            "Do you allow the next step? I ask because this may send or publish something. Say yes and the number that is on the screen, or press a button. The step is: Click “Send” in Mail."
+            "Do you allow this? I ask because this may send or publish something. Say yes and the number that is on the screen, or press a button. It is about this: Click “Send” in Mail."
         );
         // Whoever only hears it cannot allow it.
         assert!(!said.contains('4') && !said.contains('7'));

@@ -500,13 +500,15 @@ a name sounds, and has sherpa-onnx listen for these sounds, on the processor.
   Its two tables say what the model hears instead of each sound, and how often. They were
   counted: the model wrote down what it heard in an hour of lectures by speakers from India and
   in two hours of sentences read in Hindi and Kannada, and that was compared with the texts.
-- **How sure it has to be.** `keywords` in `lib.rs` says how much worse than the best guess a name
-  may fit. A long name may fit worse, because less sounds like it by chance, and a single word
-  has to fit better than "Hey" and a name. `GUESSES` in `engine.rs` is how many guesses are
-  followed at the same time. With few of them, a name is dropped before it is complete.
+- **How sure it has to be.** `Care` in `lib.rs` says how much worse than the best guess a name may
+  fit. A long name may fit worse, because less sounds like it by chance. A single word has to fit
+  better than "Hey" and a name, and only its 16 likeliest ways count, so the app always listens for
+  "Hey" and the name as well (`ways_to_call` in `voice/wake.rs`). The user can make it stricter or
+  more generous. `GUESSES` in `engine.rs` is how many guesses are followed at the same time. With
+  few of them, a name is dropped before it is complete.
 - **`Wake::check`** refuses a name that nobody could tell from other speech, such as "hello" or
-  one of which the model hears fewer than four sounds. It says what to change, and needs no
-  model.
+  one of which the model hears fewer than five sounds. It says what to change, and needs no
+  model. The app puts a "Hey" before one that is too short, instead of refusing it.
 - **It costs little.** A spotter only gets sound while the detector hears a voice, with a second
   from before. In a quiet room the model does nothing.
 - **Where the name ends** is worked out in `clock.rs`. What comes after that is turned into text.
