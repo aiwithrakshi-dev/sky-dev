@@ -50,7 +50,7 @@ export function Welcome({ onDone }: { onDone: () => void }) {
   return (
     <main
       ref={page}
-      className="relative flex h-screen flex-col overflow-x-hidden overflow-y-auto text-sm"
+      className="relative flex h-full flex-col overflow-x-hidden overflow-y-auto text-sm"
     >
       <header className="flex h-12 shrink-0 items-center gap-3 px-4">
         <span className="w-28">

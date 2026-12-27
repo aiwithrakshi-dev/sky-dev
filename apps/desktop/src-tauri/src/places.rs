@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use sky_platform::Rect;
 
 /// The sides of the agent's window while it sleeps or works, and while it talks with
@@ -33,6 +34,28 @@ pub enum Seat {
     Middle,
 }
 
+/// Where the user wants the agent while it talks with them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Place {
+    /// It comes to the middle, and works from the corner.
+    #[default]
+    Middle,
+    /// It stays in this corner.
+    Right,
+    Left,
+}
+
+impl Place {
+    /// The corner that it works from, and sleeps in.
+    const fn corner(self) -> Seat {
+        match self {
+            Self::Middle | Self::Right => Seat::Right,
+            Self::Left => Seat::Left,
+        }
+    }
+}
+
 /// What decides where the agent belongs.
 #[derive(Debug, Clone, Copy)]
 pub struct Moment {
@@ -45,6 +68,7 @@ pub struct Moment {
     pub is_awake: bool,
     /// The user wants to see it while it sleeps.
     pub shows_asleep: bool,
+    pub place: Place,
 }
 
 impl Moment {
@@ -52,7 +76,7 @@ impl Moment {
     /// what a task shows, or has left. Once that is gone, it goes back to its usual one.
     pub fn corner(self, before: Seat) -> Seat {
         if (self.works || self.is_up_to_them) == self.explains {
-            Seat::default()
+            self.place.corner()
         } else {
             before
         }
@@ -62,10 +86,11 @@ impl Moment {
     pub fn seat(self, corner: Seat) -> Option<Seat> {
         // In the middle it would lie over what they are to use.
         let stays_aside = self.works || self.is_up_to_them;
-        if self.is_awake && !stays_aside {
+        let talks = self.is_awake && !stays_aside;
+        if talks && self.place == Place::Middle {
             return Some(Seat::Middle);
         }
-        (stays_aside || self.shows_asleep).then_some(corner)
+        (talks || stays_aside || self.shows_asleep).then_some(corner)
     }
 }
 
@@ -439,6 +464,7 @@ mod tests {
             explains: false,
             is_awake: true,
             shows_asleep: false,
+            place: Place::Middle,
         };
         assert_eq!(waits.corner(Left), Left);
         assert_eq!(waits.seat(Left), Some(Left));
@@ -490,9 +516,37 @@ mod tests {
                 explains,
                 is_awake,
                 shows_asleep,
+                place: Place::Middle,
             };
             assert_eq!(now.corner(Left), corner, "{name}");
             assert_eq!(now.seat(corner), seat, "{name}");
+        }
+    }
+
+    #[test]
+    fn it_talks_from_the_corner_that_the_user_has_chosen() {
+        for (place, before, corner) in [
+            (Place::Right, Seat::Left, Seat::Right),
+            (Place::Left, Seat::Right, Seat::Left),
+        ] {
+            let now = Moment {
+                works: false,
+                is_up_to_them: false,
+                explains: false,
+                is_awake: true,
+                shows_asleep: false,
+                place,
+            };
+            assert_eq!(now.corner(before), corner);
+            assert_eq!(now.seat(corner), Some(corner));
+            // While it works, it still makes way for what has to be seen.
+            let works = Moment { works: true, ..now };
+            assert_eq!(works.corner(before), before);
+            let sleeps = Moment {
+                is_awake: false,
+                ..now
+            };
+            assert_eq!(sleeps.seat(corner), None);
         }
     }
 

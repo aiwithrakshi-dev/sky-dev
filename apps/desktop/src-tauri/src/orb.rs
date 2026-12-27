@@ -21,7 +21,7 @@ use crate::{
         view::{self, Click, View},
     },
     keyboard, overlay, panel,
-    places::{Flight, Moment, Room, Seat, room_of},
+    places::{Flight, Moment, Place, Room, Seat, room_of},
     platform::System,
     settings_window, tray,
     voice::{self, VoiceView, Woken},
@@ -53,6 +53,8 @@ struct Inner {
     seat: Seat,
     /// The corner that it works from, and sleeps in.
     corner: Seat,
+    /// Where the user wants it while they talk.
+    place: Place,
     /// The display that it is on.
     room: Option<Room>,
     is_shown: bool,
@@ -91,6 +93,17 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     Ok(())
+}
+
+/// Where the user wants it from now on.
+pub fn use_place(app: &AppHandle, place: Place) {
+    let is_new = {
+        let mut inner = lock(app);
+        std::mem::replace(&mut inner.place, place) != place
+    };
+    if is_new {
+        settle(app);
+    }
 }
 
 /// Brings the agent to where it belongs now, and its card with it. Returns at once.
@@ -137,14 +150,16 @@ fn is_near(one: Rect, other: Rect) -> bool {
 fn wanted(app: &AppHandle) -> Option<Seat> {
     let (is_awake, shows_asleep) = voice::is_seen(app);
     let (works, is_up_to_them) = view::read(app, |view| (view.is_at_work(), view.is_up_to_them()));
+    let explains = marks::are_left(app);
+    let mut inner = lock(app);
     let now = Moment {
         works,
         is_up_to_them,
-        explains: marks::are_left(app),
+        explains,
         is_awake,
         shows_asleep,
+        place: inner.place,
     };
-    let mut inner = lock(app);
     inner.corner = now.corner(inner.corner);
     now.seat(inner.corner)
 }
@@ -243,7 +258,8 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
 
 /// Shows the agent where it comes from: small, in its corner.
 fn appear(app: &AppHandle, window: &WebviewWindow, room: Room) -> tauri::Result<()> {
-    windows::put(window, Seat::default().agent(room))?;
+    let corner = lock(app).corner;
+    windows::put(window, corner.agent(room))?;
     tell(app, SIZE_EVENT, Size { big: false, ms: 0 });
     tell(app, SEEN_EVENT, true);
     settings_window::show_quietly(app, LABEL);

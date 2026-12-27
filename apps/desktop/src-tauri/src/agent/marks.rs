@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Webview
 use tokio::time::sleep;
 
 use super::{
-    drawing::{Besides, Drawing, Drawings, Page},
+    drawing::{Besides, Drawing, Drawings, Page, Status},
     view,
 };
 use crate::{
@@ -46,7 +46,7 @@ const TIME_FOR_ALL_KEYS: Duration = Duration::from_secs(1);
 
 /// The button that takes everything off the screen, with room for its shadow,
 /// in the units of its page.
-const BUTTON: (f64, f64) = (168.0, 60.0);
+const BUTTON: (f64, f64) = (408.0, 64.0);
 /// Between the button and the end of the display.
 const MARGIN: f64 = 12.0;
 /// Every button's label begins with this. The page finds out from it.
@@ -316,6 +316,8 @@ fn draw(app: &AppHandle) {
     // Asked before anything is locked: the answer comes from the thread that
     // draws the windows, which may be waiting for us.
     let agent = orb::area(app);
+    let status = view::read(app, view::View::status);
+    let status = status.map(|(mode, paused)| Status { mode, paused });
     let can_be_cleared = {
         let mut inner = lock(app);
         let on_top = inner.on_top();
@@ -339,6 +341,7 @@ fn draw(app: &AppHandle) {
             agent,
             button: button.as_ref().map(|(_, area)| *area),
             on_top,
+            status,
         };
         for (index, canvas) in canvases.iter_mut().enumerate() {
             let drawing = drawings.on(&canvas.page, &besides, index == says_captions);
@@ -485,6 +488,12 @@ pub fn clear(app: &AppHandle) {
     draw(app);
     // There is nothing left that it could clear.
     settle_button_soon(app);
+}
+
+/// A task was paused, or goes on. The place at the bottom says so.
+pub fn draw_soon(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { draw(&app) });
 }
 
 fn settle_button_soon(app: &AppHandle) {
@@ -658,7 +667,16 @@ pub async fn settle_button(app: &AppHandle) {
 
 fn button(app: &AppHandle, over: &WebviewWindow) -> tauri::Result<(WebviewWindow, Rect)> {
     let (width, height) = BUTTON;
-    let label = format!("{BUTTON_LABEL}{}", BUTTONS.fetch_add(1, Ordering::Relaxed));
+    // The page says what it belongs to.
+    let what = if lock(app).left.is_some() {
+        "left"
+    } else {
+        "guide"
+    };
+    let label = format!(
+        "{BUTTON_LABEL}{what}-{}",
+        BUTTONS.fetch_add(1, Ordering::Relaxed)
+    );
     let button = overlay::drawn_on(app, label, MARKS_TITLE)?
         .inner_size(width, height)
         // Windows makes small windows wider than they should be otherwise, and

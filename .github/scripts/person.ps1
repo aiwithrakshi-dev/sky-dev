@@ -41,6 +41,7 @@ $theCard = 'Ask Sky-Dev'
 $theSettings = 'Sky-Dev Settings'
 $theDrawings = 'Sky-Dev Overlay'
 $theMarks = 'Sky-Dev Marks'
+$theMenu = 'Sky-Dev Menu'
 
 # --- Waiting
 
@@ -322,6 +323,21 @@ function Choose-FromAgent($item) {
   # MN_GETHMENU
   $menu = [Win32.User]::SendMessageW((Find-Menu), 0x01E1, $nothing, $nothing)
   Click-MenuItem (Find-Window $theAgent) $menu $item
+}
+
+# A right click on the icon next to the clock. Windows may hide the icon behind an arrow, so
+# the click comes as Windows tells the app of it.
+function Open-IconMenu {
+  $icon = $nothing
+  do {
+    $icon = [Win32.User]::FindWindowExW($nothing, $icon, 'tray_icon_app', [NullString]::Value)
+    $owner = [uint32]0
+    $null = [Win32.User]::GetWindowThreadProcessId($icon, [ref] $owner)
+  } until ($icon -eq $nothing -or $owner -eq $app.Id)
+  if ($icon -eq $nothing) { throw 'It has no icon next to the clock' }
+  foreach ($message in 0x0204, 0x0205) { $null = [Win32.User]::PostMessageW($icon, 6002, $nothing, [IntPtr] $message) }
+  Wait-Until 'The menu of the icon is open' { Test-Seen $theMenu } 10 { "in front is $(Get-Title (Get-Front))" }
+  Start-Sleep -Milliseconds 500
 }
 
 function Wake-Agent {

@@ -33,6 +33,8 @@ pub struct PanelStatus {
     missing: Option<String>,
     /// Who gets what Sky-Dev sees.
     receivers: Vec<&'static str>,
+    /// Whose model plans the steps.
+    planner: Option<&'static str>,
     /// Which provider gets what the user says, if it is one.
     speech: Option<&'static str>,
     /// This computer turns speech into text, so nobody gets it.
@@ -75,6 +77,9 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
             task,
             missing,
             receivers,
+            planner: models
+                .choice(Role::Planner)?
+                .map(|choice| choice.provider.name()),
             speech: transcriber.map(|choice| choice.provider.name()),
             speech_here,
             voice_by,

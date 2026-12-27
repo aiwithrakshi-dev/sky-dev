@@ -160,6 +160,9 @@ impl PanelPerson {
             total_ms = timing.total.as_millis() as u64,
             "model replied"
         );
+        if !self.single {
+            view::update(&self.app, |view| view.used(&usage, choice.model.price));
+        }
         let (app, name, choice) = (self.app.clone(), self.name.clone(), choice.clone());
         let kept = self.kept();
         tauri::async_runtime::spawn_blocking(move || {
@@ -213,6 +216,9 @@ impl Person for PanelPerson {
     async fn confirm(&self, confirmation: &Confirmation) -> bool {
         let can_be_said = confirmation.can_be_said && voice::allow::takes_a_yes();
         let permission = Permission {
+            app: confirmation.place.app.clone(),
+            window: confirmation.place.window.clone(),
+            risk: confirmation.risk,
             reason: confirmation.reason.to_owned(),
             seconds: confirmation.time.as_secs(),
             only_shows: confirmation.only_shows,
@@ -339,6 +345,9 @@ mod tests {
     fn a_question_is_read_out_with_how_to_answer_it() {
         let read_out = |question: &Question| super::read_out(question, Language::English);
         let permission = Permission {
+            app: "Mail".to_owned(),
+            window: "New message".to_owned(),
+            risk: None,
             reason: "this may send or publish something".to_owned(),
             seconds: 30,
             only_shows: false,

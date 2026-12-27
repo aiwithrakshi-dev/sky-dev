@@ -23,7 +23,8 @@ pub enum Verdict {
     Unsure,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Risk {
     Send,
     Delete,
@@ -58,21 +59,57 @@ pub enum Caution {
     /// Only before steps that are hard to take back: see
     /// [`Risk::is_dangerous`].
     Dangerous,
-    /// Never.
+    /// Only before it costs money.
     Never,
+}
+
+/// What [`Caution::Dangerous`] asks about. Everything else that is dangerous has no
+/// switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Asks {
+    pub send: bool,
+    pub delete: bool,
+    pub close: bool,
+    pub shell: bool,
+}
+
+impl Default for Asks {
+    fn default() -> Self {
+        Self {
+            send: true,
+            delete: true,
+            // It happens in most tasks, and little is lost.
+            close: false,
+            shell: true,
+        }
+    }
+}
+
+impl Asks {
+    const fn about(self, risk: Risk) -> bool {
+        match risk {
+            Risk::Send => self.send,
+            Risk::Delete => self.delete,
+            Risk::Close => self.close,
+            Risk::Shell => self.shell,
+            _ => risk.is_dangerous(),
+        }
+    }
 }
 
 impl Caution {
     /// What the rules' verdict means for this user. Passwords and codes are
-    /// left to the user at every level.
+    /// left to the user at every level, and nothing is ever paid without asking.
     #[must_use]
-    pub fn apply(self, verdict: Verdict) -> Verdict {
+    pub fn apply(self, asks: Asks, verdict: Verdict) -> Verdict {
         match (self, verdict) {
             (_, Verdict::HandOver) => Verdict::HandOver,
+            (_, Verdict::Ask(Risk::Pay)) => Verdict::Ask(Risk::Pay),
             (Self::Always, verdict) => verdict,
             // A button called "Yes" may confirm anything, so a model looks.
             (Self::Dangerous, Verdict::Ask(Risk::Unclear)) => Verdict::Unsure,
-            (Self::Dangerous, Verdict::Ask(risk)) if !risk.is_dangerous() => Verdict::Allow,
+            (Self::Dangerous, Verdict::Ask(risk)) if !asks.about(risk) => Verdict::Allow,
             // What the rules cannot place still goes to the Decider.
             (Self::Dangerous, verdict) => verdict,
             (Self::Never, _) => Verdict::Allow,
@@ -2025,16 +2062,57 @@ mod tests {
             (Dangerous, Ask(Risk::Unclear), Unsure),
             (Dangerous, Unsure, Unsure),
             (Dangerous, Allow, Allow),
-            (Never, Ask(Risk::Pay), Allow),
+            (Never, Ask(Risk::Pay), Ask(Risk::Pay)),
+            (Never, Ask(Risk::Shell), Allow),
             (Never, Unsure, Allow),
         ];
         for (caution, verdict, expected) in cases {
-            assert_eq!(caution.apply(verdict), expected, "{caution:?} {verdict:?}");
+            assert_eq!(
+                caution.apply(Asks::default(), verdict),
+                expected,
+                "{caution:?} {verdict:?}"
+            );
         }
         // Passwords and codes are the user's own at every level.
         for caution in [Always, Dangerous, Never] {
-            assert_eq!(caution.apply(HandOver), HandOver);
+            assert_eq!(caution.apply(Asks::default(), HandOver), HandOver);
         }
+    }
+
+    #[test]
+    fn a_switch_changes_only_what_it_is_about() {
+        use Risk::{Close, Credentials, Delete, Pay, PowerOff, Protection, Send, Shell};
+        let off = Asks {
+            send: false,
+            delete: false,
+            close: false,
+            shell: false,
+        };
+        let asks_about = |asks: Asks, risk| {
+            Caution::Dangerous.apply(asks, Verdict::Ask(risk)) == Verdict::Ask(risk)
+        };
+        for (risk, on) in [
+            (Send, Asks { send: true, ..off }),
+            (
+                Delete,
+                Asks {
+                    delete: true,
+                    ..off
+                },
+            ),
+            (Close, Asks { close: true, ..off }),
+            (Shell, Asks { shell: true, ..off }),
+        ] {
+            assert!(!asks_about(off, risk) && asks_about(on, risk), "{risk:?}");
+            let strict = Caution::Always.apply(off, Verdict::Ask(risk));
+            assert_eq!(strict, Verdict::Ask(risk));
+        }
+        // These have no switch.
+        for risk in [Pay, Credentials, PowerOff, Protection] {
+            assert!(asks_about(off, risk), "{risk:?}");
+        }
+        // Whoever has saved their settings before there were any switches is asked as before.
+        assert_eq!(serde_json::from_str::<Asks>("{}").unwrap(), Asks::default());
     }
 
     fn element(role: &'static str, label: &str) -> Element {
@@ -2492,7 +2570,7 @@ mod tests {
     /// may ask the user. Some go to the Decider first.
     #[test]
     fn everyday_steps_ask_nobody() {
-        let usual = |verdict| Caution::Dangerous.apply(verdict);
+        let usual = |verdict| Caution::Dangerous.apply(Asks::default(), verdict);
         let asks = |verdict| matches!(usual(verdict), Verdict::Ask(_) | Verdict::HandOver);
         for (app, role, label) in [
             ("Chrome", "button", "Back"),
@@ -2631,7 +2709,7 @@ mod tests {
             ("SystemSettings", "button", "Yes"),
             ("SecHealthUI", "button", "Turn off firewall"),
         ] {
-            let verdict = Caution::Dangerous.apply(click_on(app, role, label));
+            let verdict = Caution::Dangerous.apply(Asks::default(), click_on(app, role, label));
             assert!(
                 matches!(verdict, Verdict::Ask(_)),
                 "{app} {role} {label}: {verdict:?}"
@@ -2651,7 +2729,7 @@ mod tests {
                 kind: ClickKind::Single,
                 place: Place::Element(1),
             };
-            let verdict = Caution::Dangerous.apply(judge(&click, &target));
+            let verdict = Caution::Dangerous.apply(Asks::default(), judge(&click, &target));
             assert_eq!(verdict, Verdict::Ask(Risk::SystemSettings), "{app}");
         }
         // What Windows Security has found and keeps away.
@@ -2674,7 +2752,8 @@ mod tests {
                 ("button", "Delete all mail", Risk::Delete),
                 ("menu item", "Delete", Risk::Delete),
             ] {
-                let verdict = Caution::Dangerous.apply(press("Mail", (role, label), keys));
+                let verdict =
+                    Caution::Dangerous.apply(Asks::default(), press("Mail", (role, label), keys));
                 assert_eq!(verdict, Verdict::Ask(risk), "{keys} {label}");
             }
         }
@@ -2682,10 +2761,16 @@ mod tests {
         // be asked before every risky step is asked.
         let link = click_on("Shop", "link", "Confirm and pay for your order");
         assert_eq!(link, Verdict::Ask(Risk::Unclear));
-        assert_eq!(Caution::Dangerous.apply(link), Verdict::Unsure);
+        assert_eq!(
+            Caution::Dangerous.apply(Asks::default(), link),
+            Verdict::Unsure
+        );
         // Whoever closes something has not said what becomes of their work.
         let no = click_on("notepad++", "button", "No");
-        assert_eq!(Caution::Dangerous.apply(no), Verdict::Unsure);
+        assert_eq!(
+            Caution::Dangerous.apply(Asks::default(), no),
+            Verdict::Unsure
+        );
     }
 
     #[test]

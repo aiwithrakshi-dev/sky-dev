@@ -3,6 +3,24 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.14.0
+
+Every screen of the design is in Sky-Dev now.
+
+- The icon next to the clock has a new menu on Windows: how Sky-Dev works, private mode, and what
+  today has cost.
+- A question shows the app, the window and the exact step in a table, and how much time is left.
+- The card tells what is done and what comes next. In the end it says how many steps a task had,
+  how long it took and what it cost.
+- While Sky-Dev works, a small bar at the bottom of the screen says how, and how to stop it.
+- Choose for yourself whether it asks before sending, deleting, closing something or running a
+  command. It never pays without your OK, at any level.
+- Private mode is one switch, and remembers its app. Your instructions have a switch as well, and
+  notes can be changed.
+- Sky-Dev can stay in the corner while it talks with you.
+- The history shows how long each task took. Providers show when they were tested, and how fast
+  they answered.
+
 ## 0.13.0
 
 Sky-Dev has a new look.

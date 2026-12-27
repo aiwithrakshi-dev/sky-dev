@@ -199,7 +199,7 @@ Part 'A server, a key that nobody finds, and models' -Needed {
     Start-Process node $server, '--key' -PassThru -NoNewWindow
   )
   Open-Settings 'Providers & models'
-  Wait-ForPage 'Which model does what'
+  Wait-ForPage 'Models by role'
   Photograph 'windows-models.png'
   Press 'Address'
   Send-Keys 'localhost:11434/v1'
@@ -274,7 +274,7 @@ Part 'It takes two steps at once, and asks before the dangerous one' {
   if (Read-Number) { throw 'It would delete something after a spoken yes' }
   Write-Card 'It asks before it deletes something'
   Photograph 'windows-notepad.png'
-  Press 'Do not allow' $theCard 'Button'
+  Press 'Deny' $theCard 'Button'
   Wait-ForCard 'The plan is to write the note'
   Assert-Note $notepad 'Lunch on Friday' 'It went on without permission'
   Stop-Notepad
@@ -334,7 +334,7 @@ Part 'Using the mouse pauses it until a click on the agent' {
   if (Test-Says (Read-Card) 'Allow once') { throw 'It went on while it was paused' }
   Click-Agent
   Wait-ForCard 'Allow once' 30
-  Press 'Do not allow' $theCard 'Button'
+  Press 'Deny' $theCard 'Button'
   Wait-ForCard 'The plan is to write the note' 30
   Stop-Notepad
 }
@@ -615,7 +615,7 @@ Part 'A spoken yes deletes nothing' {
   Wait-ForCard 'Answer with a button on the screen.'
   Write-Card 'Yes was said, but it would delete something'
   Assert-Note $notepad 'Lunch on Friday' 'A spoken yes has deleted something'
-  Press 'Do not allow' $theCard 'Button'
+  Press 'Deny' $theCard 'Button'
   Wait-ForCard 'The plan is to write the note'
   Stop-Notepad
 }
@@ -928,16 +928,16 @@ Part 'Usage, history and privacy' {
   Press 'History' $theSettings 'Button'
   Wait-ForPage $first
   Wait-ForPage 'What is the capital of India?'
-  Wait-ForPage '· Talk ·'
+  Wait-ForPage 'Talk'
   Photograph 'windows-history.png'
   if (-not (Find-InData $first)) { throw 'The history is not in the file' }
   # Deleting it leaves nothing of them in the file.
-  Press 'Delete the history'
-  Press 'Delete' $theSettings 'Button'
+  Press 'Erase all history' $theSettings 'Button'
+  Press 'Erase' $theSettings 'Button'
   Wait-ForPage 'The history is gone.'
   if (Find-InData $first) { throw 'Something of the history is left in the file' }
   Press 'Privacy' $theSettings 'Button'
-  Wait-ForPage 'Apps that are never seen'
+  Wait-ForPage 'Always hidden apps'
   Photograph 'windows-privacy.png'
 }
 
@@ -949,6 +949,24 @@ Part 'Nothing that was said or typed is in its log' {
 }
 
 # --- Opening and closing
+
+Part 'The menu of its icon changes how it works, and closes again' {
+  Open-IconMenu
+  foreach ($text in 'Preview', 'Background', 'Control', 'Guide', 'Private mode', 'Today', 'Quit Sky-Dev') { Wait-ForText $theMenu $text }
+  Photograph 'windows-menu.png'
+  Press 'Preview*' $theMenu
+  Start-Sleep 1
+  Press 'Settings…' $theMenu
+  Wait-Until 'The settings are open, and the menu is closed' { (Test-Seen $theSettings) -and -not (Test-Seen $theMenu) } 10 { Read-Window $theMenu }
+  Open-Settings 'Modes & safety'
+  Wait-Until 'It only shows things now' {
+    $button = Find-Named 'Preview' $theSettings 'RadioButton'
+    $button -and $button.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+  } 10 { Read-Page }
+  $chosen.Remove('Mode')
+  Set-Choice Mode
+  Close-Settings
+}
 
 Part 'Closed, it stays next to the clock, and opening it once more wakes it' {
   Open-Settings

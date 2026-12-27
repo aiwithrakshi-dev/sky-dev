@@ -22,6 +22,7 @@ pub use listener::Listener;
 /// The name next to the keys in Keychain Access and Credential Manager.
 const KEY_SERVICE: &str = "com.aiwithrakshi.Sky-Dev";
 const SETTING: &str = "models";
+const TESTS: &str = "tested";
 /// Takes the keys out of the computer's password store, and does nothing else.
 /// For whoever removes Sky-Dev: they are not in its folders.
 pub const FORGET_KEYS: &str = "--forget-keys";
@@ -66,6 +67,15 @@ pub struct ModelSettings {
     /// If a model is chosen here, it goes before the Transcriber.
     #[serde(default)]
     speech_here: SpeechHere,
+}
+
+/// When a provider has answered last to a test of its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tested {
+    /// In seconds since 1970.
+    at: u64,
+    /// How long it took.
+    ms: u64,
 }
 
 pub struct Models {
@@ -119,6 +129,21 @@ impl Models {
 
     fn settings(&self) -> Result<ModelSettings> {
         Ok(self.database.setting(SETTING)?.unwrap_or_default())
+    }
+
+    fn tests(&self) -> Result<HashMap<String, Tested>> {
+        Ok(self.database.setting(TESTS)?.unwrap_or_default())
+    }
+
+    /// Remembers that a provider has answered, or `None` that nobody knows any more.
+    fn has_tested(&self, provider: ProviderId, tested: Option<Tested>) -> Result<()> {
+        let mut tests = self.tests()?;
+        let name = key_name(provider).to_owned();
+        match tested {
+            Some(tested) => tests.insert(name, tested),
+            None => tests.remove(&name),
+        };
+        Ok(self.database.save_setting(TESTS, &tests)?)
     }
 
     fn change(&self, change: impl FnOnce(&mut ModelSettings)) -> Result<()> {

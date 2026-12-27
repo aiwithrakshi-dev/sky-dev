@@ -3,6 +3,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ClearMarks } from "./ClearMarks";
+import { Menu } from "./Menu";
 import { Orb } from "./Orb";
 import { Overlay } from "./Overlay";
 import { OverlayTest } from "./OverlayTest";
@@ -15,14 +16,15 @@ const { label } = getCurrentWebviewWindow();
 const isOverlay = label.startsWith("overlay-");
 const isMarksButton = label.startsWith("marks-");
 // These float on the desktop, so their windows have no background.
-if (label === "panel" || label === "orb" || isMarksButton)
+if (label === "panel" || label === "orb" || label === "menu" || isMarksButton)
   document.documentElement.classList.add("floating");
 else if (!isOverlay) document.documentElement.classList.add("window");
 
 let page: ReactNode;
 if (label.startsWith("overlay-test-")) page = <OverlayTest />;
 else if (isOverlay) page = <Overlay />;
-else if (isMarksButton) page = <ClearMarks />;
+else if (isMarksButton) page = <ClearMarks isLeft={label.startsWith("marks-left-")} />;
+else if (label === "menu") page = <Menu />;
 else if (label === "orb") page = <Orb />;
 else if (label === "panel") page = <Panel />;
 else if (label === "test-window") page = <TestWindow />;

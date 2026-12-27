@@ -28,6 +28,7 @@ import { Models } from "./Models";
 import { NamePage } from "./NamePage";
 import { Privacy } from "./Privacy";
 import { Safety } from "./Safety";
+import { Frame } from "./TitleBar";
 import { Usage } from "./Usage";
 import { VoicePage } from "./VoicePage";
 import { Welcome } from "./Welcome";
@@ -109,6 +110,7 @@ export function SettingsWindow() {
   const pages: Record<PageName, ReactNode> = {
     General: (
       <General
+        onAbout={go("About")}
         onWelcome={() => {
           setIsNew(true);
         }}
@@ -136,58 +138,62 @@ export function SettingsWindow() {
 
   if (isNew) {
     return (
-      <Welcome
-        onDone={() => {
-          setIsNew(false);
-          // If it is not saved, they see them once more the next time.
-          setWelcomed().catch(() => undefined);
-        }}
-      />
+      <Frame>
+        <Welcome
+          onDone={() => {
+            setIsNew(false);
+            // If it is not saved, they see them once more the next time.
+            setWelcomed().catch(() => undefined);
+          }}
+        />
+      </Frame>
     );
   }
   return (
-    <div className="flex h-screen">
-      <nav
-        aria-label="Settings"
-        className="flex w-14 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-subtle p-2 min-[720px]:w-[228px] min-[720px]:p-3"
-      >
-        <p className="flex items-center gap-2 px-2 pt-1 pb-3 text-sm font-medium">
-          <span aria-hidden="true" className="rainbow-dot size-2.5 shrink-0 rounded-full" />
-          <span className="sr-only min-[720px]:not-sr-only">Sky-Dev</span>
-        </p>
-        {PAGES.map(([page, Sign]) => (
-          <button
-            key={page}
-            type="button"
-            title={page}
-            aria-current={page === name ? "page" : undefined}
-            className="flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-soft hover:bg-hover hover:text-ink aria-[current]:bg-hover aria-[current]:font-medium aria-[current]:text-ink forced-colors:aria-[current]:outline-1"
-            onClick={go(page)}
-          >
-            <Sign aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} />
-            <span className="sr-only min-[720px]:not-sr-only">{page}</span>
-          </button>
-        ))}
-        {version !== null && (
-          <p className="mt-auto hidden px-2.5 pt-3 pb-1 font-mono text-[11px] text-faint min-[720px]:block">
-            Version {version}
+    <Frame>
+      <div className="flex h-full">
+        <nav
+          aria-label="Settings"
+          className="flex w-14 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-subtle p-2 min-[720px]:w-[228px] min-[720px]:p-3"
+        >
+          <p className="flex items-center gap-2 px-2 pt-1 pb-3 text-sm font-medium">
+            <span aria-hidden="true" className="rainbow-dot size-2.5 shrink-0 rounded-full" />
+            <span className="sr-only min-[720px]:not-sr-only">Sky-Dev</span>
           </p>
-        )}
-      </nav>
-      <main ref={main} className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[890px] px-5 py-7 min-[720px]:px-8">
-          {licences && (
-            <Licences
-              onBack={() => {
-                focusBack.current = true;
-                setLicences(false);
-              }}
-            />
+          {PAGES.map(([page, Sign]) => (
+            <button
+              key={page}
+              type="button"
+              title={page}
+              aria-current={page === name ? "page" : undefined}
+              className="flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-soft hover:bg-hover hover:text-ink aria-[current]:bg-hover aria-[current]:font-medium aria-[current]:text-ink forced-colors:aria-[current]:outline-1"
+              onClick={go(page)}
+            >
+              <Sign aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} />
+              <span className="sr-only min-[720px]:not-sr-only">{page}</span>
+            </button>
+          ))}
+          {version !== null && (
+            <p className="mt-auto hidden px-2.5 pt-3 pb-1 font-mono text-[11px] text-faint min-[720px]:block">
+              Version {version}
+            </p>
           )}
-          {/* Only out of sight, so that nothing is lost that was typed there. */}
-          <div hidden={licences}>{pages[name]}</div>
-        </div>
-      </main>
-    </div>
+        </nav>
+        <main ref={main} className="relative min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-[890px] px-5 py-7 min-[720px]:px-8">
+            {licences && (
+              <Licences
+                onBack={() => {
+                  focusBack.current = true;
+                  setLicences(false);
+                }}
+              />
+            )}
+            {/* Only out of sight, so that nothing is lost that was typed there. */}
+            <div hidden={licences}>{pages[name]}</div>
+          </div>
+        </main>
+      </div>
+    </Frame>
   );
 }

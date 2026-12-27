@@ -1,10 +1,12 @@
 //! What the agent and its card show of a task. Rust keeps it, and the pages only
 //! draw it.
 
-use std::{iter, sync::PoisonError};
+use std::{iter, sync::PoisonError, time::Instant};
 
 use serde::Serialize;
-use sky_core::{Deed, Language, StepReport, answered, is_a_bare_secret};
+use sky_core::{Deed, Language, Risk, StepReport, answered, is_a_bare_secret};
+use sky_providers::{Price, Usage};
+use sky_store::Totals;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Current, drawing};
@@ -47,6 +49,10 @@ pub struct View {
     /// paused then.
     question_waits: bool,
     result: Option<TaskResult>,
+    /// What it has used until now.
+    used: Totals,
+    #[serde(skip)]
+    began: Option<Instant>,
     /// There is something on the screen that the user can clear.
     marks: bool,
     /// What Sky-Dev says about it by itself is in this language.
@@ -140,6 +146,11 @@ pub enum Words {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Permission {
+    /// Where it would happen, as the user knows it. Both may be empty.
+    pub app: String,
+    pub window: String,
+    /// What kind of risk it is, if it is one.
+    pub risk: Option<Risk>,
     pub reason: String,
     /// Silence for this long means no.
     pub seconds: u64,
@@ -154,6 +165,8 @@ pub struct Permission {
 struct TaskResult {
     worked: bool,
     text: String,
+    /// How long it took.
+    seconds: u64,
 }
 
 impl View {
@@ -164,6 +177,7 @@ impl View {
             request: request.to_owned(),
             wish: request.to_owned(),
             activity: "Starting…".to_owned(),
+            began: Some(Instant::now()),
             language,
             ..Self::default()
         };
@@ -268,6 +282,15 @@ impl View {
         matches!(self.phase, Phase::Working | Phase::YourTurn | Phase::Paused)
     }
 
+    pub fn is_paused(&self) -> bool {
+        self.phase == Phase::Paused
+    }
+
+    /// Whether there is something on the screen that can be cleared.
+    pub const fn has_marks(&self) -> bool {
+        self.marks
+    }
+
     /// What a click on the agent does to a task, or to the question of a single step.
     /// `None` if there is neither.
     pub fn after_a_click(&self) -> Option<Click> {
@@ -291,13 +314,36 @@ impl View {
         self.away = false;
         self.activity.clear();
         self.question = None;
-        self.result = Some(TaskResult { worked, text });
+        let seconds = self.began.map_or(0, |began| began.elapsed().as_secs());
+        self.result = Some(TaskResult {
+            worked,
+            text,
+            seconds,
+        });
     }
 
     /// Something else is done now, and what came of the last task would look like the answer
     /// to that. "Do it for me" still means the last guide.
     pub fn makes_room(&mut self) {
         self.result = None;
+    }
+
+    /// A model has answered.
+    pub fn used(&mut self, usage: &Usage, price: Option<Price>) {
+        self.used.requests += 1;
+        self.used.input_tokens += usage.total_input();
+        self.used.output_tokens += usage.output;
+        match usage.nanodollars(price) {
+            Some(cost) => self.used.nanodollars += cost,
+            None => self.used.unpriced_requests += 1,
+        }
+    }
+
+    /// How Sky-Dev works right now, and whether that is paused. `None` if there is no task,
+    /// or one that tells it in another way.
+    pub fn status(&self) -> Option<(ModeName, bool)> {
+        let is_shown = self.is_running() && self.mode != ModeName::Guide;
+        is_shown.then_some((self.mode, self.phase == Phase::Paused))
     }
 
     pub fn warn(&mut self, warning: &str) {
@@ -597,6 +643,37 @@ mod tests {
     }
 
     #[test]
+    fn a_task_tells_what_it_has_used_and_how_it_works() {
+        let mut view = View::default();
+        assert_eq!(view.status(), None);
+        start(&mut view, "Send it", ModeName::Control);
+        assert_eq!(view.status(), Some((ModeName::Control, false)));
+        view.pause(false);
+        assert_eq!(view.status(), Some((ModeName::Control, true)));
+        view.resume();
+
+        let usage = Usage {
+            input: 1000,
+            output: 50,
+            ..Usage::default()
+        };
+        view.used(&usage, None);
+        let used = (view.used.requests, view.used.unpriced_requests);
+        assert_eq!(used, (1, 1));
+        let tokens = (view.used.input_tokens, view.used.output_tokens);
+        assert_eq!(tokens, (1000, 50));
+
+        view.end(true, "Sent.".to_owned());
+        assert_eq!(view.status(), None);
+        assert!(view.result.as_ref().is_some_and(|result| result.worked));
+        // The next one begins with nothing.
+        start(&mut view, "How do I send it?", ModeName::Guide);
+        assert_eq!(view.used, Totals::default());
+        // A guide has a button of its own on the screen.
+        assert_eq!(view.status(), None);
+    }
+
+    #[test]
     fn a_guide_waits_for_the_user_and_says_what_to_do() {
         let mut view = View::default();
         start(&mut view, "How do I send it?", ModeName::Guide);
@@ -740,6 +817,9 @@ mod tests {
         // Nobody can allow something by saying anything.
         view.ask(Question {
             permission: Some(Permission {
+                app: String::new(),
+                window: String::new(),
+                risk: None,
                 reason: String::new(),
                 seconds: 30,
                 only_shows: false,

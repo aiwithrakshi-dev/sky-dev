@@ -27,6 +27,8 @@ pub struct Drawing {
     /// It belongs beside this instead: a window that lies over everything that
     /// is drawn, such as the Start menu.
     beside: Option<Rect>,
+    /// What Sky-Dev is doing, at the bottom.
+    status: Option<Status>,
     /// What nothing should be written over, such as the agent.
     avoid: Vec<Rect>,
 }
@@ -36,6 +38,13 @@ impl Drawing {
     pub fn shows_something(&self) -> bool {
         !self.marks.is_empty() || self.caption.is_some()
     }
+}
+
+/// The way of working, for as long as a task runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Status {
+    pub mode: ModeName,
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -162,6 +171,8 @@ pub struct Besides {
     /// A window that lies over everything that is drawn, and where in it there is
     /// something, if that is known.
     pub on_top: Option<Option<Rect>>,
+    /// It is shown where the captions are.
+    pub status: Option<Status>,
 }
 
 /// Everything that Sky-Dev has drawn.
@@ -371,8 +382,12 @@ impl Drawings {
     pub fn on(&self, page: &Page, besides: &Besides, says_captions: bool) -> Drawing {
         let here = |area: &Rect| page.shows(area.center());
         let (agent, button) = (besides.agent.filter(here), besides.button.filter(here));
+        let status = besides.status.filter(|_| says_captions);
         if self.wiped {
-            return Drawing::default();
+            return Drawing {
+                status,
+                ..Drawing::default()
+            };
         }
         // Nobody would see a frame below the Start menu. The words go beside it.
         let is_below = besides.on_top.is_some();
@@ -411,6 +426,7 @@ impl Drawings {
                 .filter(|area| caption.is_some() && here(area))
                 .map(|area| page.rect(area)),
             caption,
+            status,
             avoid: agent
                 .into_iter()
                 .chain(button)
@@ -477,6 +493,7 @@ mod tests {
         agent: None,
         button: None,
         on_top: None,
+        status: None,
     };
 
     fn with_agent(agent: Rect) -> Besides {

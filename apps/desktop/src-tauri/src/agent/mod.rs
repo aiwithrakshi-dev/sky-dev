@@ -20,8 +20,8 @@ use std::{
 };
 
 use sky_core::{
-    Access, Action, Agent, BackgroundHands, Caution, ControlHands, HandedOver, Hands, Manner, Mode,
-    Outcome, Pace, Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
+    Access, Action, Agent, Asks, BackgroundHands, Caution, ControlHands, HandedOver, Hands, Manner,
+    Mode, Outcome, Pace, Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
 };
 use sky_platform::{PlatformError, Point, UserEvent, UserInput, Watching};
 use sky_providers::{CancellationToken, Client, ProviderId};
@@ -172,6 +172,7 @@ impl Task {
         self.session.pause();
         voice::hush(app);
         view::update(app, |view| view.pause(false));
+        marks::draw_soon(app);
     }
 
     fn resume(&self, app: &AppHandle) {
@@ -180,6 +181,7 @@ impl Task {
         self.takeover().decides(false);
         self.session.resume();
         view::update(app, view::View::resume);
+        marks::draw_soon(app);
     }
 
     /// Whether the mouse and keyboard are the user's own during this task.
@@ -242,6 +244,13 @@ pub fn go_on(app: &AppHandle) {
 pub fn set_caution(app: &AppHandle, caution: Caution) {
     if let Some(task) = app.state::<Current>().task() {
         task.session.set_caution(caution);
+    }
+}
+
+/// The same for what it asks about.
+pub fn set_asks(app: &AppHandle, asks: Asks) {
+    if let Some(task) = app.state::<Current>().task() {
+        task.session.set_asks(asks);
     }
 }
 
@@ -629,6 +638,7 @@ async fn start(
         time_to_confirm: TIME_TO_CONFIRM,
         patience: PATIENCE,
         caution: preferences.caution,
+        asks: preferences.asks,
         pace: choices.pace,
         instructions: choices.standing(),
         manner: talk::manner(app, &text).await,
@@ -845,6 +855,7 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
         time_to_confirm: TIME_TO_CONFIRM,
         patience: PATIENCE,
         caution: preferences.caution,
+        asks: preferences.asks,
         pace: preferences.choices.pace,
         // No model plans it.
         instructions: String::new(),
@@ -1178,6 +1189,7 @@ async fn paused(app: AppHandle, task: Task) {
             view.pause(continues_alone && !task.takeover().held);
         }
     });
+    marks::draw_soon(&app);
     if !continues_alone {
         return;
     }

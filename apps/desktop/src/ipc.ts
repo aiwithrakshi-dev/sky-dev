@@ -96,7 +96,13 @@ export interface Choice {
 }
 
 export interface ModelsStatus {
-  providers: { id: ProviderId; name: string; hasKey: boolean }[];
+  providers: {
+    id: ProviderId;
+    name: string;
+    hasKey: boolean;
+    /** When it has answered last, in seconds since 1970, and how fast. */
+    tested: { at: number; ms: number } | null;
+  }[];
   roles: Partial<Record<Role, Choice>>;
   serverAddress: string | null;
   /** What turns speech into text on this computer. It goes before the Transcriber. */
@@ -171,6 +177,15 @@ export interface Preferences extends Choices {
   /** What Sky-Dev does with a task. Every new one works this way. */
   mode: Mode;
   caution: Caution;
+  asks: Asks;
+}
+
+/** What it asks about, if it asks before what is dangerous. Mirrors gate.rs. */
+export interface Asks {
+  send: boolean;
+  delete: boolean;
+  close: boolean;
+  shell: boolean;
 }
 
 export type Pace = "careful" | "normal" | "fast";
@@ -183,6 +198,8 @@ export interface KnownApp {
 
 /** How light the windows are. */
 export type Appearance = "system" | "dark" | "light";
+/** Where the agent is while it talks with the user. */
+export type Place = "middle" | "right" | "left";
 export type SpeechSpeed = "slow" | "normal" | "fast";
 
 /** What Sky-Dev always does in one app. */
@@ -196,6 +213,8 @@ export interface Choices {
   language: Language;
   /** What the user always wants, in their own words. Every task gets it. */
   instructions: string;
+  /** They count. Otherwise they are only kept. */
+  followsInstructions: boolean;
   /** The same, but only for one app each. */
   appNotes: AppNote[];
   pace: Pace;
@@ -208,6 +227,8 @@ export interface Choices {
   hiddenApps: KnownApp[];
   /** Private mode: Sky-Dev sees nothing but this app. */
   onlyApp: KnownApp | null;
+  /** The app of the private mode, also while that is off. */
+  lastOnlyApp: KnownApp | null;
   keepsHistory: boolean;
   /** Older tasks go by themselves. `null` keeps them all. */
   historyDays: number | null;
@@ -220,6 +241,7 @@ export interface Choices {
   /** Asks GitHub once a day whether there is a newer version. */
   looksForUpdates: boolean;
   appearance: Appearance;
+  place: Place;
   /** The kingfisher flies in the card while it works. */
   showsBird: boolean;
   /** The card stays after a task until the user puts it away. */
@@ -251,6 +273,8 @@ export interface PastTask {
   /** `null` if Sky-Dev was closed in the middle of it. */
   worked: boolean | null;
   outcome: string;
+  /** How long it took. `null` if nobody knows. */
+  seconds: number | null;
   cost: Totals;
 }
 
@@ -349,7 +373,7 @@ export interface VoiceInfo {
 }
 
 /** The pages of the settings that other windows can open. */
-export type SettingsPage = "Voice" | "Name & voice" | "Providers & models";
+export type SettingsPage = "Voice" | "Name & voice" | "Providers & models" | "Modes & safety";
 
 /** What the panel shows, mirroring agent/view.rs. */
 export interface Task {
@@ -375,7 +399,9 @@ export interface Task {
    * A task is paused then.
    */
   questionWaits: boolean;
-  result: { worked: boolean; text: string } | null;
+  result: { worked: boolean; text: string; seconds: number } | null;
+  /** What it has used until now. */
+  used: Totals;
   /** They have talked about something else since it ended. */
   isPast: boolean;
   /** There is something on the screen that the user can clear. */
@@ -395,6 +421,23 @@ export interface Step {
   theirs: boolean;
 }
 
+/** Mirrors gate.rs. */
+export type Risk =
+  | "send"
+  | "delete"
+  | "pay"
+  | "credentials"
+  | "close"
+  | "powerOff"
+  | "systemSettings"
+  | "someSetting"
+  | "protection"
+  | "terminal"
+  | "shell"
+  | "overwrite"
+  | "unclear"
+  | "unchecked";
+
 /** What there is to do at a step. */
 export type Deed =
   "click" | "doubleClick" | "rightClick" | "drag" | "scroll" | "type" | "press" | "open";
@@ -404,6 +447,11 @@ export interface Question {
   text: string;
   /** Set if it is a request for permission. */
   permission: {
+    /** Where it would happen. Both may be empty. */
+    app: string;
+    window: string;
+    /** What kind of risk it is, if it is one. */
+    risk: Risk | null;
     reason: string;
     seconds: number;
     /** Nothing happens after a yes. The user is only shown how to do it. */
@@ -435,6 +483,8 @@ export interface PanelStatus extends Preferences {
   missing: string | null;
   /** Who gets what Sky-Dev sees. */
   receivers: string[];
+  /** Whose model plans the steps. */
+  planner: string | null;
   /** Which provider gets what the user says, if it is one. */
   speech: string | null;
   /** This computer turns speech into text, so nobody gets it. */
@@ -459,6 +509,8 @@ export interface Drawing {
   captionOnTop: boolean;
   /** It belongs beside this instead: a window that lies over everything drawn. */
   beside: Rect | null;
+  /** What Sky-Dev is doing, at the bottom of the screen. */
+  status: { mode: Mode; paused: boolean } | null;
   /** What nothing should be written over, such as the agent. */
   avoid: Rect[];
 }
@@ -534,6 +586,7 @@ export const getPreferences = () => invoke<Preferences>("preferences");
 export const allowControl = (allowed: boolean) => invoke("allow_control", { allowed });
 export const allowMicrophone = (allowed: boolean) => invoke("allow_microphone", { allowed });
 export const saveMode = (mode: Mode) => invoke("set_mode", { mode });
+export const setAsks = (asks: Asks) => invoke("set_asks", { asks });
 export const setCaution = (caution: Caution) => invoke("set_caution", { caution });
 export const tellTask = (text: string) => invoke("tell_task", { text });
 /** "noSecret" says that a question is about no password, so that it can be answered. */
@@ -629,6 +682,44 @@ export const chooseSpeechModel = (model: string | null) =>
   invoke<null>("use_speech_model", { model });
 export const testSpeechModel = () => invoke<string>("test_speech_model");
 export const getUsage = () => invoke<UsageSummary>("usage");
+
+/** What the menu of the icon next to the clock shows, mirroring menu.rs. */
+export interface MenuStatus {
+  name: string;
+  mode: Mode;
+  allowed: boolean;
+  shortcut: string;
+  /** The app of the private mode, also while that is off. */
+  privateApp: string | null;
+  isPrivate: boolean;
+  /** The agent is open. */
+  awake: boolean;
+  running: boolean;
+  paused: boolean;
+  marks: boolean;
+  /** `limit` is `null` without a budget, and `part` is how much of it is used, up to 1. */
+  today: { spent: string; limit: string | null; part: number };
+  /** A newer version, if there is one. */
+  update: string | null;
+}
+export type MenuItem =
+  | "open"
+  | "type"
+  | "pause"
+  | "goOn"
+  | "stop"
+  | "clear"
+  | "update"
+  | "settings"
+  | "sleep"
+  | "quit"
+  | "nothing";
+export const getMenuStatus = () => invoke<MenuStatus>("menu_status");
+/** Closes the menu, and does it. */
+export const chooseInMenu = (item: MenuItem) => invoke("choose_in_menu", { item });
+/** Without an app that it was for before, the settings open. */
+export const setPrivate = (isPrivate: boolean) => invoke("set_private", { isPrivate });
+export const fitMenu = (height: number) => invoke("fit_menu", { height });
 
 /** The names of the microphones of this computer. */
 export const getMicrophones = () => invoke<string[]>("microphones");

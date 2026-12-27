@@ -2,7 +2,17 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { DeedIcon } from "./icons";
-import { overlayPainted, type Drawing, type Mark, type Note, type Point, type Rect } from "./ipc";
+import { Key, SOLID } from "./kit";
+import { modeOf } from "./modes";
+import {
+  overlayPainted,
+  type Drawing,
+  type Mark,
+  type Mode,
+  type Note,
+  type Point,
+  type Rect,
+} from "./ipc";
 import {
   along,
   around,
@@ -22,6 +32,7 @@ const NOTHING: Drawing = {
   caption: null,
   captionOnTop: false,
   beside: null,
+  status: null,
   avoid: [],
 };
 /** Between a mark and what it is around. */
@@ -46,7 +57,8 @@ export function Overlay() {
   const [captionAt, setCaptionAt] = useState<Rect | null>(null);
   const cards = useRef(new Map<number, HTMLElement>());
   const captionCard = useRef<HTMLDivElement>(null);
-  const { pointer, marks, caption, captionOnTop, beside, avoid } = drawing;
+  const { pointer, marks, caption, captionOnTop, beside, status, avoid } = drawing;
+  const statusCard = useRef<HTMLDivElement>(null);
   const captionWidth = beside
     ? Math.min(WIDEST, roomBeside(beside, window.innerWidth, GAP))
     : "min(42rem, calc(100vw - 2rem))";
@@ -88,6 +100,9 @@ export function Overlay() {
       note?.deed === "type" ? [{ x, y: y + height, width, height: SUGGESTIONS }] : [],
     );
     const seen = [...avoid, ...ways, ...suggestions, ...(arrow ? [arrow] : [])];
+    // Nothing is written over what it is doing.
+    const below = statusCard.current?.getBoundingClientRect();
+    if (below) seen.push({ x: below.x, y: below.y, width: below.width, height: below.height });
     // Words about no place in particular have the most room to choose from, and
     // nothing of the step may be under them.
     const words = captionCard.current;
@@ -97,7 +112,7 @@ export function Overlay() {
       const others = [...marked, ...ways, ...suggestions, ...(arrow ? [arrow] : [])];
       const [place] = beside
         ? placeNotes([{ about: beside, size, gap: GAP }], page, avoid)
-        : [placeCaption(size, page, captionOnTop, avoid, others)];
+        : [placeCaption(size, page, captionOnTop, [...avoid, ...seen], others)];
       if (place) {
         setCaptionAt(place);
         seen.push(place);
@@ -105,7 +120,7 @@ export function Overlay() {
     }
     const found = placeNotes(noted, page, seen);
     setPlaces(new Map(found.map((place, index) => [noted[index]?.id ?? 0, place])));
-  }, [marks, pointer, avoid, caption, captionOnTop, beside]);
+  }, [marks, pointer, avoid, caption, captionOnTop, beside, status]);
 
   return (
     <main
@@ -150,6 +165,15 @@ export function Overlay() {
           <Rainbow id="edge" width={21} />
         </svg>
       )}
+      {status && (
+        <div
+          ref={statusCard}
+          className="absolute inset-x-0 mx-auto w-max"
+          style={{ bottom: overTheTaskbar() }}
+        >
+          <Doing {...status} />
+        </div>
+      )}
       {caption && (
         <div
           ref={captionCard}
@@ -166,6 +190,43 @@ export function Overlay() {
         </div>
       )}
     </main>
+  );
+}
+
+/** The overlay covers the taskbar as well, and nobody wants anything there. */
+const overTheTaskbar = () => {
+  const { height, availHeight } = window.screen;
+  return Math.max(0, height - availHeight) + 14;
+};
+
+const DOING: Record<Mode, string> = {
+  control: "Sky-Dev uses your mouse and keyboard",
+  background: "Sky-Dev works in its window. Yours stay free.",
+  preview: "Sky-Dev only shows what it would do",
+  guide: "Sky-Dev points, you click",
+};
+
+/** How Sky-Dev works right now, and how to stop it. */
+function Doing({ mode, paused }: { mode: Mode; paused: boolean }) {
+  const { name = "", hue = "indigo" } = modeOf(mode) ?? {};
+  return (
+    <div
+      className={`${sheet} flex h-10 items-center gap-2.5 rounded-full pr-3 pl-4 text-[13px] whitespace-nowrap`}
+    >
+      <span
+        aria-hidden="true"
+        className={`size-2 rounded-full ${paused ? SOLID.amber : SOLID[hue]}`}
+      />
+      <span className="font-medium">{paused ? "Paused" : name}</span>
+      <span className="text-faint">
+        {paused ? "Say “continue”, or click the agent" : DOING[mode]}
+      </span>
+      <span className="flex items-center gap-1 border-l border-line pl-2.5">
+        <Key>Esc</Key>
+        <Key>Esc</Key>
+        <span className="ml-1 text-faint">stops</span>
+      </span>
+    </div>
   );
 }
 

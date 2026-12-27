@@ -27,11 +27,11 @@ mod talk;
 pub use action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools};
 pub use agent::{
     Agent, Annotation, Confirmation, Deed, Desktop, Event, HandedBack, Hands, Mode, Move, Outcome,
-    Person, Refusal, Settings, StepReport, Taken,
+    Person, Refusal, Settings, StepReport, Taken, Whereabouts,
 };
 pub use digits::{digit_named, digits_in};
 pub use follow::Glance;
-pub use gate::{Caution, Risk, Target, Verdict, is_a_bare_secret, judge};
+pub use gate::{Asks, Caution, Risk, Target, Verdict, is_a_bare_secret, judge};
 pub use hands::{Access, BackgroundHands, ControlHands, HandedOver, leave_our_window};
 pub use language::Language;
 pub use look::{Secrets, look_at_focus, look_at_pointer, look_at_screen, look_at_window};

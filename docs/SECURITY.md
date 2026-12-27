@@ -74,7 +74,11 @@ You choose in the settings how often Sky-Dev asks:
 |---|---|
 | Before dangerous steps (the default) | Paying, deleting, sending, signing in, running a command, restarting, signing out, ending a program, changing system settings and switching off a protection. Also whatever the Decider finds risky, and everything that the rules do not know while the Decider cannot be reached |
 | Before every risky step | The same, and closing something, saving over a file, opening a terminal, and buttons whose name alone does not say what they do, such as "Yes" or "Apply" |
-| Never | Nothing. A mistake, or a page that tricks the model, can then cost money or files |
+| Never, except for payments | Paying. A mistake, or a page that tricks the model, can then cost you files or reach other people |
+
+At the usual level, four of these have a switch of their own under "Always ask before": sending,
+deleting, closing something, and running commands. Payments, signing in, restarting, and
+changing or switching off a protection have none.
 
 Passwords and one-time codes are left to you at every level. If you change the level
 while a task runs, it holds from the next step on.

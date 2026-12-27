@@ -334,7 +334,7 @@ test("two switches one right after the other do not take each other back", async
 
 test("reads a new talk shortcut by what is printed on the key", async () => {
   const calls = answer({ hold_talk_shortcut: null, set_talk_shortcut: null });
-  render(<General onWelcome={() => undefined} />);
+  render(<General onWelcome={() => undefined} onAbout={() => undefined} />);
   const field = await changeShortcut();
   // The old keys must not start listening while the new ones are pressed.
   expect(calls).toContainEqual(["hold_talk_shortcut", { held: true }]);
@@ -363,7 +363,7 @@ test("reads a new talk shortcut by what is printed on the key", async () => {
 test("on a Mac, reads a new talk shortcut by where the key is", async () => {
   const calls = answer({ hold_talk_shortcut: null, set_talk_shortcut: null });
   voice.keysByLabel = false;
-  render(<General onWelcome={() => undefined} />);
+  render(<General onWelcome={() => undefined} onAbout={() => undefined} />);
   const field = await changeShortcut();
   // Option changes what a key types, and a German keyboard what is printed on it.
   fireEvent.keyDown(field, { key: "Ω", code: "KeyY", keyCode: 90, altKey: true, metaKey: true });
@@ -395,7 +395,7 @@ test("keeps the old talk shortcut when the new keys cannot be used", async () =>
     calls.filter(
       ([name, payload]) => name === "hold_talk_shortcut" && !(payload as { held: boolean }).held,
     );
-  render(<General onWelcome={() => undefined} />);
+  render(<General onWelcome={() => undefined} onAbout={() => undefined} />);
   fireEvent.keyDown(await changeShortcut(), { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true });
   expect(await screen.findByText(refusal)).toBeTruthy();
   expect(keys()).toBe("Ctrl+Space");
@@ -417,7 +417,7 @@ test("keeps the old talk shortcut when the new keys cannot be used", async () =>
 test("shows why the talk shortcut does not work", async () => {
   answer({});
   voice.shortcutProblem = "Another app or the system already uses Ctrl+Space.";
-  render(<General onWelcome={() => undefined} />);
+  render(<General onWelcome={() => undefined} onAbout={() => undefined} />);
   expect((await screen.findByRole("alert")).textContent).toContain("already uses Ctrl+Space");
 });
 

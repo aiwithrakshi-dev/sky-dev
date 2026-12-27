@@ -3,14 +3,18 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tauri::{
-    AppHandle, Wry,
+    AppHandle, Manager, Wry,
     image::Image,
-    menu::{Menu, MenuBuilder, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
 
 use crate::{
-    agent, keyboard, panel, settings_window, update,
+    agent, keyboard, menu,
+    models::Models,
+    panel,
+    preferences::{self, ModeName, Preferences},
+    settings_window, update,
     voice::{self, Woken},
 };
 
@@ -18,6 +22,22 @@ use crate::{
 static CHOSEN: AtomicU32 = AtomicU32::new(0);
 
 const ID: &str = "main";
+/// In the menu of the system, the ways of working have these ids.
+const MODES: [(&str, &str, ModeName); 4] = [
+    ("mode-preview", "Preview: only plans", ModeName::Preview),
+    (
+        "mode-background",
+        "Background: works inside the app",
+        ModeName::Background,
+    ),
+    (
+        "mode-control",
+        "Control: uses your mouse and keyboard",
+        ModeName::Control,
+    ),
+    ("mode-guide", "Guide: shows you how", ModeName::Guide),
+];
+const PRIVATE: &str = "private";
 const IS_MACOS: bool = cfg!(target_os = "macos");
 
 // macOS recolours a black template image to suit the menu bar.
@@ -27,11 +47,13 @@ const ICON: Image<'_> = tauri::include_image!("icons/tray-template.png");
 const ICON: Image<'_> = tauri::include_image!("icons/32x32.png");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TrayCommand {
+pub enum TrayCommand {
     /// Opens the agent, which then listens.
     Wake,
     /// The same, with a line to type in.
     Type,
+    Pause,
+    GoOn,
     StopTask,
     ClearMarks,
     /// Only there if there is a newer version.
@@ -43,9 +65,11 @@ enum TrayCommand {
 }
 
 impl TrayCommand {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Wake,
         Self::Type,
+        Self::Pause,
+        Self::GoOn,
         Self::StopTask,
         Self::ClearMarks,
         Self::Update,
@@ -58,6 +82,8 @@ impl TrayCommand {
         match self {
             Self::Wake => "wake",
             Self::Type => "type",
+            Self::Pause => "pause",
+            Self::GoOn => "go-on",
             Self::StopTask => "stop-task",
             Self::ClearMarks => "clear-marks",
             Self::Update => "update",
@@ -71,6 +97,8 @@ impl TrayCommand {
         match self {
             Self::Wake => "Open",
             Self::Type => "Type…",
+            Self::Pause => "Pause the task",
+            Self::GoOn => "Go on with the task",
             Self::StopTask => "Stop the task",
             Self::ClearMarks => "Clear marks",
             Self::Update => "Update Sky-Dev…",
@@ -89,11 +117,13 @@ impl TrayCommand {
         matches!(self, Self::Type | Self::OpenSettings | Self::Quit)
     }
 
-    fn run(self, app: &AppHandle) {
+    pub fn run(self, app: &AppHandle) {
         CHOSEN.fetch_add(1, Ordering::Relaxed);
         match self {
             Self::Wake => voice::wake(app, Woken::ByHand),
             Self::Type => panel::show_to_type(app),
+            Self::Pause => agent::pause(app),
+            Self::GoOn => agent::resume(app),
             Self::StopTask => agent::stop(app),
             Self::ClearMarks => agent::marks::clear(app),
             Self::Update => update::offer_now(app),
@@ -121,16 +151,22 @@ pub fn times_chosen() -> u32 {
 ///
 /// Returns an error if the operating system refuses the icon or its menu.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    TrayIconBuilder::with_id(ID)
+    let mut icon = TrayIconBuilder::with_id(ID)
         .icon_templated(ICON)
-        .tooltip("Sky-Dev")
-        .menu(&menu(app, None)?)
-        // A left click opens the menu on macOS and the agent on Windows,
+        .tooltip("Sky-Dev");
+    // Windows has its own window for it, see menu.rs.
+    if !has_own_menu(app) {
+        icon = icon.menu(&menu(app)?);
+    }
+    icon // A left click opens the menu on macOS and the agent on Windows,
         // which is what people expect on each.
         .show_menu_on_left_click(IS_MACOS)
         .on_menu_event(|app, event| {
-            if let Some(command) = TrayCommand::from_id(event.id().as_ref()) {
+            let id = event.id().as_ref();
+            if let Some(command) = TrayCommand::from_id(id) {
                 command.run(app);
+            } else {
+                switch(app, id);
             }
         })
         .on_tray_icon_event(on_click)
@@ -138,12 +174,44 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Adds a newer version to the menu, or takes that line away again.
-pub fn offer(app: &AppHandle, version: Option<&str>) {
+/// Whether the menu is a window of our own.
+fn has_own_menu(app: &AppHandle) -> bool {
+    cfg!(windows) && app.get_webview_window(menu::LABEL).is_some()
+}
+
+/// Another way of working was chosen in the menu of the system, or the private mode.
+fn switch(app: &AppHandle, id: &str) {
+    CHOSEN.fetch_add(1, Ordering::Relaxed);
+    let mode = MODES.iter().find(|(own, ..)| *own == id);
+    let (mode, app) = (mode.map(|(.., mode)| *mode), app.clone());
+    let is_private = id == PRIVATE;
+    tauri::async_runtime::spawn(async move {
+        let changed = match mode {
+            Some(mode) => preferences::set_mode(app.clone(), mode).await,
+            None if is_private => match preferences::is_private(&app).await {
+                Ok(before) => menu::set_private(app.clone(), !before).await,
+                Err(error) => Err(error),
+            },
+            None => return,
+        };
+        if let Err(error) = changed {
+            tracing::warn!(%error, "could not switch something in the menu");
+        }
+        // The system has changed the tick by itself, whatever came of it.
+        renew(&app);
+    });
+}
+
+/// Something is there now that the menu of the system shows: another way of working, or a
+/// newer version.
+pub fn renew(app: &AppHandle) {
+    if has_own_menu(app) {
+        return;
+    }
     let Some(tray) = app.tray_by_id(ID) else {
         return;
     };
-    let changed = menu(app, version).and_then(|menu| tray.set_menu(Some(menu)));
+    let changed = menu(app).and_then(|menu| tray.set_menu(Some(menu)));
     if let Err(error) = changed {
         tracing::warn!(%error, "could not change the menu of the tray icon");
     }
@@ -186,16 +254,48 @@ pub fn agent_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()
 }
 
-/// `update` is the newer version, if there is one.
-fn menu(app: &AppHandle, update: Option<&str>) -> tauri::Result<Menu<Wry>> {
+fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let item = |command: TrayCommand| item(app, command, command.label());
-    let mut menu = MenuBuilder::new(app)
+    let preferences = app.try_state::<Models>().map(|models| {
+        // Without them, nothing is ticked.
+        Preferences::load(&models).unwrap_or_default()
+    });
+    let preferences = preferences.unwrap_or_default();
+    let mut menu = MenuBuilder::new(app);
+    for (id, label, mode) in MODES {
+        let is_chosen = preferences.mode == mode;
+        menu = menu.item(&CheckMenuItem::with_id(
+            app,
+            id,
+            label,
+            true,
+            is_chosen,
+            None::<&str>,
+        )?);
+    }
+    let is_private = preferences.choices.only_app.is_some();
+    let private = match &preferences.choices.last_only_app {
+        Some(app) => format!("Private mode: only {}", app.name),
+        None => "Private mode…".to_owned(),
+    };
+    menu = menu
+        .separator()
+        .item(&CheckMenuItem::with_id(
+            app,
+            PRIVATE,
+            private,
+            true,
+            is_private,
+            None::<&str>,
+        )?)
+        .separator();
+    let mut menu = menu
         .item(&self::item(app, TrayCommand::Wake, "Open Sky-Dev")?)
         .item(&item(TrayCommand::Type)?)
         .item(&item(TrayCommand::StopTask)?)
         .item(&item(TrayCommand::ClearMarks)?)
         .separator();
-    if let Some(version) = update {
+    if let Some(version) = update::newer(app) {
         let label = format!("Update to {version}…");
         menu = menu.item(&self::item(app, TrayCommand::Update, &label)?);
     }
@@ -205,16 +305,19 @@ fn menu(app: &AppHandle, update: Option<&str>) -> tauri::Result<Menu<Wry>> {
 }
 
 fn on_click(tray: &TrayIcon, event: TrayIconEvent) {
-    let left_button_released = matches!(
-        event,
-        TrayIconEvent::Click {
-            button: MouseButton::Left,
-            button_state: MouseButtonState::Up,
-            ..
-        }
-    );
-    if left_button_released && !IS_MACOS {
-        let app = tray.app_handle().clone();
+    let TrayIconEvent::Click {
+        button,
+        button_state: MouseButtonState::Up,
+        position,
+        ..
+    } = event
+    else {
+        return;
+    };
+    let app = tray.app_handle().clone();
+    if button == MouseButton::Right && has_own_menu(&app) {
+        menu::open(&app, position);
+    } else if button == MouseButton::Left && !IS_MACOS {
         voice::wake(&app, Woken::ByHand);
         tauri::async_runtime::spawn(async move { keyboard::leaves_the_taskbar(&app).await });
     }

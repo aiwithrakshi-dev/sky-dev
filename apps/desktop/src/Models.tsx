@@ -2,11 +2,11 @@ import { KeyRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { getModelsStatus, setServerAddress, type ModelsStatus } from "./ipc";
-import { Key, KeyButtons, paste, type KeyProps, type Provider } from "./Key";
+import { ago, Key, KeyButtons, paste, type KeyProps, type Provider } from "./Key";
 import { Chip, Empty, Page } from "./kit";
 import { RolePicker } from "./RolePicker";
 import { SpeechHere } from "./SpeechHere";
-import { button, card, field, link, muted, quietButton } from "./ui";
+import { button, card, field, link, muted, quietButton, rows } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 interface Props {
@@ -66,11 +66,11 @@ export function Models({ onVoice }: Props) {
             </button>
           </p>
 
-          <h2 className="pt-3 text-base font-medium">Which model does what</h2>
+          <h2 className="pt-3 text-base font-medium">Models by role</h2>
           {thinking.length === 0 ? (
             <p className={muted}>Connect a provider first.</p>
           ) : (
-            <div className="space-y-3">
+            <div className={`${card} ${rows}`}>
               <RolePicker
                 job="planner"
                 title="Planner"
@@ -98,19 +98,21 @@ export function Models({ onVoice }: Props) {
           <div className="space-y-3">
             <SpeechHere onChange={refresh} />
             {usable.length > 0 && (
-              <RolePicker
-                job="transcriber"
-                title="Transcriber"
-                description="Sends what you say to a provider, which turns it into text."
-                note={
-                  status.speechHere.model !== null && status.roles.transcriber
-                    ? "Not in use, because this computer does it. Choose a model here to use it instead."
-                    : undefined
-                }
-                choice={status.roles.transcriber}
-                providers={usable}
-                refresh={refresh}
-              />
+              <div className={card}>
+                <RolePicker
+                  job="transcriber"
+                  title="Transcriber"
+                  description="Sends what you say to a provider, which turns it into text."
+                  note={
+                    status.speechHere.model !== null && status.roles.transcriber
+                      ? "Not in use, because this computer does it. Choose a model here to use it instead."
+                      : undefined
+                  }
+                  choice={status.roles.transcriber}
+                  providers={usable}
+                  refresh={refresh}
+                />
+              </div>
             )}
           </div>
         </>
@@ -139,7 +141,12 @@ function ServerCard({ provider, address, refresh }: KeyProps & { address: string
     <section aria-label={provider.name} className={card}>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-medium">{provider.name}</h2>
-        {address !== null && <Chip hue="sky">Connected</Chip>}
+        <Chip hue="sky">{address === null ? "Local" : "Connected"}</Chip>
+        {provider.tested && (
+          <span className={`text-xs ${muted}`}>
+            Tested {ago(provider.tested.at)} · {provider.tested.ms.toString()} ms
+          </span>
+        )}
       </div>
       <p className={`mt-2 text-xs ${muted}`}>
         For Ollama, LM Studio or any other server that speaks OpenAI’s chat format. With a server on

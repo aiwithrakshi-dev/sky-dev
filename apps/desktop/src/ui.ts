@@ -10,6 +10,10 @@ export const quietButton = `${press} border border-edge bg-quiet text-ink hover:
 /** Something that can be done as well, and that nobody has to do. */
 export const ghostButton = `${press} text-soft hover:enabled:bg-hover hover:enabled:text-ink`;
 
+/** The same with nothing but a sign on it. */
+export const iconButton =
+  "grid size-8 shrink-0 place-items-center rounded-[10px] text-soft transition-colors motion-reduce:transition-none hover:enabled:bg-hover hover:enabled:text-ink disabled:opacity-50";
+
 /** It takes something away for good. */
 export const dangerButton = `${press} bg-danger text-white hover:enabled:opacity-90`;
 

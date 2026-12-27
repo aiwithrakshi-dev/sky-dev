@@ -22,7 +22,7 @@ use std::{
 };
 
 use sky_core::{
-    Access, Agent, BackgroundHands, Caution, ControlHands, Desktop, HandedOver, Manner, Mode,
+    Access, Agent, Asks, BackgroundHands, Caution, ControlHands, Desktop, HandedOver, Manner, Mode,
     Observation, Outcome, Pace, Secrets, Session, Settings, StepReport, look_at_focus,
     look_at_screen, look_at_window,
 };
@@ -197,6 +197,7 @@ async fn run_one(platform: &Arc<Platform>, folder: &Path, task: Task) -> Result<
             patience: Duration::from_secs(90),
             // The strictest level, so that every kind of question is tested.
             caution: Caution::Always,
+            asks: Asks::default(),
             pace: Pace::Normal,
             instructions: String::new(),
             manner: Manner::default(),

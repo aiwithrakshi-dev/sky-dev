@@ -1,5 +1,7 @@
 //! What the Models page may ask for. No command returns a key.
 
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
 use serde::Serialize;
 use sky_providers::{ModelInfo, PRICES_FROM, ProviderId};
 use sky_store::{TaskTotal, Totals, Week};
@@ -7,7 +9,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{
-    ModelSettings, Models, ModelsError, Result, Role, blocking, check, clipboard, key_name, never,
+    ModelSettings, Models, ModelsError, Result, Role, Tested, blocking, check, clipboard, key_name,
+    never,
 };
 use crate::voice;
 
@@ -41,6 +44,17 @@ struct ProviderStatus {
     id: ProviderId,
     name: &'static str,
     has_key: bool,
+    /// When it has answered last, and how fast. `None` if it never has.
+    tested: Option<Tested>,
+}
+
+/// It has answered now, and it took this long.
+fn answered_since(start: Instant) -> Tested {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    Tested {
+        at: now.unwrap_or_default().as_secs(),
+        ms: start.elapsed().as_millis() as u64,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -56,6 +70,7 @@ pub struct UsageSummary {
 #[tauri::command]
 pub async fn models_status(app: AppHandle) -> Result<ModelsStatus> {
     blocking(&app, |models| {
+        let tests = models.tests()?;
         let providers = ProviderId::ALL
             .into_iter()
             .map(|id| {
@@ -63,6 +78,7 @@ pub async fn models_status(app: AppHandle) -> Result<ModelsStatus> {
                     id,
                     name: id.name(),
                     has_key: models.has_key(id)?,
+                    tested: tests.get(key_name(id)).copied(),
                 })
             })
             .collect::<Result<_>>()?;
@@ -83,12 +99,15 @@ pub async fn paste_key(app: AppHandle, provider: ProviderId) -> Result<String> {
         Ok((key, client))
     })
     .await?;
+    let start = Instant::now();
     let found = client
         .models(&never())
         .await
         .map_err(ModelsError::provider(provider))?;
+    let tested = answered_since(start);
     blocking(&app, move |models| {
         models.keys.save(key_name(provider), &key)?;
+        models.has_tested(provider, Some(tested))?;
         clipboard::forget_key(&key);
         Ok(())
     })
@@ -104,7 +123,8 @@ pub async fn paste_key(app: AppHandle, provider: ProviderId) -> Result<String> {
 #[tauri::command]
 pub async fn remove_key(app: AppHandle, provider: ProviderId) -> Result<()> {
     blocking(&app, move |models| {
-        Ok(models.keys.remove(key_name(provider))?)
+        models.keys.remove(key_name(provider))?;
+        models.has_tested(provider, None)
     })
     .await?;
     // An open microphone would go on using it.
@@ -139,11 +159,14 @@ pub async fn set_server_address(app: AppHandle, address: String) -> Result<Strin
         Ok((address, client))
     })
     .await?;
+    let start = Instant::now();
     let found = client
         .models(&never())
         .await
         .map_err(ModelsError::provider(PROVIDER))?;
+    let tested = answered_since(start);
     blocking(&app, move |models| {
+        models.has_tested(PROVIDER, Some(tested))?;
         models.change(|settings| settings.server_address = Some(address.trim().to_owned()))
     })
     .await?;
@@ -152,7 +175,11 @@ pub async fn set_server_address(app: AppHandle, address: String) -> Result<Strin
 
 #[tauri::command]
 pub async fn test_connection(app: AppHandle, provider: ProviderId) -> Result<String> {
-    let found = list_models(app, provider, None).await?;
+    let start = Instant::now();
+    let answer = list_models(app.clone(), provider, None).await;
+    let tested = answer.is_ok().then(|| answered_since(start));
+    blocking(&app, move |models| models.has_tested(provider, tested)).await?;
+    let found = answer?;
     // Nobody chooses among its models, so nobody wants to know how many there are.
     Ok(if provider == ProviderId::ElevenLabs {
         "Connected. ElevenLabs accepts this key.".to_owned()
