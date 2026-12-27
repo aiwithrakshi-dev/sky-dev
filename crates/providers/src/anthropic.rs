@@ -76,25 +76,30 @@ fn message(turn: &Turn) -> Value {
             json!({ "role": "assistant", "content": content })
         }
         Turn::ToolResults(results) => {
-            let content: Vec<_> = results
-                .iter()
-                .map(|result| {
-                    json!({
-                        "type": "tool_result",
-                        "tool_use_id": result.call_id,
-                        "content": blocks(&result.content),
-                        "is_error": result.failed,
-                    })
-                })
-                .collect();
+            let mut content = Vec::new();
+            // The result of a failed call may only hold text. The picture that shows how it
+            // looks now stands behind all the results, where they have to be first.
+            let mut pictures = Vec::new();
+            for result in results {
+                let is_apart = |input: &&Input| result.failed && matches!(input, Input::Jpeg(_));
+                let (apart, inside): (Vec<_>, Vec<_>) = result.content.iter().partition(is_apart);
+                pictures.extend(blocks(apart));
+                content.push(json!({
+                    "type": "tool_result",
+                    "tool_use_id": result.call_id,
+                    "content": blocks(inside),
+                    "is_error": result.failed,
+                }));
+            }
+            content.extend(pictures);
             json!({ "role": "user", "content": content })
         }
     }
 }
 
-fn blocks(content: &[Input]) -> Vec<Value> {
+fn blocks<'a>(content: impl IntoIterator<Item = &'a Input>) -> Vec<Value> {
     content
-        .iter()
+        .into_iter()
         .map(|input| match input {
             Input::Text(text) => json!({ "type": "text", "text": text }),
             Input::Jpeg(bytes) => json!({

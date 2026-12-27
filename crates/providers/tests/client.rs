@@ -294,6 +294,31 @@ async fn requests_have_the_shape_each_provider_documents() {
     assert_eq!(body["tools"][0]["function"]["name"], "get_weather");
 }
 
+/// Anthropic takes nothing but text in the result of a call that has failed, and wants all
+/// results before anything else.
+#[tokio::test]
+async fn a_failed_call_has_its_picture_beside_it() {
+    let server = Server::start(vec![answer(200, ANTHROPIC_CALL)]).await;
+    let client = server.client(ProviderId::Anthropic);
+    let mut request = request();
+    let result = |call_id: &str, failed| ToolResult {
+        call_id: call_id.to_owned(),
+        content: vec![Input::Text("Look".into()), Input::Jpeg(vec![1, 2, 3])],
+        failed,
+    };
+    let results = vec![result("one", true), result("two", false)];
+    request.turns.push(Turn::ToolResults(results));
+    plan(&client, &request).await.unwrap();
+
+    let body = server.body(0);
+    let content = body["messages"][1]["content"].as_array().unwrap();
+    let kinds: Vec<_> = content.iter().map(|block| &block["type"]).collect();
+    assert_eq!(kinds, ["tool_result", "tool_result", "image"]);
+    assert_eq!(content[0]["is_error"], true);
+    assert_eq!(content[0]["content"].as_array().unwrap().len(), 1);
+    assert_eq!(content[1]["content"][1]["type"], "image");
+}
+
 /// A conversation continues with the original reply, thinking included.
 #[tokio::test]
 async fn replies_are_sent_back_unchanged() {

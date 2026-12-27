@@ -138,10 +138,10 @@ impl ProviderError {
                 "{name} rejected the request: “{reason}”. Check the voice and your plan on {name}'s website, then try again."
             ),
             Self::Rejected(reason) if reason.is_empty() => format!(
-                "{name} rejected the request without giving a reason. Choose another model, then try again."
+                "{name} rejected the request without giving a reason. Try once more. If it happens again, choose another model."
             ),
             Self::Rejected(reason) => format!(
-                "{name} rejected the request: “{reason}”. Choose another model, then try again."
+                "{name} rejected the request: “{reason}”. Try once more. If it happens again, choose another model."
             ),
             Self::Unreachable if local => {
                 "Nothing answered at that address. Start your server, such as Ollama or LM Studio, then try again."
