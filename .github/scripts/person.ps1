@@ -424,7 +424,7 @@ function Wait-ForTick($name, $state = 'On') {
 # What the parts of a test may change, each with its page and what it is without that.
 $choices = @{
   Mode = @{ Page = 'Modes & safety'; Usual = 'Control' }
-  Caution = @{ Page = 'Modes & safety'; Usual = 'Before dangerous steps' }
+  Caution = @{ Page = 'Modes & safety'; Usual = 'Before sensitive steps' }
   Language = @{ Page = 'Voice'; Usual = 'English' }
 }
 $chosen = @{}

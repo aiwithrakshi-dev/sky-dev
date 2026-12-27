@@ -368,6 +368,8 @@ struct Inner {
     teacher: Option<oneshot::Sender<Utterance>>,
     /// How the user sounds, if they have taught it that.
     owner: Option<Voiceprint>,
+    /// Whoever talks with it right now.
+    focus: Option<owner::Focus>,
     /// When somebody last said, heard or did something.
     last_sign: Option<Instant>,
     /// When that was, before the one who speaks now began.
@@ -471,6 +473,9 @@ enum Work {
     Understand(Said),
 }
 
+/// After so long, whoever has said something has said it again.
+const TOO_LATE: Duration = Duration::from_secs(4);
+
 /// Something the microphone took for speech, and when.
 struct Said {
     utterance: Utterance,
@@ -485,6 +490,13 @@ struct Said {
 }
 
 impl Said {
+    /// Whether nobody waits for this any more. What is surely meant for Sky-Dev is never
+    /// too late.
+    fn is_too_late(&self) -> bool {
+        let is_theirs = self.called || self.utterance.was_held();
+        !is_theirs && self.ended.elapsed() > TOO_LATE
+    }
+
     /// The quiet that showed it was over is not part of it.
     fn last_sound(&self) -> Instant {
         self.ended
@@ -1047,6 +1059,7 @@ fn fall_asleep(app: &AppHandle, why: &str) {
         let was_awake = mem::replace(&mut inner.awake, false);
         if was_awake {
             inner.called = None;
+            inner.focus = None;
             inner.refused = false;
             inner.hush();
             inner.stop_thinking();
@@ -1545,7 +1558,19 @@ async fn understand_all(
     let mut sent = VecDeque::new();
     // When the user has pressed Esc twice.
     let mut taken_back: Option<Instant> = None;
-    while let Some(work) = queue.recv().await {
+    // What has come in while something else became text.
+    let mut waiting: VecDeque<Work> = VecDeque::new();
+    loop {
+        let work = match waiting.pop_front() {
+            Some(work) => work,
+            None => match queue.recv().await {
+                Some(work) => work,
+                None => return,
+            },
+        };
+        while let Ok(later) = queue.try_recv() {
+            waiting.push_back(later);
+        }
         if !with(&app, |inner| inner.turn == turn) {
             return;
         }
@@ -1572,6 +1597,13 @@ async fn understand_all(
         let Work::Understand(said) = work else {
             continue;
         };
+        if !waiting.is_empty() && said.is_too_late() {
+            tracing::info!("left out something old, to be in time for what came after it");
+            during(&app, turn, |inner| {
+                inner.pending = inner.pending.saturating_sub(1);
+            });
+            continue;
+        }
         let held = said.utterance.was_held();
         let last_sound = said.last_sound();
         // With the talk key down, or after its name, the user is the one who speaks.
@@ -1823,6 +1855,12 @@ async fn understand(
     );
     if !matches!(action, Action::Ignore(Why::Nothing)) {
         change(app, |inner| inner.shows_request(transcript.text.trim()));
+    }
+    // It does what they say, so this is the one to listen to.
+    let is_accepted = matches!(action, Action::Start(_) | Action::Tell(_));
+    let has_focus = with(app, |inner| inner.focus.is_some());
+    if !is_foreign && (called || is_accepted && !has_focus) {
+        owner::attend_to(app, utterance).await;
     }
     let heard = Words {
         text,

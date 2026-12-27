@@ -20,7 +20,7 @@ const SPOTTER_LEAD: usize = 50;
 /// This many loud pieces in a row are a voice and not a click.
 const TO_START: usize = 4;
 /// Quiet for this long ends a request. People pause while they think.
-const SENTENCE_GAP: usize = 40;
+const SENTENCE_GAP: usize = 32;
 /// A command is a word or two, and has to be acted on quickly.
 const WORD_GAP: usize = 20;
 /// Quiet that is kept at the end.
@@ -36,7 +36,10 @@ const MOST_KEPT: usize = 50 * 20;
 /// Quieter than this is never speech, however quiet the room is.
 const QUIETEST_SPEECH: f32 = 0.005;
 /// Speech is at least this many times louder than the room.
-const ABOVE_ROOM: f32 = 3.0;
+const ABOVE_ROOM: f32 = 2.0;
+/// The same for its name. With a fan or music beside them, a voice is hardly louder than
+/// the room, and the spotter still finds the name. It costs little to let it try.
+const NAME_ABOVE_ROOM: f32 = 1.3;
 /// The room is measured again within a moment once it gets quieter, ...
 const ROOM_FALLS: f32 = 0.2;
 /// ...in a few seconds once it gets louder, ...
@@ -167,6 +170,17 @@ impl Utterance {
     pub fn sound(&self) -> Vec<f32> {
         let samples = self.samples.iter();
         samples.map(|sample| f32::from(*sample) / 32768.0).collect()
+    }
+
+    /// How loud the loud parts of it are, from 0 to 1. Whoever is near the microphone is
+    /// louder than a television at the other end of the room.
+    #[must_use]
+    pub fn loudness(&self) -> f32 {
+        let sound = self.sound();
+        let mut pieces: Vec<f32> = sound.chunks(FRAME).map(loudness).collect();
+        pieces.sort_by(f32::total_cmp);
+        // The quiet between the words does not count, and neither does a single knock.
+        pieces.get(pieces.len() * 4 / 5).copied().unwrap_or(0.0)
     }
 
     /// The sound as a WAV file.
@@ -425,7 +439,12 @@ impl Detector {
     fn is_speech(&mut self, piece: &[f32], loudness: f32) -> bool {
         // The ear learns from everything it hears, so it is always asked.
         let is_voice = self.ear.is_voice(piece) || self.is_held();
-        let is_loud = loudness > (self.room * ABOVE_ROOM).max(QUIETEST_SPEECH);
+        let above = if self.attention == Attention::Name {
+            NAME_ABOVE_ROOM
+        } else {
+            ABOVE_ROOM
+        };
+        let is_loud = loudness > (self.room * above).max(QUIETEST_SPEECH);
         let pull = if loudness < self.room {
             ROOM_FALLS
         } else if matches!(self.state, State::Speaking(_)) {
@@ -912,12 +931,40 @@ mod tests {
         let heard = hear(&mut detector, &[quiet(500), tone(60_000, 0.05)]);
         assert_eq!(heard.len(), 2, "{heard:?}");
         let length = milliseconds(&heard[1]);
-        assert!((5000..=12_000).contains(&length), "{length} ms");
+        assert!((5000..=16_000).contains(&length), "{length} ms");
 
         // Someone who speaks up over it is still heard.
         let heard = hear(&mut detector, &[tone(800, 0.4), tone(1500, 0.05)]);
         assert_eq!(heard.len(), 2, "{heard:?}");
         assert!(matches!(heard[1], Heard::Spoke(_)));
+    }
+
+    #[test]
+    fn its_name_is_found_in_a_loud_room() {
+        // Hardly louder than the fan. A request has to be clearer.
+        let sound = [quiet(500), tone(15_000, 0.05), tone(1500, 0.085)];
+        for (attention, begins) in [(Attention::Name, true), (Attention::All, false)] {
+            let mut detector = any_voice();
+            detector.attend(attention, false, &mut |_| {});
+            hear(&mut detector, &sound);
+            let is_open = matches!(detector.state, State::Speaking(_));
+            assert_eq!(is_open, begins, "{attention:?}");
+        }
+    }
+
+    #[test]
+    fn a_voice_nearby_is_louder_than_one_far_away() {
+        let said = |loudness| {
+            let sound = [tone(400, loudness), quiet(200), tone(400, loudness)].concat();
+            Utterance {
+                samples: sound.into_iter().map(wav::to_i16).collect(),
+                held: false,
+                pause: Duration::ZERO,
+            }
+            .loudness()
+        };
+        let (near, far) = (said(0.3), said(0.05));
+        assert!(near > 5.0 * far && far > 0.0, "{near} and {far}");
     }
 
     #[test]

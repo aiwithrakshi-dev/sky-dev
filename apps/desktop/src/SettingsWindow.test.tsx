@@ -200,8 +200,8 @@ test("gives and takes back the one permission, and chooses when to be asked", as
   });
   expect(calls).toContainEqual(["allow_control", { allowed: true }]);
 
-  // Asking only before dangerous steps is how it starts out.
-  const usual = screen.getByRole("radio", { name: /Before dangerous steps/ });
+  // Asking only before sensitive steps is how it starts out.
+  const usual = screen.getByRole("radio", { name: /Before sensitive steps/ });
   expect(usual).toHaveProperty("checked", true);
   const never = screen.getByRole("radio", { name: /^Never/ });
   expect(screen.getByText(/reach other people/).textContent).toContain(

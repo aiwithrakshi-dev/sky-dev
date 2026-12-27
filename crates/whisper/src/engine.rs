@@ -55,7 +55,15 @@ mod here {
 
     /// With more threads whisper.cpp is hardly faster, and the rest of the
     /// computer has to wait.
-    const MOST_THREADS: usize = 4;
+    const MOST_THREADS: usize = 8;
+    const RATE: usize = 16_000;
+    /// The model looks at 30 seconds of sound, which are 1500 steps, also if somebody has
+    /// only said "stop". That is nearly all of the work. So it gets as many as there is
+    /// sound, and some more, because it gets words wrong if they end where it ends.
+    const STEPS: usize = 1500;
+    const STEPS_A_SECOND: usize = 50;
+    const MORE_STEPS: usize = 128;
+    const FEWEST_STEPS: usize = 512;
 
     /// Whether this computer can turn speech into text by itself.
     ///
@@ -129,6 +137,12 @@ mod here {
             // What was said before does not belong to this.
             params.set_no_context(true);
             params.set_no_timestamps(true);
+            let seconds = sound.len().div_ceil(RATE);
+            params.set_audio_ctx(steps(seconds) as c_int);
+            // Otherwise it tries noise up to six times, each time with more fantasy.
+            params.set_temperature_inc(0.0);
+            // Nobody says more than this. In noise it may repeat itself without end.
+            params.set_max_tokens((24 + 20 * seconds) as c_int);
             // No descriptions of sounds.
             params.set_suppress_nst(true);
             // What someone says is not printed anywhere.
@@ -151,10 +165,31 @@ mod here {
         }
     }
 
+    /// Half of what the processor offers: two of them often share one core, and then the
+    /// second one is no help.
     fn threads() -> c_int {
-        available_parallelism()
-            .map_or(MOST_THREADS, NonZero::get)
-            .min(MOST_THREADS) as c_int
+        let all = available_parallelism().map_or(MOST_THREADS, NonZero::get);
+        (all / 2).clamp(all.min(4), MOST_THREADS) as c_int
+    }
+
+    /// How much of its 30 seconds the model looks at.
+    fn steps(seconds: usize) -> usize {
+        let needed = seconds * STEPS_A_SECOND + MORE_STEPS;
+        // The calculation is laid out in blocks of 64.
+        needed.next_multiple_of(64).clamp(FEWEST_STEPS, STEPS)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn short_speech_is_little_work() {
+            for (seconds, needed) in [(0, 512), (2, 512), (10, 640), (20, 1152), (30, 1500)] {
+                assert_eq!(steps(seconds), needed, "{seconds}");
+            }
+            assert!((1..=MOST_THREADS as c_int).contains(&threads()));
+        }
     }
 
     /// Makes whisper.cpp look at `stop` between two steps of its calculation.

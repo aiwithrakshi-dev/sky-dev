@@ -37,6 +37,33 @@ const THEIRS: [(Duration, f32); 3] = [
 /// A command is no longer than this.
 const A_COMMAND: Duration = Duration::from_millis(2500);
 
+/// Somebody else is at least so much quieter than whoever has called it, or sounds as
+/// little like them as this. Both leave room for a head that turns away.
+const QUIETER: f32 = 0.3;
+const UNLIKE: f32 = 0.12;
+/// Less than this says nothing about a voice that was heard only once.
+const TO_COMPARE: Duration = Duration::from_millis(1200);
+
+/// Whoever has called it, as long as it is awake. It listens to them, and not to the rest
+/// of the room. Nothing of this is kept.
+pub struct Focus {
+    loudness: f32,
+    /// How they sound, once they have said enough.
+    print: Option<Voiceprint>,
+}
+
+impl Focus {
+    /// Whether this is surely not them.
+    fn is_somebody_else(&self, loudness: f32, print: Option<&Voiceprint>) -> bool {
+        let is_unlike = self
+            .print
+            .as_ref()
+            .zip(print)
+            .is_some_and(|(theirs, print)| theirs.likeness(print) < UNLIKE);
+        is_unlike || loudness < self.loudness * QUIETER
+    }
+}
+
 /// Tells the settings how loud it is while somebody reads aloud.
 pub const LEVEL_EVENT: &str = "microphone-level";
 
@@ -95,12 +122,60 @@ async fn print_of(app: &AppHandle, utterance: &Utterance) -> Option<Voiceprint> 
         .flatten()
 }
 
+/// They have called it by its name, or it has done what they said. From here on it listens
+/// to this voice.
+pub async fn attend_to(app: &AppHandle, utterance: &Utterance) {
+    let print = if utterance.duration() >= TO_COMPARE {
+        print_of(app, utterance).await
+    } else {
+        None
+    };
+    let loudness = utterance.loudness();
+    change(app, |inner| {
+        // It may have fallen asleep since.
+        if inner.awake {
+            let known = inner.focus.take().and_then(|focus| focus.print);
+            inner.focus = Some(Focus {
+                loudness,
+                print: print.or(known),
+            });
+        }
+    });
+}
+
+/// Whether this comes from the room, and not from whoever talks with it.
+async fn is_from_the_room(app: &AppHandle, utterance: &Utterance) -> bool {
+    let loudness = utterance.loudness();
+    let (is_known, is_quiet) = with(app, |inner| {
+        let focus = inner.focus.as_ref();
+        (
+            focus.is_some_and(|focus| focus.print.is_some()),
+            focus.is_some_and(|focus| focus.is_somebody_else(loudness, None)),
+        )
+    });
+    if is_quiet || !is_known || utterance.duration() < TO_COMPARE {
+        return is_quiet;
+    }
+    let print = print_of(app, utterance).await;
+    with(app, |inner| {
+        let focus = inner.focus.as_ref();
+        focus.is_some_and(|focus| focus.is_somebody_else(loudness, print.as_ref()))
+    })
+}
+
 /// Whose voice this is. `ends` says that a "stop" would mean something now.
 pub async fn who(app: &AppHandle, utterance: &Utterance, ends: bool) -> Who {
     let owner = with(app, |inner| {
         inner.owner.clone().filter(|_| inner.settings.only_me)
     });
     let Some(owner) = owner else {
+        if is_from_the_room(app, utterance).await {
+            tracing::info!(
+                ms = utterance.duration().as_millis() as u64,
+                "left out what came from the room"
+            );
+            return Who::SomebodyElse;
+        }
         return Who::Them;
     };
     let print = print_of(app, utterance).await;

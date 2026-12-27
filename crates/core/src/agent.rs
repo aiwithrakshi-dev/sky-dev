@@ -1565,8 +1565,13 @@ impl Agent {
         let verdict = match by_rules {
             Verdict::Unsure => {
                 let task = wishes.join("\nThen: ");
-                self.consult(&task, &description, &step.purpose, &aim.place())
-                    .await
+                let place = aim.place();
+                let question = if caution == Caution::Dangerous {
+                    prompt::is_not_sensitive(&task, &description, &step.purpose, &place, asks)
+                } else {
+                    prompt::is_harmless(&task, &description, &step.purpose, &place)
+                };
+                self.consult(question).await
             }
             verdict => verdict,
         };
@@ -2173,11 +2178,8 @@ impl Agent {
 
     /// Asks the Decider about a step the rules do not cover. Any problem
     /// means asking the user.
-    async fn consult(&self, task: &str, step: &str, purpose: &str, place: &str) -> Verdict {
-        match self
-            .decide(prompt::is_harmless(task, step, purpose, place))
-            .await
-        {
+    async fn consult(&self, question: Question) -> Verdict {
+        match self.decide(question).await {
             Some(prompt::ALLOW) => Verdict::Allow,
             Some(_) => Verdict::Ask(Risk::Unclear),
             None => Verdict::Ask(Risk::Unchecked),

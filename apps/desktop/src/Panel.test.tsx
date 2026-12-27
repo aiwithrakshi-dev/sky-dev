@@ -259,7 +259,7 @@ test("asks for permission once, and then starts what was typed", async () => {
   );
   render(<Panel />);
   expect(await screen.findByText(/Send what it sees to Anthropic and OpenAI/)).toBeTruthy();
-  expect(screen.getByText(/only asks before dangerous steps, such as paying/)).toBeTruthy();
+  expect(screen.getByText(/only asks before sensitive steps, such as paying/)).toBeTruthy();
   // The one permission is also for listening, and says who gets what is said.
   expect(screen.getByText(/What you say goes to OpenAI, which turns it into text\./)).toBeTruthy();
   expect(screen.getByText(/it also listens for that name all the time/)).toBeTruthy();
