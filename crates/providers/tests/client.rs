@@ -994,6 +994,7 @@ async fn speak(client: &Client, text: &str) -> (Result<Spoken, ProviderError>, V
             VOICE,
             "kn",
             text,
+            1.0,
             &mut |sound| heard.extend(sound),
             &CancellationToken::new(),
         )

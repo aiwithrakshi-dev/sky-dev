@@ -400,6 +400,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_another_speed_changes_the_settings_of_a_voice() {
+        let model = &SPEAKING[0];
+        let usual = speak_body(model, "en", "Hello", 1.0);
+        assert_eq!(usual.get("voice_settings"), None);
+        for (wanted, sent) in [(0.8, 0.8), (1.2, 1.2), (3.0, 1.2), (0.1, 0.7)] {
+            let body = speak_body(model, "en", "Hello", wanted);
+            assert_eq!(body["voice_settings"], json!({ "speed": sent }));
+        }
+    }
+
+    #[test]
     fn every_model_that_speaks_knows_every_language() {
         for model in SPEAKING {
             for language in ["en", "hi", "kn"] {

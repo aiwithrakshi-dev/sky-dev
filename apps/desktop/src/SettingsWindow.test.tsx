@@ -1213,3 +1213,35 @@ test("runs all checks that need nobody, one after the other, and counts them", a
     ...["check_capture", "check_controls", "check_overlay", "check_microphone", "check_speech"],
   ]);
 });
+
+test("leads through the first steps, and allows nothing before they agree", async () => {
+  const calls = answer({
+    ...{ app_info: INFO, is_welcomed: false, set_welcomed: null, agree: null },
+    doctor_status: { permissions: [], blockedWindows: [] },
+    models_status: {
+      ...{ providers: [], roles: {}, serverAddress: null, speechHere: { model: null } },
+    },
+  });
+  render(<SettingsWindow />);
+  fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "What Sky-Dev sees" }));
+  const agree = screen.getByRole("button", { name: "I agree" });
+  expect(agree).toHaveProperty("disabled", true);
+  expect(named(calls)).not.toContain("agree");
+  fireEvent.click(screen.getByRole("checkbox", { name: /^I understand what is captured/ }));
+  fireEvent.click(agree);
+  await screen.findByRole("heading", { name: "What your computer has to allow" });
+  expect(named(calls).filter((name) => name === "agree")).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("heading", { name: "Connect a model" });
+  // Nothing of it has to be done now.
+  fireEvent.click(screen.getByRole("button", { name: "Later" }));
+  await screen.findByRole("heading", { name: "Give it a name" });
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await screen.findByRole("heading", { name: "Connect a model" });
+  expect(named(calls)).not.toContain("set_welcomed");
+  fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+  expect(await screen.findByRole("heading", { name: "General" })).toBeTruthy();
+  expect(named(calls)).toContain("set_welcomed");
+});

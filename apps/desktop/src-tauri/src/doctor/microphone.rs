@@ -14,7 +14,7 @@ const FAINT: f32 = 0.45;
 
 /// Opens the microphone and says how loud it is. What it picks up is measured
 /// and thrown away: nothing is kept, and nothing is sent.
-pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
+pub(super) async fn check(app: &AppHandle) -> Result<Report, CheckError> {
     // Otherwise "testing, testing" would be taken for a request.
     voice::stop(app);
     if !voice::system_allows(app, || true).await {

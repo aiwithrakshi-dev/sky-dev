@@ -77,7 +77,7 @@ export function Welcome({ onDone }: { onDone: () => void }) {
       <p className="sr-only" role="status">
         Step {step + 1} of {STEPS}
       </p>
-      <div className="mx-auto flex w-full max-w-[560px] flex-1 flex-col justify-center gap-5 px-5 py-6">
+      <div className="mx-auto flex w-full max-w-[600px] flex-1 flex-col justify-center gap-4 px-5 py-4">
         {pages[step]}
       </div>
     </main>
@@ -168,9 +168,9 @@ function Sees({ onNext }: StepProps) {
       <Title about="Before anything is captured, here is exactly what leaves this computer.">
         What Sky-Dev sees
       </Title>
-      <ul className="space-y-2.5">
+      <ul className="space-y-2">
         {SEEN.map(({ hue, icon, title, about }) => (
-          <li key={title} className={`${card} flex items-center gap-3.5 py-3`}>
+          <li key={title} className={`${card} flex items-center gap-3.5 py-2.5`}>
             <Tile hue={hue} icon={icon} />
             <span className="min-w-0 flex-1">
               <span className="block font-medium">{title}</span>

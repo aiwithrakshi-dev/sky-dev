@@ -142,12 +142,12 @@ export function Overlay() {
         >
           <path
             d="M2 2 V23 L7.8 18 L12 27 L16.5 25 L12.3 16.3 H20.5 Z"
-            className="fill-surface"
-            stroke="url(#rainbow)"
+            className="fill-ink"
+            stroke="url(#edge)"
             strokeWidth="2"
             strokeLinejoin="round"
           />
-          <Rainbow />
+          <Rainbow id="edge" width={21} />
         </svg>
       )}
       {caption && (
@@ -249,15 +249,9 @@ function ellipse({ x, y, width, height }: Rect) {
 }
 
 /** The colours that everything has that Sky-Dev draws. */
-const Rainbow = () => (
+const Rainbow = ({ id = "rainbow", width = 320 }) => (
   <defs>
-    <linearGradient
-      id="rainbow"
-      gradientUnits="userSpaceOnUse"
-      x1="0"
-      x2="320"
-      spreadMethod="reflect"
-    >
+    <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="0" x2={width} spreadMethod="reflect">
       {["#f97316", "#ec4899", "#8b5cf6", "#6366f1", "#0ea5e9", "#10b981"].map((colour, index) => (
         <stop key={colour} offset={index / 5} stopColor={colour} />
       ))}
