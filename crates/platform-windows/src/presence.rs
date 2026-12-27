@@ -3,7 +3,7 @@
 use std::{
     ffi::c_void,
     ptr,
-    sync::atomic::{AtomicI32, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use sky_platform::Presence;
@@ -20,18 +20,18 @@ use windows::{
                 WTSDisconnected, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW,
                 WTSSessionInfoEx,
             },
-            SystemServices::{GUID_SESSION_DISPLAY_STATUS, PowerMonitorOff, PowerMonitorOn},
+            SystemServices::{GUID_SESSION_DISPLAY_STATUS, PowerMonitorOff},
         },
         UI::WindowsAndMessaging::{
             DEVICE_NOTIFY_CALLBACK, PBT_POWERSETTINGCHANGE, SPI_GETSCREENSAVERRUNNING,
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+            SPI_GETSCREENSAVESECURE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
         },
     },
     core::{BOOL, PWSTR, Result},
 };
 
-/// What Windows said last about the displays. They count as on until it says something.
-static DISPLAYS: AtomicI32 = AtomicI32::new(PowerMonitorOn.0);
+/// What Windows said last. The displays count as on until it says something.
+static DISPLAYS_ARE_OFF: AtomicBool = AtomicBool::new(false);
 
 pub struct SystemPresence {
     /// `None` if Windows does not tell about the displays.
@@ -49,22 +49,25 @@ impl SystemPresence {
 }
 
 impl Presence for SystemPresence {
-    fn is_away(&self) -> bool {
-        let displays = DISPLAYS.load(Ordering::Relaxed);
-        nobody_can_be_there(session(), has_a_screen_saver(), displays)
+    fn is_locked(&self) -> bool {
+        needs_the_password(session(), has_a_locked_screen_saver())
+    }
+
+    fn is_dark(&self) -> bool {
+        DISPLAYS_ARE_OFF.load(Ordering::Relaxed)
     }
 }
 
-/// Works out the answer from what Windows says. `None` is what it does not say.
-fn nobody_can_be_there(
+/// Works out the answer from what Windows says. It may say nothing about the session.
+fn needs_the_password(
     session: Option<(WTS_CONNECTSTATE_CLASS, u32)>,
-    has_a_screen_saver: bool,
-    displays: i32,
+    has_a_locked_screen_saver: bool,
 ) -> bool {
     let is_shut = session.is_some_and(|(connection, lock)| {
+        // Another user has the screen, or whoever worked from afar has left.
         connection == WTSDisconnected || lock == WTS_SESSIONSTATE_LOCK
     });
-    is_shut || has_a_screen_saver || displays == PowerMonitorOff.0
+    is_shut || has_a_locked_screen_saver
 }
 
 /// How this session is connected, and whether it is locked.
@@ -95,38 +98,41 @@ fn session() -> Option<(WTS_CONNECTSTATE_CLASS, u32)> {
         let is_whole = size as usize >= size_of::<WTSINFOEXW>();
         let session = is_whole.then(|| (*answer).Data.WTSInfoExLevel1);
         WTSFreeMemory(answer.cast());
-        session?
+        session
     };
-    Some((session.SessionState, session.SessionFlags as u32))
+    session.map(|told| (told.SessionState, told.SessionFlags as u32))
 }
 
-/// Whether a screen saver runs, with a password or without one.
-fn has_a_screen_saver() -> bool {
-    let mut runs = BOOL::default();
-    // SAFETY: Windows writes a BOOL for this question, and `runs` outlives the call.
-    let asked = unsafe {
-        SystemParametersInfoW(
-            SPI_GETSCREENSAVERRUNNING,
-            0,
-            Some((&raw mut runs).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
-        )
-    };
-    asked.is_ok() && runs.as_bool()
+/// Whether a screen saver runs that asks for the password at its end.
+fn has_a_locked_screen_saver() -> bool {
+    let questions = [SPI_GETSCREENSAVERRUNNING, SPI_GETSCREENSAVESECURE];
+    questions.into_iter().all(|question| {
+        let mut answer = BOOL::default();
+        // SAFETY: Windows answers both with a BOOL, and `answer` outlives the call.
+        let asked = unsafe {
+            SystemParametersInfoW(
+                question,
+                0,
+                Some((&raw mut answer).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+            )
+        };
+        asked.is_ok() && answer.as_bool()
+    })
 }
 
-/// Keeps [`DISPLAYS`] up to date until it is dropped.
+/// Keeps [`DISPLAYS_ARE_OFF`] up to date until it is dropped.
 struct DisplayWatch(HPOWERNOTIFY);
 
 impl DisplayWatch {
     fn start() -> Result<Self> {
         let recipient = DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
             Callback: Some(on_change),
-            Context: ptr::from_ref(&DISPLAYS).cast_mut().cast(),
+            Context: ptr::from_ref(&DISPLAYS_ARE_OFF).cast_mut().cast(),
         };
         let mut handle = ptr::null_mut();
-        // SAFETY: `on_change` has the right signature. It gets the number above, which lives
-        // as long as the program. Windows only reads `recipient`, and keeps a copy of it.
+        // SAFETY: `on_change` has the right signature. What it gets lives as long as the
+        // program. Windows only reads `recipient`, and keeps a copy of it.
         unsafe {
             PowerSettingRegisterNotification(
                 // There is one for the displays of the computer itself, too. They are off
@@ -155,18 +161,20 @@ impl Drop for DisplayWatch {
 /// Windows calls this on a thread of its own: once at the beginning, and then after every
 /// change.
 unsafe extern "system" fn on_change(
-    displays: *const c_void,
+    are_off: *const c_void,
     kind: u32,
     setting: *const c_void,
 ) -> u32 {
     let setting = setting.cast::<POWERBROADCAST_SETTING>();
     if kind == PBT_POWERSETTINGCHANGE {
         // SAFETY: Windows passes this structure with this kind. Its last field is only the
-        // first byte of as many as it says. `displays` is what `start` has given.
+        // first byte of as many as it says. `are_off` is what `start` has given.
         unsafe {
             if (*setting).DataLength as usize == size_of::<i32>() {
                 let state = (&raw const (*setting).Data).cast::<i32>().read_unaligned();
-                (*displays.cast::<AtomicI32>()).store(state, Ordering::Relaxed);
+                let are_off = &*are_off.cast::<AtomicBool>();
+                // They can also be dimmed, and then they are still on.
+                are_off.store(state == PowerMonitorOff.0, Ordering::Relaxed);
             }
         }
     }
@@ -181,7 +189,7 @@ mod tests {
         Win32::{
             System::{
                 RemoteDesktop::{WTS_SESSIONSTATE_UNKNOWN, WTS_SESSIONSTATE_UNLOCK, WTSActive},
-                SystemServices::PowerMonitorDim,
+                SystemServices::{PowerMonitorDim, PowerMonitorOn},
             },
             UI::WindowsAndMessaging::PBT_APMSUSPEND,
         },
@@ -190,33 +198,26 @@ mod tests {
 
     use super::*;
 
-    const ON: i32 = PowerMonitorOn.0;
-    const DIMMED: i32 = PowerMonitorDim.0;
-    const OFF: i32 = PowerMonitorOff.0;
-
     #[test]
-    fn nobody_can_be_there_while_it_is_locked_or_dark() {
+    fn a_locked_computer_is_told_from_one_that_is_in_use() {
         let in_use = Some((WTSActive, WTS_SESSIONSTATE_UNLOCK));
         let locked = Some((WTSActive, WTS_SESSIONSTATE_LOCK));
         let left = Some((WTSDisconnected, WTS_SESSIONSTATE_UNLOCK));
         let unsure = Some((WTSActive, WTS_SESSIONSTATE_UNKNOWN));
-        for (session, has_a_screen_saver, displays, is_away) in [
-            (in_use, false, ON, false),
-            (in_use, false, DIMMED, false),
-            (in_use, false, OFF, true),
-            (in_use, true, ON, true),
-            (locked, false, ON, true),
-            // Somebody else is logged in as well, and has the screen.
-            (left, false, ON, true),
+        for (session, has_a_locked_screen_saver, is_locked) in [
+            (in_use, false, false),
+            (in_use, true, true),
+            (locked, false, true),
+            (left, false, true),
             // What Windows does not say counts for nothing.
-            (unsure, false, ON, false),
-            (None, false, ON, false),
-            (None, false, OFF, true),
+            (unsure, false, false),
+            (None, false, false),
+            (None, true, true),
         ] {
             assert_eq!(
-                nobody_can_be_there(session, has_a_screen_saver, displays),
-                is_away,
-                "{session:?} {has_a_screen_saver} {displays}"
+                needs_the_password(session, has_a_locked_screen_saver),
+                is_locked,
+                "{session:?} {has_a_locked_screen_saver}"
             );
         }
     }
@@ -230,31 +231,32 @@ mod tests {
             length: u32,
             state: i32,
         }
-        const NUMBER: u32 = size_of::<i32>() as u32;
-        let displays = AtomicI32::new(ON);
-        for (kind, length, state, kept) in [
-            (PBT_POWERSETTINGCHANGE, NUMBER, OFF, OFF),
-            (PBT_POWERSETTINGCHANGE, NUMBER, ON, ON),
-            (PBT_POWERSETTINGCHANGE, NUMBER, DIMMED, DIMMED),
+        const CHANGE: u32 = PBT_POWERSETTINGCHANGE;
+        let are_off = AtomicBool::new(false);
+        for (kind, length, state, is_dark) in [
+            (CHANGE, 4, PowerMonitorOff, true),
+            (CHANGE, 4, PowerMonitorOn, false),
+            (CHANGE, 4, PowerMonitorOff, true),
+            (CHANGE, 4, PowerMonitorDim, false),
             // Something else.
-            (PBT_POWERSETTINGCHANGE, 1, OFF, DIMMED),
-            (PBT_APMSUSPEND, NUMBER, OFF, DIMMED),
+            (CHANGE, 1, PowerMonitorOff, false),
+            (PBT_APMSUSPEND, 4, PowerMonitorOff, false),
         ] {
             let setting = Setting {
                 of: GUID_SESSION_DISPLAY_STATUS,
                 length,
-                state,
+                state: state.0,
             };
             // SAFETY: both are what `on_change` expects, and outlive the call.
             let answer = unsafe {
                 on_change(
-                    ptr::from_ref(&displays).cast(),
+                    ptr::from_ref(&are_off).cast(),
                     kind,
                     ptr::from_ref(&setting).cast(),
                 )
             };
             assert_eq!(answer, ERROR_SUCCESS.0);
-            assert_eq!(displays.load(Ordering::Relaxed), kept, "{kind} {state}");
+            assert_eq!(are_off.load(Ordering::Relaxed), is_dark, "{kind} {state:?}");
         }
     }
 
@@ -264,11 +266,10 @@ mod tests {
     #[test]
     fn a_real_windows_can_be_asked() {
         let presence = SystemPresence::start();
-        // Windows answers in a moment, on another thread.
+        // Windows tells about the displays in a moment, on another thread.
         thread::sleep(Duration::from_millis(500));
         println!("session: {:?}", session());
-        println!("screen saver: {}", has_a_screen_saver());
-        println!("displays: {}", DISPLAYS.load(Ordering::Relaxed));
-        println!("away: {}", presence.is_away());
+        println!("locked: {}", presence.is_locked());
+        println!("dark: {}", presence.is_dark());
     }
 }

@@ -47,8 +47,10 @@ pub struct Computer {
     pub speech_takes: Duration,
     /// There is no loudspeaker.
     pub mute: bool,
-    /// Nobody can be in front of the screen.
-    pub away: bool,
+    /// Only somebody who knows the password can use it.
+    pub locked: bool,
+    /// The displays are off.
+    pub dark: bool,
     /// Only what reached the mouse and the keyboard.
     pub input: Vec<String>,
     /// Everything else.
@@ -302,8 +304,12 @@ impl Watch for FakeComputer {
 }
 
 impl Presence for FakeComputer {
-    fn is_away(&self) -> bool {
-        self.state().away
+    fn is_locked(&self) -> bool {
+        self.state().locked
+    }
+
+    fn is_dark(&self) -> bool {
+        self.state().dark
     }
 }
 

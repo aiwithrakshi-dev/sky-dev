@@ -82,6 +82,7 @@ function answer(answers: Record<string, unknown>) {
     name: "Hey Jarvis",
     nameProblem: null,
     hearsName: false,
+    ear: "normal",
     whileWorking: true,
     speaks: true,
     talksOver: false,

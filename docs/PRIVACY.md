@@ -172,9 +172,9 @@ near you say, and what a video says. It cannot tell one voice from another. If a
 your speech into text, it gets all of that. You see that Sky-Dev is open, because the agent is
 large and in the middle. If answers are said aloud, two short notes tell you as well when it
 opens and closes. It closes with a click, and by itself after 30 seconds in which nobody
-speaks. A long answer gets the time to read it on top of that. While you type, the card stays
-open for longer, but after 30 quiet seconds the microphone listens for the name only. A
-conversation next to it keeps it open.
+speaks or uses its card. A long answer gets the time to read it on top of that. While you
+type, the card stays open for longer, but after 30 quiet seconds the microphone listens for the
+name only. A conversation next to it keeps it open.
 
 **While your computer is locked**, or its displays are off, the microphone is off, and Sky-Dev
 does not hear its name.

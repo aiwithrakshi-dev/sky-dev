@@ -6,15 +6,17 @@ import {
   listVoices,
   saveName,
   saveVoice,
+  setEar,
   setVoiceOptions,
   tryName,
+  type Ear,
   type VoiceInfo,
   type VoiceOptions,
   type VoiceStatus,
 } from "./ipc";
 import { Key } from "./Key";
 import { LANGUAGES } from "./language";
-import { shortName } from "./name";
+import { callOf, shortName } from "./name";
 import { TalkShortcut } from "./TalkShortcut";
 import { bad, button, card, field, muted, quietButton, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
@@ -122,10 +124,18 @@ function LanguageCard({ status, load, onModels }: CardProps & PageProps) {
   );
 }
 
+const EARS: { ear: Ear; name: string }[] = [
+  { ear: "keen", name: "Easily, also when I say it in my own way" },
+  { ear: "normal", name: "Normally" },
+  { ear: "strict", name: "Only when I say it clearly" },
+];
+
 function NameCard({ status, load }: CardProps) {
   const heading = useId();
   const about = useId();
+  const aboutEar = useId();
   const saving = useAction();
+  const hearing = useAction();
   const trying = useAction();
   /** `null` until they change something. */
   const [typed, setTyped] = useState<string | null>(null);
@@ -133,6 +143,7 @@ function NameCard({ status, load }: CardProps) {
   const text = typed ?? saved;
   const isChanged = typed !== null && typed.trim() !== saved;
   const short = shortName(saved);
+  const call = callOf(saved);
 
   return (
     <section aria-labelledby={heading} className={card}>
@@ -180,8 +191,9 @@ function NameCard({ status, load }: CardProps) {
       </form>
       <p id={about} className={`mt-2 ${muted}`}>
         {saved === ""
-          ? "Choose a name that you do not say otherwise. With “Hey” before it, it is heard more surely."
-          : `Say “${saved}” to open it, in any app. Say “Bye ${short}” to close it.`}
+          ? "Choose a name that you do not say otherwise. With “Hey” before it, it is heard much more surely."
+          : `Say “${call}” to open it, in any app. Say “Bye ${short}” to close it.`}
+        {saved !== "" && call !== saved && ` “${saved}” by itself works too, but not as surely.`}
       </p>
       <OutcomeText outcome={isChanged && saving.outcome?.worked ? null : saving.outcome} />
 
@@ -198,6 +210,33 @@ function NameCard({ status, load }: CardProps) {
           {status.nameProblem}
         </p>
       )}
+      <label className="mt-3 block pl-7">
+        How it hears its name
+        <select
+          className={`${field} mt-1 block w-full`}
+          aria-describedby={aboutEar}
+          disabled={saved === "" || !status?.hearsName}
+          value={status?.ear ?? "normal"}
+          onChange={(event) => {
+            const ear = event.target.value as Ear;
+            void hearing.run(async () => {
+              await setEar(ear);
+              return load();
+            });
+          }}
+        >
+          {EARS.map(({ ear, name }) => (
+            <option key={ear} value={ear}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p id={aboutEar} className={`mt-1 pl-7 ${muted}`}>
+        If it does not hear you, choose “Easily”. It may then open more often when nobody has called
+        it.
+      </p>
+      <OutcomeText outcome={hearing.outcome} />
       <div className="mt-3 flex flex-wrap items-center gap-3 pl-7">
         <button
           type="button"
@@ -209,7 +248,7 @@ function NameCard({ status, load }: CardProps) {
           {trying.busy ? "Listening…" : "Try it"}
         </button>
         <p role="status" className="font-medium">
-          {trying.busy && `Say “${saved}” now.`}
+          {trying.busy && `Say “${call}” now.`}
         </p>
       </div>
       <div className="pl-7">

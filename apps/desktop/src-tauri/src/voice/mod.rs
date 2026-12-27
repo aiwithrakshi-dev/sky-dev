@@ -499,22 +499,19 @@ impl Inner {
         is_wanted && !self.settings.name.is_empty() && self.name_failed.is_none()
     }
 
-    /// The same at this moment: while Sky-Dev speaks, it would hear itself.
+    /// The same at this moment: while Sky-Dev speaks, it would hear itself. And "stop" has
+    /// to work then, also if it only waits for its name otherwise.
     fn attention(&self, now: Instant) -> Option<Attention> {
         let wants = self.wants()?;
-        let own_voice = self.spoke.back().filter(|spoke| !spoke.is_over(now));
-        let is_mixed = own_voice.is_some_and(|spoke| !self.hears_over(spoke));
+        let Some(spoke) = self.spoke.back().filter(|spoke| !spoke.is_over(now)) else {
+            return Some(wants);
+        };
         // Its name cuts short what it is saying, and whoever has said that is listened to
         // from there on.
-        let was_called = self.called.zip(own_voice).is_some_and(|(called, spoke)| {
-            let until = spoke.until;
-            until.is_some_and(|until| until <= called + TO_FALL_SILENT)
-        });
-        Some(if wants == Attention::All && is_mixed && !was_called {
-            Attention::Over
-        } else {
-            wants
-        })
+        let was_called = self.called.zip(spoke.until);
+        let was_called = was_called.is_some_and(|(called, until)| until <= called + TO_FALL_SILENT);
+        let hears = was_called || wants == Attention::All && self.hears_over(spoke);
+        Some(if hears { wants } else { Attention::Over })
     }
 
     fn hears_over(&self, spoke: &Spoke) -> bool {
@@ -1065,9 +1062,12 @@ pub async fn until_quiet(app: &AppHandle) {
     }
 }
 
-/// Ends what is being said aloud. Returns whether there was anything.
+/// Ends what is being said aloud. Returns whether anybody could hear it already.
 pub fn hush(app: &AppHandle) -> bool {
-    change(app, Inner::hush)
+    change(app, |inner| {
+        let was_audible = inner.is_audible();
+        inner.hush() && was_audible
+    })
 }
 
 /// Sky-Dev works out what to answer, until `None` says that it is done.
@@ -2032,6 +2032,13 @@ mod tests {
         assert_eq!(inner.attention(at(5100)), Some(Over));
         inner.settings.talks_over = true;
         assert_eq!(inner.attention(at(5100)), Some(All));
+
+        // It has gone to its corner, and still reads out what came of a task.
+        inner.awake = false;
+        inner.settings = with_a_name();
+        assert_eq!(inner.attention(at(5100)), Some(Over));
+        inner.spoke[1].until = Some(at(6000));
+        assert_eq!(inner.attention(at(9000)), Some(Attention::Name));
     }
 
     #[test]

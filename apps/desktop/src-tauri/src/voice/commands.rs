@@ -160,7 +160,8 @@ pub async fn save_name(app: AppHandle, name: String) -> Result<String> {
     })
     .await?;
     Ok(if name == typed {
-        format!("Saved. From now on, say “{name}” to open it.")
+        let call = wake::to_call(&name);
+        format!("Saved. From now on, say “{call}” to open it.")
     } else {
         format!(
             "Saved as “{name}”. “{typed}” alone is so short that it would open all the time. From now on, say “{name}”."
@@ -224,7 +225,7 @@ async fn wait_for_name(app: &AppHandle, called: oneshot::Receiver<()>) -> Result
         // Somebody presses the button twice.
         Ok(Err(_)) => Err(ModelsError::Told("Try again.".to_owned())),
         Err(_) => Err(ModelsError::Told(
-            "It did not hear its name in ten seconds. Say it a little louder and more slowly. If that does not help, put “Hey” before it, or choose a longer name.".to_owned(),
+            "It did not hear its name in ten seconds. Say it a little louder and more slowly. If that does not help, choose “Easily” above, or give it another name.".to_owned(),
         )),
     }
 }

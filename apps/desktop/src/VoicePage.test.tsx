@@ -20,6 +20,7 @@ function answer(answers: Record<string, unknown>) {
     name: "",
     nameProblem: null,
     hearsName: false,
+    ear: "normal",
     whileWorking: true,
     speaks: true,
     talksOver: false,
@@ -41,7 +42,7 @@ function answer(answers: Record<string, unknown>) {
     const given = answers[command];
     const result: unknown =
       typeof given === "function" ? (given as (payload: unknown) => unknown)(payload) : given;
-    if (command === "set_voice_options") Object.assign(voice, payload);
+    if (command === "set_voice_options" || command === "set_ear") Object.assign(voice, payload);
     if (command === "set_talk_shortcut") {
       const { shortcut } = payload as { shortcut: string };
       Object.assign(voice, { shortcut, shortcutName: shortcut });
@@ -142,6 +143,29 @@ test("gets a name, opens by it, and tries it out", async () => {
   heard("It heard you.");
   expect(await part.findByText("It heard you.")).toBeTruthy();
   expect(part.queryByText("Say “Hey Jarvis” now.")).toBeNull();
+});
+
+test("says how to call a name that was typed without a greeting", async () => {
+  answer({});
+  voice.name = "Nexus";
+  render(<VoicePage onModels={() => {}} />);
+  const part = await card("Its name");
+  expect(await part.findByText(/Say “Hey Nexus” to open it.*“Nexus” by itself/)).toBeTruthy();
+});
+
+test("hears its name more easily for somebody who says it in their own way", async () => {
+  const calls = answer({ set_ear: null });
+  Object.assign(voice, { name: "Hey Jarvis", hearsName: true });
+  render(<VoicePage onModels={() => {}} />);
+  const part = await card("Its name");
+  const ear = part.getByLabelText("How it hears its name");
+  await ready(ear);
+  expect(ear).toHaveProperty("value", "normal");
+  fireEvent.change(ear, { target: { value: "keen" } });
+  await vi.waitFor(() => {
+    expect(ear).toHaveProperty("value", "keen");
+  });
+  expect(calls).toContainEqual(["set_ear", { ear: "keen" }]);
 });
 
 test("says what is wrong with a name, and keeps what was typed", async () => {

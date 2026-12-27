@@ -150,7 +150,8 @@ of the task waits on, which also closes the connection to the provider. The
 platform's `Watch` reports what the user does, without the names of keys other
 than Esc, and `TakeoverWatch` decides whether that means stop or pause. A click on the agent
 or the word "pause" holds the session until the user wants to go on, in every mode. So does
-typing into the line while Sky-Dev uses the computer.
+typing into the line while Sky-Dev uses the computer. Whoever moves the mouse to the agent has
+paused the task on the way there, so `agent/takeover.rs` tells that click from one that goes on.
 
 A request for permission says whether a spoken yes can answer it (`Confirmation::can_be_said`).
 `Risk::can_be_allowed_aloud` in `gate.rs` decides that for each kind of risk.
@@ -167,8 +168,9 @@ in it. Neither is in any picture of the screen.
 - **Where they are.** `places.rs` is only arithmetic. The agent has three seats: both corners
   at the bottom, and the middle. Each seat says where the card goes. `orb::settle` brings the
   agent to where it belongs now: to a corner while a task runs by itself, to the middle while
-  it is awake, and otherwise to the right corner, or out of sight. It can be called at any
-  time. Each call counts a number up, and only the last one moves the window.
+  it is awake, and otherwise to a corner, or out of sight. That is the right one, unless it
+  has made way for something that is still marked (`Moment`). It can be called at any time.
+  Each call counts a number up, and only the last one moves the window.
 - **How it moves.** Rust moves the window, for a third of a second. When it changes its size,
   its upper left corner stays, and the page draws the same picture before and after. So
   nothing jumps. If the system is set to show less motion, the agent is there at once.
@@ -182,6 +184,8 @@ in it. Neither is in any picture of the screen.
   Then its window goes away. Its lower edge stays where it is, so the newest is at the
   bottom. `useCaptions.ts` takes away what there was time to read.
 - `windows.rs` finds out where a window is, and puts it somewhere else, in screen units.
+- `keyboard.rs` knows which of our windows has the keyboard. After a click on the agent, its
+  menu or the icon next to the clock, it goes back to whoever had it before.
 
 The card comes up without the keyboard: somebody may be typing in their app, or hold the talk
 shortcut. Windows gives a program whose shortcut was pressed the right to come to the front,
@@ -225,10 +229,11 @@ less, but never lets it type a password.
   is dropped and the agent looks again.
 - **Our own windows.** The agent and its card let clicks through while a step clicks where
   they are, and for 0.2 seconds more: a system decides who gets a click only when
-  the app asks for it. Clicking any other window of Sky-Dev is refused. Otherwise it
-  could press its own buttons. Windows says which window is in front at a place, so
-  there the settings may be open behind the window that is meant. On a Mac they must
-  not be there at all.
+  the app asks for it. If one of them comes there in the middle of a step, nothing is
+  clicked, and it is tried once more. Clicking any other window of Sky-Dev is refused.
+  Otherwise it could press its own buttons. Windows says which window is in front at a
+  place, so there the settings may be open behind the window that is meant. On a Mac they
+  must not be there at all.
 
 `ControlHands` uses the mouse and keyboard. `BackgroundHands` asks the app itself,
 through UI Automation or the macOS accessibility API, and looks at one window

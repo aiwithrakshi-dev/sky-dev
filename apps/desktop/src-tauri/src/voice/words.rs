@@ -187,8 +187,8 @@ const INDIAN_FILLERS: &[&str] = &[
     "ಸರಿ",
     "ಸ್ವಲ್ಪ",
 ];
-/// What people call to stop something. Somebody in a fright does not mind the language that
-/// they have chosen, and speech-to-text writes what it hears in the letters of that one.
+/// Words that stop something. In a fright nobody thinks of the language that they have chosen,
+/// and speech-to-text writes what it hears in the letters of that one.
 const STOPS: &[&str] = &[
     "abort",
     "cancel",
@@ -225,7 +225,7 @@ const STOPS: &[&str] = &[
     "ರದ್ದು",
     "ಸ್ಟಾಪ್",
 ];
-/// What they call out with it, and with "wait" and "turn it off".
+/// What people call out with it, and also with "wait" and "turn it off".
 const CRIES: &[&str] = &[
     "all",
     "arre",
@@ -256,8 +256,8 @@ const CRIES: &[&str] = &[
     "ಬಿಡು",
     "ಬೇಡ",
 ];
-/// The rest of what they say beside a "stop". None of it names anything else that could be
-/// stopped, such as music.
+/// What else they say beside a "stop". None of it is the name of something that could be
+/// stopped as well, such as music.
 const AROUND_A_STOP: &[&str] = &[
     "already",
     "at",
@@ -340,9 +340,25 @@ const AROUND_A_STOP: &[&str] = &[
 ];
 /// Right behind a "stop", these say not to: "रुको नहीं".
 const NOT_TO: &[&str] = &["नहीं", "नही"];
+/// These do so in front of it, too.
+const DO_NOT: &[&str] = &["cant", "dont", "never", "not", "wont", "मत"];
+/// "If it costs money, stop" is something to do, and no cry.
+const CONDITIONS: &[&str] = &[
+    "after",
+    "before",
+    "if",
+    "once",
+    "unless",
+    "until",
+    "when",
+    "अगर",
+    "जब",
+    "यदि",
+];
 /// Where one thing that somebody says ends and the next one begins.
 pub(super) const BETWEEN_PIECES: [char; 11] =
     [',', '.', '!', '?', ';', ':', '…', '–', '—', '।', '\n'];
+const BETWEEN_SENTENCES: [char; 6] = ['.', '!', '?', '…', '।', '\n'];
 /// The forms of "do" among the [`INDIAN_FILLERS`].
 const DOES: &[&str] = &["कर", "करिए", "करें", "करो", "कीजिए", "ಮಾಡಿ", "ಮಾಡು"];
 /// What the commands are called in Hindi and Kannada. They are compared without
@@ -1137,15 +1153,29 @@ fn cried_out(text: &str, all: &[Word<'_>]) -> Option<Command> {
 /// Whether one of the things that somebody says is a "stop" by itself, as in "Stop! That's
 /// the wrong one!" "Don't stop" and "stop the music" are none.
 fn calls_to_stop(text: &str) -> bool {
-    /// "Stop Jarvis stop": whoever says it twice may say a name in between.
+    /// Whoever says it twice may call somebody in between: "Stop Jarvis stop!"
     const LONGEST_NAME: usize = 2;
-    text.split(BETWEEN_PIECES).any(|piece| {
+    let is_a_stop = |piece: &str| {
         let all = words(piece);
         let is_at = |at: usize, list| all.get(at).is_some_and(|word| is_in(list, &word.plain));
         let is_stop = |at: &usize| is_at(*at, STOPS) && !is_at(at + 1, NOT_TO);
-        let stops = (0..all.len()).filter(is_stop).count();
-        let others = all.iter().filter(|word| !belongs_to_a_stop(word)).count();
-        stops > 0 && others == 0 || stops > 1 && others <= LONGEST_NAME
+        let Some(first) = (0..all.len()).find(is_stop) else {
+            return false;
+        };
+        let last = (0..all.len()).rfind(is_stop).unwrap_or(first);
+        let others: Vec<usize> = (0..all.len())
+            .filter(|at| all.get(*at).is_some_and(|word| !belongs_to_a_stop(word)))
+            .collect();
+        others.len() <= LONGEST_NAME
+            && others
+                .iter()
+                .all(|at| (first..last).contains(at) && !is_at(*at, DO_NOT))
+    };
+    text.split(BETWEEN_SENTENCES).any(|sentence| {
+        let all = words(sentence);
+        let begins = meant(&all).first().copied();
+        !begins.is_some_and(|word| is_in(CONDITIONS, word))
+            && sentence.split(BETWEEN_PIECES).any(is_a_stop)
     })
 }
 
@@ -1741,6 +1771,7 @@ mod tests {
             "Stop, don't send it!",
             "That is the wrong Ana, stop!",
             "What are you doing with my mail? Stop!",
+            "When did I say that? Stop!",
             "Don't! Stop!",
             // Its name in the middle, without a mark around it.
             "Stop Jarvis stop!",
@@ -1769,6 +1800,8 @@ mod tests {
     fn what_only_sounds_like_a_stop_is_none() {
         for text in [
             "Don't stop!",
+            "Don't stop don't stop!",
+            "Stop the timer stop the music.",
             "No, don't stop.",
             "Do not stop now.",
             "Never stop.",
@@ -1781,7 +1814,11 @@ mod tests {
             "Is that enough?",
             "Scroll down, but don't stop, please.",
             "Cancel my subscription.",
+            "If it costs money, stop.",
+            "Okay, when you see the photo, stop please.",
+            "जब फोटो दिखे, रुको।",
             "मत रुको!",
+            "मत रुको मत रुको!",
             "रुको मत।",
             "रुको नहीं।",
             "अरे, रुको नहीं, चलो।",

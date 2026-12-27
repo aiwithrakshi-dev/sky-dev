@@ -80,8 +80,8 @@ pub struct Talk<'a> {
 impl Talk<'_> {
     /// Asks the model. `on_sentence` gets each sentence as soon as it is there, so that
     /// it can be said while the next one is written. Sentences in another language than
-    /// the chosen one are held back, and the model is asked once more. So it is if it has
-    /// nothing to say.
+    /// the chosen one are held back, and the model is asked once more, as it is after an
+    /// empty reply.
     pub async fn go(
         &self,
         on_sentence: &(dyn Fn(String) + Send + Sync),

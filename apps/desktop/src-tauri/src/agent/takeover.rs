@@ -18,9 +18,17 @@ pub struct Takeover {
     /// The user pressed Pause.
     pub held: bool,
     pub stop_pressed: Option<Instant>,
-    /// They have paused the task without a word, and the mouse has not rested since. It
-    /// was still on its way then.
-    on_the_way: Option<Instant>,
+    /// They have paused the task without a word, and the mouse has not rested since.
+    way: Option<Way>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Way {
+    /// When the mouse was last on it.
+    last: Instant,
+    /// A button was pressed at its end. A Mac does not tell at once whether that was on the
+    /// agent. If they move on from there, it was not.
+    is_over: bool,
 }
 
 impl Takeover {
@@ -29,30 +37,36 @@ impl Takeover {
     pub fn uses_the_computer(&mut self, event: UserEvent, is_paused: bool) {
         let UserEvent { input, at, .. } = event;
         self.last_use = Some(at);
-        self.on_the_way = match input {
-            _ if !is_paused => Some(at),
-            UserInput::PointerMoved(_) => self
-                .on_the_way
-                .filter(|last| at.saturating_duration_since(*last) < REST)
-                .map(|_| at),
+        self.way = match (input, self.way) {
+            _ if !is_paused => Some(Way {
+                last: at,
+                is_over: matches!(input, UserInput::ButtonDown { .. }),
+            }),
+            (UserInput::ButtonDown { .. }, Some(way)) => Some(Way {
+                is_over: true,
+                ..way
+            }),
+            (UserInput::PointerMoved(_), Some(way))
+                if !way.is_over && at.saturating_duration_since(way.last) < REST =>
+            {
+                Some(Way { last: at, ..way })
+            }
             // They have something to do there.
-            UserInput::KeyDown { .. } | UserInput::Wheel => None,
-            // A Mac does not tell at once that a click is for the agent.
-            _ => self.on_the_way,
+            _ => None,
         };
     }
 
     /// Whether they have only just come to the agent, and the task was paused by nothing
     /// but the way there. Whoever clicks then wants it to stay paused.
     pub fn came_to_hold_it(&self, now: Instant) -> bool {
-        self.on_the_way
-            .is_some_and(|last| now.saturating_duration_since(last) < TIME_TO_CLICK)
+        self.way
+            .is_some_and(|way| now.saturating_duration_since(way.last) < TIME_TO_CLICK)
     }
 
     /// They have said themselves whether it is paused.
     pub fn decides(&mut self, held: bool) {
         self.held = held;
-        self.on_the_way = None;
+        self.way = None;
     }
 }
 
@@ -114,6 +128,18 @@ mod tests {
                 false,
             ),
             // They were doing something themselves.
+            (
+                "after a click in an app",
+                vec![(0, MOVES), (300, PRESS), (700, MOVES)],
+                900,
+                false,
+            ),
+            (
+                "after a click in an app that has paused it",
+                vec![(0, PRESS), (400, MOVES)],
+                900,
+                false,
+            ),
             (
                 "after a letter",
                 vec![(0, MOVES), (500, LETTER)],

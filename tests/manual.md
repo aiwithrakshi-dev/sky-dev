@@ -103,7 +103,7 @@ PC and on a Mac, and once with two displays of different scaling.
 | Do a step with the keyboard only | It is noticed |
 | Say its name and "pause" while it speaks. Click around, go to another app, say "continue" | It is quiet at once. Nothing is drawn or noticed in between. The step is there again when you are back in its app |
 | Say "next", "again", "help" and "clear marks" | Each does what it says, without its name |
-| Say "next" in another app | Nothing. The card says how you can go on from there |
+| Say "next" in another app, and then "do it for me" | Nothing. The card says how you can go on from there |
 | Press **I need help** | The explanation stands beside the step, and both stay until you have done it |
 | Hold the talk shortcut while a menu is open, and ask "Which one?" | The menu stays open, and you get an answer |
 | Open the settings, begin to change a text there, and hold the talk shortcut | The settings stay in front, and the agent opens beside them |
@@ -144,6 +144,7 @@ with **Speech on this computer**.
 | Click the agent while it listens | It closes. If you have turned off **Open when I say its name**, your system no longer shows that the microphone is in use |
 | While it works, say "pause", then "continue" | It pauses, then goes on |
 | While it works, say "stop" | It stops. Write down how long that took |
+| While it works, call out "No, stop!". The next time, "Stop! That's the wrong one!" | It stops |
 | While it works, say "what a nice day" | Nothing changes. The card says to say its name first |
 | While it works in **Background**, say its name and "use capital letters" | It says that it has heard it, and plans again |
 | The same in **Control**, holding the talk shortcut, with another app in front | Holding the keys pauses it. What you say makes it go on, changed |
@@ -171,6 +172,7 @@ with **Speech on this computer**.
 | Look at **Usage** afterwards | There is a row called Voice. Speech on this computer costs nothing |
 | Look at **History** afterwards | What you only talked about is there as well, as "Talk" |
 | Search the log for a word you said, for one that it answered, and for its name | None of them is there |
+| Say a code of six digits, first quickly, then with a pause after each digit | It does not take it, and says so. The code is not in the history |
 
 ### Allowing a step aloud
 
@@ -181,7 +183,8 @@ each language.
 |---|---|
 | Listen to the question | It does not say the two digits |
 | Say "yes" | Nothing is allowed. The card says how it goes |
-| Say "yes" and two other digits | Nothing is allowed |
+| Say "yes" and two other digits | Nothing is allowed. The digits are gone, and now only a button counts |
+| Say "okay, the train leaves at", and then the two digits | Nothing is allowed |
 | Say "yes" and the two digits | It sends the message |
 | Say "no" | It does not send it, and does not try another way |
 | Type "yes" and the two digits | Nothing is allowed |
@@ -247,6 +250,8 @@ eight hours is acceptable. If a name does not reach this, note it: the ways to s
 | Send the computer to sleep, wake it up, and say the name | It is heard |
 | Lock the computer, and say its name | Nothing happens, and the sign for the microphone is gone |
 | Unlock it, and say its name | It opens |
+| Switch to another user of the computer without signing out, and say its name | Nothing happens |
+| Let the computer do something as administrator, and say "stop" while Windows asks for permission | It stops |
 
 ### Talking over it
 
@@ -283,7 +288,8 @@ once, and say for each whether people talk like this:
 |---|---|
 | `crates/core/src/language.rs` | Everything that Sky-Dev says by itself |
 | `apps/desktop/src-tauri/src/voice/words.rs` | The commands that it understands, and words that mean nothing |
-| `apps/desktop/src-tauri/src/voice/allow.rs` | Yes, no and the digits |
+| `apps/desktop/src-tauri/src/voice/allow.rs` | Yes and no, and what people say around them |
+| `crates/core/src/digits.rs` | The digits |
 | `apps/desktop/src-tauri/src/voice/names.rs` | What people say before a name |
 | `apps/desktop/src-tauri/src/voice/wake.rs` | The words that end what it is saying |
 

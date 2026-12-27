@@ -26,7 +26,8 @@
   that, the button "It is no password or code" lets you answer.
 - At a guide's step that is for a password or a code, the line is locked as well.
 - A request that looks like nothing but a password, a key or a code is not sent, in
-  case you typed it into the wrong window.
+  case you typed it into the wrong window. The same holds for a code that you say, also one
+  digit after the other. But whoever turns your speech into text has heard it then.
 - API keys are kept in the macOS Keychain or Windows Credential Manager. The
   settings page never receives one: you copy a key, and the Rust core takes it
   from the clipboard and then clears it.
@@ -122,19 +123,23 @@ Automator and Shortcuts ask before they run what is written in them.
 You can always answer the gate with a click. For some steps, a spoken yes counts as well.
 
 - The card shows two digits with the question, such as 4 7. They are new for each question.
-  You say yes and exactly these digits. A yes alone does nothing, also if it is typed.
+  You say yes and exactly these digits. A yes alone does nothing, also if it is typed. A
+  sentence that could be about something else does nothing either: "okay, bus 47" or "yes, send
+  47". Only what people say with a yes may be in it, such as "please", "go ahead" or "send it".
 - Sky-Dev never says the digits. If it reads the question out, it only says that there is a
   number on the screen. So somebody who hears the question does not know them, and Sky-Dev
   cannot answer itself.
 - No model and no web page can find them out. The card is in no picture that a model gets,
-  and the digits are in no text for it and in no log.
+  and the digits are in no text for it and in no log. After a yes with wrong digits the card
+  takes them away, and only a button answers that question. So nobody can try them all.
 - What is hard to take back always needs a hand at the computer: deleting, paying, signing
   in, ending programs, signing out or switching off the computer, switching off a protection
-  or letting others in, opening a terminal, and running a command. The card shows no digits
-  then. It shows none either when a guide asks whether you want to see such a step, when
-  Background asks for your mouse, and when your budget is used up.
+  or letting others in, opening a terminal, and running a command. So does a step of which
+  nobody can say what it does, such as a button that is only called "Confirm": it may be one of
+  these. The card shows no digits then. It shows none either when a guide asks whether you want
+  to see such a step, when Background asks for your mouse, and when your budget is used up.
 - What can be allowed like this: sending or publishing something, closing something, changing
-  a setting of the computer, replacing a file, and steps of which nobody can say what they do.
+  a setting of the computer, and replacing a file.
 - "No" always counts, whoever says it.
 
 Which steps those are is in `crates/core/src/gate.rs` (`can_be_allowed_aloud`), and what counts
@@ -145,11 +150,11 @@ What this does not protect against:
 
 - **Somebody else who sees your screen and can speak.** They can say what you can say. That
   may be a person behind you, or one who looks through a camera.
-- **Guessing.** There are 56 pairs of digits, and wrong ones are not counted. Somebody who
-  can speak near your computer for some minutes can find the right pair without seeing it.
-- **A step that the gate does not recognise.** In an app in another language, it may not know
-  that a button deletes something. Then it only finds that nobody can say what the step does,
-  and shows the digits.
+- **Guessing.** There are 31 pairs of digits, and each question allows one try. So somebody
+  who can speak near your computer is right once in 31 times.
+- **A step that the gate takes for another one.** It goes by the name of the button and the
+  title of the window. "Submit" counts as sending, also if it pays for something and neither of
+  them says so. The card shows digits then.
 - **The setting "Never".** Then nothing asks, and there is nothing to allow. Anybody who can
   speak to Sky-Dev can then have it delete or pay. Do not use it together with a name.
 
@@ -206,9 +211,12 @@ is the one to rely on.
   step, or begins a task.
 - Three kinds of words act by themselves while a task runs: stop, pause and
   continue. In a guide there are more: next, again, help and do it for me. They are only
-  followed when they are said alone. While you are in another app than the step,
-  "next" and "help" need the name or the talk shortcut, because Sky-Dev would look at that
-  app.
+  followed when they are said alone. Only "stop" also counts with something around it, such as
+  "No, stop!" or "Stop! That's the wrong one!", because one stop too many costs little. "Don't
+  stop" and "stop the music" stop nothing.
+- While you are in another app than the step, "next", "help" and "do it for me" need the name or
+  the talk shortcut, because Sky-Dev would look at that app. While a guide is paused, "do it for
+  me" needs them as well.
 - Anything else changes a running task only if the name was said with it, or if the talk
   shortcut was held down. The first two seconds of a task that you have asked for aloud are an
   exception: you may still be finishing your sentence.

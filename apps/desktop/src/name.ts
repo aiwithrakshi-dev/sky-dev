@@ -12,3 +12,15 @@ export function shortName(name: string) {
   while (words.length > 1 && GREETINGS.has(words[0]?.toLowerCase() ?? "")) words.shift();
   return words.join(" ") || "Sky-Dev";
 }
+
+/**
+ * What to say to open it. It also hears a name by itself, but finds it much more surely
+ * with a "Hey" before it. Keep this in step with `to_call` in voice/wake.rs.
+ */
+export function callOf(name: string) {
+  const [first, ...rest] = name.split(/[\s,]+/);
+  if (rest.length > 0 && GREETINGS.has(first?.toLowerCase() ?? "")) return name;
+  if (/[\u0900-\u097f]/.test(name)) return `हे ${name}`;
+  if (/[\u0c80-\u0cff]/.test(name)) return `ಹೇ ${name}`;
+  return `Hey ${name}`;
+}

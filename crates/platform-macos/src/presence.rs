@@ -14,21 +14,25 @@ const HAS_THE_SCREEN: &str = "kCGSSessionOnConsoleKey";
 pub struct SystemPresence;
 
 impl Presence for SystemPresence {
-    fn is_away(&self) -> bool {
+    fn is_locked(&self) -> bool {
         let (is_locked, has_the_screen) = session();
-        nobody_can_be_there(is_locked, has_the_screen, asleep().as_deref())
+        needs_the_password(is_locked, has_the_screen)
+    }
+
+    fn is_dark(&self) -> bool {
+        asleep().is_some_and(|displays| all_sleep(&displays))
     }
 }
 
 /// Works out the answer from what macOS says. `None` is what it does not say.
-fn nobody_can_be_there(
-    is_locked: Option<bool>,
-    has_the_screen: Option<bool>,
-    asleep: Option<&[bool]>,
-) -> bool {
-    // If all of them sleep, or the lid is closed, there may be none in the list.
-    let is_dark = asleep.is_some_and(|displays| displays.iter().all(|asleep| *asleep));
-    is_locked == Some(true) || has_the_screen == Some(false) || is_dark
+fn needs_the_password(is_locked: Option<bool>, has_the_screen: Option<bool>) -> bool {
+    is_locked == Some(true) || has_the_screen == Some(false)
+}
+
+/// Whether nothing can be seen. While all displays sleep, or the lid is closed, macOS often
+/// names none at all.
+fn all_sleep(displays: &[bool]) -> bool {
+    displays.iter().all(|asleep| *asleep)
 }
 
 /// Whether the user's session is locked, and whether it has the screen.
@@ -43,7 +47,7 @@ fn session() -> (Option<bool>, Option<bool>) {
     (fact(LOCKED), fact(HAS_THE_SCREEN))
 }
 
-/// Which of the displays in use sleep.
+/// Of each display in use, whether it sleeps.
 fn asleep() -> Option<Vec<bool>> {
     let displays = capture::displays_in_use().ok()?;
     let asleep = displays.iter().map(|display| CGDisplayIsAsleep(*display));
@@ -55,27 +59,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nobody_can_be_there_while_it_is_locked_or_dark() {
-        let (awake, asleep) = (false, true);
-        for (is_locked, has_the_screen, displays, is_away) in [
-            (None, Some(true), Some(&[awake][..]), false),
-            (Some(false), Some(true), Some(&[awake]), false),
-            (Some(true), Some(true), Some(&[awake]), true),
-            // Somebody else is logged in as well, and has the screen.
-            (None, Some(false), Some(&[awake]), true),
-            (None, Some(true), Some(&[asleep]), true),
-            (None, Some(true), Some(&[asleep, asleep]), true),
-            // A laptop that is closed, with another display and without one.
-            (None, Some(true), Some(&[asleep, awake]), false),
-            (None, Some(true), Some(&[]), true),
+    fn a_locked_mac_is_told_from_one_that_is_in_use() {
+        for (is_locked, has_the_screen, answer) in [
+            (None, Some(true), false),
+            (Some(false), Some(true), false),
+            (Some(true), Some(true), true),
+            (None, Some(false), true),
             // What macOS does not say counts for nothing.
-            (None, None, None, false),
+            (None, None, false),
         ] {
             assert_eq!(
-                nobody_can_be_there(is_locked, has_the_screen, displays),
-                is_away,
-                "{is_locked:?} {has_the_screen:?} {displays:?}"
+                needs_the_password(is_locked, has_the_screen),
+                answer,
+                "{is_locked:?} {has_the_screen:?}"
             );
+        }
+    }
+
+    #[test]
+    fn it_is_dark_when_no_display_is_awake() {
+        let (awake, asleep) = (false, true);
+        for (displays, is_dark) in [
+            (&[awake][..], false),
+            (&[asleep], true),
+            (&[asleep, asleep], true),
+            // A laptop that is closed, with another display and without one.
+            (&[asleep, awake], false),
+            (&[], true),
+        ] {
+            assert_eq!(all_sleep(displays), is_dark, "{displays:?}");
         }
     }
 
@@ -85,6 +97,7 @@ mod tests {
     fn a_real_mac_can_be_asked() {
         println!("locked, has the screen: {:?}", session());
         println!("displays asleep: {:?}", asleep());
-        println!("away: {}", SystemPresence.is_away());
+        println!("locked: {}", SystemPresence.is_locked());
+        println!("dark: {}", SystemPresence.is_dark());
     }
 }

@@ -170,10 +170,13 @@ pub trait Speech: Send + Sync {
 
 /// Whether somebody can be in front of the screen.
 pub trait Presence: Send + Sync {
-    /// The computer is locked, its displays are off, or another user has it. On Windows, a
-    /// screen saver counts as well. Whoever speaks then is not using it. False if the system
+    /// The computer is locked, or another user has it. Whoever speaks then may not use what
+    /// is open here. False if the system does not tell.
+    fn is_locked(&self) -> bool;
+
+    /// The displays are off, or a laptop without another one is closed. False if the system
     /// does not tell.
-    fn is_away(&self) -> bool;
+    fn is_dark(&self) -> bool;
 }
 
 /// One operating system's implementation.

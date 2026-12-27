@@ -299,6 +299,8 @@ Part 'Using the mouse pauses it until a click on the agent' {
   Write-Card 'The mouse was moved'
   Wait-ForAgent '*is paused*'
 
+  # Whoever moves the mouse to the agent and clicks at once wants to hold the task.
+  Start-Sleep 3
   Click-Agent
   Wait-ForAgent '*is working*'
   Click-Agent
@@ -314,7 +316,7 @@ Part 'Using the mouse pauses it until a click on the agent' {
 
 Part 'It does not listen while nobody could understand it' {
   if ((Read-Agent) -like '*is asleep*') { Click-Agent }
-  Wait-ForAgent '*cannot listen*'
+  Wait-ForAgent '*does not hear you*'
   Wait-ForCard 'Nothing turns what you say into text yet'
   Write-Card 'Nothing turns speech into text yet'
   Wait-Until 'The microphone is closed' { -not (Test-Listening) } 5 { Read-LogEnd 6 }

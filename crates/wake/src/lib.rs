@@ -92,21 +92,48 @@ impl Wake {
     }
 }
 
-/// How sure the model has to be of the sounds of a word, on average, from 0 to 1. A single
-/// word also comes up in the middle of a sentence, which "Hey Jarvis" does not.
-const SURE: f32 = 0.15;
-const SURE_OF_ONE_WORD: f32 = 0.4;
+/// How strictly the model compares what it hears with one of the words.
+#[derive(Debug, PartialEq)]
+struct Care {
+    /// How many of the ways to say it count.
+    ways: usize,
+    /// How much worse than the model's best guess it may fit, for each of its sounds, and
+    /// still count as heard: 0.7 is half as likely.
+    leeway: f32,
+    /// How sure the model has to be of its sounds, on average, from 0 to 1.
+    sure: f32,
+}
 
-/// How much worse than its best guess a word may fit, for each of its sounds, and still
-/// count as heard: 0.7 is half as likely. With more, a name is found more often, and more
-/// that is something else is taken for it. Less sounds like a long name by chance.
-fn leeway(sounds: usize, ear: Ear) -> f32 {
-    let more = match ear {
-        Ear::Strict => -0.15,
-        Ear::Normal => 0.0,
-        Ear::Keen => 0.2,
-    };
-    more + (0.2 + 0.05 * sounds as f32).clamp(0.5, 0.7)
+impl Care {
+    /// Measured with 16 names, in more than three hours of lectures and sentences read in
+    /// English, Hindi and Kannada in which nobody said them, and with synthetic voices that
+    /// did. "Hey" and a name was taken for something else once in four hours, and "Hey
+    /// Jarvis" never. With the settings for that, a single word came up more than twice an
+    /// hour: it is in the middle of other sentences.
+    fn for_word(phrase: &Phrase, ear: Ear) -> Self {
+        // Less sounds like a long name by chance.
+        let sounds = phrase.ways.first().map_or(0, |way| way.sounds.len());
+        let leeway = (0.2 + 0.05 * sounds as f32).clamp(0.5, 0.7);
+        let more = match ear {
+            Ear::Strict => -0.1,
+            Ear::Normal => 0.0,
+            Ear::Keen => 0.15,
+        };
+        let is_single = phrase.words == 1;
+        Self {
+            ways: match ear {
+                _ if !is_single => phrase.ways.len(),
+                Ear::Keen => 64,
+                Ear::Normal | Ear::Strict => 16,
+            },
+            leeway: leeway + more,
+            sure: match ear {
+                _ if !is_single => 0.15,
+                Ear::Keen => 0.4,
+                Ear::Normal | Ear::Strict => 0.5,
+            },
+        }
+    }
 }
 
 /// What the model listens for: a line for each way to say a word. Behind its sounds stand
@@ -114,10 +141,9 @@ fn leeway(sounds: usize, ear: Ear) -> f32 {
 /// the word in the list.
 fn keywords(phrases: &[Phrase], ear: Ear) -> String {
     let mut lines = String::new();
-    for (place, Phrase { words, ways }) in phrases.iter().enumerate() {
-        let leeway = leeway(ways.first().map_or(0, |way| way.sounds.len()), ear);
-        let sure = if *words == 1 { SURE_OF_ONE_WORD } else { SURE };
-        for way in ways {
+    for (place, phrase) in phrases.iter().enumerate() {
+        let Care { ways, leeway, sure } = Care::for_word(phrase, ear);
+        for way in phrase.ways.iter().take(ways) {
             let sounds = way.sounds.join(" ");
             // Writing into a text cannot fail.
             let _ = writeln!(lines, "{sounds} :{leeway:.2} #{sure} @{place}");
@@ -157,7 +183,7 @@ mod tests {
         let lines = keywords(&phrases, Ear::Normal);
         let first = lines.lines().next();
         assert_eq!(first, Some("HH EY1 JH AA1 R V AH0 S :0.60 #0.15 @0"));
-        assert!(lines.contains("\nS T AA1 P :0.50 #0.4 @1\n"), "{lines}");
+        assert!(lines.contains("\nS T AA1 P :0.50 #0.5 @1\n"), "{lines}");
         assert!(lines.contains("\nHH EY1 G AH0 N EY1 SH :0.55 #0.15 @2\n"));
 
         let tokens = files::read(&model(), files::TOKENS).unwrap();
@@ -175,18 +201,27 @@ mod tests {
         }
         for (place, word) in words.iter().enumerate() {
             let ways = lines.matches(&format!("@{place}\n")).count();
-            assert!((40..=256).contains(&ways), "{ways} ways for {word}");
+            assert!((16..=256).contains(&ways), "{ways} ways for {word}");
         }
     }
 
     #[test]
-    fn long_names_have_more_leeway() {
-        for (sounds, much) in [(0, 0.5), (4, 0.5), (6, 0.5), (8, 0.6), (10, 0.7), (30, 0.7)] {
-            assert!(
-                (leeway(sounds, Ear::Normal) - much).abs() < 1e-6,
-                "{sounds}"
-            );
-            assert!(leeway(sounds, Ear::Strict) < much && leeway(sounds, Ear::Keen) > much);
+    fn long_names_and_keen_ears_have_more_leeway() {
+        let care = |name: &str, ear| {
+            let phrase = name::phrase(name, &dictionary()).unwrap();
+            Care::for_word(&phrase, ear)
+        };
+        let normal = |name: &str| care(name, Ear::Normal);
+        assert!(normal("Hey Raju").leeway < normal("Hey Jarvis").leeway);
+        assert!(normal("Hey Jarvis").leeway < normal("Good morning Computer").leeway);
+        for name in ["Hey Jarvis", "Nexus"] {
+            let (strict, keen) = (care(name, Ear::Strict), care(name, Ear::Keen));
+            let normal = normal(name);
+            assert!(strict.leeway < normal.leeway && normal.leeway < keen.leeway);
+            assert!(keen.sure <= normal.sure && normal.sure <= strict.sure);
         }
+        // A single word comes up in the middle of other sentences.
+        let (single, phrase) = (normal("Nexus"), normal("Hey Nexus"));
+        assert!(single.sure > phrase.sure && single.ways < phrase.ways);
     }
 }

@@ -63,6 +63,15 @@ pub fn callable(name: &str) -> Result<String, ModelsError> {
     callable.map_err(|error| ModelsError::Told(error.to_string()))
 }
 
+/// What to say to open it. It also hears a name by itself, but not as surely. Keep this in
+/// step with `callOf` in name.ts.
+pub fn to_call(name: &str) -> String {
+    match names::without_greeting(name) {
+        Some(_) => name.to_owned(),
+        None => with_hey(name),
+    }
+}
+
 /// "Hey" before a name, in the letters of the name.
 fn with_hey(name: &str) -> String {
     let hey = match name.chars().find(|letter| letter.is_alphabetic()) {
@@ -147,7 +156,7 @@ fn ways_to_call(name: &str) -> Vec<String> {
         return Vec::new();
     }
     let bare = names::without_greeting(name);
-    let greeted = bare.is_none().then(|| with_hey(name));
+    let greeted = bare.is_none().then(|| to_call(name));
     let bare = bare.unwrap_or(name);
     let opened = bare.is_ascii().then(|| format!("open {bare}"));
     let whole = [name.to_owned()].into_iter();
@@ -178,6 +187,19 @@ mod tests {
             ("", &[]),
         ] {
             assert_eq!(ways_to_call(name), ways, "{name}");
+        }
+    }
+
+    /// The same as in name.ts.
+    #[test]
+    fn a_name_is_called_with_a_greeting() {
+        for (name, call) in [
+            ("Hey Jarvis", "Hey Jarvis"),
+            ("Nexus", "Hey Nexus"),
+            ("जार्विस", "हे जार्विस"),
+            ("ಹೇ ಜಾರ್ವಿಸ್", "ಹೇ ಜಾರ್ವಿಸ್"),
+        ] {
+            assert_eq!(to_call(name), call);
         }
     }
 

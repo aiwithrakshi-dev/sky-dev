@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { Task, Voice } from "./ipc";
-import { shortName } from "./name";
+import { callOf, shortName } from "./name";
 import { isDeaf, isStruck, poseOf, sentenceOf, type Pose } from "./pose";
 
 const VOICE: Voice = {
@@ -111,4 +111,17 @@ test.each([
   ["", "Sky-Dev"],
 ])("calls %o %o", (name, short) => {
   expect(shortName(name)).toBe(short);
+});
+
+test.each([
+  ["Hey Jarvis", "Hey Jarvis"],
+  ["OK Nexus", "OK Nexus"],
+  ["Nexus", "Hey Nexus"],
+  // This is no greeting, but all of the name.
+  ["Hello", "Hey Hello"],
+  ["हे जार्विस", "हे जार्विस"],
+  ["जार्विस", "हे जार्विस"],
+  ["ಜಾರ್ವಿಸ್", "ಹೇ ಜಾರ್ವಿಸ್"],
+])("calls it by its name %o with %o", (name, call) => {
+  expect(callOf(name)).toBe(call);
 });

@@ -159,7 +159,7 @@ impl Desktop for ScreenDesktop {
         marks::keep_up(&self.app, moves_agent, self.session.is_elsewhere()).await
     }
 
-    async fn behind_the_bar(&self) -> Option<OpenWindow> {
+    async fn behind_ours(&self) -> Option<OpenWindow> {
         System::run(&self.app, |platform| platform.apps.behind_ours())
             .await
             .inspect_err(|error| tracing::warn!(%error, "could not tell what is behind the card"))

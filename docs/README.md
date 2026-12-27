@@ -100,9 +100,9 @@ computer, it simply answers, without looking at your screen. If there is somethi
 to look at, it begins a task. It remembers the last things that you have talked about, so you
 can go on with "and tomorrow?". After ten minutes without a word, it begins anew.
 
-While it works on a task, a few words act at once: "stop", "pause" and "continue". For
-anything else, say its name first: "Jarvis, send it to Bob instead". Or hold the talk
-shortcut while you speak. If it asks you something, just answer.
+While it works on a task, a few words act at once: "stop", "pause" and "continue". You can also
+call out "No, stop!" For anything else, say its name first: "Jarvis, send it to Bob instead". Or
+hold the talk shortcut while you speak. If it asks you something, just answer.
 
 ### Your language
 
@@ -214,9 +214,11 @@ buttons. No answer in 30 seconds means no.
 
 - **With a click.** That always works.
 - **With your voice**, if the card shows two digits. Say "yes" and these digits: "yes, four
-  seven". Sky-Dev never reads them out, so only somebody who sees your screen knows them.
+  seven". Sky-Dev never reads them out, so only somebody who sees your screen knows them. After
+  a yes with wrong digits, only a click counts for that question.
 - Deleting, paying, signing in, running a command, and switching off the computer or
-  something that protects it always need a click. The card shows no digits then.
+  something that protects it always need a click. So does a step of which nobody can say what
+  it does. The card shows no digits then.
 - "No" always works, without digits.
 
 Sky-Dev never types passwords or codes. When one is needed, it asks you to enter it in the

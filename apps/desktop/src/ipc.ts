@@ -255,8 +255,12 @@ export interface VoiceOptions {
   showsAsleep: boolean;
 }
 
+/** How easily it hears its name: only when it is said clearly, or also when it is not. */
+export type Ear = "strict" | "normal" | "keen";
+
 /** How the user talks to Sky-Dev, for the settings. */
 export interface VoiceStatus extends VoiceOptions {
+  ear: Ear;
   /** The talk shortcut as the core reads it. */
   shortcut: string;
   /** The same keys as they are printed on a keyboard. */
@@ -516,6 +520,7 @@ export const setVoiceOptions = (options: VoiceOptions) =>
   invoke("set_voice_options", { ...options });
 /** Resolves to a message. Rejects with what to change if the name is no good. */
 export const saveName = (name: string) => invoke<string>("save_name", { name });
+export const setEar = (ear: Ear) => invoke<null>("set_ear", { ear });
 /** Waits up to 10 seconds for the name. Rejects with a sentence if it did not come. */
 export const tryName = () => invoke<string>("try_name");
 export const listVoices = () => invoke<VoiceInfo[]>("list_voices");
