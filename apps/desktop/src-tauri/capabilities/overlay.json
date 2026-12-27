@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlay",
+  "description": "The see-through windows drawn over each display",
+  "windows": ["overlay-*"],
+  "permissions": ["allow-overlay-painted"]
+}

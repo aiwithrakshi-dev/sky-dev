@@ -3,5 +3,13 @@
   "identifier": "settings",
   "description": "What the settings window may ask the Rust core to do",
   "windows": ["settings"],
-  "permissions": ["allow-app-info"]
+  "permissions": [
+    "allow-app-info",
+    "allow-check-capture",
+    "allow-check-controls",
+    "allow-check-overlay",
+    "allow-check-shortcut",
+    "allow-doctor-status",
+    "allow-request-permission"
+  ]
 }

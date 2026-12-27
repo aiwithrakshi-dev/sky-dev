@@ -62,9 +62,44 @@ jobs:
 
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $image = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
-          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
-          $image.Save("$PWD/windows.png")
+          function Photograph($file) {
+            $image = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+            [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+            $image.Save("$PWD/$file")
+          }
+          Photograph 'windows.png'
+
+          # Open Doctor and run its first check, the way a user would.
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+          Add-Type -Namespace Win32 -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);'
+          function Press($name) {
+            $wanted = [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+            # The page describes itself only after something asks.
+            foreach ($attempt in 1..20) {
+              $button = $window.FindFirst('Descendants', $wanted)
+              if ($button) { break }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $button) {
+              Photograph 'windows-problem.png'
+              $names = $window.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+              throw "There is no button called '$name', only: $($names -join ' | ')"
+            }
+            # A real click, as a user would make it.
+            $place = $button.Current.BoundingRectangle
+            [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(
+              $place.X + $place.Width / 2, $place.Y + $place.Height / 2)
+            Start-Sleep -Milliseconds 200
+            [Win32.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            [Win32.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+          }
+          Press 'Doctor'
+          Start-Sleep 1
+          Press 'Test See the screen'
+          Start-Sleep 5
+          Photograph 'windows-doctor.png'
 
           # MainWindowHandle is no use from here on: the window library keeps an
           # invisible helper window that Windows also counts as visible.
@@ -92,7 +127,7 @@ jobs:
         if: always()
         with:
           name: screenshot-windows
-          path: windows.png
+          path: windows*.png
 
   macos:
     if: inputs.system != 'windows'
@@ -140,6 +175,15 @@ jobs:
           pgrep -x sky-dev
           screencapture -x macos.png
           cat ~/Library/Logs/com.aiwithrakshi.Sky-Dev/*.log
+          pkill -x sky-dev
+      # Informational: these machines may not have granted the permissions.
+      - name: Self-test
+        continue-on-error: true
+        run: |
+          status=0
+          /Applications/Sky-Dev.app/Contents/MacOS/sky-dev --self-test "$PWD/self-test.json" || status=$?
+          cat self-test.json
+          exit $status
       - uses: actions/upload-artifact@v7
         if: always()
         with:

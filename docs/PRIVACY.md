@@ -1,10 +1,13 @@
 # Privacy
 
-## Today (Phase 0)
+## Today (Phase 1)
 
-Sky-Dev captures nothing and makes no network requests. It writes a local log
-with its version, your operating system and any errors. Logs are deleted after
-seven days.
+Sky-Dev makes no network requests. It takes a picture of your screen only when
+you press a button in Doctor, shows it to you, and keeps it in memory until you
+close the page. The picture is never saved.
+
+It writes a local log with its version, your operating system, the result of
+each check and any errors. Logs are deleted after seven days.
 
 ## Once it can see and act
 

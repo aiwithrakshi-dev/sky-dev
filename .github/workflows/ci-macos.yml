@@ -1,0 +1,61 @@
+# Separate from CI because Mac runners can take a long time to become free.
+name: CI (macOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push replaces the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install packages
+        working-directory: apps/desktop
+        run: npm ci
+      - name: ESLint
+        working-directory: apps/desktop
+        run: npm run lint
+      - name: UI tests
+        working-directory: apps/desktop
+        run: npm test
+      # Also type-checks. The Rust build embeds the result, so it comes first.
+      - name: Build UI
+        working-directory: apps/desktop
+        run: npm run build
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Rust tests
+        run: cargo test --workspace --locked
+      - name: Build app
+        working-directory: apps/desktop
+        run: npm run tauri -- build --no-bundle
