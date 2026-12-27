@@ -1,0 +1,4 @@
+[env]
+# The TLS library ships ready-made assembly, so building on Windows does not
+# need NASM.
+AWS_LC_SYS_PREBUILT_NASM = "1"

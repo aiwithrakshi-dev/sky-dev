@@ -1,8 +1,24 @@
 # Privacy
 
-## Today (Phase 1)
+## Today (Phase 2)
 
-Sky-Dev makes no network requests. It takes a picture of your screen only when
+Sky-Dev only contacts the providers you connect, when you press a button on the
+Models page:
+
+- **Paste key, Connect, Test connection** and choosing a model ask for the list
+  of models. OpenRouter is also asked whether the key is valid.
+- **Test model** sends a small made-up picture or question. Your provider charges
+  for it, usually less than a cent.
+
+Nothing from your screen is sent to anyone yet.
+
+Windows can keep a history of the clipboard. If yours is on, delete the key there
+after pasting it (Windows+V).
+
+Your choices and token counts are kept in a file on this computer. Keys are not in
+it: they are in your computer's password store.
+
+Sky-Dev takes a picture of your screen only when
 you press a button in Doctor, shows it to you, and keeps it in memory until you
 close the page. The picture is never saved.
 

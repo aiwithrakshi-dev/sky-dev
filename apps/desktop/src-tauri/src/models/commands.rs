@@ -1,0 +1,220 @@
+//! What the Models page may ask for. No command returns a key.
+
+use serde::Serialize;
+use sky_providers::{ModelInfo, PRICES_FROM, ProviderId};
+use sky_store::{TaskTotal, Totals};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
+
+use super::{
+    Choice, ModelSettings, Models, ModelsError, Result, Role, blocking, check, clipboard, key_name,
+    never,
+};
+
+const TASKS_SHOWN: u32 = 10;
+
+/// Sent to the page as its message.
+impl Serialize for ModelsError {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelsStatus {
+    providers: Vec<ProviderStatus>,
+    #[serde(flatten)]
+    settings: ModelSettings,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderStatus {
+    id: ProviderId,
+    name: &'static str,
+    has_key: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSummary {
+    today: Totals,
+    tasks: Vec<TaskTotal>,
+    prices_from: &'static str,
+}
+
+#[tauri::command]
+pub async fn models_status(app: AppHandle) -> Result<ModelsStatus> {
+    blocking(&app, |models| {
+        let providers = ProviderId::ALL
+            .into_iter()
+            .map(|id| {
+                Ok(ProviderStatus {
+                    id,
+                    name: id.name(),
+                    has_key: models.key(id)?.is_some(),
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(ModelsStatus {
+            providers,
+            settings: models.settings()?,
+        })
+    })
+    .await
+}
+
+/// Saves the key on the clipboard if the provider accepts it.
+#[tauri::command]
+pub async fn paste_key(app: AppHandle, provider: ProviderId) -> Result<String> {
+    let (key, client) = blocking(&app, move |models| {
+        let key = clipboard::read_key(provider)?;
+        let client = models.client_with(provider, Some(key.clone()))?;
+        Ok((key, client))
+    })
+    .await?;
+    let found = client
+        .models(&never())
+        .await
+        .map_err(ModelsError::provider(provider))?;
+    blocking(&app, move |models| {
+        models.keys.save(key_name(provider), &key)?;
+        clipboard::forget_key(&key);
+        Ok(())
+    })
+    .await?;
+    Ok(connected(&found))
+}
+
+#[tauri::command]
+pub async fn remove_key(app: AppHandle, provider: ProviderId) -> Result<()> {
+    blocking(&app, move |models| {
+        Ok(models.keys.remove(key_name(provider))?)
+    })
+    .await
+}
+
+/// Opens the page of the provider's website where keys are made.
+#[tauri::command]
+pub async fn open_key_page(app: AppHandle, provider: ProviderId) -> Result<()> {
+    let page = match provider {
+        ProviderId::Anthropic => "https://platform.claude.com/settings/keys",
+        ProviderId::OpenAi => "https://platform.openai.com/api-keys",
+        ProviderId::OpenRouter => "https://openrouter.ai/settings/keys",
+        ProviderId::Compatible => return Ok(()),
+    };
+    app.opener().open_url(page, None::<&str>).map_err(|error| {
+        tracing::warn!(%error, "could not open the browser");
+        ModelsError::Told(format!("Your browser did not open. Go to {page} yourself."))
+    })
+}
+
+/// Saves the address only if a server answers there.
+#[tauri::command]
+pub async fn set_server_address(app: AppHandle, address: String) -> Result<String> {
+    const PROVIDER: ProviderId = ProviderId::Compatible;
+    let (address, client) = blocking(&app, move |models| {
+        let key = models.key(PROVIDER)?;
+        let client = sky_providers::Client::new(PROVIDER, key, Some(&address))
+            .map_err(ModelsError::provider(PROVIDER))?;
+        Ok((address, client))
+    })
+    .await?;
+    let found = client
+        .models(&never())
+        .await
+        .map_err(ModelsError::provider(PROVIDER))?;
+    blocking(&app, move |models| {
+        models.change(|settings| settings.server_address = Some(address.trim().to_owned()))
+    })
+    .await?;
+    Ok(connected(&found))
+}
+
+#[tauri::command]
+pub async fn test_connection(app: AppHandle, provider: ProviderId) -> Result<String> {
+    Ok(connected(&list_models(app, provider).await?))
+}
+
+#[tauri::command]
+pub async fn list_models(app: AppHandle, provider: ProviderId) -> Result<Vec<ModelInfo>> {
+    let client = blocking(&app, move |models| models.client(provider)).await?;
+    client
+        .models(&never())
+        .await
+        .map_err(ModelsError::provider(provider))
+}
+
+#[tauri::command]
+pub async fn set_role(
+    app: AppHandle,
+    role: Role,
+    provider: ProviderId,
+    model: ModelInfo,
+) -> Result<()> {
+    blocking(&app, move |models| {
+        models.change(|settings| {
+            let choice = Choice {
+                provider,
+                model,
+                tested: false,
+            };
+            settings.roles.insert(role, choice);
+        })
+    })
+    .await
+}
+
+/// Sends the chosen model a small test, which the provider charges for.
+#[tauri::command]
+pub async fn check_role(app: AppHandle, role: Role) -> Result<String> {
+    let (choice, client) = blocking(&app, move |models| {
+        let choice = models
+            .settings()?
+            .roles
+            .remove(&role)
+            .ok_or_else(|| ModelsError::Told("Choose a model first.".to_owned()))?;
+        let client = models.client(choice.provider)?;
+        Ok((choice, client))
+    })
+    .await?;
+    let result = check::run(&app.state::<Models>(), &client, role, &choice).await;
+    let passed = result.is_ok();
+    blocking(&app, move |models| {
+        models.change(|settings| {
+            // The user may have chosen another one in the meantime.
+            if let Some(current) = settings.roles.get_mut(&role)
+                && current.provider == choice.provider
+                && current.model.id == choice.model.id
+            {
+                current.tested = passed;
+            }
+        })
+    })
+    .await?;
+    result
+}
+
+#[tauri::command]
+pub async fn usage(app: AppHandle) -> Result<UsageSummary> {
+    blocking(&app, |models| {
+        Ok(UsageSummary {
+            today: models.database.usage_today()?,
+            tasks: models.database.usage_by_task(TASKS_SHOWN)?,
+            prices_from: PRICES_FROM,
+        })
+    })
+    .await
+}
+
+fn connected(models: &[ModelInfo]) -> String {
+    match models.len() {
+        0 => "Connected, but there are no models yet. Add one on your server.".to_owned(),
+        1 => "Connected. 1 model is available.".to_owned(),
+        count => format!("Connected. {count} models are available."),
+    }
+}

@@ -30,7 +30,8 @@ export function General() {
       <h1 className="text-xl font-semibold">General</h1>
       <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
         Sky-Dev keeps running in the {place} when you close this window. It cannot do tasks for you
-        yet. Open Doctor to test whether it can see and control this computer.
+        yet. Open Models to connect your AI provider, and Doctor to test whether Sky-Dev can see and
+        control this computer.
       </p>
       {state.status === "failed" && (
         <p role="alert" className="mt-6 text-sm text-red-700 dark:text-red-400">

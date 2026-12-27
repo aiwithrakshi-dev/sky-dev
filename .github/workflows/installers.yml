@@ -87,6 +87,12 @@ jobs:
               $names = $window.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
               throw "There is no button called '$name', only: $($names -join ' | ')"
             }
+            # Buttons further down the page have to be scrolled to.
+            $scroll = $null
+            if ($button.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+              $scroll.ScrollIntoView()
+              Start-Sleep -Milliseconds 500
+            }
             # A real click, as a user would make it.
             $place = $button.Current.BoundingRectangle
             [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(
@@ -100,6 +106,45 @@ jobs:
           Press 'Test See the screen'
           Start-Sleep 5
           Photograph 'windows-doctor.png'
+
+          # Connect a server and give it a key, the way a user would.
+          $server = Start-Process node -ArgumentList '.github/scripts/fake-model-server.mjs' -PassThru -NoNewWindow
+          $locked = Start-Process node -ArgumentList '.github/scripts/fake-model-server.mjs', '--key' -PassThru -NoNewWindow
+          Press 'Models'
+          Start-Sleep 2
+          Photograph 'windows-models.png'
+          Press 'Address'
+          [System.Windows.Forms.SendKeys]::SendWait('localhost:11434/v1')
+          Press 'Connect'
+          Start-Sleep 3
+          Set-Clipboard 'test-key-CANARY'
+          Press 'Paste key for Your server'
+          Start-Sleep 4
+          Photograph 'windows-server.png'
+
+          # The key may be in Credential Manager and nowhere else.
+          $saved = cmdkey /list | Select-String 'com.aiwithrakshi.Sky-Dev'
+          if (-not $saved) { throw 'The key is not in Credential Manager' }
+          "Credential Manager: $saved"
+          if ((Get-Clipboard) -match 'CANARY') { throw 'The key is still on the clipboard' }
+          $data = "$env:APPDATA\com.aiwithrakshi.Sky-Dev", "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev"
+          $files = Get-ChildItem $data -Recurse -File -ErrorAction SilentlyContinue
+          "Checked $($files.Count) files for the key"
+          foreach ($file in $files) {
+            try {
+              $stream = [System.IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite,Delete')
+              $bytes = [byte[]]::new($stream.Length)
+              $null = $stream.Read($bytes, 0, $bytes.Length)
+              $stream.Close()
+            } catch { "Could not read $($file.Name)"; continue }
+            foreach ($encoding in [Text.Encoding]::ASCII, [Text.Encoding]::Unicode) {
+              if ($encoding.GetString($bytes).Contains('CANARY')) { throw "The key is in $($file.FullName)" }
+            }
+          }
+          Press 'Usage'
+          Start-Sleep 1
+          Photograph 'windows-usage.png'
+          Stop-Process $server, $locked
 
           # MainWindowHandle is no use from here on: the window library keeps an
           # invisible helper window that Windows also counts as visible.
