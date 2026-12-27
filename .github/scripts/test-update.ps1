@@ -97,16 +97,19 @@ function Get-Switch($name) {
 }
 
 Open-Settings
+# It is new here, so it begins with the first steps.
+Press 'Skip setup'
+Press 'About'
 Wait-For 'Sky-Dev has not looked for a newer version yet.'
 if ((Get-Switch 'Look for updates once a day').Current.ToggleState -ne 'On') {
   throw 'It does not look for updates by itself'
 }
 # Every copy has this one, also a copy that cannot update itself.
 $setting = 'Say answers aloud'
-Press 'Voice'
+Press 'Name & voice'
 if ((Get-Switch $setting).Current.ToggleState -ne 'On') { throw 'There are old settings left' }
 (Get-Switch $setting).Toggle()
-Press 'General'
+Press 'About'
 
 $tools = "$PSScriptRoot\updates.mjs"
 $offered = Join-Path $Folder 'offered'
@@ -146,7 +149,7 @@ Wait-Until "Sky-Dev is $Version" { (Get-Version) -eq $Version } 120
 Wait-Until 'It has opened again' { Get-Process sky-dev -ErrorAction SilentlyContinue }
 Open-Settings
 Wait-For $Version
-Press 'Voice'
+Press 'Name & voice'
 if ((Get-Switch $setting).Current.ToggleState -ne 'Off') { throw 'The update has lost a setting' }
 'The settings have stayed'
 
@@ -157,6 +160,7 @@ $broken = Join-Path $Folder 'broken-setup.exe'
 Sign $broken $Version $right
 node $tools offer $offered $Version $broken $right
 Open-Settings
+Press 'About'
 Press 'Look for updates'
 Wait-For "Sky-Dev $Version is ready."
 Press 'Update and restart'

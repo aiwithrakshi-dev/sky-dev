@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
@@ -137,6 +138,157 @@ fn make_room(all: &Path) -> std::io::Result<()> {
     folders.iter().take(old).try_for_each(fs::remove_dir_all)
 }
 
+/// Takes away the tasks that are older than the user wants.
+pub fn forget_the_old(models: &Models) {
+    let forgotten = Preferences::load(models).and_then(|preferences| {
+        if let Some(days) = preferences.choices.history_days {
+            models.database.forget_tasks_before(days)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = forgotten {
+        tracing::warn!(%error, "could not forget the old tasks");
+    }
+}
+
+/// Saves the history as a table in the folder for downloads. Returns where it is.
+#[tauri::command]
+pub async fn export_history(app: AppHandle) -> Result<String> {
+    save_table(&app, "tasks", |models| {
+        let mut table = Table::new(&[
+            "Began", "Request", "Way", "Steps", "Finished", "Outcome", "Dollars",
+        ]);
+        for task in models.database.tasks()? {
+            let finished = match task.worked {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "",
+            };
+            table.add(&[
+                &models.database.local_time(Some(task.at))?,
+                &task.request,
+                &task.mode,
+                &task.steps.join("\n"),
+                finished,
+                &task.outcome,
+                &exactly(task.cost.nanodollars),
+            ]);
+        }
+        Ok(table)
+    })
+    .await
+}
+
+/// The same for what each task has cost.
+#[tauri::command]
+pub async fn export_usage(app: AppHandle) -> Result<String> {
+    save_table(&app, "usage", |models| {
+        let mut table = Table::new(&[
+            "Task",
+            "Requests",
+            "Tokens read",
+            "Tokens written",
+            "Dollars",
+        ]);
+        for one in models.database.usage_by_task(u32::MAX)? {
+            let totals = one.totals;
+            table.add(&[
+                if one.task.is_empty() {
+                    "Other"
+                } else {
+                    &one.task
+                },
+                &totals.requests.to_string(),
+                &totals.input_tokens.to_string(),
+                &totals.output_tokens.to_string(),
+                &exactly(totals.nanodollars),
+            ]);
+        }
+        Ok(table)
+    })
+    .await
+}
+
+fn exactly(nanodollars: u64) -> String {
+    format!(
+        "{}.{:06}",
+        nanodollars / (100 * CENT),
+        nanodollars % (100 * CENT) / 1000
+    )
+}
+
+async fn save_table(
+    app: &AppHandle,
+    what: &'static str,
+    fill: impl FnOnce(&Models) -> Result<Table> + Send + 'static,
+) -> Result<String> {
+    let failed = |error: &dyn std::fmt::Display| {
+        tracing::warn!(%error, "could not save a table");
+        ModelsError::Told(
+            "The table could not be saved in your folder for downloads. Free some space on your disk, then try again.".to_owned(),
+        )
+    };
+    let folder = app.path().download_dir().map_err(|error| failed(&error))?;
+    blocking(app, move |models| {
+        let table = fill(models)?;
+        let day = models.database.local_time(None)?;
+        let day = day.split(' ').next().unwrap_or_default().to_owned();
+        // Nothing that is there already is lost.
+        let names = (1..1000).map(|count| match count {
+            1 => format!("Sky-Dev {what} {day}.csv"),
+            _ => format!("Sky-Dev {what} {day} ({count}).csv"),
+        });
+        for name in names {
+            let file = folder.join(&name);
+            let made = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&file);
+            match made {
+                Ok(mut made) => {
+                    made.write_all(table.text().as_bytes())
+                        .map_err(|error| failed(&error))?;
+                    return Ok(file.display().to_string());
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(failed(&error)),
+            }
+        }
+        Err(failed(&"there are too many of them"))
+    })
+    .await
+}
+
+/// A table that every program for tables can open.
+struct Table(String);
+
+impl Table {
+    fn new(titles: &[&str]) -> Self {
+        // Without this mark, Excel takes the letters of Hindi for something else.
+        let mut table = Self("\u{feff}".to_owned());
+        table.add(titles);
+        table
+    }
+
+    fn add(&mut self, cells: &[&str]) {
+        let cells: Vec<_> = cells.iter().map(|cell| Self::cell(cell)).collect();
+        self.0.push_str(&cells.join(","));
+        self.0.push_str("\r\n");
+    }
+
+    /// A program would work out a text that begins like a formula. Some of it may come from
+    /// a web page, so it stays a text.
+    fn cell(text: &str) -> String {
+        let is_formula = text.starts_with(['=', '+', '-', '@', '\t', '\r']);
+        let mark = if is_formula { "'" } else { "" };
+        format!("\"{mark}{}\"", text.replace('"', "\"\""))
+    }
+
+    fn text(&self) -> &str {
+        &self.0
+    }
+}
+
 #[tauri::command]
 pub async fn history(app: AppHandle) -> Result<Vec<PastTask>> {
     blocking(&app, |models| Ok(models.database.tasks()?)).await
@@ -249,6 +401,17 @@ mod tests {
         for changed in [100 * CENT, 1000 * CENT] {
             assert_eq!(limit(changed, today, more), changed);
         }
+    }
+
+    #[test]
+    fn a_table_keeps_what_was_said_and_works_nothing_out() {
+        let mut table = Table::new(&["Request", "Outcome"]);
+        table.add(&["Say \"hi\", twice", "=1+1"]);
+        assert_eq!(
+            table.text(),
+            "\u{feff}\"Request\",\"Outcome\"\r\n\"Say \"\"hi\"\", twice\",\"'=1+1\"\r\n"
+        );
+        assert_eq!(exactly(1_234_500_000), "1.234500");
     }
 
     #[test]

@@ -4,7 +4,10 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { clickOrb, getOrbStatus, openOrbMenu, type OrbStatus, type Task, type Voice } from "./ipc";
 import { OrbPainter } from "./OrbPainter";
 import { isStruck, poseOf, sentenceOf } from "./pose";
+import { isRunning } from "./task";
 
+/** How long it shows that a task is done. */
+const DONE_MS = 1800;
 /** The disc, as motion.ts has it: 28 around (36, 36), and 60 around (84, 84). */
 const SMALL = "top-2 left-2 size-14";
 const BIG = "top-6 left-6 size-30";
@@ -82,16 +85,35 @@ export function Orb() {
     };
   }, []);
 
-  const pose = status && poseOf(status.voice, status.task);
+  // Nobody has to read anything to see that it has worked.
+  const hasWorked = status?.task.phase === "ended" && status.task.result?.worked === true;
+  const [wasWorking, setWasWorking] = useState(false);
+  const [isDone, setIsDone] = useState(false);
+  const isAtWork = status !== null && isRunning(status.task);
+  if (isAtWork !== wasWorking) {
+    setWasWorking(isAtWork);
+    setIsDone(!isAtWork && hasWorked);
+  }
+  useEffect(() => {
+    if (!isDone) return;
+    const timer = setTimeout(() => {
+      setIsDone(false);
+    }, DONE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [isDone]);
+
+  const usual = status && poseOf(status.voice, status.task);
+  const pose = isDone && (usual === "sleeps" || usual === "listens") ? "done" : usual;
   const struck = status !== null && pose !== null && isStruck(pose, status.voice);
   const question = status?.task.question?.id.toString() ?? "";
   useEffect(() => {
     if (pose) painter.current?.show(pose, struck, question);
   }, [pose, struck, question]);
 
-  const { state, click } = pose
-    ? sentenceOf(pose, status.name, status.task)
-    : { state: "", click: "" };
+  const { state, click } =
+    status && pose ? sentenceOf(pose, status.name, status.task) : { state: "", click: "" };
   return (
     <main className="fixed inset-0 overflow-hidden select-none">
       <canvas
@@ -104,7 +126,7 @@ export function Orb() {
           type="button"
           aria-label={`${state} ${click}`}
           title={`${state} ${click}`}
-          className={`absolute cursor-pointer rounded-full outline-offset-3 outline-teal-500 focus-visible:outline-3 ${status.big ? BIG : SMALL}`}
+          className={`absolute cursor-pointer rounded-full outline-offset-3 outline-focus focus-visible:outline-3 ${status.big ? BIG : SMALL}`}
           onClick={(event) => {
             // Many people open everything with two clicks. The second one would
             // close it again.

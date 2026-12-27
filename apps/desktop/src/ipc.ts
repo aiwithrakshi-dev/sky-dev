@@ -135,9 +135,22 @@ export interface Totals {
   unpricedRequests: number;
 }
 
+export interface Day {
+  /** Of the week, from 0 for Sunday on. */
+  weekday: number;
+  nanodollars: number;
+}
+
 export interface UsageSummary {
   today: Totals;
   tasks: ({ task: string } & Totals)[];
+  /** The last seven days, today included. */
+  week: Totals;
+  /** How many different things it has cost something for in that time. */
+  tasksThisWeek: number;
+  byProvider: ({ provider: string; tasks: number } & Totals)[];
+  /** Seven of them, the oldest first. */
+  days: Day[];
   pricesFrom: string;
 }
 
@@ -168,11 +181,23 @@ export interface KnownApp {
   name: string;
 }
 
+/** How light the windows are. */
+export type Appearance = "system" | "dark" | "light";
+export type SpeechSpeed = "slow" | "normal" | "fast";
+
+/** What Sky-Dev always does in one app. */
+export interface AppNote {
+  app: string;
+  note: string;
+}
+
 /** What the user can set, mirroring preferences.rs. */
 export interface Choices {
   language: Language;
   /** What the user always wants, in their own words. Every task gets it. */
   instructions: string;
+  /** The same, but only for one app each. */
+  appNotes: AppNote[];
   pace: Pace;
   /** A task ends after this many steps, or this many minutes. */
   mostSteps: number;
@@ -184,6 +209,8 @@ export interface Choices {
   /** Private mode: Sky-Dev sees nothing but this app. */
   onlyApp: KnownApp | null;
   keepsHistory: boolean;
+  /** Older tasks go by themselves. `null` keeps them all. */
+  historyDays: number | null;
   /** Learns from talks and tasks, and uses what it has learned. */
   learns: boolean;
   /** Keeps the pictures of each task on this computer, for finding mistakes. */
@@ -192,6 +219,14 @@ export interface Choices {
   budgetCents: number | null;
   /** Asks GitHub once a day whether there is a newer version. */
   looksForUpdates: boolean;
+  appearance: Appearance;
+  /** The kingfisher flies in the card while it works. */
+  showsBird: boolean;
+  /** The card stays after a task until the user puts it away. */
+  keepsCard: boolean;
+  speechSpeed: SpeechSpeed;
+  /** The microphone that it listens through. `null` for the one of the system. */
+  microphone: string | null;
 }
 
 /** Something that Sky-Dev has learned for good, mirroring crates/store. */
@@ -243,7 +278,7 @@ export interface Voice {
   /** Why Sky-Dev does not listen, and what would help. */
   problem: {
     text: string;
-    help: "retry" | "agree" | "settings" | "voice" | "microphone";
+    help: "retry" | "agree" | "settings" | "voice" | "name" | "microphone";
   } | null;
 }
 
@@ -314,7 +349,7 @@ export interface VoiceInfo {
 }
 
 /** The pages of the settings that other windows can open. */
-export type SettingsPage = "Voice" | "Models";
+export type SettingsPage = "Voice" | "Name & voice" | "Providers & models";
 
 /** What the panel shows, mirroring agent/view.rs. */
 export interface Task {
@@ -594,3 +629,14 @@ export const chooseSpeechModel = (model: string | null) =>
   invoke<null>("use_speech_model", { model });
 export const testSpeechModel = () => invoke<string>("test_speech_model");
 export const getUsage = () => invoke<UsageSummary>("usage");
+
+/** The names of the microphones of this computer. */
+export const getMicrophones = () => invoke<string[]>("microphones");
+/** Listens for a few seconds and tells how loud it is, as "microphone-level". */
+export const hearLevel = () => invoke("hear_level");
+/** Saves a table in the folder for downloads. Resolves to where it is. */
+export const exportHistory = () => invoke<string>("export_history");
+export const exportUsage = () => invoke<string>("export_usage");
+export const isWelcomed = () => invoke<boolean>("is_welcomed");
+/** The first steps are done, or the user does not want them. */
+export const setWelcomed = () => invoke("set_welcomed");

@@ -3,7 +3,7 @@
 
 mod capture;
 pub mod controls;
-mod microphone;
+pub mod microphone;
 mod overlay;
 mod self_test;
 mod shortcut;

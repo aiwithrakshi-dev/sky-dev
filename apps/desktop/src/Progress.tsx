@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { GuideStep, GuideTurn } from "./GuideStep";
 import type { Task, Voice } from "./ipc";
-import { MODES } from "./modes";
 import { isRunning, whyPaused, wordsOf } from "./task";
-import { bad, inFull, link, muted, sheet } from "./ui";
+import { Sheet, type State } from "./Sheet";
+import { bad, inFull, link, muted } from "./ui";
 
 function status(task: Task, voice: Voice) {
   if (task.phase === "yourTurn") {
@@ -17,6 +17,7 @@ function status(task: Task, voice: Voice) {
 interface Props {
   /** A guide or a preview. */
   task: Task;
+  state: State;
   voice: Voice;
   /**
    * The step stands beside what it is about. While the user works in their app,
@@ -30,7 +31,7 @@ interface Props {
 }
 
 /** A guide or a preview, with its steps. */
-export function Progress({ task, voice, folded, onTouch, onPutAway, onTryAgain }: Props) {
+export function Progress({ task, state, voice, folded, onTouch, onPutAway, onTryAgain }: Props) {
   const list = useRef<HTMLOListElement>(null);
   const [picked, setPicked] = useState<boolean | null>(null);
   // In a preview, the steps are what it is about.
@@ -44,9 +45,10 @@ export function Progress({ task, voice, folded, onTouch, onPutAway, onTryAgain }
 
   return (
     // The button for the user's turn is as far from the edge in both.
-    <section
+    <Sheet
+      state={state}
+      aside={latest?.deed ? `Step ${latest.number.toString()}` : undefined}
       aria-label="Task"
-      className={`${sheet} ${guides ? "pb-2.5" : ""} ${folded ? "pt-2.5" : ""}`}
       onPointerEnter={() => {
         onTouch(true);
       }}
@@ -56,9 +58,6 @@ export function Progress({ task, voice, folded, onTouch, onPutAway, onTryAgain }
     >
       {!folded && (
         <div className="flex items-baseline gap-2">
-          <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-xs dark:bg-neutral-800">
-            {MODES.find(({ id }) => id === task.mode)?.name}
-          </span>
           <p className="min-w-0 flex-1 truncate font-medium" title={task.request}>
             {task.request}
           </p>
@@ -117,9 +116,7 @@ export function Progress({ task, voice, folded, onTouch, onPutAway, onTryAgain }
                 {/* An explanation has no words but its own. */}
                 <p>{step.deed ? step.description : wordsOf(step)}</p>
                 {step.deed && <p className={muted}>{step.purpose}</p>}
-                {step.caution && (
-                  <p className="text-amber-800 dark:text-amber-300">{step.caution}</p>
-                )}
+                {step.caution && <p className="text-amber-ink">{step.caution}</p>}
               </div>
             </li>
           ))}
@@ -139,6 +136,6 @@ export function Progress({ task, voice, folded, onTouch, onPutAway, onTryAgain }
           </div>
         )}
       </div>
-    </section>
+    </Sheet>
   );
 }

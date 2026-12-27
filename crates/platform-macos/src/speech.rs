@@ -14,8 +14,10 @@ use std::{
     time::Duration,
 };
 
-use sky_platform::{PlatformError, Result, SPEECH_RATE, Speech};
+use sky_platform::{PlatformError, Result, SPEECH_RATE, Speech, speech_speed};
 
+/// About what the voices of a Mac say by themselves.
+const WORDS_A_MINUTE: f32 = 175.0;
 const SAY: &str = "/usr/bin/say";
 /// Stopping takes at most this long.
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
@@ -42,6 +44,11 @@ impl Speech for SystemVoice {
         // Every voice of a Mac knows some English.
         if language != "en" {
             command.args(["-v", &voice_for(language)?]);
+        }
+        // Without a number, each voice has its own usual speed.
+        let speed = speech_speed();
+        if (speed - 1.0).abs() > 0.01 {
+            command.args(["-r", &(WORDS_A_MINUTE * speed).round().to_string()]);
         }
         let mut voice = command
             .stdin(Stdio::piped())

@@ -1,28 +1,54 @@
+import { Check, Clock, Search, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { cost } from "./cost";
-import { getHistory, openPictures, wipeHistory, type Choices, type PastTask } from "./ipc";
+import { ChoiceSwitch } from "./General";
+import {
+  exportHistory,
+  getHistory,
+  openPictures,
+  wipeHistory,
+  type Choices,
+  type PastTask,
+} from "./ipc";
+import { Empty, Page, Row, Section, Segmented, type Option } from "./kit";
 import { MODES } from "./modes";
-import { bad, card, good, inFull, link, muted, quietButton, tick } from "./ui";
+import { bad, dangerButton, field, good, inFull, link, muted, quietButton, rows } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
 /** The way the user's own system writes a date. */
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+const KEEP: { days: number | null; name: string }[] = [
+  { days: 7, name: "7 days" },
+  { days: 30, name: "30 days" },
+  { days: 90, name: "90 days" },
+  { days: null, name: "As long as there is room" },
+];
+
+type Kind = "all" | "done" | "stopped";
+const KINDS: Option<Kind>[] = [
+  { id: "all", name: "All" },
+  { id: "done", name: "Done" },
+  { id: "stopped", name: "Not finished" },
+];
+
 export function History() {
   const { choices, outcome, save } = useChoices();
   return (
-    <>
-      <h1 className="text-xl font-semibold">History</h1>
+    <Page
+      title="History"
+      about="Every task that Sky-Dev has done on this computer. Nothing of it is sent anywhere."
+    >
       <OutcomeText outcome={outcome} />
       {choices && (
         <>
-          <Kept choices={choices} save={save} />
           <Tasks keeps={choices.keepsHistory} />
+          <Kept choices={choices} save={save} />
         </>
       )}
-    </>
+    </Page>
   );
 }
 
@@ -30,70 +56,75 @@ export function History() {
 function Kept({ choices, save }: { choices: Choices; save: Save }) {
   const id = useId();
   const { outcome, run } = useAction();
-  const set = (change: Partial<Choices>) =>
-    void run(async () => {
-      await save(change);
-      return null;
-    });
 
   return (
-    <section aria-label="What is kept" className={`${card} mt-6 text-sm`}>
-      <label className="flex items-start gap-3">
-        <input
-          type="checkbox"
-          className={`mt-0.5 ${tick}`}
-          aria-describedby={`${id}-history`}
-          checked={choices.keepsHistory}
+    <Section label="What is kept">
+      <ChoiceSwitch
+        option="keepsHistory"
+        label="Keep a history of my tasks"
+        about="It is only on this computer: what you asked, the steps, how it ended and what it cost."
+        choices={choices}
+        save={save}
+      />
+      <Row
+        title={<label htmlFor={id}>Keep it for</label>}
+        about="Older tasks go by themselves"
+        below={<OutcomeText outcome={outcome} />}
+      >
+        <select
+          id={id}
+          className={`${field} w-52`}
+          disabled={!choices.keepsHistory}
+          value={choices.historyDays ?? ""}
           onChange={(event) => {
-            set({ keepsHistory: event.target.checked });
-          }}
-        />
-        <span className="font-medium">Keep a history of my tasks</span>
-      </label>
-      <p id={`${id}-history`} className={`mt-1 pl-7 ${muted}`}>
-        It is only on this computer: what you asked, the steps, how it ended and what it cost.
-      </p>
-      <label className="mt-4 flex items-start gap-3">
-        <input
-          type="checkbox"
-          className={`mt-0.5 ${tick}`}
-          aria-describedby={`${id}-pictures`}
-          checked={choices.keepsPictures}
-          onChange={(event) => {
-            set({ keepsPictures: event.target.checked });
-          }}
-        />
-        <span className="font-medium">Keep the pictures of each task, to find mistakes</span>
-      </label>
-      <p id={`${id}-pictures`} className={`mt-1 pl-7 ${muted}`}>
-        They show what was on your screen. They stay on this computer and take up space, until you
-        delete them together with the history.
-      </p>
-      {choices.keepsPictures && (
-        <button
-          type="button"
-          className={`${quietButton} mt-2 ml-7`}
-          onClick={() =>
+            const historyDays = event.target.value === "" ? null : Number(event.target.value);
             void run(async () => {
-              await openPictures();
+              await save({ historyDays });
               return null;
-            })
-          }
+            });
+          }}
         >
-          Open the folder
-        </button>
-      )}
-      <OutcomeText outcome={outcome} />
-    </section>
+          {KEEP.map(({ days, name }) => (
+            <option key={name} value={days ?? ""}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <div>
+        <ChoiceSwitch
+          option="keepsPictures"
+          label="Keep the pictures of each task, to find mistakes"
+          about="They show what was on your screen. They stay on this computer and take up space, until you delete them together with the history."
+          choices={choices}
+          save={save}
+        />
+        {choices.keepsPictures && (
+          <button
+            type="button"
+            className={`${quietButton} mt-2`}
+            onClick={() =>
+              void run(async () => {
+                await openPictures();
+                return null;
+              })
+            }
+          >
+            Open the folder
+          </button>
+        )}
+      </div>
+    </Section>
   );
 }
 
 function Tasks({ keeps }: { keeps: boolean }) {
-  const heading = useId();
   const question = useId();
   const [tasks, setTasks] = useState<PastTask[] | null>(null);
   const { outcome, run } = useAction();
   const [asking, setAsking] = useState(false);
+  const [search, setSearch] = useState("");
+  const [kind, setKind] = useState<Kind>("all");
   const wasAsking = useRef(false);
   const keepButton = useRef<HTMLButtonElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
@@ -127,122 +158,185 @@ function Tasks({ keeps }: { keeps: boolean }) {
     });
   };
 
+  const wanted = search.trim().toLowerCase();
+  const shown = (tasks ?? []).filter(
+    (task) =>
+      (kind === "all" || (kind === "done") === (task.worked === true)) &&
+      `${task.request} ${task.outcome}`.toLowerCase().includes(wanted),
+  );
+  const hasTasks = tasks !== null && tasks.length > 0;
+
   return (
-    <section aria-labelledby={heading} className="mt-8 text-sm">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-        <h2 id={heading} className="text-base font-medium">
-          Your tasks
-        </h2>
-        {asking ? (
-          <div
-            role="group"
-            aria-labelledby={question}
-            className="flex flex-wrap items-center gap-2"
+    <>
+      {tasks?.length === 0 && (
+        <Empty
+          hue="sky"
+          icon={Clock}
+          title="No tasks yet"
+          about={
+            keeps ? "Each task appears here when it ends." : "Sky-Dev does not keep a history now."
+          }
+        />
+      )}
+      {hasTasks && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-48 flex-1">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2.5 left-3 size-4 text-faint"
+            />
+            <input
+              type="search"
+              aria-label="Search your tasks"
+              placeholder="Search tasks"
+              className={`${field} w-full pl-9`}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+              }}
+            />
+          </div>
+          <Segmented
+            label="Which tasks"
+            name="kind"
+            options={KINDS}
+            value={kind}
+            onChange={setKind}
+          />
+          <button
+            type="button"
+            className={quietButton}
+            onClick={() => void run(async () => `Saved as ${await exportHistory()}`)}
           >
-            <p id={question} className="mr-1">
-              Delete all of it? This cannot be undone.
-            </p>
-            <button type="button" className={quietButton} onClick={wipe}>
-              Delete
-            </button>
+            Export as a table
+          </button>
+        </div>
+      )}
+      <Section
+        title="Your tasks"
+        action={
+          asking ? (
+            <div
+              role="group"
+              aria-labelledby={question}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <p id={question} className="mr-1">
+                Delete all of it? This cannot be undone.
+              </p>
+              <button type="button" className={dangerButton} onClick={wipe}>
+                Delete
+              </button>
+              <button
+                ref={keepButton}
+                type="button"
+                className={quietButton}
+                onClick={() => {
+                  setAsking(false);
+                }}
+              >
+                Keep
+              </button>
+            </div>
+          ) : (
             <button
-              ref={keepButton}
+              ref={deleteButton}
               type="button"
               className={quietButton}
               onClick={() => {
-                setAsking(false);
+                setAsking(true);
               }}
             >
-              Keep
+              Delete the history
             </button>
-          </div>
-        ) : (
-          <button
-            ref={deleteButton}
-            type="button"
-            className={quietButton}
-            onClick={() => {
-              setAsking(true);
-            }}
-          >
-            Delete the history
-          </button>
+          )
+        }
+      >
+        <OutcomeText outcome={outcome} />
+        {hasTasks && shown.length === 0 && (
+          <p className={muted}>Nothing fits that. Search for something else.</p>
         )}
-      </div>
-      <OutcomeText outcome={outcome} />
-      {tasks?.length === 0 && (
-        <p className={`mt-3 ${muted}`}>
-          {keeps
-            ? "There are no tasks yet. Each task appears here when it ends."
-            : "There are no tasks. Sky-Dev does not keep a history now."}
-        </p>
-      )}
-      {tasks && tasks.length > 0 && (
-        <ul className="mt-3 divide-y divide-neutral-200 rounded-lg border border-neutral-200 dark:divide-neutral-700 dark:border-neutral-700">
-          {tasks.map((task) => (
-            <Row key={task.id} task={task} />
-          ))}
-        </ul>
-      )}
-    </section>
+        {shown.length > 0 && (
+          <ul className={rows}>
+            {shown.map((task) => (
+              <Past key={task.id} task={task} />
+            ))}
+          </ul>
+        )}
+      </Section>
+    </>
   );
 }
 
-function Row({ task }: { task: PastTask }) {
+/** How it ended, for the eye. The words say it as well. */
+function Ending({ worked }: Pick<PastTask, "worked">) {
+  const [Sign, tint] =
+    worked === null
+      ? ([TriangleAlert, "text-amber-solid"] as const)
+      : worked
+        ? ([Check, "text-emerald-solid"] as const)
+        : ([X, "text-red-solid"] as const);
+  return <Sign aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${tint}`} />;
+}
+
+function Past({ task }: { task: PastTask }) {
   const name = useId();
   const action = useId();
   const [open, setOpen] = useState(false);
   const began = new Date(task.at * 1000);
 
   return (
-    <li className="px-4 py-3">
-      <div className="flex items-baseline gap-3">
-        <p id={name} className={`min-w-0 flex-1 font-medium max-h-40 ${inFull}`}>
-          {task.request}
+    <li className="flex gap-3">
+      <Ending worked={task.worked} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-3">
+          <p id={name} className={`min-w-0 flex-1 font-medium max-h-40 ${inFull}`}>
+            {task.request}
+          </p>
+          {task.steps.length > 0 && (
+            <button
+              id={action}
+              type="button"
+              aria-expanded={open}
+              // Every task has this button, so its name says which one it is about.
+              aria-labelledby={`${action} ${name}`}
+              className={link}
+              onClick={() => {
+                setOpen(!open);
+              }}
+            >
+              {open ? "Hide steps" : `Show steps (${task.steps.length.toString()})`}
+            </button>
+          )}
+        </div>
+        <p className={`mt-0.5 text-xs ${muted}`}>
+          <time dateTime={began.toISOString()}>{WHEN.format(began)}</time>
+          {` · ${task.mode === "talk" ? "Talk" : (MODES.find(({ id }) => id === task.mode)?.name ?? "")} · Cost: ${cost(task.cost)}`}
         </p>
-        {task.steps.length > 0 && (
-          <button
-            id={action}
-            type="button"
-            aria-expanded={open}
-            // Every task has this button, so its name says which one it is about.
-            aria-labelledby={`${action} ${name}`}
-            className={link}
-            onClick={() => {
-              setOpen(!open);
-            }}
+        {task.worked === null ? (
+          <p className="mt-1">Sky-Dev was closed before it ended.</p>
+        ) : (
+          <div className={`mt-1 max-h-40 ${inFull}`}>
+            <span className={task.worked ? good : bad}>
+              {task.worked ? "✓ Finished" : "Not finished"}
+            </span>
+            {task.outcome && ` – ${task.outcome}`}
+          </div>
+        )}
+        {open && (
+          <ol
+            aria-label="Steps"
+            className="mt-2 max-h-56 list-decimal space-y-1 overflow-y-auto pl-7"
           >
-            {open ? "Hide steps" : `Show steps (${task.steps.length.toString()})`}
-          </button>
+            {task.steps.map((step, index) => (
+              // They never change.
+              <li key={index} className="wrap-break-word">
+                {step}
+              </li>
+            ))}
+          </ol>
         )}
       </div>
-      <p className={`mt-0.5 ${muted}`}>
-        <time dateTime={began.toISOString()}>{WHEN.format(began)}</time>
-        {` · ${task.mode === "talk" ? "Talk" : (MODES.find(({ id }) => id === task.mode)?.name ?? "")} · Cost: ${cost(task.cost)}`}
-      </p>
-      {task.worked === null ? (
-        <p className="mt-1">Sky-Dev was closed before it ended.</p>
-      ) : (
-        <div className={`mt-1 max-h-40 ${inFull}`}>
-          <span className={task.worked ? good : bad}>
-            {task.worked ? "✓ Finished" : "Not finished"}
-          </span>
-          {task.outcome && ` – ${task.outcome}`}
-        </div>
-      )}
-      {open && (
-        <ol
-          aria-label="Steps"
-          className="mt-2 max-h-56 list-decimal space-y-1 overflow-y-auto pl-7"
-        >
-          {task.steps.map((step, index) => (
-            // They never change.
-            <li key={index} className="wrap-break-word">
-              {step}
-            </li>
-          ))}
-        </ol>
-      )}
     </li>
   );
 }

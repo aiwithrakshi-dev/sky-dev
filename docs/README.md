@@ -5,7 +5,7 @@ name that you give it, and talk with it, or type. If there is something to do on
 computer, it looks at the screen, plans with a model you choose and pay for directly, and
 clicks and types for you.
 
-It works on a task in one of four ways. You choose one in the settings, under General:
+It works on a task in one of four ways. You choose one in the settings, under Modes & safety:
 
 | | What it does |
 |---|---|
@@ -27,7 +27,7 @@ Download it from the [releases](https://github.com/aiwithrakshi-dev/sky-dev/rele
 **New versions.** Once a day Sky-Dev asks GitHub whether there is a newer one. If so, it
 offers it when you open it, and in the settings. One click installs it. Your settings, keys
 and history stay. Sky-Dev never updates by itself, and you can turn the daily look off under
-General.
+About.
 
 **Removing it.** On Windows, remove it under Settings, Apps. If you tick "Delete the
 application data", your settings, history, speech models and keys are deleted as well. On a
@@ -73,7 +73,7 @@ goes away by itself.
 | Close it | Say "bye", "close" or "go to sleep", or click it. After 30 quiet seconds it closes by itself |
 | Open the settings | Right-click the agent, then **Settings…** |
 
-The talk shortcut is Ctrl+Space until you change it under Voice.
+The talk shortcut is Ctrl+Space until you change it under General.
 
 A click does what makes sense at that moment. If you leave the pointer on the agent, it says
 what that is. The picture says what Sky-Dev does:
@@ -115,7 +115,7 @@ Something has to turn what you say into text:
 
 | | This computer | A provider |
 |---|---|---|
-| How | Under Models, download a speech model, once. The smallest is 78 MB | Under Voice, set up ElevenLabs. Or under Models, choose a Transcriber |
+| How | Under Providers & models, download a speech model, once. The smallest is 78 MB | Under Name & voice, set up ElevenLabs. Or under Providers & models, choose a Transcriber |
 | Where the sound goes | Nowhere | To the provider |
 | What it costs | Nothing | What the provider charges |
 | What it needs | A processor with AVX2. Most PCs since 2013 have it, but many with a Celeron or Pentium do not. Every Mac that runs macOS 13 will do | A key, and internet |
@@ -126,7 +126,7 @@ long.
 
 ### Its name
 
-Under Voice you type what you call it, in English, Hindi or Kannada letters. Take a name that
+Under Name & voice you type what you call it, in English, Hindi or Kannada letters. Take a name that
 you do not say otherwise. **Try it** shows whether it hears you.
 
 Call it with "Hey" or "Open" before the name. In our tests with voices of computers, it then
@@ -153,7 +153,7 @@ clearly**.
 Until you change that, it speaks with the voice of your computer. For Hindi and Kannada, your
 system needs a voice that knows the language. Microsoft has none for Kannada.
 
-With **ElevenLabs** it has a voice that sounds like a person. Under Voice, paste your key,
+With **ElevenLabs** it has a voice that sounds like a person. Under Name & voice, paste your key,
 type the ID of a voice or choose one of yours, and press **Save and test**. You hear a
 sentence. From then on, ElevenLabs speaks. If nothing turns what you say into text yet, it does
 that too. A voice from its Voice Library needs a paid plan there. If ElevenLabs does not work, the voice of
@@ -179,7 +179,7 @@ aloud**.
 it listens only to you. Hold the talk shortcut if it does not know you once, for example with a
 cold. A "stop" counts from everybody.
 
-You can change this under Voice:
+You can change this under Name & voice, and the second one under Voice:
 
 - **Open when I say its name**
 - **Keep listening while Sky-Dev works.** Without it, only its name, the talk shortcut and
@@ -292,12 +292,18 @@ All of this is in the settings.
 
 | Page | What you can set |
 |---|---|
-| **General** | What Sky-Dev does with a task, and when it asks first. Start at login: it then sleeps in its corner. The pace: one step at a time, normal, or as quick as the apps allow. After how many steps or minutes a task ends. **Your instructions**: what you always want, such as "Write in British English". Your AI provider gets them with everything you ask |
-| **Voice** | Its language, its name and its voice, when it listens, and the talk shortcut |
+| **General** | Start at login, a dark or a light window, the talk shortcut, and whether the card stays after a task |
+| **Providers & models** | Your AI providers, and which model does what |
+| **Modes & safety** | What Sky-Dev does with a task, what it may do, and when it asks first. The pace: one step at a time, normal, or as quick as the apps allow. After how many steps or minutes a task ends |
+| **Voice** | Its language, **your voice**, so that it does not listen to anybody else, and the microphone |
+| **Name & voice** | What you call it, the voice that it speaks with, how fast it speaks, and when it talks |
 | **Privacy** | **Private mode**: Sky-Dev sees one app, and everything else is black. Or a list of **apps that are never seen**. How sharp the pictures are: sharper ones cost more |
-| **Models** | Your AI providers, and which model does what |
-| **Usage** | A **budget** for the day. When it is used up, a task waits and asks whether it goes on |
-| **History** | What you asked, the steps, how it ended and what it cost, only on this computer. One button deletes all of it |
+| **Instructions** | What you always want, such as "Write in British English", and notes for single apps. Your AI provider gets them with everything you ask |
+| **Memory** | What it has learned from you. You can take away any of it |
+| **Usage** | What it has cost today and in the last seven days. A **budget** for the day: when it is used up, a task waits and asks whether it goes on |
+| **History** | What you asked, the steps, how it ended and what it cost, only on this computer. You can search it, save it as a table, let old tasks go by themselves, or delete all of it |
+| **Doctor** | Tests whether everything works on this computer |
+| **About** | Which version this is, updates, and the open-source licences |
 
 A guide has limits of its own: 40 steps and an hour. Requests whose price is not known,
 such as those to your own server, do not count for the budget. Nor does a question that you go
@@ -357,5 +363,5 @@ Sky-Dev cannot be compiled on that PC while it is on.
 ## Licence
 
 [MIT](../LICENSE). The licences of the open-source parts are in the app, under Settings,
-General, Open-source licences. See also
+About, Open-source licences. See also
 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md).

@@ -52,6 +52,13 @@ const CHOICES: Choices = {
   keepsPictures: false,
   budgetCents: null,
   looksForUpdates: true,
+  appNotes: [],
+  historyDays: null,
+  appearance: "system",
+  showsBird: true,
+  keepsCard: false,
+  speechSpeed: "normal",
+  microphone: null,
 };
 
 /** What the core has saved. */
@@ -103,6 +110,8 @@ function answer(answers: Record<string, unknown>) {
       if (command === "preferences") return { ...preferences };
       if (command === "voice_status") return { ...voice };
       if (command === "starts_at_login") return startsAtLogin;
+      if (command === "is_welcomed" && !(command in answers)) return true;
+      if (command === "microphones") return ["Headset", "Webcam"];
       if (command === "update_status" && !(command in answers)) return { ...update };
       if (command === "save_choices" && !(command in answers)) {
         const { choices } = payload as { choices: Choices };
@@ -162,20 +171,20 @@ afterEach(async () => {
 
 test("shows the version and system reported by the core", async () => {
   answer({ app_info: INFO });
-  render(<SettingsWindow />);
+  openPage("About");
   expect(await screen.findByText("1.2.3")).toBeTruthy();
   expect(screen.getByText("Windows (x86_64)")).toBeTruthy();
 });
 
 test("says what to do when the core does not answer", async () => {
   answer({});
-  render(<SettingsWindow />);
+  openPage("About");
   expect((await screen.findByRole("alert")).textContent).toContain("open it again");
 });
 
 test("gives and takes back the one permission, and chooses when to be asked", async () => {
   const calls = answer({ app_info: INFO, allow_control: null, set_caution: null });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const box = await screen.findByRole("checkbox", { name: /see my screen and use my mouse/ });
   await vi.waitFor(() => {
     expect(box).toHaveProperty("disabled", false);
@@ -203,7 +212,7 @@ test("gives and takes back the one permission, and chooses when to be asked", as
 
 test("shows a permission that was given in the card of the agent", async () => {
   answer({ app_info: INFO });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const box = await screen.findByRole("checkbox", { name: /see my screen and use my mouse/ });
   await vi.waitFor(() => {
     expect(box).toHaveProperty("disabled", false);
@@ -217,7 +226,7 @@ test("shows a permission that was given in the card of the agent", async () => {
 
 test("lets Sky-Dev listen only once it may work at all", async () => {
   const calls = answer({ app_info: INFO, allow_control: null, allow_microphone: null });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const work = await screen.findByRole("checkbox", { name: /see my screen and use my mouse/ });
   const listen = screen.getByRole("checkbox", { name: /listen through my microphone/ });
   await vi.waitFor(() => {
@@ -239,7 +248,7 @@ test("lets Sky-Dev listen only once it may work at all", async () => {
 
 test("chooses what Sky-Dev does with a task, and the permission changes nothing about that", async () => {
   const calls = answer({ app_info: INFO, set_mode: null, allow_control: null });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const control = await screen.findByRole("radio", { name: "Control" });
   await vi.waitFor(() => {
     expect(control).toHaveProperty("checked", true);
@@ -273,7 +282,7 @@ test("another window can open a page, and one that is not there changes nothing"
 
 test("says that listening may also mean waiting for its name", async () => {
   answer({ app_info: INFO });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   // Saving the first name is enough for that.
   const name = /Once you have given it a name, it also listens for that name all the time/;
   expect(await screen.findByText(name)).toBeTruthy();
@@ -380,13 +389,17 @@ test("has a page for each part of the settings", () => {
   const pages = within(screen.getByRole("navigation", { name: "Settings" }));
   expect(pages.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
     "General",
+    "Providers & models",
+    "Modes & safety",
     "Voice",
-    "Memory",
+    "Name & voice",
     "Privacy",
-    "Models",
+    "Instructions",
+    "Memory",
     "Usage",
     "History",
     "Doctor",
+    "About",
   ]);
 });
 
@@ -412,12 +425,12 @@ test("starts with the computer if the user wants that", async () => {
 
 test("changes the pace, and leaves everything else as it is", async () => {
   const calls = answer({ app_info: INFO });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const working = await card("How Sky-Dev works");
   const fast = working.getByRole("radio", { name: "Fast" });
   await ready(fast);
   expect(working.getByRole("radio", { name: "Normal" })).toHaveProperty("checked", true);
-  expect(working.getByText(/with a pause before each one/)).toBeTruthy();
+  expect(working.getByText(/Good for most tasks/)).toBeTruthy();
   fireEvent.click(fast);
   await vi.waitFor(() => {
     expect(fast).toHaveProperty("checked", true);
@@ -435,7 +448,7 @@ test("says why something could not be saved, and shows what is saved", async () 
       throw refusal;
     },
   });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const working = await card("How Sky-Dev works");
   const steps = working.getByRole("spinbutton", { name: "steps" });
   await ready(steps);
@@ -455,10 +468,10 @@ test("says why something could not be saved, and shows what is saved", async () 
 test("keeps the instructions of the user, and never loses what they are typing", async () => {
   const calls = answer({ app_info: INFO });
   preferences.instructions = "Be brief.";
-  render(<SettingsWindow />);
-  const working = await card("How Sky-Dev works");
+  openPage("Instructions");
+  const working = await card("Your instructions");
   const text = working.getByRole("textbox", { name: "Your instructions" });
-  const save = working.getByRole("button", { name: "Save" });
+  const save = working.getByRole("button", { name: "Save the instructions" });
   await vi.waitFor(() => {
     expect(text).toHaveProperty("value", "Be brief.");
   });
@@ -471,9 +484,7 @@ test("keeps the instructions of the user, and never loses what they are typing",
   // again when it shows what has changed there.
   preferences.pace = "careful";
   fireEvent.focus(window);
-  await vi.waitFor(() => {
-    expect(working.getByRole("radio", { name: "Careful" })).toHaveProperty("checked", true);
-  });
+  await act(() => new Promise((done) => setTimeout(done)));
   expect(text).toHaveProperty("value", "Write in British English.");
 
   fireEvent.click(save);
@@ -492,7 +503,7 @@ test("keeps the instructions of the user, and never loses what they are typing",
 
 test("limits how long a task may take, and shows what the core made of it", async () => {
   const calls = answer({ app_info: INFO });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const working = await card("How Sky-Dev works");
   const steps = working.getByRole("spinbutton", { name: "steps" });
   const minutes = working.getByRole("spinbutton", { name: "minutes" });
@@ -535,7 +546,7 @@ test("shows a number as the core has saved it", async () => {
     app_info: INFO,
     save_choices: () => ({ ...CHOICES, mostSteps: 120 }),
   });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const working = await card("How Sky-Dev works");
   const steps = working.getByRole("spinbutton", { name: "steps" });
   await ready(steps);
@@ -549,7 +560,7 @@ test("shows a number as the core has saved it", async () => {
 
 test("a number is saved when the window is left, and can be typed on afterwards", async () => {
   const calls = answer({ app_info: INFO });
-  render(<SettingsWindow />);
+  openPage("Modes & safety");
   const working = await card("How Sky-Dev works");
   const steps = working.getByRole("spinbutton", { name: "steps" });
   await ready(steps);
@@ -788,7 +799,7 @@ test("shows the tasks of before, with their steps", async () => {
 test("says so when there are no tasks, and what is kept", async () => {
   const calls = answer({ app_info: INFO, history: [], open_pictures: null });
   openPage("History");
-  expect(await screen.findByText(/There are no tasks yet/)).toBeTruthy();
+  expect(await screen.findByText("No tasks yet")).toBeTruthy();
   expect(screen.getByText(/only on this computer: what you asked, the steps/)).toBeTruthy();
   const tasks = screen.getByRole("checkbox", { name: "Keep a history of my tasks" });
   const pictures = screen.getByRole("checkbox", { name: /^Keep the pictures of each task/ });
@@ -841,11 +852,14 @@ test("deletes the history only after asking once more", async () => {
   expect(await screen.findByText("The history is gone.")).toBeTruthy();
   expect(named(calls).filter((name) => name === "wipe_history")).toHaveLength(1);
   expect(screen.queryByText("Reply to Ana")).toBeNull();
-  expect(screen.getByText(/There are no tasks yet/)).toBeTruthy();
+  expect(screen.getByText("No tasks yet")).toBeTruthy();
 });
 
 test("asks before more is spent than the user wants on a day", async () => {
-  const usage: UsageSummary = { today: COST, tasks: [], pricesFrom: "24 December 2026" };
+  const usage: UsageSummary = {
+    ...{ today: COST, week: COST, tasks: [], tasksThisWeek: 0, byProvider: [], days: [] },
+    pricesFrom: "24 December 2026",
+  };
   const calls = answer({ app_info: INFO, usage });
   openPage("Usage");
   const budget = await card("Daily budget");
@@ -889,7 +903,7 @@ const LOOKED_AT = 1_798_300_000;
 const NOTES = "Faster than before.\n\n- Fewer mistakes\n- Quieter";
 const READY: Update = { state: "ready", version: "1.2.4", notes: NOTES };
 const openAbout = () => {
-  render(<SettingsWindow />);
+  openPage("About");
   return card("About Sky-Dev");
 };
 /** Shows what the core knows by now, as if the user came back to the window. */
@@ -987,7 +1001,7 @@ test("updates, and shows how far it is until Sky-Dev closes", async () => {
   update = READY;
   const asked = () => named(calls).filter((name) => name === "update_status").length;
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-  render(<SettingsWindow />);
+  openPage("About");
   await wait(0);
   const about = within(screen.getByRole("region", { name: "About Sky-Dev" }));
   // While nothing is going on, it is not asked again and again.
@@ -1038,7 +1052,7 @@ test("follows what was begun elsewhere, and stops asking when it is over", async
   update = { state: "checking" };
   const asked = () => named(calls).filter((name) => name === "update_status").length;
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-  render(<SettingsWindow />);
+  openPage("About");
   await wait(0);
   expect(screen.getByText("Looking for a newer version…")).toBeTruthy();
   update = { state: "none", checked: LOOKED_AT, refused: false };
@@ -1057,9 +1071,7 @@ test("a copy that cannot update itself says where new versions are", async () =>
   expect(about.getByText(/from the place where you found this one/)).toBeTruthy();
   // It never asks, so there is nothing to choose either.
   expect(about.queryByRole("checkbox")).toBeNull();
-  expect(about.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
-    "Open-source licences",
-  ]);
+  expect(about.getAllByRole("button").map(({ textContent }) => textContent)).toEqual(["Open"]);
 });
 
 test("stops looking for updates once a day, and nothing on the page takes that back", async () => {
@@ -1075,18 +1087,15 @@ test("stops looking for updates once a day, and nothing on the page takes that b
   });
   expect(saved(calls)).toEqual([{ ...CHOICES, looksForUpdates: false }]);
 
-  // Another card on this page saves the same things.
+  // Another page saves the same things.
+  fireEvent.click(screen.getByRole("button", { name: "Modes & safety" }));
   const fast = (await card("How Sky-Dev works")).getByRole("radio", { name: "Fast" });
+  await ready(fast);
   fireEvent.click(fast);
   await vi.waitFor(() => {
     expect(fast).toHaveProperty("checked", true);
   });
   expect(saved(calls).at(-1)).toEqual({ ...CHOICES, looksForUpdates: false, pace: "fast" });
-  fireEvent.click(box);
-  await vi.waitFor(() => {
-    expect(box).toHaveProperty("checked", true);
-  });
-  expect(saved(calls).at(-1)).toEqual({ ...CHOICES, pace: "fast" });
 });
 
 test("says why the daily look could not be saved", async () => {
@@ -1106,37 +1115,133 @@ test("says why the daily look could not be saved", async () => {
   expect(box).toHaveProperty("checked", true);
 });
 
-test("shows the licences in the place of General, and comes back to the same button", async () => {
+test("shows the licences in the place of About, and comes back to the same button", () => {
   answer({ app_info: INFO });
-  render(<SettingsWindow />);
-  const instructions = () => screen.getByRole("textbox", { name: "Your instructions" });
-  await ready(instructions());
-  fireEvent.change(instructions(), { target: { value: "Be brief." } });
+  openPage("About");
   const open = () => fireEvent.click(screen.getByRole("button", { name: "Open-source licences" }));
   const headings = () =>
     screen.getAllByRole("heading", { level: 1 }).map(({ textContent }) => textContent);
   const pages = within(screen.getByRole("navigation", { name: "Settings" }));
-  const general = pages.getByRole("button", { name: "General" });
+  const about = pages.getByRole("button", { name: "About" });
 
   open();
   expect(headings()).toEqual(["The licences"]);
   // They have no entry of their own there.
-  expect(general.getAttribute("aria-current")).toBe("page");
+  expect(about.getAttribute("aria-current")).toBe("page");
   expect(pages.queryByRole("button", { name: /licences/ })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(headings()).toEqual(["General"]);
+  expect(headings()).toEqual(["About"]);
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open-source licences" }));
-  // What they were typing is still there.
-  expect(instructions()).toHaveProperty("value", "Be brief.");
 
   // The navigation leads away from it too. Then the keyboard stays there.
   open();
-  general.focus();
-  fireEvent.click(general);
-  expect(headings()).toEqual(["General"]);
-  expect(document.activeElement).toBe(general);
+  about.focus();
+  fireEvent.click(about);
+  expect(headings()).toEqual(["About"]);
+  expect(document.activeElement).toBe(about);
   open();
   fireEvent.click(pages.getByRole("button", { name: "Doctor" }));
   expect(headings()).toEqual(["Doctor"]);
+});
+
+test("adds a note for one app, and takes it away again", async () => {
+  const calls = answer({ app_info: INFO });
+  openPage("Instructions");
+  const notes = await card("Notes for one app");
+  const add = notes.getByRole("button", { name: "Add a note" });
+  await ready(add);
+  fireEvent.click(add);
+  const save = notes.getByRole("button", { name: "Save the note" });
+  expect(save).toHaveProperty("disabled", true);
+  fireEvent.change(notes.getByLabelText("App"), { target: { value: " Gmail " } });
+  fireEvent.change(notes.getByLabelText("What to do there"), {
+    target: { value: "Show me the draft first" },
+  });
+  fireEvent.click(save);
+  const remove = { name: "Remove the note for Gmail: Show me the draft first" };
+  const button = await notes.findByRole("button", remove);
+  const note = { app: "Gmail", note: "Show me the draft first" };
+  expect(saved(calls)).toEqual([{ ...CHOICES, appNotes: [note] }]);
+  fireEvent.click(button);
+  await vi.waitFor(() => {
+    expect(notes.queryByRole("button", remove)).toBeNull();
+  });
+  expect(saved(calls).at(-1)).toEqual(CHOICES);
+});
+
+test("chooses how it looks and how long the history is kept", async () => {
+  const calls = answer({ app_info: INFO, history: PAST, export_history: "tasks.csv" });
+  render(<SettingsWindow />);
+  const dark = await screen.findByRole("radio", { name: "Dark" });
+  await ready(dark);
+  fireEvent.click(dark);
+  await vi.waitFor(() => {
+    expect(saved(calls)).toEqual([{ ...CHOICES, appearance: "dark" }]);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  const keep = await screen.findByLabelText("Keep it for");
+  fireEvent.change(keep, { target: { value: "30" } });
+  await vi.waitFor(() => {
+    expect(saved(calls).at(-1)).toEqual({ ...CHOICES, appearance: "dark", historyDays: 30 });
+  });
+
+  // Finds one by its words, or by how it ended.
+  await screen.findByText("Reply to Ana");
+  fireEvent.change(screen.getByLabelText("Search your tasks"), { target: { value: "bill" } });
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("radio", { name: "Done" }));
+  expect(screen.getByText(/Nothing fits that/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search your tasks"), { target: { value: "" } });
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Export as a table" }));
+  expect(await screen.findByText("Saved as tasks.csv")).toBeTruthy();
+});
+
+test("runs all checks that need nobody, one after the other, and counts them", async () => {
+  const good: Report = { passed: true, summary: "Good.", items: [], pictures: [] };
+  const calls = answer({
+    ...{ app_info: INFO, doctor_status: STATUS, check_capture: good, check_controls: good },
+    ...{ check_overlay: good, check_microphone: { ...good, passed: false }, check_speech: good },
+  });
+  openDoctor();
+  fireEvent.click(screen.getByRole("button", { name: "Run the checks" }));
+  expect(await screen.findByText("4 of 5 checks passed")).toBeTruthy();
+  const checks = named(calls).filter((name) => name.startsWith("check_"));
+  expect(checks).toEqual([
+    ...["check_capture", "check_controls", "check_overlay", "check_microphone", "check_speech"],
+  ]);
+});
+
+test("leads through the first steps, and allows nothing before they agree", async () => {
+  const calls = answer({
+    ...{ app_info: INFO, is_welcomed: false, set_welcomed: null, agree: null },
+    doctor_status: { permissions: [], blockedWindows: [] },
+    models_status: {
+      ...{ providers: [], roles: {}, serverAddress: null, speechHere: { model: null } },
+    },
+  });
+  render(<SettingsWindow />);
+  fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "What Sky-Dev sees" }));
+  const agree = screen.getByRole("button", { name: "I agree" });
+  expect(agree).toHaveProperty("disabled", true);
+  expect(named(calls)).not.toContain("agree");
+  fireEvent.click(screen.getByRole("checkbox", { name: /^I understand what is captured/ }));
+  fireEvent.click(agree);
+  await screen.findByRole("heading", { name: "What your computer has to allow" });
+  expect(named(calls).filter((name) => name === "agree")).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("heading", { name: "Connect a model" });
+  // Nothing of it has to be done now.
+  fireEvent.click(screen.getByRole("button", { name: "Later" }));
+  await screen.findByRole("heading", { name: "Give it a name" });
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await screen.findByRole("heading", { name: "Connect a model" });
+  expect(named(calls)).not.toContain("set_welcomed");
+  fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+  expect(await screen.findByRole("heading", { name: "General" })).toBeTruthy();
+  expect(named(calls)).toContain("set_welcomed");
 });

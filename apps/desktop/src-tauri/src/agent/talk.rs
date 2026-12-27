@@ -291,12 +291,13 @@ async fn answer(
             }
         }
     };
+    let standing = choices.standing();
     let talk = Talk {
         planner: &prepared.planner,
         model: &planner.model.id,
         said: &told.text,
         manner: &manner,
-        instructions: &choices.instructions,
+        instructions: &standing,
         now: &now,
     };
     let (talked, usage, timing) = match talk.go(&on_sentence, cancel).await {

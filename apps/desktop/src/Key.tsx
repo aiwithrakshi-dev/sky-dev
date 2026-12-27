@@ -1,5 +1,6 @@
 import { openKeyPage, pasteKey, removeKey, testConnection, type ModelsStatus } from "./ipc";
-import { button, good, muted, quietButton } from "./ui";
+import { Chip } from "./kit";
+import { button, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 export type Provider = ModelsStatus["providers"][number];
@@ -11,16 +12,16 @@ export interface KeyProps {
 }
 
 /** Whether there is a key of a provider, and everything that can be done about it. */
-export function Key({ provider, refresh }: KeyProps) {
+export function Key({ provider, about, refresh }: KeyProps & { about?: string }) {
   const { busy, outcome, run } = useAction();
   const { id, name, hasKey } = provider;
 
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-medium">{name}</h3>
-          <p className={`text-sm ${hasKey ? good : muted}`}>{hasKey ? "✓ Key saved" : "No key"}</p>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <h2 className="font-medium">{name}</h2>
+          <Chip hue={hasKey ? "emerald" : "amber"}>{hasKey ? "Key saved" : "No key"}</Chip>
         </div>
         <div className="flex flex-wrap gap-2">
           {hasKey ? (
@@ -49,8 +50,9 @@ export function Key({ provider, refresh }: KeyProps) {
           )}
         </div>
       </div>
+      {about !== undefined && <p className={`mt-2 text-xs ${muted}`}>{about}</p>}
       {!hasKey && (
-        <p className={`mt-2 text-sm ${muted}`}>
+        <p className={`mt-2 text-xs ${muted}`}>
           Copy your key, then press Paste key. Sky-Dev checks it, saves it and clears the clipboard.
         </p>
       )}

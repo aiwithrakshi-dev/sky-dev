@@ -13,13 +13,13 @@ use super::{Choice, Models, ModelsError, Result, Role, log_speed};
 
 /// What this computer is called in the list of usage.
 const HERE: &str = "This computer";
-const NOBODY: &str = "Nothing turns what you say into text yet. Paste a key of ElevenLabs in Settings, under Voice, or choose a model under Models.";
+const NOBODY: &str = "Nothing turns what you say into text yet. Paste a key of ElevenLabs in Settings, under Name & voice, or choose a model under Providers & models.";
 /// The models that a computer runs by itself get nearly every word of Kannada wrong, and
 /// the smaller ones of Hindi too: 100 of 100 words in the test that Whisper's authors
 /// published. The largest gets 38 of 100 wrong.
 const BEST_HERE: &str = "small";
-const NOT_KANNADA: &str = "The speech models for this computer do not know Kannada well enough. Paste a key of ElevenLabs in Settings, under Voice, or choose a Transcriber under Models.";
-const NOT_THIS_HINDI: &str = "Only the largest speech model for this computer knows enough Hindi. Choose that one in Settings, under Models, or paste a key of ElevenLabs under Voice.";
+const NOT_KANNADA: &str = "The speech models for this computer do not know Kannada well enough. Paste a key of ElevenLabs in Settings, under Name & voice, or choose a Transcriber under Providers & models.";
+const NOT_THIS_HINDI: &str = "Only the largest speech model for this computer knows enough Hindi. Choose that one in Settings, under Providers & models, or paste a key of ElevenLabs under Name & voice.";
 
 pub enum Listener {
     Provider {
@@ -138,7 +138,7 @@ impl Listener {
             (Self::Provider { choice, .. }, error) => error.explain(choice.provider),
             (Self::Here { .. }, ProviderError::OnDevice(reason)) => reason.clone(),
             (Self::Here { .. }, ProviderError::TimedOut) => {
-                "This computer took too long to turn what you said into text. Choose a faster speech model in Settings, under Models."
+                "This computer took too long to turn what you said into text. Choose a faster speech model in Settings, under Providers & models."
                     .to_owned()
             }
             (Self::Here { .. }, _) => {

@@ -1,7 +1,9 @@
+import { KeyRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { getModelsStatus, setServerAddress, type ModelsStatus } from "./ipc";
 import { Key, KeyButtons, paste, type KeyProps, type Provider } from "./Key";
+import { Chip, Empty, Page } from "./kit";
 import { RolePicker } from "./RolePicker";
 import { SpeechHere } from "./SpeechHere";
 import { button, card, field, link, muted, quietButton } from "./ui";
@@ -28,19 +30,22 @@ export function Models({ onVoice }: Props) {
   // It speaks and hears, but none of its models can plan or decide.
   const thinking = usable.filter(({ id }) => id !== "elevenLabs");
   return (
-    <>
-      <h1 className="text-xl font-semibold">Models</h1>
-      <p className={`mt-2 text-sm ${muted}`}>
-        Sky-Dev uses models from your own accounts, and the provider bills you directly. Keys are
-        kept in your computer’s password store. Your requests go straight to the provider you
-        choose, never to us.
-      </p>
+    <Page
+      title="Providers & models"
+      about="Sky-Dev uses models from your own accounts, and the provider bills you directly. Keys are kept in your computer’s password store. Your requests go straight to the provider you choose, never to us."
+    >
       <OutcomeText outcome={outcome} />
-
       {status && (
         <>
-          <h2 className="mt-8 font-medium">Providers</h2>
-          <div className="mt-3 space-y-3">
+          {usable.length === 0 && status.speechHere.model === null && (
+            <Empty
+              hue="indigo"
+              icon={KeyRound}
+              title="Connect your first model"
+              about="Copy a key from Anthropic, OpenAI or OpenRouter, then press Paste key. Or use a model on this computer."
+            />
+          )}
+          <div className="grid gap-4 min-[860px]:grid-cols-2">
             {status.providers.map((provider) =>
               provider.id === "elevenLabs" ? null : provider.id === "compatible" ? (
                 <ServerCard
@@ -54,18 +59,18 @@ export function Models({ onVoice }: Props) {
               ),
             )}
           </div>
-          <p className={`mt-3 text-sm ${muted}`}>
+          <p className={`text-xs ${muted}`}>
             The key for ElevenLabs is with its voice.{" "}
             <button type="button" className={link} onClick={onVoice}>
-              Open Voice
+              Open Name & voice
             </button>
           </p>
 
-          <h2 className="mt-8 font-medium">Which model does what</h2>
+          <h2 className="pt-3 text-base font-medium">Which model does what</h2>
           {thinking.length === 0 ? (
-            <p className={`mt-2 text-sm ${muted}`}>Connect a provider first.</p>
+            <p className={muted}>Connect a provider first.</p>
           ) : (
-            <div className="mt-3 space-y-3">
+            <div className="space-y-3">
               <RolePicker
                 job="planner"
                 title="Planner"
@@ -85,12 +90,12 @@ export function Models({ onVoice }: Props) {
             </div>
           )}
 
-          <h2 className="mt-8 font-medium">Talking to Sky-Dev</h2>
-          <p className={`mt-2 text-sm ${muted}`}>
+          <h2 className="pt-3 text-base font-medium">Talking to Sky-Dev</h2>
+          <p className={muted}>
             Something has to turn what you say into text: this computer, or a model of a provider.
             Without that, you type.
           </p>
-          <div className="mt-3 space-y-3">
+          <div className="space-y-3">
             <SpeechHere onChange={refresh} />
             {usable.length > 0 && (
               <RolePicker
@@ -110,7 +115,7 @@ export function Models({ onVoice }: Props) {
           </div>
         </>
       )}
-    </>
+    </Page>
   );
 }
 
@@ -132,8 +137,11 @@ function ServerCard({ provider, address, refresh }: KeyProps & { address: string
 
   return (
     <section aria-label={provider.name} className={card}>
-      <h3 className="text-sm font-medium">{provider.name}</h3>
-      <p className={`mt-1 text-sm ${muted}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-medium">{provider.name}</h2>
+        {address !== null && <Chip hue="sky">Connected</Chip>}
+      </div>
+      <p className={`mt-2 text-xs ${muted}`}>
         For Ollama, LM Studio or any other server that speaks OpenAI’s chat format. With a server on
         this computer, nothing leaves it.
       </p>
@@ -148,10 +156,10 @@ function ServerCard({ provider, address, refresh }: KeyProps & { address: string
           });
         }}
       >
-        <label className="min-w-0 flex-1 text-sm">
+        <label className="min-w-0 flex-1 text-xs font-medium">
           Address
           <input
-            className={`${field} mt-1 block w-full`}
+            className={`${field} mt-1 block w-full font-mono text-[13px] font-normal`}
             placeholder="http://localhost:11434/v1"
             spellCheck={false}
             value={typed}

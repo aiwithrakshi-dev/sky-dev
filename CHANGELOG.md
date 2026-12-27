@@ -3,6 +3,22 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.13.0
+
+Sky-Dev has a new look.
+
+- Everything has a new design, for light and dark screens. You choose one under General, or
+  leave it to your system.
+- The first time, Sky-Dev leads you through the first steps: what it sees, your AI model, its
+  name, and your voice. You can go through them again under General.
+- The round agent has turning lights, and a sign for each thing that it does. While it works, a
+  kingfisher flies in its card.
+- Choose your microphone, and how fast Sky-Dev speaks.
+- Write notes that count in one app only, such as "Show me the draft first" for Gmail.
+- See what the last seven days have cost, by provider and by day. Save the history or the
+  usage as a table.
+- Search your history, and let old tasks go by themselves.
+
 ## 0.12.0
 
 Sky-Dev listens to you, and not to the room.

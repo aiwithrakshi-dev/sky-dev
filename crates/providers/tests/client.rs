@@ -994,6 +994,7 @@ async fn speak(client: &Client, text: &str) -> (Result<Spoken, ProviderError>, V
             VOICE,
             "kn",
             text,
+            1.0,
             &mut |sound| heard.extend(sound),
             &CancellationToken::new(),
         )
@@ -1164,10 +1165,12 @@ async fn nothing_is_asked_for_that_cannot_be_said() {
     assert!(heard.is_empty());
 
     let nobody = &mut |_: Vec<i16>| {};
-    let error = client.speak("../user", "en", "Hi", nobody, &cancel).await;
+    let error = client
+        .speak("../user", "en", "Hi", 1.0, nobody, &cancel)
+        .await;
     assert_eq!(error, Err(ProviderError::NoSuchVoice));
     // A language that no model is known to speak well.
-    let error = client.speak(VOICE, "xx", "Hi", nobody, &cancel).await;
+    let error = client.speak(VOICE, "xx", "Hi", 1.0, nobody, &cancel).await;
     assert!(matches!(error, Err(ProviderError::NoVoice(_))));
     // The others have no voices, and ElevenLabs does not think.
     let openai = server.client(ProviderId::OpenAi);
@@ -1223,7 +1226,7 @@ async fn speaking_can_be_stopped_in_the_middle() {
     let start = Instant::now();
     let spoken = server
         .elevenlabs()
-        .speak(VOICE, "en", "Hello", &mut on_sound, &cancel)
+        .speak(VOICE, "en", "Hello", 1.0, &mut on_sound, &cancel)
         .await
         .unwrap();
     assert_eq!(heard, [1, 2, 3]);
@@ -1248,7 +1251,7 @@ async fn nothing_is_said_or_paid_if_it_is_stopped_before_the_first_sound() {
     let mut on_sound = |sound: Vec<i16>| panic!("{sound:?}");
     let error = server
         .elevenlabs()
-        .speak(VOICE, "en", "Hello", &mut on_sound, &cancel)
+        .speak(VOICE, "en", "Hello", 1.0, &mut on_sound, &cancel)
         .await;
     assert_eq!(error, Err(ProviderError::Cancelled));
 }

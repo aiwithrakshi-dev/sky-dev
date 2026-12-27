@@ -113,7 +113,7 @@ impl ProviderError {
                 permission.name()
             ),
             Self::NoSuchVoice => format!(
-                "{name} has no voice with this ID that your account can use. Copy the voice ID again, or choose one of your voices in Settings, under Voice."
+                "{name} has no voice with this ID that your account can use. Copy the voice ID again, or choose one of your voices in Settings, under Name & voice."
             ),
             Self::NeedsPaidPlan => format!(
                 "This voice needs a paid {name} plan. Choose a voice that you made yourself, or change your plan on {name}'s website."

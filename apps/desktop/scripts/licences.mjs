@@ -23,6 +23,8 @@ const ALLOWED = [
   "Apache-2.0 WITH LLVM-exception",
   "MIT-0",
   "ISC",
+  // Fonts, which may be inside of an app.
+  "OFL-1.1",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "Zlib",

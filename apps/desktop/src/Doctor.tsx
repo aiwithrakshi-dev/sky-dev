@@ -1,3 +1,4 @@
+import { Activity, RefreshCw } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import {
@@ -11,13 +12,77 @@ import {
   getVoiceStatus,
   type Report,
 } from "./ipc";
+import { Page, Tile } from "./kit";
 import { Permissions } from "./Permissions";
-import { button, card } from "./ui";
+import { button, card, ghostButton, muted, quietButton } from "./ui";
+import { OutcomeText, useAction } from "./useAction";
+
+interface Test {
+  title: string;
+  description: string;
+  run: () => Promise<Report>;
+  /** The user has to press something in it, so it does not run with all others. */
+  needsThem?: boolean;
+}
+
+/** `talk` is the talk shortcut as it is printed on the keyboard, once it is known. */
+const testsWith = (talk: string | null): Test[] => [
+  {
+    title: "See the screen",
+    description: "Takes one picture of each display and shows it here.",
+    run: checkCapture,
+  },
+  {
+    title: "Use the mouse and keyboard",
+    description:
+      "Opens a small test window, then clicks and types in it. Your pointer will move for a few seconds.",
+    run: checkControls,
+  },
+  {
+    title: "Draw on the screen",
+    description: "Shows a pink square on every display for a few seconds. Clicks go through it.",
+    run: checkOverlay,
+  },
+  {
+    title: "Hear the microphone",
+    description:
+      "Listens for three seconds and shows how loud it was. Say something after you press Test. Nothing is recorded or sent.",
+    run: checkMicrophone,
+  },
+  {
+    title: "Speak aloud",
+    description:
+      "Says one sentence with your system’s voice, so turn the sound on. Nothing is sent anywhere.",
+    run: checkSpeech,
+  },
+  {
+    title: "Talk shortcut",
+    description: `Press Test, then hold ${talk ?? "your talk shortcut"} for a moment and let go. You can change it under General.`,
+    // Whatever is saved at that moment.
+    run: async () => checkShortcut((await getVoiceStatus()).shortcut),
+    needsThem: true,
+  },
+  {
+    title: "Stop with Esc",
+    description: "Press Test, then press Esc twice within one second. It works in any app.",
+    run: checkStop,
+    needsThem: true,
+  },
+];
+
+const FAILED: Report = {
+  passed: false,
+  summary:
+    "This check stopped unexpectedly. Quit Sky-Dev from its icon next to the clock, then try again.",
+  items: [],
+  pictures: [],
+};
 
 export function Doctor() {
   const [running, setRunning] = useState<string | null>(null);
-  /** The talk shortcut as it is printed on the keyboard, once it is known. */
+  const [reports, setReports] = useState<Partial<Record<string, Report>>>({});
   const [talk, setTalk] = useState<string | null>(null);
+  const copying = useAction();
 
   useEffect(() => {
     let current = true;
@@ -33,115 +98,116 @@ export function Doctor() {
     };
   }, []);
 
-  // Checks share the mouse and screen, so only one runs at a time.
-  const check = { running, setRunning };
+  const tests = testsWith(talk);
+  const start = async ({ title, run }: Test) => {
+    setRunning(title);
+    setReports((reports) => ({ ...reports, [title]: undefined }));
+    const report = await run().catch(() => FAILED);
+    setReports((reports) => ({ ...reports, [title]: report }));
+    setRunning(null);
+  };
+  // They share the mouse and the screen, so one runs after the other.
+  const startAll = async () => {
+    for (const test of tests) if (!test.needsThem) await start(test);
+  };
+
+  const done = tests.flatMap(({ title }) => reports[title] ?? []);
+  const passed = done.filter(({ passed }) => passed).length;
+  const hue = done.length === 0 ? "sky" : passed === done.length ? "emerald" : "amber";
+  const copy = () =>
+    void copying.run(async () => {
+      const lines = tests.flatMap(({ title }) => {
+        const report = reports[title];
+        if (!report) return [];
+        const items = report.items.map(
+          ({ label, detail, passed }) => `  ${passed ? "ok" : "FAILED"} ${label}: ${detail}`,
+        );
+        return [`${report.passed ? "Passed" : "FAILED"}: ${title}. ${report.summary}`, ...items];
+      });
+      await navigator.clipboard.writeText(lines.join("\n"));
+      return "The report is copied. There are no pictures in it.";
+    });
+
   return (
-    <>
-      <h1 className="text-xl font-semibold">Doctor</h1>
-      <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-        Checks what Sky-Dev can do on this computer. Nothing runs until you press a button, and
-        nothing is sent anywhere.
-      </p>
+    <Page
+      title="Doctor"
+      about="Checks what Sky-Dev can do on this computer. Nothing runs until you press a button, and nothing is sent anywhere."
+    >
+      <div className={`${card} flex flex-wrap items-center gap-3`}>
+        <Tile hue={hue} icon={Activity} />
+        <div className="min-w-40 flex-1">
+          <p role="status" className="text-base font-medium">
+            {running !== null
+              ? `Checking: ${running}`
+              : done.length === 0
+                ? "Not checked yet"
+                : `${passed.toString()} of ${done.length.toString()} checks passed`}
+          </p>
+          <p className={`text-xs ${muted}`}>
+            Two checks need you to press keys. Start those below.
+          </p>
+        </div>
+        {done.length > 0 && (
+          <button type="button" className={ghostButton} disabled={running !== null} onClick={copy}>
+            Copy the report
+          </button>
+        )}
+        <button
+          type="button"
+          className={button}
+          disabled={running !== null}
+          onClick={() => void startAll()}
+        >
+          <RefreshCw aria-hidden="true" className="size-4" />
+          Run the checks
+        </button>
+      </div>
+      <OutcomeText outcome={copying.outcome} />
 
       <Permissions />
 
-      <h2 className="mt-8 font-medium">Checks</h2>
-      <div className="mt-3 space-y-3">
-        <Check
-          {...check}
-          title="See the screen"
-          description="Takes one picture of each display and shows it here."
-          run={checkCapture}
-        />
-        <Check
-          {...check}
-          title="Use the mouse and keyboard"
-          description="Opens a small test window, then clicks and types in it. Your pointer will move for a few seconds."
-          run={checkControls}
-        />
-        <Check
-          {...check}
-          title="Draw on the screen"
-          description="Shows a pink square on every display for a few seconds. Clicks go through it."
-          run={checkOverlay}
-        />
-        <Check
-          {...check}
-          title="Hear the microphone"
-          description="Listens for three seconds and shows how loud it was. Say something after you press Test. Nothing is recorded or sent."
-          run={checkMicrophone}
-        />
-        <Check
-          {...check}
-          title="Speak aloud"
-          description="Says one sentence with your system’s voice, so turn the sound on. Nothing is sent anywhere."
-          run={checkSpeech}
-        />
-        <Check
-          {...check}
-          title="Talk shortcut"
-          description={`Press Test, then hold ${talk ?? "your talk shortcut"} for a moment and let go. You can change it under Voice.`}
-          // Whatever is saved at that moment.
-          run={async () => checkShortcut((await getVoiceStatus()).shortcut)}
-        />
-        <Check
-          {...check}
-          title="Stop with Esc"
-          description="Press Test, then press Esc twice within one second. It works in any app."
-          run={checkStop}
-        />
+      <h2 className="pt-2 font-medium">Checks</h2>
+      <div className="space-y-3">
+        {tests.map((test) => (
+          <Check
+            key={test.title}
+            test={test}
+            running={running}
+            report={reports[test.title]}
+            onStart={() => void start(test)}
+          />
+        ))}
       </div>
-    </>
+    </Page>
   );
 }
 
 interface CheckProps {
-  title: string;
-  description: string;
-  run: () => Promise<Report>;
+  test: Test;
   running: string | null;
-  setRunning: (title: string | null) => void;
+  report: Report | undefined;
+  onStart: () => void;
 }
 
-function Check({ title, description, run, running, setRunning }: CheckProps) {
-  const [report, setReport] = useState<Report | null>(null);
+function Check({ test: { title, description }, running, report, onStart }: CheckProps) {
   const heading = useId();
   const action = useId();
-
-  const start = async () => {
-    setRunning(title);
-    setReport(null);
-    try {
-      setReport(await run());
-    } catch {
-      setReport({
-        passed: false,
-        summary:
-          "This check stopped unexpectedly. Quit Sky-Dev from its icon next to the clock, then try again.",
-        items: [],
-        pictures: [],
-      });
-    } finally {
-      setRunning(null);
-    }
-  };
-
   return (
     <section aria-labelledby={heading} className={card}>
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 id={heading} className="text-sm font-medium">
+          <h3 id={heading} className="font-medium">
             {title}
           </h3>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
+          <p className={`mt-0.5 text-xs ${muted}`}>{description}</p>
         </div>
         <button
           id={action}
           type="button"
-          className={button}
+          className={quietButton}
           aria-labelledby={`${action} ${heading}`}
           disabled={running !== null}
-          onClick={() => void start()}
+          onClick={onStart}
         >
           {running === title ? "Testing…" : "Test"}
         </button>
@@ -153,12 +219,8 @@ function Check({ title, description, run, running, setRunning }: CheckProps) {
 
 function Result({ report }: { report: Report }) {
   return (
-    <div className="mt-3 border-t border-neutral-200 pt-3 text-sm dark:border-neutral-700">
-      <p
-        className={
-          report.passed ? "text-green-800 dark:text-green-400" : "text-red-700 dark:text-red-400"
-        }
-      >
+    <div className="mt-3 border-t border-line pt-3 text-sm">
+      <p className={report.passed ? "text-good" : "text-bad"}>
         <strong>{report.passed ? "Passed." : "Failed."}</strong> {report.summary}
       </p>
       {report.items.length > 0 && (
@@ -169,7 +231,7 @@ function Result({ report }: { report: Report }) {
               <span>
                 {!item.passed && <span className="sr-only">Failed: </span>}
                 {item.label}
-                <span className="text-neutral-600 dark:text-neutral-400"> – {item.detail}</span>
+                <span className="text-faint"> – {item.detail}</span>
               </span>
             </li>
           ))}
@@ -182,7 +244,7 @@ function Result({ report }: { report: Report }) {
               key={picture.label}
               src={picture.source}
               alt={`What Sky-Dev sees on ${picture.label}`}
-              className="max-h-40 rounded-md border border-neutral-200 dark:border-neutral-700"
+              className="max-h-40 rounded-md border border-line"
             />
           ))}
         </div>

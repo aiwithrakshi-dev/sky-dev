@@ -225,19 +225,25 @@ impl Client {
     /// beginning. If `cancel` comes after that, it is no error, because the text
     /// has to be paid for all the same. Only for ElevenLabs.
     ///
-    /// Keep the client: it remembers which model the account can use.
+    /// Keep the client: it remembers which model the account can use. `speed` is 1.0 for the
+    /// usual one.
     pub async fn speak(
         &self,
         voice: &str,
         language: &str,
         text: &str,
+        speed: f32,
         on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
         cancel: &CancellationToken,
     ) -> Result<Spoken> {
         self.only_elevenlabs()?;
         let path = elevenlabs::speak_path(voice)?;
         let text = elevenlabs::without_directions(text);
-        self.say(&path, language, &text, on_sound, cancel).await
+        let body = |model: &elevenlabs::SpeakingModel| {
+            elevenlabs::speak_body(model, language, &text, speed)
+        };
+        self.say(&path, language, &text, body, on_sound, cancel)
+            .await
     }
 
     /// Goes through the models until one speaks.
@@ -246,6 +252,7 @@ impl Client {
         path: &str,
         language: &str,
         text: &str,
+        body: impl Fn(&elevenlabs::SpeakingModel) -> Value,
         on_sound: &mut (dyn FnMut(Vec<i16>) + Send),
         cancel: &CancellationToken,
     ) -> Result<Spoken> {
@@ -266,7 +273,7 @@ impl Client {
                 });
             }
             let start = Instant::now();
-            let body = elevenlabs::speak_body(model, language, text);
+            let body = body(model);
             let sent = before_silence(self.send(path, Content::Json(&body)));
             match or_cancelled(cancel, sent).await {
                 Ok(response) => {
@@ -560,8 +567,8 @@ impl Transcriber for Client {
 }
 
 const NO_VOICES: &str =
-    "Only ElevenLabs has voices for Sky-Dev. Add its key in Settings, under Voice.";
-const NO_SPEAKER: &str = "Your ElevenLabs account cannot use any of the models that speak this language. Look at your plan on ElevenLabs' website, or choose your computer's voice in Settings, under Voice.";
+    "Only ElevenLabs has voices for Sky-Dev. Add its key in Settings, under Name & voice.";
+const NO_SPEAKER: &str = "Your ElevenLabs account cannot use any of the models that speak this language. Look at your plan on ElevenLabs' website, or choose your computer's voice in Settings, under Name & voice.";
 
 /// Hands on what is said while it arrives, until nobody wants to hear it.
 async fn play(

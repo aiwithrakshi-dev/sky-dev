@@ -1,7 +1,8 @@
 import { useEffect, useId, useState } from "react";
 
 import { getOpenApps, type Choices, type KnownApp } from "./ipc";
-import { button, card, field, muted, quietButton, tick } from "./ui";
+import { Page } from "./kit";
+import { button, card, dot, field, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices, type Save } from "./useChoices";
 
@@ -37,21 +38,20 @@ export function Privacy() {
   }, [run]);
 
   return (
-    <>
-      <h1 className="text-xl font-semibold">Privacy</h1>
-      <p className={`mt-2 text-sm ${muted}`}>
-        What Sky-Dev sees goes to your AI provider. Here you choose what it does not see.
-      </p>
+    <Page
+      title="Privacy"
+      about="What Sky-Dev sees goes to your AI provider. Here you choose what it does not see."
+    >
       <OutcomeText outcome={outcome} />
       <OutcomeText outcome={looked} />
       {choices && (
-        <div className="mt-6 space-y-3 text-sm">
+        <div className="space-y-4">
           <Sight choices={choices} open={open} save={save} />
           <NeverSeen choices={choices} open={open} save={save} />
           <Pictures choices={choices} save={save} />
         </div>
       )}
-    </>
+    </Page>
   );
 }
 
@@ -92,7 +92,7 @@ function Sight({ choices, open, save }: PartProps) {
           <input
             type="radio"
             name="sight"
-            className={tick}
+            className={dot}
             checked={!isOnlyOne}
             onChange={() => {
               setChoosing(false);
@@ -106,7 +106,7 @@ function Sight({ choices, open, save }: PartProps) {
             <input
               type="radio"
               name="sight"
-              className={tick}
+              className={dot}
               aria-describedby={about}
               checked={isOnlyOne}
               onChange={() => {
@@ -180,9 +180,9 @@ function NeverSeen({ choices, open, save }: PartProps) {
         Their windows are black in all pictures. Password managers are always left out as well.
       </p>
       {hiddenApps.length === 0 ? (
-        <p className="mt-3">You have not added any app.</p>
+        <p className="mt-3 text-soft">You have not added any app.</p>
       ) : (
-        <ul className="mt-2 divide-y divide-neutral-200 dark:divide-neutral-700">
+        <ul className="mt-2 divide-y divide-line">
           {hiddenApps.map((app) => (
             <li key={app.id} className="flex items-center justify-between gap-3 py-2">
               <span className="min-w-0 wrap-break-word">{app.name}</span>

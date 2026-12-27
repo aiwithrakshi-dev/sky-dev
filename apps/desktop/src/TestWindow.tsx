@@ -42,15 +42,14 @@ export function TestWindow() {
     });
   }, [focused, clicks, doubleClicks, text, sliderValue, scrolled]);
 
-  const input =
-    "mt-1 block w-full rounded-md border border-neutral-400 bg-transparent px-3 py-1.5 dark:border-neutral-500";
+  const input = "mt-1 block w-full rounded-md border border-edge bg-transparent px-3 py-1.5";
   return (
     <main className="space-y-4 p-6 text-sm">
       <h1 className="font-medium">Sky-Dev is testing itself. Please don’t touch anything.</h1>
       <button
         ref={button}
         type="button"
-        className="rounded-md bg-teal-700 px-4 py-2 text-white"
+        className="rounded-md bg-primary px-4 py-2 text-on-primary"
         onClick={() => {
           setClicks((count) => count + 1);
         }}
@@ -96,7 +95,7 @@ export function TestWindow() {
       </label>
       <div
         ref={list}
-        className="h-20 overflow-y-scroll rounded-md border border-neutral-400 px-3 dark:border-neutral-500"
+        className="h-20 overflow-y-scroll rounded-md border border-edge px-3"
         onScroll={(event) => {
           setScrolled(event.currentTarget.scrollTop);
         }}

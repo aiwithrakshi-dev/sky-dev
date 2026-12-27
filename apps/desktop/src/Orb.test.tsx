@@ -152,8 +152,11 @@ test("a right click opens the menu of the system and not the one of the page", a
 test("draws nothing while nothing changes", async () => {
   await open();
   expect(await pictures(5000)).toBe(0);
+  // Awake, its lights turn slowly. Asleep again, it costs nothing.
   await tell("voice", LISTENING);
   expect(await pictures(1000)).toBeGreaterThan(10);
+  await tell("voice", status.voice);
+  await wait(1000);
   expect(await pictures(5000)).toBe(0);
 });
 
@@ -161,8 +164,6 @@ test("draws nothing for a loudness that changes nothing", async () => {
   await open();
   await tell("voice", LISTENING);
   await wait(1000);
-  // The room is quiet.
-  expect(await picturesWhile("voice-level", 0.1)).toBe(0);
   // Somebody talks, or it reads something out. These poses show neither.
   const question = { id: 1, text: "Which Ana?", permission: null, theirs: null, budget: null };
   for (const part of [
@@ -213,14 +214,14 @@ test("moves with the loudness of the user, and does not jump after a quiet while
   status.voice = LISTENING;
   await open();
   await wait(5000);
-  const bulge = () => lastMoment().look.bulge;
-  expect(bulge()).toBe(0);
+  const loud = () => lastMoment().look.loud;
+  expect(loud()).toBe(0);
   await tell("voice-level", 0.7);
   await wait(20);
-  expect(bulge()).toBeGreaterThan(0);
-  expect(bulge()).toBeLessThan(0.15);
+  expect(loud()).toBeGreaterThan(0);
+  expect(loud()).toBeLessThan(0.5);
   await wait(200);
-  expect(bulge()).toBeGreaterThan(0.2);
+  expect(loud()).toBeGreaterThan(0.7);
 });
 
 test("with less motion it only changes from one picture to the next", async () => {

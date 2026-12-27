@@ -1,46 +1,56 @@
 import { useEffect, useId, useRef, useState, type Ref } from "react";
 
 import { getAppInfo, type AppInfo, type Choices } from "./ipc";
-import { bad, button, card, link, muted, quietButton, tick } from "./ui";
+import { ChoiceSwitch } from "./General";
+import { Page, Row as Line, Section } from "./kit";
+import { bad, button, card, muted, quietButton } from "./ui";
 import { Downloaded, sentenceOf, useUpdate } from "./UpdateNotice";
 import { OutcomeText, useAction } from "./useAction";
-import type { Save } from "./useChoices";
+import { useChoices, type Save } from "./useChoices";
 
 const OS_NAMES: Record<string, string> = { macos: "macOS", windows: "Windows" };
 
 /** The way the user's own system writes a date. */
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-/** One of the parts below. */
-const part = "mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700";
-
 interface ChoiceProps {
   choices: Choices | null;
   save: Save;
 }
 
-interface Props extends ChoiceProps {
+interface Props {
   /** Opens the page with the licences. The keyboard comes back to it from there. */
   licencesButton: Ref<HTMLButtonElement>;
   onLicences: () => void;
 }
 
 /** Which version this is, whether there is a newer one, and what is inside. */
-export function About({ choices, save, licencesButton, onLicences }: Props) {
-  const heading = useId();
+export function About({ licencesButton, onLicences }: Props) {
+  const { choices, outcome, save } = useChoices();
   return (
-    <section aria-labelledby={heading} className={`${card} mt-6 text-sm`}>
-      <h2 id={heading} className="font-medium">
-        About Sky-Dev
-      </h2>
-      <ThisVersion />
-      <Updates choices={choices} save={save} />
-      <div className={part}>
-        <button ref={licencesButton} type="button" className={link} onClick={onLicences}>
-          Open-source licences
-        </button>
-      </div>
-    </section>
+    <Page title="About" about="Which version this is, and what is inside.">
+      <OutcomeText outcome={outcome} />
+      <section aria-label="About Sky-Dev" className="space-y-4">
+        <Updates choices={choices} save={save} />
+        <Section label="This version">
+          <ThisVersion />
+          <Line title="Made by">
+            <span className="text-soft">MyDesignNexus</span>
+          </Line>
+          <Line title="Open-source licences" about="The projects that Sky-Dev is built with">
+            <button
+              ref={licencesButton}
+              type="button"
+              className={quietButton}
+              aria-label="Open-source licences"
+              onClick={onLicences}
+            >
+              Open
+            </button>
+          </Line>
+        </Section>
+      </section>
+    </Page>
   );
 }
 
@@ -75,7 +85,7 @@ function ThisVersion() {
   }
   const { version, os, arch } = state.info;
   return (
-    <dl className="mt-1 divide-y divide-neutral-200 dark:divide-neutral-700">
+    <dl className="divide-y divide-line [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
       <Row label="Version" value={version} />
       <Row label="System" value={`${OS_NAMES[os] ?? os} (${arch})`} />
     </dl>
@@ -84,9 +94,9 @@ function ThisVersion() {
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex justify-between gap-3 py-2">
-      <dt className={muted}>{label}</dt>
-      <dd>{value}</dd>
+    <div className="flex justify-between gap-3">
+      <dt className="font-medium">{label}</dt>
+      <dd className="font-mono text-[13px] text-soft">{value}</dd>
     </div>
   );
 }
@@ -123,11 +133,11 @@ function Updates({ choices, save }: ChoiceProps) {
       role="group"
       aria-labelledby={`${id}-heading`}
       tabIndex={-1}
-      className={`${part} outline-none`}
+      className={`${card} outline-none`}
     >
-      <h3 id={`${id}-heading`} className="font-medium">
+      <h2 id={`${id}-heading`} className="font-medium">
         Updates
-      </h3>
+      </h2>
       {update && (
         <div className="mt-1 flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
           <div className="mr-auto min-w-0">
@@ -198,7 +208,7 @@ function Ready({ version, notes, busy, onInstall }: ReadyProps) {
           // The keyboard can only scroll what it can reach.
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
-          className="mt-1 max-h-56 overflow-y-auto rounded-md border border-neutral-200 p-3 wrap-break-word whitespace-pre-wrap dark:border-neutral-700"
+          className="mt-1 max-h-56 overflow-y-auto rounded-md border border-line p-3 wrap-break-word whitespace-pre-wrap"
         >
           {notes}
         </section>
@@ -219,33 +229,14 @@ function Ready({ version, notes, busy, onInstall }: ReadyProps) {
   );
 }
 
-function Daily({ choices, save }: ChoiceProps) {
-  const about = useId();
-  const { outcome, run } = useAction();
-  return (
-    <>
-      <label className="mt-4 flex items-start gap-3">
-        <input
-          type="checkbox"
-          className={`mt-0.5 ${tick}`}
-          aria-describedby={about}
-          checked={choices?.looksForUpdates ?? false}
-          disabled={choices === null}
-          onChange={(event) => {
-            const looksForUpdates = event.target.checked;
-            void run(async () => {
-              await save({ looksForUpdates });
-              return null;
-            });
-          }}
-        />
-        <span className="font-medium">Look for updates once a day</span>
-      </label>
-      <p id={about} className={`mt-1 pl-7 ${muted}`}>
-        Sky-Dev asks GitHub whether there is a newer version. That says nothing about you or your
-        tasks. It never updates by itself.
-      </p>
-      <OutcomeText outcome={outcome} />
-    </>
-  );
-}
+const Daily = ({ choices, save }: ChoiceProps) => (
+  <div className="mt-3 border-t border-line pt-3">
+    <ChoiceSwitch
+      option="looksForUpdates"
+      label="Look for updates once a day"
+      about="Sky-Dev asks GitHub whether there is a newer version. That says nothing about you or your tasks. It never updates by itself."
+      choices={choices}
+      save={save}
+    />
+  </div>
+);

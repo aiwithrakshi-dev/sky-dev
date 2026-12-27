@@ -1,6 +1,190 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+
+/*
+ * The colours have the names and the values of the design. Each one is there twice:
+ * for a light screen, and for a dark one.
+ */
+:root {
+  --glow: 0.2;
+  --canvas: #fafaf7;
+  --surface: #ffffff;
+  --subtle: #f4f3ef;
+  --hover: #e8e7e2;
+  --active: #d6d5cf;
+  --ink: #0b0b10;
+  --soft: #5c5b57;
+  --faint: #6b6a65;
+  --line: rgb(11 11 16 / 0.08);
+  --edge: rgb(11 11 16 / 0.16);
+  --firm: #6b6a65;
+  --focus: #6366f1;
+  --primary: #0b0b10;
+  --on-primary: #fafaf7;
+  --quiet: #ffffff;
+  --danger: #dc2626;
+  --good: #047857;
+  --bad: #b91c1c;
+  --word-1: #c2410c;
+  --word-2: #be185d;
+  --word-3: #6d28d9;
+  --word-4: #4338ca;
+  --orange-bg: #ffedd5;
+  --orange-line: #fed7aa;
+  --orange-ink: #9a3412;
+  --orange-solid: #f97316;
+  --pink-bg: #fce7f3;
+  --pink-line: #fbcfe8;
+  --pink-ink: #9d174d;
+  --pink-solid: #ec4899;
+  --violet-bg: #ede9fe;
+  --violet-line: #ddd6fe;
+  --violet-ink: #5b21b6;
+  --violet-solid: #8b5cf6;
+  --indigo-bg: #e0e7ff;
+  --indigo-line: #c7d2fe;
+  --indigo-ink: #3730a3;
+  --indigo-solid: #6366f1;
+  --sky-bg: #e0f2fe;
+  --sky-line: #bae6fd;
+  --sky-ink: #075985;
+  --sky-solid: #0ea5e9;
+  --emerald-bg: #d1fae5;
+  --emerald-line: #a7f3d0;
+  --emerald-ink: #065f46;
+  --emerald-solid: #10b981;
+  --amber-bg: #fef3c7;
+  --amber-line: #fde68a;
+  --amber-ink: #92400e;
+  --amber-solid: #f59e0b;
+  --red-bg: #fee2e2;
+  --red-line: #fecaca;
+  --red-ink: #991b1b;
+  --red-solid: #ef4444;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glow: 0.42;
+    --canvas: #07070a;
+    --surface: #0e0e13;
+    --subtle: #0b0b10;
+    --hover: #16161b;
+    --active: #2a2a2e;
+    --ink: #fafaf7;
+    --soft: #d6d5cf;
+    --faint: #a8a7a1;
+    --line: rgb(255 255 255 / 0.08);
+    --edge: rgb(255 255 255 / 0.16);
+    --firm: #6b6a65;
+    --focus: #818cf8;
+    --primary: #ffffff;
+    --on-primary: #0b0b10;
+    --quiet: rgb(255 255 255 / 0.06);
+    --danger: #dc2626;
+    --good: #34d399;
+    --bad: #f87171;
+    --word-1: #fb923c;
+    --word-2: #f472b6;
+    --word-3: #a78bfa;
+    --word-4: #818cf8;
+    --orange-bg: #431407;
+    --orange-line: #9a3412;
+    --orange-ink: #fdba74;
+    --orange-solid: #fb923c;
+    --pink-bg: #500724;
+    --pink-line: #9d174d;
+    --pink-ink: #f9a8d4;
+    --pink-solid: #f472b6;
+    --violet-bg: #2e1065;
+    --violet-line: #5b21b6;
+    --violet-ink: #c4b5fd;
+    --violet-solid: #a78bfa;
+    --indigo-bg: #1e1b4b;
+    --indigo-line: #3730a3;
+    --indigo-ink: #a5b4fc;
+    --indigo-solid: #818cf8;
+    --sky-bg: #082f49;
+    --sky-line: #075985;
+    --sky-ink: #7dd3fc;
+    --sky-solid: #38bdf8;
+    --emerald-bg: #022c22;
+    --emerald-line: #065f46;
+    --emerald-ink: #6ee7b7;
+    --emerald-solid: #34d399;
+    --amber-bg: #451a03;
+    --amber-line: #92400e;
+    --amber-ink: #fcd34d;
+    --amber-solid: #fbbf24;
+    --red-bg: #450a0a;
+    --red-line: #991b1b;
+    --red-ink: #fca5a5;
+    --red-solid: #f87171;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-firm: var(--firm);
+  --color-focus: var(--focus);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-quiet: var(--quiet);
+  --color-danger: var(--danger);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-word-1: var(--word-1);
+  --color-word-2: var(--word-2);
+  --color-word-3: var(--word-3);
+  --color-word-4: var(--word-4);
+  --color-orange-bg: var(--orange-bg);
+  --color-orange-line: var(--orange-line);
+  --color-orange-ink: var(--orange-ink);
+  --color-orange-solid: var(--orange-solid);
+  --color-pink-bg: var(--pink-bg);
+  --color-pink-line: var(--pink-line);
+  --color-pink-ink: var(--pink-ink);
+  --color-pink-solid: var(--pink-solid);
+  --color-violet-bg: var(--violet-bg);
+  --color-violet-line: var(--violet-line);
+  --color-violet-ink: var(--violet-ink);
+  --color-violet-solid: var(--violet-solid);
+  --color-indigo-bg: var(--indigo-bg);
+  --color-indigo-line: var(--indigo-line);
+  --color-indigo-ink: var(--indigo-ink);
+  --color-indigo-solid: var(--indigo-solid);
+  --color-sky-bg: var(--sky-bg);
+  --color-sky-line: var(--sky-line);
+  --color-sky-ink: var(--sky-ink);
+  --color-sky-solid: var(--sky-solid);
+  --color-emerald-bg: var(--emerald-bg);
+  --color-emerald-line: var(--emerald-line);
+  --color-emerald-ink: var(--emerald-ink);
+  --color-emerald-solid: var(--emerald-solid);
+  --color-amber-bg: var(--amber-bg);
+  --color-amber-line: var(--amber-line);
+  --color-amber-ink: var(--amber-ink);
+  --color-amber-solid: var(--amber-solid);
+  --color-red-bg: var(--red-bg);
+  --color-red-line: var(--red-line);
+  --color-red-ink: var(--red-ink);
+  --color-red-solid: var(--red-solid);
+}
 
 @theme {
+  /* Hindi and Kannada come with the system. */
+  --font-sans: "Inter Variable", system-ui, "Nirmala UI", "Kohinoor Devanagari", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
   /* A ring that closes in on what it is around. */
   --animate-notice: notice 500ms ease-out;
   /* A line that is drawn from its beginning. */
@@ -25,17 +209,170 @@
   }
 }
 
-body {
-  font-family: system-ui, sans-serif;
+@layer base {
+  body {
+    @apply font-sans;
+  }
+
+  button {
+    @apply cursor-pointer disabled:cursor-default;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-focus;
+  }
 }
 
 /* The agent and its card have no background, so the desktop shows through. */
 .floating {
-  @apply text-neutral-900 antialiased dark:text-neutral-100;
+  @apply text-ink antialiased;
   color-scheme: light dark;
 }
 
 .window {
-  @apply bg-white text-neutral-900 antialiased dark:bg-neutral-900 dark:text-neutral-100;
+  @apply bg-canvas text-ink antialiased;
   color-scheme: light dark;
+}
+
+@layer components {
+  /* The rainbow is light and never paint: thin lines, progress, and one or two words. */
+  .rainbow-line {
+    background-image: linear-gradient(90deg, #f97316, #ec4899, #8b5cf6);
+  }
+
+  .rainbow-dot {
+    background-image: linear-gradient(90deg, #f97316, #ec4899, #8b5cf6, #6366f1, #0ea5e9, #10b981);
+  }
+
+  .rainbow-word {
+    background-image: linear-gradient(
+      90deg,
+      var(--word-1),
+      var(--word-2),
+      var(--word-3),
+      var(--word-4)
+    );
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* With other colours of the system, a clear text on no background is not seen at all. */
+  @media (forced-colors: active) {
+    .rainbow-word {
+      background: none;
+      color: CanvasText;
+    }
+  }
+
+  /* One line of light around something. The first background covers the middle of the second. */
+  .rainbow-edge {
+    border-color: transparent;
+    background:
+      linear-gradient(var(--surface), var(--surface)) padding-box,
+      linear-gradient(90deg, #ec4899, #8b5cf6, #6366f1, #10b981) border-box;
+  }
+
+  /* The same line of light around something that has to stay in sight. */
+  .rainbow-frame {
+    border: 3px solid transparent;
+    background: linear-gradient(90deg, #ec4899, #8b5cf6, #6366f1, #10b981) border-box;
+    mask:
+      linear-gradient(#000 0 0) padding-box exclude,
+      linear-gradient(#000 0 0);
+  }
+
+  .rows > :not(:empty) {
+    padding-block: 12px;
+  }
+  .rows > :not(:empty):not(:first-child) {
+    border-top: 1px solid var(--line);
+  }
+  .rows > :first-child {
+    padding-top: 0;
+  }
+  .rows > :not(:has(~ :not(:empty))) {
+    padding-bottom: 0;
+  }
+
+  /* A switch is a checkbox that looks like one. */
+  .switch {
+    @apply relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-active transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-surface before:transition-transform checked:bg-primary checked:before:translate-x-4 checked:before:bg-on-primary disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none motion-reduce:before:transition-none;
+  }
+
+  @media (forced-colors: active) {
+    .switch {
+      appearance: auto;
+    }
+    .switch::before {
+      display: none;
+    }
+  }
+
+  .dot-choice {
+    @apply grid size-4 shrink-0 cursor-pointer appearance-none place-items-center rounded-full border border-firm bg-surface before:size-1.5 before:rounded-full checked:border-primary checked:bg-primary checked:before:bg-on-primary disabled:cursor-default disabled:opacity-50;
+  }
+
+  @media (forced-colors: active) {
+    .dot-choice {
+      appearance: auto;
+    }
+  }
+}
+
+/* The kingfisher. The points that its parts turn around are those of the design. */
+@media (prefers-reduced-motion: no-preference) {
+  .bird {
+    animation:
+      bird-bob 600ms ease-in-out infinite alternate,
+      bird-sway 1200ms ease-in-out infinite alternate;
+    transform-origin: 186px 105px;
+  }
+  .bird-wing {
+    animation: bird-flap 300ms ease-in-out infinite alternate;
+  }
+  .bird-wing-far {
+    animation-delay: 50ms;
+    transform-origin: 174px 111px;
+  }
+  .bird-wing-near {
+    transform-origin: 165px 116px;
+  }
+  .bird-tail {
+    animation: bird-tail 300ms ease-in-out infinite alternate;
+    transform-origin: 120px 124px;
+  }
+}
+
+@keyframes bird-bob {
+  from {
+    translate: 0 -4.5px;
+  }
+  to {
+    translate: 0 4.5px;
+  }
+}
+@keyframes bird-sway {
+  from {
+    rotate: -1.5deg;
+  }
+  to {
+    rotate: 1.5deg;
+  }
+}
+/* A wing goes up and down across its own length, which lies 16 degrees off. */
+@keyframes bird-flap {
+  from {
+    transform: rotate(16deg) scaleY(1) rotate(-16deg);
+  }
+  to {
+    transform: rotate(16deg) scaleY(-0.85) rotate(-16deg);
+  }
+}
+@keyframes bird-tail {
+  from {
+    rotate: -4deg;
+  }
+  to {
+    rotate: 4deg;
+  }
 }

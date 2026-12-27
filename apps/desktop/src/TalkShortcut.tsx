@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { holdTalkShortcut, setTalkShortcut, type VoiceStatus } from "./ipc";
+import { Key } from "./kit";
 import { bad, field, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
@@ -122,10 +123,10 @@ export function TalkShortcut({ status, load }: Props) {
 
   return (
     <>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-700">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="font-medium">Talk shortcut</h3>
-          <p id={hint} className={muted}>
+          <p id={hint} className={`mt-0.5 text-xs ${muted}`}>
             {recording
               ? "Hold Ctrl or Alt and press one more key. Esc cancels."
               : "Hold it while you speak, in any app."}
@@ -146,9 +147,7 @@ export function TalkShortcut({ status, load }: Props) {
           />
         ) : (
           <div className="flex items-center gap-3">
-            <kbd className="rounded-md border border-neutral-300 bg-neutral-50 px-2 py-1 font-sans dark:border-neutral-600 dark:bg-neutral-800">
-              {status?.shortcutName}
-            </kbd>
+            <Keys of={status?.shortcutName ?? ""} />
             <button
               ref={changeButton}
               type="button"
@@ -171,3 +170,15 @@ export function TalkShortcut({ status, load }: Props) {
     </>
   );
 }
+
+/** "Ctrl+Space", key by key. Read as one text, it is what it was. */
+const Keys = ({ of }: { of: string }) => (
+  <span className="flex items-center gap-1">
+    {of.split("+").map((name, index) => (
+      <span key={name} className="flex items-center">
+        {index > 0 && <span className="sr-only">+</span>}
+        <Key>{name}</Key>
+      </span>
+    ))}
+  </span>
+);

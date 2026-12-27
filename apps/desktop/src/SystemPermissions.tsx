@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { getDoctorStatus, requestPermission, type Permission } from "./ipc";
-import { bad, muted, quietButton, sheet } from "./ui";
+import { Sheet } from "./Sheet";
+import { bad, muted, quietButton } from "./ui";
 
 const CHECK_EVERY_MS = 2000;
 const NAMES: Record<Permission, string> = {
@@ -49,8 +50,8 @@ export function SystemPermissions() {
     }
   };
   return (
-    <section aria-labelledby="system" className={sheet}>
-      <h2 id="system" className="font-medium">
+    <Sheet state={{ hue: "amber", label: "Needs your OK" }} aria-labelledby="system">
+      <h2 id="system" className="text-base font-medium">
         Your computer has to allow it too
       </h2>
       <p className={`mt-1 ${muted}`}>
@@ -74,6 +75,6 @@ export function SystemPermissions() {
           {problem}
         </p>
       )}
-    </section>
+    </Sheet>
   );
 }

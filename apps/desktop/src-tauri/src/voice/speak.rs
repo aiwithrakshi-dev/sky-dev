@@ -12,6 +12,7 @@ use std::{
 };
 
 use sky_core::{Language, SystemSpeaker, aloud};
+use sky_platform::speech_speed;
 use sky_providers::{CancellationToken, Client, ProviderError, ProviderId, Speaker, Spoken};
 use sky_store::UsageRecord;
 use sky_voice::{Player, VoiceError};
@@ -107,7 +108,9 @@ pub fn time_to_hear(app: &AppHandle, text: &str) -> Duration {
     });
     let said = speaks.then(|| aloud(text, language)).flatten();
     let letters = said.map_or(0, |said| said.chars().count());
-    TO_SAY.saturating_mul(u32::try_from(letters).unwrap_or(u32::MAX))
+    TO_SAY
+        .div_f32(speech_speed())
+        .saturating_mul(u32::try_from(letters).unwrap_or(u32::MAX))
 }
 
 /// Two short notes, for somebody who is not looking: it is awake now, or no longer.
@@ -327,7 +330,7 @@ impl Voiced<'_> {
                 complain(
                     self.app,
                     format!(
-                        "{problem} You can choose a voice of ElevenLabs in Settings, under Voice."
+                        "{problem} You can choose a voice of ElevenLabs in Settings, under Name & voice."
                     ),
                 );
             }
@@ -363,7 +366,14 @@ impl Voiced<'_> {
         let made = match by {
             By::ElevenLabs(Mouth { client, voice }) => {
                 let language = self.language.code();
-                let speaking = client.speak(&voice.id, language, text, &mut on_sound, self.cancel);
+                let speaking = client.speak(
+                    &voice.id,
+                    language,
+                    text,
+                    speech_speed(),
+                    &mut on_sound,
+                    self.cancel,
+                );
                 speaking.await.map(Some)
             }
             By::Computer => {

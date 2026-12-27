@@ -1,130 +1,89 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { Check, Mic } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 
 import {
   forgetMyVoice,
-  forgetVoice,
-  getVoiceStatus,
-  listVoices,
-  saveName,
-  saveVoice,
-  setEar,
+  getMicrophones,
+  hearLevel,
   setOnlyMe,
-  setVoiceOptions,
   teachVoice,
-  tryName,
-  type Ear,
   type Language,
-  type VoiceInfo,
-  type VoiceOptions,
-  type VoiceStatus,
 } from "./ipc";
-import { Key } from "./Key";
+import { Chip, Page, Row, Section, Segmented, Switch } from "./kit";
 import { LANGUAGES } from "./language";
-import { TalkShortcut } from "./TalkShortcut";
-import { bad, button, card, field, muted, quietButton, tick } from "./ui";
+import { bad, button, field, ghostButton, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
-import { useChoices } from "./useChoices";
+import { useChoices, type Save } from "./useChoices";
+import { OptionBox, useVoiceStatus, type CardProps } from "./VoiceOption";
 
 interface PageProps {
   /** Opens the page where it is chosen who turns speech into text. */
   onModels: () => void;
 }
 
-/** Everything about talking: the language, the name, the voice, and when it listens. */
+/** How Sky-Dev hears: the language, whose voice, and through which microphone. */
 export function VoicePage({ onModels }: PageProps) {
-  const [status, setStatus] = useState<VoiceStatus | null>(null);
-  const { outcome, run } = useAction();
-
-  const load = useCallback(async () => {
-    setStatus(await getVoiceStatus());
-    return null;
-  }, []);
-  useEffect(() => {
-    const look = () => void run(load);
-    look();
-    // What it needs may have been set up elsewhere.
-    window.addEventListener("focus", look);
-    return () => {
-      window.removeEventListener("focus", look);
-    };
-  }, [run, load]);
-
+  const { status, outcome, load } = useVoiceStatus();
   return (
-    <>
-      <h1 className="text-xl font-semibold">Voice</h1>
-      <p className={`mt-2 text-sm ${muted}`}>
-        Talk to Sky-Dev as you would to a person. It hears you, answers aloud and does what you say.
-      </p>
+    <Page
+      title="Voice"
+      about="Talk to Sky-Dev as you would to a person. It listens while it is open, while it works, and while you hold the talk keys."
+    >
       <OutcomeText outcome={outcome} />
-      <div className="mt-6 space-y-6 text-sm">
-        <LanguageCard status={status} load={load} onModels={onModels} />
-        <YourVoiceCard status={status} load={load} />
-        <NameCard status={status} load={load} />
-        <VoiceCard status={status} load={load} />
-        <TalkingCard status={status} load={load} />
-      </div>
-    </>
+      <LanguageCard status={status} load={load} onModels={onModels} />
+      <YourVoiceCard status={status} load={load} />
+      <MicrophoneCard status={status} load={load} />
+    </Page>
   );
 }
 
-interface CardProps {
-  status: VoiceStatus | null;
-  load: () => Promise<null>;
-}
-
 function LanguageCard({ status, load, onModels }: CardProps & PageProps) {
-  const heading = useId();
   const about = useId();
   const { choices, outcome: loaded, save } = useChoices();
   const { outcome, run } = useAction();
   const { by, problem } = status?.hearing ?? { by: null, problem: null };
 
   return (
-    <section aria-labelledby={heading} className={card}>
-      <h2 id={heading} className="font-medium">
-        Language
-      </h2>
-      <p id={about} className={`mt-1 ${muted}`}>
-        Sky-Dev listens, answers and speaks only in this language, whatever you say or type.
-      </p>
-      <div
-        role="radiogroup"
-        aria-labelledby={heading}
-        aria-describedby={about}
-        className="mt-3 space-y-2.5"
+    <Section label="Language">
+      <Row
+        title="Language"
+        about="Sky-Dev listens, answers and speaks only in this language, whatever you say or type."
+        aboutId={about}
+        below={<OutcomeText outcome={loaded ?? outcome} />}
       >
-        {LANGUAGES.map(({ id, code, own, name }) => (
-          <label key={id} className="flex items-center gap-3">
-            <input
-              type="radio"
-              name="language"
-              className={tick}
-              checked={choices?.language === id}
-              disabled={choices === null}
-              onChange={() =>
-                void run(async () => {
-                  await save({ language: id });
-                  // Not everyone who turns speech into text knows every language.
-                  return load();
-                })
-              }
-            />
-            <span>
-              <span lang={code}>{own}</span> {own !== name && <span className={muted}>{name}</span>}
-            </span>
-          </label>
-        ))}
-      </div>
-      <OutcomeText outcome={loaded ?? outcome} />
-      <div className="mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700">
-        <p role="status" className={problem === null ? muted : bad}>
-          {problem ?? (by !== null && `What you say is turned into text by ${by}.`)}
-        </p>
-        <button type="button" className={`${quietButton} mt-3`} onClick={onModels}>
-          {problem === null ? "Change that under Models" : "Open Models"}
+        <Segmented
+          label="Language"
+          describedBy={about}
+          name="language"
+          options={LANGUAGES.map(({ id, code, own, name }) => ({
+            ...{ id, name: own, lang: code },
+            ...(own === name ? {} : { also: name }),
+          }))}
+          value={choices?.language}
+          disabled={choices === null}
+          onChange={(language) =>
+            void run(async () => {
+              await save({ language });
+              // Not everyone who turns speech into text knows every language.
+              return load();
+            })
+          }
+        />
+      </Row>
+      <Row
+        title="Who turns it into text"
+        about={
+          <span role="status" className={problem === null ? undefined : bad}>
+            {problem ?? (by !== null && `What you say is turned into text by ${by}.`)}
+          </span>
+        }
+      >
+        <button type="button" className={quietButton} onClick={onModels}>
+          {problem === null ? "Change it" : "Open Providers & models"}
         </button>
-      </div>
-    </section>
+      </Row>
+    </Section>
   );
 }
 
@@ -149,491 +108,290 @@ const SENTENCES: Record<Language, readonly string[]> = {
 
 /** So that a television or somebody else in the room is not taken for the user. */
 function YourVoiceCard({ status, load }: CardProps) {
-  const heading = useId();
-  const about = useId();
   const { choices } = useChoices();
   /** Which sentence is next. `null` while nobody teaches it. */
   const [next, setNext] = useState<number | null>(null);
-  const teaching = useAction();
+  const forgetting = useAction();
   const other = useAction();
-  const language = choices?.language ?? "english";
-  const sentences = SENTENCES[language];
+  const [said, setSaid] = useState<string | null>(null);
   const knowsMe = status?.knowsMe ?? false;
 
-  const read = (sentence: number) =>
-    void teaching.run(async () => {
-      const isDone = await teachVoice(sentence);
-      if (!isDone) {
-        setNext(sentence + 1);
-        return null;
-      }
-      setNext(null);
-      await load();
-      return "Sky-Dev knows your voice now, and listens only to you.";
-    });
-
   return (
-    <section aria-labelledby={heading} className={card}>
-      <h2 id={heading} className="font-medium">
-        Your voice
-      </h2>
-      <p id={about} className={`mt-1 ${muted}`}>
-        {knowsMe
-          ? "Sky-Dev knows how you sound. What a television or somebody else in the room says is not sent anywhere."
-          : "Does Sky-Dev take a television or other people for you? Teach it your voice: read three sentences aloud, in a quiet room. That stays on this computer."}
-      </p>
-      {knowsMe && next === null && (
-        <label className="mt-3 flex items-center gap-3">
-          <input
-            type="checkbox"
-            className={tick}
-            checked={status?.onlyMe ?? false}
-            disabled={other.busy}
-            onChange={(event) => {
-              const onlyMe = event.target.checked;
-              void other.run(async () => {
-                await setOnlyMe(onlyMe);
-                return load();
-              });
-            }}
-          />
-          Listen only to me
-        </label>
-      )}
-      {next !== null && (
-        <div className="mt-3">
-          <p className={muted}>
-            Sentence {next + 1} of {sentences.length}. Press the button, then read this aloud:
-          </p>
-          <p
-            role="status"
-            lang={LANGUAGES.find(({ id }) => id === language)?.code}
-            className="mt-2 text-base font-medium"
-          >
-            {sentences[next]}
-          </p>
-        </div>
-      )}
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        {next === null ? (
-          <button
-            type="button"
-            className={knowsMe ? quietButton : button}
-            disabled={status === null}
-            onClick={() => {
-              teaching.clear();
-              setNext(0);
-            }}
-          >
-            {knowsMe ? "Teach it again" : "Teach it my voice"}
-          </button>
-        ) : (
+    <Section label="Your voice">
+      <Row
+        title="Your voice"
+        about={
+          knowsMe
+            ? "Sky-Dev knows how you sound. What a television or somebody else in the room says is not sent anywhere."
+            : "Does Sky-Dev take a television or other people for you? Teach it your voice: read three sentences aloud, in a quiet room. That stays on this computer."
+        }
+      >
+        {next === null && (
           <>
+            {knowsMe && (
+              <Chip hue="emerald" icon={Check}>
+                Known
+              </Chip>
+            )}
             <button
               type="button"
-              className={button}
-              disabled={teaching.busy}
+              className={knowsMe ? quietButton : button}
+              disabled={status === null}
               onClick={() => {
-                read(next);
+                forgetting.clear();
+                setSaid(null);
+                setNext(0);
               }}
             >
-              {teaching.busy ? "Listening… read now" : "Read it"}
+              {knowsMe ? "Teach it again" : "Teach it my voice"}
             </button>
-            <button
-              type="button"
-              className={quietButton}
-              disabled={teaching.busy}
-              onClick={() => {
-                teaching.clear();
-                setNext(null);
-              }}
-            >
-              Cancel
-            </button>
+            {knowsMe && (
+              <button
+                type="button"
+                className={ghostButton}
+                disabled={forgetting.busy}
+                onClick={() =>
+                  void forgetting.run(async () => {
+                    setSaid(null);
+                    await forgetMyVoice();
+                    await load();
+                    return "Your voice is forgotten. Sky-Dev listens to everybody again.";
+                  })
+                }
+              >
+                Forget my voice
+              </button>
+            )}
           </>
         )}
-        {knowsMe && next === null && (
-          <button
-            type="button"
-            className={quietButton}
-            disabled={other.busy}
-            onClick={() =>
-              void other.run(async () => {
-                teaching.clear();
-                await forgetMyVoice();
-                await load();
-                return "Your voice is forgotten. Sky-Dev listens to everybody again.";
-              })
-            }
-          >
-            Forget my voice
-          </button>
-        )}
-      </div>
-      <OutcomeText outcome={teaching.outcome ?? other.outcome} />
-    </section>
-  );
-}
-
-const EARS: { ear: Ear; name: string }[] = [
-  { ear: "keen", name: "Easily, also when I say it in my own way" },
-  { ear: "normal", name: "Normally" },
-  { ear: "strict", name: "Only when I say it clearly" },
-];
-
-/** What to do with the name, or how to choose one. */
-function aboutName(status: VoiceStatus | null) {
-  if (!status?.name) {
-    return "Choose a name that you do not say otherwise. With “Hey” before it, it is heard much more surely.";
-  }
-  const { name, shortName, call, hearsName } = status;
-  const closes = `Say “Bye ${shortName}” to close it.`;
-  // While the switch below is off, nobody listens for the name.
-  if (!hearsName) return closes;
-  const opens = `Say “${call}” to open it, in any app. ${closes}`;
-  return call === name ? opens : `${opens} “${name}” by itself works too, but not as surely.`;
-}
-
-function NameCard({ status, load }: CardProps) {
-  const heading = useId();
-  const about = useId();
-  const aboutEar = useId();
-  const saving = useAction();
-  const hearing = useAction();
-  const trying = useAction();
-  /** `null` until they change something. */
-  const [typed, setTyped] = useState<string | null>(null);
-  const saved = status?.name ?? "";
-  const text = typed ?? saved;
-  const isChanged = typed !== null && typed.trim() !== saved;
-
-  return (
-    <section aria-labelledby={heading} className={card}>
-      <h2 id={heading} className="font-medium">
-        Its name
-      </h2>
-      <form
-        className="mt-2 flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          trying.clear();
-          void saving.run(async () => {
-            const message = await saveName(text.trim());
+      </Row>
+      {next !== null && (
+        <Teaching
+          language={choices?.language ?? "english"}
+          sentence={next}
+          onNext={setNext}
+          onDone={async () => {
             await load();
-            // They may have gone on typing.
-            setTyped((newer) => (newer === text ? null : newer));
-            return message;
-          });
-        }}
-      >
-        <label className="min-w-0 flex-1">
-          What you call it
-          <input
-            className={`${field} mt-1 block w-full`}
-            placeholder="Hey Jarvis"
-            aria-describedby={about}
-            spellCheck={false}
-            autoComplete="off"
-            maxLength={60}
-            disabled={status === null}
-            value={text}
-            onChange={(event) => {
-              setTyped(event.target.value);
-            }}
-          />
-        </label>
-        <button
-          type="submit"
-          className={button}
-          aria-label="Save the name"
-          disabled={!isChanged || text.trim() === "" || saving.busy}
-        >
-          Save
-        </button>
-      </form>
-      <p id={about} className={`mt-2 ${muted}`}>
-        {aboutName(status)}
-      </p>
-      <OutcomeText outcome={isChanged && saving.outcome?.worked ? null : saving.outcome} />
-
-      <OptionBox
-        option="hearsName"
-        status={status}
-        load={load}
-        disabled={saved === ""}
-        label="Open when I say its name"
-        about="It then listens for its name all the time. That happens on this computer only: until it has heard its name, no sound is kept or sent anywhere."
-      />
-      {status?.hearsName && status.nameProblem !== null && (
-        <p role="alert" className={`mt-2 pl-7 ${bad}`}>
-          {status.nameProblem}
-        </p>
-      )}
-      <label className="mt-3 block pl-7">
-        How it hears its name
-        <select
-          className={`${field} mt-1 block w-full`}
-          aria-describedby={aboutEar}
-          disabled={saved === "" || !status?.hearsName}
-          value={status?.ear ?? "normal"}
-          onChange={(event) => {
-            const ear = event.target.value as Ear;
-            void hearing.run(async () => {
-              await setEar(ear);
-              return load();
-            });
+            setNext(null);
+            setSaid("Sky-Dev knows your voice now, and listens only to you.");
           }}
-        >
-          {EARS.map(({ ear, name }) => (
-            <option key={ear} value={ear}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p id={aboutEar} className={`mt-1 pl-7 ${muted}`}>
-        If it does not hear you, choose “Easily”. It may then open more often when nobody has called
-        it.
-      </p>
-      <OutcomeText outcome={hearing.outcome} />
-      <div className="mt-3 flex flex-wrap items-center gap-3 pl-7">
-        <button
-          type="button"
-          className={quietButton}
-          aria-label={trying.busy ? undefined : "Try the name"}
-          disabled={saved === "" || isChanged || trying.busy}
-          onClick={() => void trying.run(tryName)}
-        >
-          {trying.busy ? "Listening…" : "Try it"}
-        </button>
-        <p role="status" className="font-medium">
-          {status && trying.busy && `Say “${status.call}” now.`}
-        </p>
-      </div>
-      <div className="pl-7">
-        <OutcomeText outcome={trying.outcome} />
-      </div>
-    </section>
+          onCancel={() => {
+            setNext(null);
+          }}
+        />
+      )}
+      {knowsMe && next === null && (
+        <Switch
+          label="Listen only to me"
+          about="If you have a cold and it does not know you, turn this off, or hold the talk keys"
+          checked={status?.onlyMe ?? false}
+          disabled={other.busy}
+          onChange={(onlyMe) =>
+            void other.run(async () => {
+              await setOnlyMe(onlyMe);
+              return load();
+            })
+          }
+        />
+      )}
+      <OutcomeText
+        outcome={
+          said === null ? (forgetting.outcome ?? other.outcome) : { worked: true, message: said }
+        }
+      />
+    </Section>
   );
 }
 
-function VoiceCard({ status, load }: CardProps) {
-  const heading = useId();
-  const about = useId();
+interface TeachingProps {
+  language: Language;
+  /** Which one is next, from 0 on. */
+  sentence: number;
+  onNext: (sentence: number) => void;
+  onDone: () => Promise<void>;
+  /** Without it there is no such button. */
+  onCancel?: () => void;
+}
+
+/** One sentence after the other, which the user reads aloud. */
+export function Teaching({ language, sentence, onNext, onDone, onCancel }: TeachingProps) {
   const { busy, outcome, run } = useAction();
-  const looking = useAction();
-  /** `null` until they change something. */
-  const [typed, setTyped] = useState<string | null>(null);
-  const [voices, setVoices] = useState<VoiceInfo[] | null>(null);
-  const hasKey = status?.hasKey ?? false;
-  const voice = status?.voice ?? null;
-  const id = typed ?? voice?.id ?? "";
-  const chosen = voices?.find((voice) => voice.id === id.trim());
-  // Without a key there is nothing to choose from any more.
-  if (!hasKey && voices !== null) setVoices(null);
-
+  const sentences = SENTENCES[language];
+  const read = () =>
+    void run(async () => {
+      if (await teachVoice(sentence)) await onDone();
+      else onNext(sentence + 1);
+      return null;
+    });
   return (
-    <section aria-labelledby={heading} className={card}>
-      <h2 id={heading} className="font-medium">
-        Its voice
-      </h2>
-      <p className={`mt-1 ${muted}`}>
-        {voice
-          ? `Sky-Dev speaks with ${voice.name || "your voice"} from ElevenLabs.`
-          : "Sky-Dev speaks with the voice of your computer. With a key of ElevenLabs it gets a voice that sounds like a person, and that knows all three languages."}
-      </p>
-      <div className="mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700">
-        <Key provider={{ id: "elevenLabs", name: "ElevenLabs", hasKey }} refresh={load} />
+    <div className="flex flex-col items-center gap-4 py-6 text-center">
+      <div aria-hidden="true" className="flex gap-1.5">
+        {sentences.map((text, index) => (
+          <span
+            key={text}
+            className={`h-[3px] w-10 rounded-full ${index < sentence ? "bg-primary" : index === sentence ? "rainbow-line" : "bg-active"}`}
+          />
+        ))}
       </div>
-      <form
-        className="mt-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void run(async () => {
-            const message = await saveVoice(id.trim());
-            await load();
-            setTyped((newer) => (newer === id ? null : newer));
-            return message;
-          });
-        }}
-      >
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-0 flex-1">
-            Voice ID
-            <input
-              className={`${field} mt-1 block w-full`}
-              aria-describedby={about}
-              spellCheck={false}
-              autoComplete="off"
-              disabled={!hasKey}
-              value={id}
-              onChange={(event) => {
-                setTyped(event.target.value);
-              }}
-            />
-          </label>
-          <button
-            type="button"
-            className={quietButton}
-            disabled={!hasKey || looking.busy}
-            onClick={() =>
-              void looking.run(async () => {
-                const found = await listVoices();
-                setVoices(found);
-                return found.length === 0
-                  ? "There are no voices in your account yet. Add one at elevenlabs.io, then press the button again."
-                  : null;
-              })
-            }
-          >
-            {looking.busy ? "Looking…" : "Choose from my voices"}
-          </button>
-        </div>
-        {voices !== null && voices.length > 0 && (
-          <label className="mt-3 block">
-            My voices
-            <select
-              className={`${field} mt-1 block w-full`}
-              value={chosen?.id ?? ""}
-              onChange={(event) => {
-                setTyped(event.target.value);
-              }}
-            >
-              <option value="" disabled>
-                Choose a voice
-              </option>
-              {voices.map(({ id, name, about }) => (
-                <option key={id} value={id}>
-                  {about ? `${name} – ${about}` : name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <OutcomeText outcome={looking.outcome} />
-        <p id={about} className={`mt-2 ${muted}`}>
-          {hasKey
-            ? "Copy the ID of a voice at elevenlabs.io, or choose one of yours. A voice from its Voice Library needs a paid plan."
-            : "First paste your key above."}
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button type="submit" className={button} disabled={!hasKey || id.trim() === "" || busy}>
-            {busy ? "Testing…" : "Save and test"}
-          </button>
-          {voice && (
-            <button
-              type="button"
-              className={quietButton}
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await forgetVoice();
-                  await load();
-                  setTyped(null);
-                  return "Sky-Dev speaks with the voice of your computer again.";
-                })
-              }
-            >
-              Use my computer’s voice
-            </button>
-          )}
-        </div>
-      </form>
-      <OutcomeText outcome={outcome} />
-      <p className={`mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700 ${muted}`}>
-        ElevenLabs gets the text of everything that Sky-Dev says aloud with its voice. If it also
-        turns what you say into text, it gets the sound of that. Unless you have agreed on something
-        else with it, it keeps both in the USA, and may use them to improve its models until you
-        turn that off in your account there. It bills you directly.
+      <p className={`text-xs ${muted}`}>
+        Sentence {sentence + 1} of {sentences.length}. Press the button, then read this aloud:
       </p>
-    </section>
+      <p
+        role="status"
+        lang={LANGUAGES.find(({ id }) => id === language)?.code}
+        className="max-w-xl text-xl/8 font-medium"
+      >
+        {sentences[sentence]}
+      </p>
+      {busy && <Level bars={28} />}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {onCancel && (
+          <button type="button" className={ghostButton} disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+        <button type="button" className={button} disabled={busy} onClick={read}>
+          <Mic aria-hidden="true" className="size-4" />
+          {busy ? "Listening… read now" : "Read it"}
+        </button>
+      </div>
+      <OutcomeText outcome={outcome} />
+    </div>
   );
 }
 
-function TalkingCard({ status, load }: CardProps) {
-  const heading = useId();
+function MicrophoneCard({ status, load }: CardProps) {
+  const { choices, outcome, save } = useChoices();
   return (
-    <section aria-labelledby={heading} className={card}>
-      <h2 id={heading} className="font-medium">
-        Talking
-      </h2>
-      <OptionBox
-        option="speaks"
-        status={status}
-        load={load}
-        label="Say answers aloud"
-        about="People near you can hear them. You always see them as text as well."
-      />
-      <OptionBox
-        option="talksOver"
-        status={status}
-        load={load}
-        label="Let me talk over it"
-        about="Sky-Dev stops speaking and listens as soon as you talk. If it interrupts itself, turn this off. “Stop” and its name still work then."
-      />
+    <Section label="Microphone">
+      <Device chosen={choices?.microphone ?? null} disabled={choices === null} save={save} />
+      <Loudness />
       <OptionBox
         option="whileWorking"
         status={status}
         load={load}
         label="Keep listening while Sky-Dev works"
-        about="So that you can say “stop”, “pause” and “continue” during a task."
+        about="So that you can say “stop”, “pause” and “continue” during a task"
       />
-      <OptionBox
-        option="showsAsleep"
-        status={status}
-        load={load}
-        label="Show it in the corner while it sleeps"
-        about={`Otherwise you open it ${status?.hearsName ? "by its name, " : ""}with the talk shortcut or with its icon next to the clock.`}
-      />
-      <TalkShortcut status={status} load={load} />
-    </section>
+      <OutcomeText outcome={outcome} />
+    </Section>
   );
 }
 
-interface OptionProps extends CardProps {
-  option: keyof VoiceOptions;
-  disabled?: boolean;
-  label: string;
-  about: string;
+interface DeviceProps {
+  chosen: string | null;
+  disabled: boolean;
+  save: Save;
 }
 
-/** One switch. All of them are saved together. */
-function OptionBox({ option, status, load, disabled = false, label, about }: OptionProps) {
+function Device({ chosen, disabled, save }: DeviceProps) {
   const id = useId();
-  const { busy, outcome, run } = useAction();
-  const choose = (isOn: boolean) =>
-    void run(async () => {
-      // Another switch may have been used a moment ago.
-      const { hearsName, whileWorking, speaks, talksOver, showsAsleep } = await getVoiceStatus();
-      try {
-        await setVoiceOptions({
-          ...{ hearsName, whileWorking, speaks, talksOver, showsAsleep },
-          [option]: isOn,
-        });
-      } finally {
-        await load();
-      }
-      return null;
-    });
+  const [names, setNames] = useState<string[]>([]);
+  const { outcome, run } = useAction();
+  useEffect(() => {
+    const look = () =>
+      void run(async () => {
+        setNames(await getMicrophones());
+        return null;
+      });
+    look();
+    // A headset may have been plugged in.
+    window.addEventListener("focus", look);
+    return () => {
+      window.removeEventListener("focus", look);
+    };
+  }, [run]);
+  // The one that is saved may be unplugged now.
+  const all = chosen === null || names.includes(chosen) ? names : [chosen, ...names];
+
   return (
-    <div className="mt-3">
-      <label className="flex items-start gap-3">
-        <input
-          type="checkbox"
-          className={`mt-0.5 ${tick}`}
-          aria-describedby={id}
-          checked={status?.[option] ?? false}
-          disabled={status === null || disabled || busy}
-          onChange={(event) => {
-            choose(event.target.checked);
-          }}
+    <Row
+      title={<label htmlFor={id}>Input device</label>}
+      about={
+        chosen !== null && !names.includes(chosen)
+          ? "It is not plugged in now, so Sky-Dev uses the one of your system"
+          : "Used whenever Sky-Dev listens"
+      }
+      below={<OutcomeText outcome={outcome} />}
+    >
+      <select
+        id={id}
+        className={`${field} w-60`}
+        disabled={disabled}
+        value={chosen ?? ""}
+        onChange={(event) => {
+          const microphone = event.target.value === "" ? null : event.target.value;
+          void run(async () => {
+            await save({ microphone });
+            return null;
+          });
+        }}
+      >
+        <option value="">System default</option>
+        {all.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </Row>
+  );
+}
+
+function Loudness() {
+  const { busy, outcome, run } = useAction();
+  return (
+    <Row
+      title="Input level"
+      about="Listens for five seconds. Nothing is recorded or sent."
+      below={<OutcomeText outcome={outcome} />}
+    >
+      {busy && <Level bars={16} />}
+      <button
+        type="button"
+        className={quietButton}
+        disabled={busy}
+        onClick={() =>
+          void run(async () => {
+            await hearLevel();
+            return null;
+          })
+        }
+      >
+        {busy ? "Speak now…" : "Test it"}
+      </button>
+    </Row>
+  );
+}
+
+/** How loud it is right now, as the core tells it. */
+function Level({ bars }: { bars: number }) {
+  const [level, setLevel] = useState(0);
+  useEffect(() => {
+    const event = listen<number>("microphone-level", ({ payload }) => {
+      setLevel(payload);
+    });
+    return () => {
+      void event.then((stop) => {
+        stop();
+      });
+    };
+  }, []);
+  return (
+    <div
+      role="meter"
+      aria-label="How loud it is"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(level * 100)}
+      className="flex h-5 items-center gap-[3px]"
+    >
+      {Array.from({ length: bars }, (_, index) => (
+        <span
+          key={index}
+          className={`h-3.5 w-1 rounded-full ${index < level * bars ? "bg-pink-solid" : "bg-active"}`}
         />
-        {label}
-      </label>
-      <p id={id} className={`pl-7 ${muted}`}>
-        {about}
-      </p>
-      <OutcomeText outcome={outcome} />
+      ))}
     </div>
   );
 }

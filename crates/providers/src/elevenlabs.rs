@@ -1,6 +1,8 @@
 //! ElevenLabs says text aloud and turns speech into text. Nothing here thinks.
 //! <https://elevenlabs.io/docs/api-reference/introduction>
 
+use std::ops::RangeInclusive;
+
 use serde_json::{Value, json};
 
 use crate::{
@@ -85,8 +87,20 @@ pub fn speak_path(voice: &str) -> Result<String> {
     ))
 }
 
-pub fn speak_body(model: &SpeakingModel, language: &str, text: &str) -> Value {
-    json!({ "text": text, "model_id": model.id, "language_code": language })
+/// How fast a voice can speak, compared to its usual speed.
+const SPEEDS: RangeInclusive<f32> = 0.7..=1.2;
+
+/// `speed` is 1.0 for the usual one. Then the voice keeps everything that is set in the
+/// account.
+pub fn speak_body(model: &SpeakingModel, language: &str, text: &str, speed: f32) -> Value {
+    let mut body = json!({ "text": text, "model_id": model.id, "language_code": language });
+    if (speed - 1.0).abs() > 0.01 {
+        // In hundredths, or it would be sent as 0.800000011920929.
+        let speed =
+            f64::from((speed.clamp(*SPEEDS.start(), *SPEEDS.end()) * 100.0).round()) / 100.0;
+        body["voice_settings"] = json!({ "speed": speed });
+    }
+    body
 }
 
 /// v3 and v4 take what is in square brackets as directions, such as
@@ -384,6 +398,17 @@ fn permission(path: &str) -> Permission {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_another_speed_changes_the_settings_of_a_voice() {
+        let model = &SPEAKING[0];
+        let usual = speak_body(model, "en", "Hello", 1.0);
+        assert_eq!(usual.get("voice_settings"), None);
+        for (wanted, sent) in [(0.8, 0.8), (1.2, 1.2), (3.0, 1.2), (0.1, 0.7)] {
+            let body = speak_body(model, "en", "Hello", wanted);
+            assert_eq!(body["voice_settings"], json!({ "speed": sent }));
+        }
+    }
 
     #[test]
     fn every_model_that_speaks_knows_every_language() {

@@ -32,7 +32,7 @@ pub use detector::{
 pub use echo::Echo;
 pub use error::VoiceError;
 #[cfg(any(windows, target_os = "macos"))]
-pub use microphone::Microphone;
+pub use microphone::{Microphone, choose_microphone, microphones};
 #[cfg(any(windows, target_os = "macos"))]
 pub use player::Player;
 pub use resample::Resampler;
