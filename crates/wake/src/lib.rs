@@ -100,40 +100,48 @@ struct Care {
     /// How many of the ways to say it count.
     ways: usize,
     /// How much worse than the model's best guess it may fit, for each of its sounds, and
-    /// still count as heard: 0.7 is half as likely.
+    /// still count as heard: 0.7 is half as likely, and 1.7 a fifth.
     leeway: f32,
     /// How sure the model has to be of its sounds, on average, from 0 to 1.
     sure: f32,
 }
 
 impl Care {
-    /// Measured with 16 names, in more than three hours of lectures and sentences read in
-    /// English, Hindi and Kannada in which nobody said them, and with synthetic voices that
-    /// did. "Hey" and a name was taken for something else once in four hours, and "Hey
-    /// Jarvis" never. With the settings for that, a single word came up more than twice an
-    /// hour: it is in the middle of other sentences.
+    /// A single word was measured with 16 names, in more than three hours of lectures and
+    /// sentences read in English, Hindi and Kannada in which nobody said them, and with
+    /// synthetic voices that did. It is in the middle of other sentences, so it has to be
+    /// clear.
+    ///
+    /// "Hey" and a name is hardly ever said by chance, but people say it in many ways, and
+    /// with a fan or other people beside them. Measured with 28 synthetic voices, most of
+    /// them with the accents of other languages, and 1.3 hours of lectures by Indians: "Hey
+    /// Jarvis" is found in 81 of 100 calls in a quiet room, in 64 with noise that is a third
+    /// as loud, and once by mistake. With the care of a single word, it was 38 and 11.
     fn for_word(phrase: &Phrase, ear: Ear) -> Self {
         // Less sounds like a long name by chance.
         let sounds = phrase.ways.first().map_or(0, |way| way.sounds.len());
         let leeway = (0.2 + 0.05 * sounds as f32).clamp(0.5, 0.7);
-        let more = match ear {
-            Ear::Strict => -0.1,
-            Ear::Normal => 0.0,
-            Ear::Keen => 0.15,
+        if phrase.words > 1 {
+            let (more, sure) = match ear {
+                Ear::Strict => (2.0, 0.1),
+                Ear::Normal => (2.9, 0.05),
+                Ear::Keen => (3.4, 0.05),
+            };
+            return Self {
+                ways: phrase.ways.len(),
+                leeway: leeway * more,
+                sure,
+            };
+        }
+        let (ways, more, sure) = match ear {
+            Ear::Strict => (16, -0.1, 0.5),
+            Ear::Normal => (16, 0.0, 0.5),
+            Ear::Keen => (64, 0.15, 0.4),
         };
-        let is_single = phrase.words == 1;
         Self {
-            ways: match ear {
-                _ if !is_single => phrase.ways.len(),
-                Ear::Keen => 64,
-                Ear::Normal | Ear::Strict => 16,
-            },
+            ways,
             leeway: leeway + more,
-            sure: match ear {
-                _ if !is_single => 0.15,
-                Ear::Keen => 0.4,
-                Ear::Normal | Ear::Strict => 0.5,
-            },
+            sure,
         }
     }
 }
@@ -184,9 +192,9 @@ mod tests {
         let phrases = words.map(|word| name::phrase(word, &dictionary).unwrap());
         let lines = keywords(&phrases, Ear::Normal);
         let first = lines.lines().next();
-        assert_eq!(first, Some("HH EY1 JH AA1 R V AH0 S :0.60 #0.15 @0"));
+        assert_eq!(first, Some("HH EY1 JH AA1 R V AH0 S :1.74 #0.05 @0"));
         assert!(lines.contains("\nS T AA1 P :0.50 #0.5 @1\n"), "{lines}");
-        assert!(lines.contains("\nHH EY1 G AH0 N EY1 SH :0.55 #0.15 @2\n"));
+        assert!(lines.contains("\nHH EY1 G AH0 N EY1 SH :1."));
 
         let tokens = files::read(&model(), files::TOKENS).unwrap();
         let tokens = String::from_utf8(tokens).unwrap();

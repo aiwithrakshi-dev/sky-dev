@@ -157,6 +157,10 @@ async fn bring(app: &AppHandle) {
     has_changed(app);
     // The answer to this comes once the card is there.
     let _ = is_there(app);
+    // It came up without the keyboard, and the menu would close.
+    if keyboard::belongs_to_a_menu() {
+        return;
+    }
     // The settings are ours as well, so the keyboard is not given to anyone else. What
     // the user is typing there does not belong into the card.
     if in_settings {
@@ -305,6 +309,9 @@ async fn put_away(app: &AppHandle, window: &WebviewWindow) {
 /// Gives the keyboard, if one of these windows has it, to the window that the user was in
 /// before: the settings, or one of another app.
 pub async fn pass_on_the_keyboard(app: &AppHandle) {
+    if keyboard::belongs_to_a_menu() {
+        return;
+    }
     let to_settings = System::run(app, |platform| {
         Ok(platform.apps.ours_in_front()? && platform.apps.ours_is_next()?)
     });

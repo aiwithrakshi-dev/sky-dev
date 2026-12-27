@@ -291,6 +291,10 @@ deletes them. What another voice says is then compared here and goes to nobody. 
 Sky-Dev works or waits for your answer, something shorter than 2.5 seconds still becomes text,
 because it may be a "stop".
 
+**While Sky-Dev is open**, it remembers how loud and how you sound since you have called it, so
+that it can leave out a television or other people. That is only in memory, and gone when
+Sky-Dev goes to sleep.
+
 **What you have just talked about** is also in memory, so that Sky-Dev knows what "and
 tomorrow?" means. That is so without a history, too. After ten minutes without a word it is
 not used any more, and it is gone when you quit Sky-Dev.

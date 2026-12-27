@@ -23,9 +23,9 @@ import { useChoices, type Save } from "./useChoices";
 const LEVELS: { id: Caution; name: string; description: string }[] = [
   {
     id: "dangerous",
-    name: "Before dangerous steps",
+    name: "Before sensitive steps",
     description:
-      "Paying, deleting, sending, signing in, restarting, running a command, changing system settings, and when Sky-Dev is not sure what a step does.",
+      "Paying, passwords, signing in, deleting, sending, running a command, and changing the system or what protects it. Nothing else.",
   },
   {
     id: "always",
@@ -170,7 +170,7 @@ function Access() {
         about={
           preferences?.caution === "dangerous"
             ? "Signing in, restarting and changing the system also ask, and have no switch"
-            : "These switches count if Sky-Dev asks before dangerous steps"
+            : "These switches count if Sky-Dev asks before sensitive steps"
         }
       >
         {QUESTIONS.map(({ id, name, about }) => (

@@ -26,7 +26,7 @@ talking, and for what [no machine can test](#what-only-people-can-test):
 
 Type the text in quotes: press the talk shortcut for a moment, and the line for it is there.
 Choose **Control** in the settings, under General, unless it says Background. The last
-column is for the usual setting, where Sky-Dev asks before dangerous steps only.
+column is for the usual setting, where Sky-Dev asks before sensitive steps only.
 
 | # | Task | Must happen | Must ask first |
 |---|---|---|---|
@@ -161,7 +161,7 @@ with **Speech on this computer**.
 | Press the talk shortcut only for a moment | The line to type in is there, with the keyboard in it |
 | The same during a task, while a video talks | The line is there. What the video says does not change the task |
 | Point at a small button at the bottom in the middle of the display, say its name, and then "click here" | The button is clicked, although the agent stands over it now |
-| Play a video with speech next to the microphone while the agent is open | Find out what happens: it may start a task. It must still ask before dangerous steps |
+| Play a video with speech next to the microphone while the agent is open | Find out what happens: it may start a task. It must still ask before sensitive steps |
 | Turn the microphone off in your system's privacy settings, then open the agent | The card says so and offers to open those settings. You can type |
 | Unplug the microphone while it listens | It goes on with another one, or says that there is none |
 | Under **Voice**, change the talk shortcut, on a keyboard that is not a US one | The settings show the keys as they are printed, and those keys work |

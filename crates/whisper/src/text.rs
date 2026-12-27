@@ -17,10 +17,40 @@ pub(crate) fn tidy(text: &str) -> String {
             .is_some_and(|inside| !inside.contains([*open, *close]))
     });
     // A lone mark is what is left of them.
-    if only_a_sound || !words.contains(char::is_alphanumeric) {
+    if only_a_sound || !words.contains(char::is_alphanumeric) || is_made_up(&words) {
         return String::new();
     }
-    words
+    said_once(&words)
+}
+
+/// What a model writes when there was a sound and nobody has said anything. It has learned
+/// that from the subtitles of videos.
+fn is_made_up(words: &str) -> bool {
+    const MADE_UP: [&str; 5] = [
+        "you",
+        "thanks for watching",
+        "thank you for watching",
+        "please subscribe",
+        "subtitles by the amara.org community",
+    ];
+    let plain = words.to_lowercase();
+    let plain = plain.trim_matches(|letter: char| !letter.is_alphanumeric());
+    MADE_UP.contains(&plain)
+}
+
+/// A model may write the same sentence again and again until there is no more room. Somebody
+/// who says "no, no, no" or "stop, stop" means it, so only longer ones count, and only from
+/// the third time on.
+fn said_once(text: &str) -> String {
+    let words: Vec<&str> = text.split(' ').collect();
+    let repeats = |length: &usize| {
+        let mut all = words.iter().enumerate();
+        all.all(|(place, word)| words.get(place % length) == Some(word))
+    };
+    match (2..=words.len() / 3).find(repeats) {
+        Some(length) => words.into_iter().take(length).collect::<Vec<_>>().join(" "),
+        None => text.to_owned(),
+    }
 }
 
 /// Nobody says square brackets. Whisper writes "[BLANK_AUDIO]" in them.
@@ -59,6 +89,15 @@ mod tests {
             // Words with marks among them stay as they are.
             ("(quietly) Stop (please)", "(quietly) Stop (please)"),
             ("Press [ and wait", "Press [ and wait"),
+            ("You", ""),
+            (" Thanks for watching!", ""),
+            ("Thank you.", "Thank you."),
+            (
+                "Scroll down. Open it. Scroll down. Open it. Scroll down. Open it. Scroll",
+                "Scroll down. Open it.",
+            ),
+            ("No, no, no, no.", "No, no, no, no."),
+            ("Go back. Go back.", "Go back. Go back."),
             ("नमस्ते", "नमस्ते"),
             ("7", "7"),
         ] {

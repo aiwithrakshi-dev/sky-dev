@@ -91,7 +91,7 @@ what that is. The picture says what Sky-Dev does:
 | An exclamation mark | Cannot listen. The card says why |
 | A line through the picture | Does not hear you. While it sleeps: not even its name |
 
-It asks before dangerous steps, such as paying, deleting or sending, and when it is not sure
+It asks before sensitive steps, such as paying, deleting or sending, and when it is not sure
 what a step does. More about that under [Allowing a step](#allowing-a-step).
 
 ## Talking with it

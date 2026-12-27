@@ -448,6 +448,27 @@ Part 'A question is answered aloud, without a task and without a picture' {
   }
 }
 
+# The card gives the keyboard back when it goes, and Windows closes a menu when that moves.
+Part 'Its menu stays open while the card goes away' {
+  Wake-Agent
+  $spoke = Count-Log 'spoke'
+  Say 'What is the capital of India?' -As 'start'
+  Wait-ForLog 'spoke' $spoke 40
+  Click-Agent -Right
+  Wait-Until 'The menu of the agent is open' { (Find-Menu) -ne $nothing } 10 { "the agent says '$(Read-Agent)'" }
+  # There are about ten seconds to read the answer.
+  foreach ($second in 1..15) {
+    Start-Sleep 1
+    if ((Find-Menu) -eq $nothing) { throw "The menu has closed by itself after $second seconds" }
+  }
+  "The card can be seen: $(Test-Seen $theCard)"
+  $menu = [Win32.User]::SendMessageW((Find-Menu), 0x01E1, $nothing, $nothing)
+  Click-MenuItem (Find-Window $theAgent) $menu 'Settings…'
+  Wait-Until 'The settings are open' { (Get-Front) -eq (Find-Window $theSettings) } 10 { "in front is $(Get-Title (Get-Front))" }
+  Close-Settings
+  Wait-ForNoCard
+}
+
 Part 'Work becomes a task, and its own voice is no request' {
   Wake-Agent
   $sent, $spoke = (Count-Requests), (Count-Log 'spoke')

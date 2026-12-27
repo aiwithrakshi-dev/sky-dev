@@ -3,6 +3,19 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.15.0
+
+Sky-Dev hears you at the first call, answers sooner, and asks less.
+
+- It finds its name in a loud room: with a fan, music or people talking beside you.
+- It listens to whoever has called it, and leaves out what comes from the rest of the room.
+- Speech becomes text several times faster on your computer, and old noise does not make you wait.
+- It only asks before something sensitive: paying, signing in, deleting, sending, or changing what
+  protects your computer. You can switch most of these off under Modes & safety.
+- The installers have the look of Sky-Dev.
+- A click in the menu of the agent is not lost any more when a card comes or goes at the same
+  moment.
+
 ## 0.14.0
 
 Every screen of the design is in Sky-Dev now.
