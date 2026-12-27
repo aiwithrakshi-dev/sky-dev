@@ -51,7 +51,7 @@ export interface TestPage {
 }
 
 export type ProviderId = "anthropic" | "openAi" | "openRouter" | "compatible";
-export type Role = "planner" | "decider";
+export type Role = "planner" | "decider" | "transcriber";
 
 /** Dollars for a million tokens. */
 export interface Price {
@@ -81,6 +81,35 @@ export interface ModelsStatus {
   providers: { id: ProviderId; name: string; hasKey: boolean }[];
   roles: Partial<Record<Role, Choice>>;
   serverAddress: string | null;
+  /** What turns speech into text on this computer. It goes before the Transcriber. */
+  speechHere: SpeechChoice;
+}
+
+export interface SpeechChoice {
+  /** The speech model in use. `null` leaves it to the Transcriber of a provider. */
+  model: string | null;
+  /** What the user speaks. `null` if the model has to find it out each time. */
+  language: string | null;
+}
+
+/** A model that turns speech into text on this computer. */
+export interface SpeechModel {
+  id: string;
+  name: string;
+  about: string;
+  bytes: number;
+  downloaded: boolean;
+  /** How many of the bytes have arrived, while it is being downloaded. */
+  received: number | null;
+  /** How many are there of a download that was not completed. */
+  kept: number;
+}
+
+export interface SpeechHere extends SpeechChoice {
+  /** Why this computer cannot do it, if it cannot. */
+  problem: string | null;
+  models: SpeechModel[];
+  languages: { code: string; name: string }[];
 }
 
 export interface Totals {
@@ -106,9 +135,45 @@ export type Caution = "always" | "dangerous" | "never";
 export interface Preferences {
   /** The user's one permission: see the screen, send it, use mouse and keyboard. */
   allowed: boolean;
+  /** Sky-Dev may listen, and send what is said to the chosen provider. */
+  hears: boolean;
   /** The one used last. */
   mode: Mode;
   caution: Caution;
+}
+
+/** Whether Sky-Dev listens, mirroring voice/mod.rs. */
+export interface Voice {
+  state: "off" | "starting" | "listening" | "hearing" | "understanding";
+  /** The talk shortcut is held down. */
+  held: boolean;
+  /** Sky-Dev is saying something aloud. */
+  speaking: boolean;
+  /** What was understood, when Sky-Dev did not simply do it. */
+  heard: string | null;
+  /** What Sky-Dev made of it. */
+  note: string | null;
+  /** Why Sky-Dev does not listen, and what would help. */
+  problem: { text: string; help: "retry" | "agree" | "settings" | "microphone" } | null;
+}
+
+/** How the user talks to Sky-Dev, for the settings. */
+export interface VoiceStatus {
+  /** The talk shortcut as the core reads it. */
+  shortcut: string;
+  /** The same keys as they are printed on a keyboard. */
+  shortcutName: string;
+  /**
+   * This system names a key by what the keyboard layout prints on it (Windows),
+   * and not by where it is (a Mac).
+   */
+  keysByLabel: boolean;
+  onOpen: boolean;
+  whileWorking: boolean;
+  /** Answers to what was asked aloud are said aloud. */
+  speaks: boolean;
+  /** Why the talk shortcut does not work, if it does not. */
+  shortcutProblem: string | null;
 }
 
 /** What the panel shows, mirroring agent/view.rs. */
@@ -138,6 +203,13 @@ export interface PanelStatus extends Preferences {
   missing: string | null;
   /** Who gets what Sky-Dev sees. */
   receivers: string[];
+  /** Which provider gets what the user says, if it is one. */
+  speech: string | null;
+  /** This computer turns speech into text, so nobody gets it. */
+  speechHere: boolean;
+  voice: Voice;
+  /** The keys that are held down to talk, as they are printed on a keyboard. */
+  shortcut: string;
 }
 
 /** Where a step happens on one display. */
@@ -155,6 +227,10 @@ export const requestPermission = (permission: Permission) =>
   invoke<string | null>("request_permission", { permission });
 export const checkCapture = () => invoke<Report>("check_capture");
 export const checkControls = () => invoke<Report>("check_controls");
+/** Listens for a few seconds. Nothing is recorded or sent. */
+export const checkMicrophone = () => invoke<Report>("check_microphone");
+/** Says one sentence with the system's voice. Nothing is sent anywhere. */
+export const checkSpeech = () => invoke<Report>("check_speech");
 export const checkOverlay = () => invoke<Report>("check_overlay");
 export const checkShortcut = (shortcut: string) => invoke<Report>("check_shortcut", { shortcut });
 /** Waits until the user presses Esc twice. */
@@ -171,6 +247,9 @@ export const agree = () => invoke("agree");
 export const startTask = (text: string, mode: Mode) => invoke("start_task", { text, mode });
 export const getPreferences = () => invoke<Preferences>("preferences");
 export const allowControl = (allowed: boolean) => invoke("allow_control", { allowed });
+export const allowMicrophone = (allowed: boolean) => invoke("allow_microphone", { allowed });
+/** A task that is spoken works the way the bar is set. */
+export const saveMode = (mode: Mode) => invoke("set_mode", { mode });
 export const setCaution = (caution: Caution) => invoke("set_caution", { caution });
 export const tellTask = (text: string) => invoke("tell_task", { text });
 /** `null` means no. */
@@ -180,6 +259,19 @@ export const answer = async (id: number, text: string | null) => {
 export const pauseTask = () => invoke("pause_task");
 export const continueTask = () => invoke("continue_task");
 export const stopTask = () => invoke("stop_task");
+
+export const startListening = () => invoke("listen");
+/** Also puts away what the bar said about listening. */
+export const stopListening = () => invoke("stop_listening");
+/** Ends what Sky-Dev is saying aloud. */
+export const stopSpeaking = () => invoke("stop_speaking");
+export const getVoiceStatus = () => invoke<VoiceStatus>("voice_status");
+export const setVoiceOptions = (options: Pick<VoiceStatus, "onOpen" | "whileWorking" | "speaks">) =>
+  invoke("set_voice_options", options);
+/** Rejects with a message for the user if the keys cannot be used. */
+export const setTalkShortcut = (shortcut: string) => invoke("set_talk_shortcut", { shortcut });
+/** While the settings wait for new keys, the old ones must not start listening. */
+export const holdTalkShortcut = (held: boolean) => invoke("hold_talk_shortcut", { held });
 
 // These reject with a message for the user. None of them returns a key.
 export const getModelsStatus = () => invoke<ModelsStatus>("models_status");
@@ -191,9 +283,24 @@ export const setServerAddress = (address: string) =>
   invoke<string>("set_server_address", { address });
 export const testConnection = (provider: ProviderId) =>
   invoke<string>("test_connection", { provider });
-export const listModels = (provider: ProviderId) =>
-  invoke<ModelInfo[]>("list_models", { provider });
+/** For a Transcriber, only the models that turn speech into text. */
+export const listModels = (provider: ProviderId, role: Role) =>
+  invoke<ModelInfo[]>("list_models", { provider, role });
 export const setRole = (role: Role, provider: ProviderId, model: ModelInfo) =>
   invoke<null>("set_role", { role, provider, model });
 export const checkRole = (role: Role) => invoke<string>("check_role", { role });
+
+/** What this computer can do to turn speech into text by itself. */
+export const getSpeechHere = () => invoke<SpeechHere>("speech_here");
+/** Resolves when the model is there and in use, or when the user cancelled. */
+export const downloadSpeechModel = (model: string) =>
+  invoke<string>("download_speech_model", { model });
+export const cancelSpeechDownload = () => invoke<null>("cancel_speech_download");
+export const deleteSpeechModel = (model: string) => invoke<null>("remove_speech_model", { model });
+/** `null` leaves it to the Transcriber of a provider. */
+export const chooseSpeechModel = (model: string | null) =>
+  invoke<null>("use_speech_model", { model });
+export const setSpeechLanguage = (language: string | null) =>
+  invoke<null>("set_speech_language", { language });
+export const testSpeechModel = () => invoke<string>("test_speech_model");
 export const getUsage = () => invoke<UsageSummary>("usage");

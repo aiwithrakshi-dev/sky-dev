@@ -9,12 +9,15 @@ use std::{
 };
 
 use serde_json::json;
-use sky_core::{Agent, Caution, Event, Hands, Mode, Move, Outcome, Session, Settings};
+use sky_core::{
+    Action, Agent, Caution, Direction, Event, Hands, Mode, Move, Outcome, Place, Refusal, Session,
+    Settings, Step, Taken,
+};
 use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
     says,
 };
-use sky_platform::PlatformError;
+use sky_platform::{PlatformError, parse_keys};
 use sky_providers::ProviderError;
 use tokio::time::{sleep, timeout};
 
@@ -608,9 +611,9 @@ async fn the_background_asks_once_before_it_uses_the_mouse() {
 }
 
 #[tokio::test]
-async fn a_plan_from_before_the_user_took_over_is_not_carried_out() {
-    // The user uses the computer while Sky-Dev asks for permission, and only
-    // then says yes.
+async fn a_yes_still_counts_after_reaching_for_the_mouse_to_give_it() {
+    // Moving the mouse to the bar pauses the task for a moment. The yes comes
+    // after that, so it stands, and the person is not asked a second time.
     let test = Test {
         settings: Settings {
             time_to_confirm: Duration::from_secs(5),
@@ -630,6 +633,287 @@ async fn a_plan_from_before_the_user_took_over_is_not_carried_out() {
         session.resume();
     });
     test.run().await;
-    assert!(!test.mail.emptied());
+    assert!(test.mail.emptied());
+    assert_eq!(test.person.confirmations().len(), 1);
+}
+
+#[tokio::test]
+async fn a_plan_from_before_the_user_took_over_is_not_carried_out() {
+    // The user starts using the computer just as Sky-Dev is about to act.
+    let test = Test::new(
+        Answers::Yes,
+        [
+            call("click", json!({ "element_id": "$New message" })),
+            call("done", json!({ "summary": "x" })),
+        ],
+    );
+    let session = test.session.clone();
+    test.person.when_shown(move || {
+        session.pause();
+        session.resume();
+    });
+    test.run().await;
+    assert!(test.mail.moves().is_empty());
     assert!(test.planner.news(1).0.contains("in the meantime"));
+}
+
+// Single steps that the person asks for in so many words, without a plan.
+
+fn step(action: Action) -> Step {
+    Step {
+        action,
+        purpose: "The person asked for exactly this.".to_owned(),
+    }
+}
+
+fn press(written: &str) -> Step {
+    step(Action::PressKeys {
+        keys: parse_keys(written).unwrap(),
+        written: written.to_owned(),
+    })
+}
+
+fn scroll_down() -> Step {
+    step(Action::Scroll {
+        place: None,
+        direction: Direction::Down,
+        steps: 5,
+    })
+}
+
+impl Test {
+    /// A test of single steps. No model plans anything.
+    fn of_steps(answers: Answers) -> Self {
+        Self::new(answers, [])
+    }
+
+    async fn take(&self, step: Step) -> Taken {
+        let said = "Do what I said";
+        self.agent()
+            .take(step, said, Instant::now(), &self.session)
+            .await
+    }
+}
+
+fn done(description: &str) -> Taken {
+    Taken::Done(description.to_owned())
+}
+
+#[tokio::test]
+async fn a_spoken_step_passes_the_same_gate_as_a_planned_one() {
+    use Answers::{No, Yes};
+    let not_allowed = || Taken::NotDone(Refusal::NotAllowed);
+    // The step, the person's answer, how it ends, how often the person and
+    // the Decider were asked, and how often the screen was looked at.
+    let cases = [
+        // The rules know these. Nobody is asked.
+        (scroll_down(), No, done("Scroll down"), 0, 0, 0),
+        (press("ctrl+c"), No, done("Press ctrl+c in Mail"), 0, 0, 1),
+        (
+            press("pagedown"),
+            No,
+            done("Press pagedown in Mail"),
+            0,
+            0,
+            1,
+        ),
+        (
+            step(Action::OpenApp("Notes".to_owned())),
+            No,
+            done("Open Notes"),
+            0,
+            0,
+            0,
+        ),
+        (
+            step(Action::FocusWindow("Inbox".to_owned())),
+            No,
+            done("Switch to the window “Inbox”"),
+            0,
+            0,
+            0,
+        ),
+        // The rules ask about these, whoever wants them.
+        (press("alt+f4"), No, not_allowed(), 1, 0, 1),
+        (press("alt+f4"), Yes, done("Press alt+f4 in Mail"), 1, 0, 1),
+        (
+            step(Action::OpenApp("cmd".to_owned())),
+            No,
+            not_allowed(),
+            1,
+            0,
+            0,
+        ),
+        // Nothing has the keyboard, so nobody can tell what Enter would do.
+        // The Decider is asked, and it asks the person.
+        (press("enter"), No, not_allowed(), 1, 1, 1),
+        (press("enter"), Yes, done("Press enter in Mail"), 1, 1, 1),
+        // A place that is not there.
+        (
+            step(Action::Click {
+                kind: sky_core::ClickKind::Single,
+                place: Place::Element(9999),
+            }),
+            Yes,
+            Taken::NotDone(Refusal::NoPlace(
+                "there is no control 9999 in the latest list. It may have disappeared".to_owned(),
+            )),
+            0,
+            0,
+            1,
+        ),
+    ];
+    for (step, answers, taken, asked, decider_asked, looks) in cases {
+        let test = Test::of_steps(answers);
+        let name = format!("{:?}, {answers:?}", step.action);
+        assert_eq!(test.take(step).await, taken, "{name}");
+        assert_eq!(test.person.confirmations().len(), asked, "{name}");
+        assert_eq!(test.decider.questions().len(), decider_asked, "{name}");
+        assert_eq!(test.mail.looks(), looks, "{name}");
+        let acted = usize::from(matches!(taken, Taken::Done(_)));
+        assert_eq!(test.mail.moves().len(), acted, "{name}");
+        // No model plans a single step.
+        assert!(test.planner.requests().is_empty(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn the_decider_judges_a_spoken_step_by_what_was_said() {
+    let test = Test {
+        decider: Arc::new(ScriptedDecider::new(Some("allow"))),
+        ..Test::of_steps(Answers::No)
+    };
+    assert_eq!(test.take(press("enter")).await, done("Press enter in Mail"));
+    assert!(test.person.confirmations().is_empty());
+    let questions = test.decider.questions();
+    assert!(questions[0].facts.contains("Task: Do what I said"));
+    assert!(questions[0].facts.contains("Step: Press enter in Mail"));
+}
+
+#[tokio::test]
+async fn passwords_are_not_pasted_on_request_either() {
+    // Even though the person would say yes to anything.
+    let test = Test::of_steps(Answers::Yes);
+    test.mail.use_password_field();
+    for keys in ["ctrl+v", "a", "enter"] {
+        assert_eq!(
+            test.take(press(keys)).await,
+            Taken::NotDone(Refusal::HandOver),
+            "{keys}"
+        );
+    }
+    assert!(test.mail.moves().is_empty());
+    assert!(test.person.confirmations().is_empty());
+}
+
+#[tokio::test]
+async fn a_spoken_step_is_only_shown_in_a_preview() {
+    let test = Test {
+        preview: true,
+        ..Test::of_steps(Answers::Never)
+    };
+    let closing = test.take(press("alt+f4")).await;
+    let asks_first = matches!(
+        &closing,
+        Taken::Shown(report)
+            if report.description == "Press alt+f4 in Mail"
+                && report.would_ask.is_some_and(|reason| reason.contains("close"))
+    );
+    assert!(asks_first, "{closing:?}");
+    let scrolling = test.take(scroll_down()).await;
+    let simply_happens = matches!(
+        &scrolling,
+        Taken::Shown(report) if report.description == "Scroll down" && report.would_ask.is_none()
+    );
+    assert!(simply_happens, "{scrolling:?}");
+    assert!(test.mail.moves().is_empty());
+    assert!(test.person.confirmations().is_empty());
+}
+
+#[tokio::test]
+async fn a_spoken_step_can_be_stopped_and_taken_over() {
+    // Stopped before it began.
+    let test = Test::of_steps(Answers::Yes);
+    test.session.stop();
+    assert_eq!(test.take(scroll_down()).await, Taken::Stopped);
+
+    // Stopped while it waits for an answer.
+    let test = Test {
+        settings: Settings {
+            time_to_confirm: Duration::from_secs(30),
+            ..Test::of_steps(Answers::Never).settings
+        },
+        ..Test::of_steps(Answers::Never)
+    };
+    let (agent, session) = (test.agent(), test.session.clone());
+    let task = tokio::spawn(async move {
+        agent
+            .take(press("alt+f4"), "Close it", Instant::now(), &session)
+            .await
+    });
+    while test.person.confirmations().is_empty() {
+        test.person.noticed.notified().await;
+    }
+    let start = Instant::now();
+    test.session.stop();
+    assert_eq!(task.await.unwrap(), Taken::Stopped);
+    assert!(start.elapsed() < STOP_LIMIT, "{:?}", start.elapsed());
+    assert!(test.mail.moves().is_empty());
+
+    // The person is using the computer. A step does not wait for them: it
+    // would happen long after it was said.
+    let test = Test::of_steps(Answers::Yes);
+    test.session.pause();
+    let taken = timeout(Duration::from_secs(2), test.take(scroll_down())).await;
+    assert_eq!(taken.unwrap(), Taken::NotDone(Refusal::TakenOver));
+
+    // They start just as it is about to happen.
+    let test = Test::of_steps(Answers::Yes);
+    let session = test.session.clone();
+    test.person.when_shown(move || {
+        session.pause();
+        session.resume();
+    });
+    assert_eq!(
+        test.take(scroll_down()).await,
+        Taken::NotDone(Refusal::TakenOver)
+    );
+    assert!(test.mail.moves().is_empty());
+
+    // Reaching for the mouse to say yes is not taking over.
+    let test = Test {
+        settings: Settings {
+            time_to_confirm: Duration::from_secs(5),
+            ..Test::of_steps(Answers::Yes).settings
+        },
+        ..Test::of_steps(Answers::Yes)
+    };
+    let session = test.session.clone();
+    test.person.when_asked(move || {
+        session.pause();
+        session.resume();
+    });
+    assert_eq!(
+        test.take(press("alt+f4")).await,
+        done("Press alt+f4 in Mail")
+    );
+}
+
+#[tokio::test]
+async fn a_spoken_step_has_a_time_limit() {
+    // No answer in time means no.
+    let test = Test::of_steps(Answers::Never);
+    assert_eq!(
+        test.take(press("alt+f4")).await,
+        Taken::NotDone(Refusal::NotAllowed)
+    );
+
+    let mut test = Test::of_steps(Answers::Never);
+    test.settings.time_to_confirm = Duration::from_secs(30);
+    test.settings.most_time = Duration::from_millis(200);
+    assert_eq!(
+        test.take(press("alt+f4")).await,
+        Taken::NotDone(Refusal::Failed(PlatformError::TimedOut("That step")))
+    );
+    assert!(test.mail.moves().is_empty());
 }

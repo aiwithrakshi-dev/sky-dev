@@ -160,16 +160,31 @@ fn words(text: &str) -> String {
 }
 
 /// Uses the real mouse and keyboard.
-pub struct ControlHands(Arc<Access>);
+pub struct ControlHands {
+    access: Arc<Access>,
+    /// How long the app gets to show what a step did.
+    settle: Duration,
+}
 
 impl ControlHands {
     #[must_use]
     pub fn new(access: Arc<Access>) -> Self {
-        Self(access)
+        Self {
+            access,
+            settle: SETTLE,
+        }
+    }
+
+    /// Returns as soon as a step is done. For a step that nothing looks at
+    /// afterwards.
+    #[must_use]
+    pub fn at_once(mut self) -> Self {
+        self.settle = Duration::ZERO;
+        self
     }
 
     async fn move_to(&self, to: Point) -> Result<()> {
-        self.0
+        self.access
             .run(move |platform| platform.input.move_to(to))
             .await?;
         sleep(HOVER).await;
@@ -181,20 +196,20 @@ impl ControlHands {
         let Some(element) = element else {
             return Ok(at);
         };
-        let moved = self.0.check(element).await?;
+        let moved = self.access.check(element).await?;
         Ok(Point::new(at.x + moved.x, at.y + moved.y))
     }
 
     async fn click(&self, at: Point, button: MouseButton, count: u8) -> Result<()> {
         self.move_to(at).await?;
-        self.0
+        self.access
             .run(move |platform| platform.input.click(button, count))
             .await
     }
 
     async fn drag(&self, from: Point, to: Point) -> Result<()> {
         self.move_to(from).await?;
-        self.0
+        self.access
             .run(|platform| platform.input.press_button(MouseButton::Left))
             .await?;
         for step in 1..=DRAG_STEPS {
@@ -204,14 +219,18 @@ impl ControlHands {
                 from.x + (to.x - from.x) * done,
                 from.y + (to.y - from.y) * done,
             );
-            if let Err(error) = self.0.run(move |platform| platform.input.move_to(at)).await {
+            if let Err(error) = self
+                .access
+                .run(move |platform| platform.input.move_to(at))
+                .await
+            {
                 // Dropping it halfway is better than holding on to it.
-                self.0.let_go()?;
+                self.access.let_go()?;
                 return Err(error);
             }
         }
         sleep(HOVER).await;
-        self.0
+        self.access
             .run(|platform| platform.input.release_button(MouseButton::Left))
             .await
     }
@@ -219,7 +238,7 @@ impl ControlHands {
     async fn type_text(&self, text: &str) -> Result<()> {
         for piece in pieces(text) {
             let piece = piece.to_owned();
-            self.0
+            self.access
                 .run(move |platform| {
                     // Every time, because typing can move to another field.
                     refuse_secrets(platform)?;
@@ -232,7 +251,7 @@ impl ControlHands {
 
     async fn press_keys(&self, keys: &[Key]) -> Result<()> {
         let keys = keys.to_vec();
-        self.0
+        self.access
             .run(move |platform| {
                 // These leave a password field alone.
                 if !keys.iter().any(|key| [Key::Tab, Key::Escape].contains(key)) {
@@ -244,26 +263,23 @@ impl ControlHands {
     }
 
     async fn show(&self, window: WindowId) -> Result<()> {
-        self.0
+        self.access
             .run(move |platform| platform.apps.bring_to_front(window))
             .await
     }
+}
 
-    /// The user may just have used the panel. What follows is meant for the
-    /// window behind it.
-    async fn leave_our_window(&self) -> Result<()> {
-        self.0
-            .run(|platform| {
-                if !platform.apps.ours_in_front()? {
-                    return Ok(());
-                }
-                match platform.apps.windows()?.first() {
-                    Some(window) => platform.apps.bring_to_front(window.id),
-                    // The bare desktop.
-                    None => Ok(()),
-                }
-            })
-            .await
+/// Gives the keyboard back to the window behind Sky-Dev's own, if one of ours
+/// has it. The user may just have used the panel, and what follows is meant
+/// for the window behind it. Blocks for a moment.
+pub fn leave_our_window(platform: &Platform) -> Result<()> {
+    if !platform.apps.ours_in_front()? {
+        return Ok(());
+    }
+    match platform.apps.windows()?.first() {
+        Some(window) => platform.apps.bring_to_front(window.id),
+        // The bare desktop.
+        None => Ok(()),
     }
 }
 
@@ -302,7 +318,7 @@ fn pieces(text: &str) -> impl Iterator<Item = &str> {
 impl Hands for ControlHands {
     async fn act(&self, step: &Move) -> Result<()> {
         if !matches!(step, Move::OpenApp(_) | Move::FocusWindow(_)) {
-            self.leave_our_window().await?;
+            self.access.run(leave_our_window).await?;
         }
         match step {
             Move::Click {
@@ -326,23 +342,23 @@ impl Hands for ControlHands {
                     self.move_to(at).await?;
                 }
                 let (right, down) = (*right, *down);
-                self.0
+                self.access
                     .run(move |platform| platform.input.scroll(right, down))
                     .await?;
             }
             Move::TypeText(text) => self.type_text(text).await?,
             Move::PressKeys(keys) => self.press_keys(keys).await?,
             Move::OpenApp(name) => {
-                if let Some(window) = self.0.open(name, false).await? {
+                if let Some(window) = self.access.open(name, false).await? {
                     self.show(window).await?;
                 }
             }
             Move::FocusWindow(title) => {
-                let window = self.0.find_window(title).await?;
+                let window = self.access.find_window(title).await?;
                 self.show(window.id).await?;
             }
         }
-        sleep(SETTLE).await;
+        sleep(self.settle).await;
         Ok(())
     }
 }

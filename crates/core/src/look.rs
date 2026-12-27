@@ -65,6 +65,28 @@ fn shots(platform: &Platform) -> Result<(Vec<Shot>, Duration, Duration)> {
     Ok((shots, captured, start.elapsed()))
 }
 
+/// What a key press is judged by: the window that gets it, and the control
+/// there that has the keyboard. No pictures and no list of controls, so it
+/// takes a few milliseconds. While one of Sky-Dev's own windows has the
+/// keyboard, no control behind it does: see
+/// [`leave_our_window`](crate::leave_our_window).
+pub fn look_at_focus(platform: &Platform) -> Observation {
+    let start = Instant::now();
+    let window = platform.accessibility.read_focus(Which::BehindOurs);
+    tracing::info!(
+        total_ms = start.elapsed().as_millis() as u64,
+        "looked at what has the keyboard"
+    );
+    Observation {
+        shots: Vec::new(),
+        // The gate asks about what it cannot see.
+        window: window
+            .inspect_err(|error| tracing::warn!(%error, "could not read the window"))
+            .ok(),
+        one_window: false,
+    }
+}
+
 /// Nothing but the window that the task works in. Blocks for a moment.
 pub fn look_at_window(platform: &Platform, background: &BackgroundHands) -> Result<Observation> {
     let read = |which| platform.accessibility.read(which, LIST_TOKENS);

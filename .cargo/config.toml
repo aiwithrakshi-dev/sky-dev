@@ -2,3 +2,29 @@
 # The TLS library ships ready-made assembly, so building on Windows does not
 # need NASM.
 AWS_LC_SYS_PREBUILT_NASM = "1"
+
+# The rest is for whisper.cpp, the speech engine. Its build script hands
+# everything that starts with GGML_ or CMAKE_ to CMake.
+#
+# Sky-Dev runs on other computers than the one that builds it. So the engine is
+# not built for this processor, but for any that has AVX2, which is most PCs
+# since about 2013. sky-whisper checks that before it uses the engine. These have
+# no effect for Apple's own processors.
+GGML_NATIVE = "OFF"
+GGML_SSE42 = "ON"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_BMI2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+# Fast code in every profile. All compilers used here know these two.
+CMAKE_C_FLAGS_RELEASE = "-O2 -DNDEBUG"
+CMAKE_CXX_FLAGS_RELEASE = "-O2 -DNDEBUG"
+# On Windows, Microsoft's C++ library becomes part of the program. Otherwise
+# people would have to install it before Sky-Dev starts.
+CMAKE_POLICY_DEFAULT_CMP0091 = "NEW"
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+
+# The same for the C library of the Rust code, because the two cannot be mixed.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

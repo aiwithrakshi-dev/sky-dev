@@ -1,13 +1,16 @@
 use std::{
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use sky_platform::{
     Accessibility, Apps, Capture, Display, Element, Frame, Gesture, Input, Key, MouseButton,
     OpenWindow, Permission, PermissionStatus, Permissions, Platform, PlatformError, Point, Rect,
-    Result, UserEvent, Watch, Watching, Which, WindowContents, WindowId,
+    Result, Speech, UserEvent, Watch, Watching, Which, WindowContents, WindowId,
 };
 
 /// A computer that writes down everything that is done to it.
@@ -25,6 +28,10 @@ pub struct Computer {
     pub typing_is_secret: bool,
     /// The app offers nothing to assistive software.
     pub silent_app: bool,
+    /// How long it takes to say something aloud.
+    pub speech_takes: Duration,
+    /// There is no loudspeaker.
+    pub mute: bool,
     /// Only what reached the mouse and the keyboard.
     pub input: Vec<String>,
     /// Everything else.
@@ -44,6 +51,7 @@ impl FakeComputer {
             apps: Box::new(self.clone()),
             permissions: Box::new(self.clone()),
             watch: Box::new(self.clone()),
+            speech: Box::new(self.clone()),
         })
     }
 
@@ -217,5 +225,27 @@ impl Watch for FakeComputer {
         struct Never;
         impl Watching for Never {}
         Ok(Box::new(Never))
+    }
+}
+
+impl Speech for FakeComputer {
+    fn say(&self, text: &str, stop: &AtomicBool) -> Result<()> {
+        let takes = {
+            let mut state = self.state();
+            if state.mute {
+                return Err(PlatformError::NoVoice("no loudspeaker".to_owned()));
+            }
+            state.done.push(format!("say {text}"));
+            state.speech_takes
+        };
+        let started = Instant::now();
+        while started.elapsed() < takes {
+            if stop.load(Ordering::Relaxed) {
+                self.state().done.push("hush".to_owned());
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
     }
 }

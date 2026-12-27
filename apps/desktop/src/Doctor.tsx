@@ -1,14 +1,37 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState } from "react";
 
-import { checkCapture, checkControls, checkOverlay, checkShortcut, checkStop, type Report } from "./ipc";
+import {
+  checkCapture,
+  checkControls,
+  checkMicrophone,
+  checkOverlay,
+  checkShortcut,
+  checkSpeech,
+  checkStop,
+  getVoiceStatus,
+  type Report,
+} from "./ipc";
 import { Permissions } from "./Permissions";
 import { button, card } from "./ui";
 
-const SHORTCUTS = ["Ctrl+Space", "Ctrl+Shift+Space", "Ctrl+Alt+Space"];
-
 export function Doctor() {
   const [running, setRunning] = useState<string | null>(null);
-  const [shortcut, setShortcut] = useState("Ctrl+Space");
+  /** The talk shortcut as it is printed on the keyboard, once it is known. */
+  const [talk, setTalk] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    getVoiceStatus().then(
+      (status) => {
+        if (current) setTalk(status.shortcutName);
+      },
+      // The check itself says what is wrong.
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
 
   // Checks share the mouse and screen, so only one runs at a time.
   const check = { running, setRunning };
@@ -44,26 +67,23 @@ export function Doctor() {
         />
         <Check
           {...check}
+          title="Hear the microphone"
+          description="Listens for three seconds and shows how loud it was. Say something after you press Test. Nothing is recorded or sent."
+          run={checkMicrophone}
+        />
+        <Check
+          {...check}
+          title="Speak aloud"
+          description="Says one sentence with your system’s voice, so turn the sound on. Nothing is sent anywhere."
+          run={checkSpeech}
+        />
+        <Check
+          {...check}
           title="Talk shortcut"
-          description={`Press Test, then hold ${shortcut} for a moment and let go. It is only reserved during the test.`}
-          run={() => checkShortcut(shortcut)}
-        >
-          <label className="mt-3 flex items-center gap-2 text-sm">
-            Shortcut
-            <select
-              className="rounded-md border border-neutral-400 bg-transparent px-2 py-1 dark:border-neutral-500 dark:bg-neutral-900"
-              value={shortcut}
-              disabled={running !== null}
-              onChange={(event) => {
-                setShortcut(event.target.value);
-              }}
-            >
-              {SHORTCUTS.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          </label>
-        </Check>
+          description={`Press Test, then hold ${talk ?? "your talk shortcut"} for a moment and let go. You can change it under General.`}
+          // Whatever is saved at that moment.
+          run={async () => checkShortcut((await getVoiceStatus()).shortcut)}
+        />
         <Check
           {...check}
           title="Stop with Esc"
@@ -81,10 +101,9 @@ interface CheckProps {
   run: () => Promise<Report>;
   running: string | null;
   setRunning: (title: string | null) => void;
-  children?: ReactNode;
 }
 
-function Check({ title, description, run, running, setRunning, children }: CheckProps) {
+function Check({ title, description, run, running, setRunning }: CheckProps) {
   const [report, setReport] = useState<Report | null>(null);
   const heading = useId();
   const action = useId();
@@ -97,7 +116,8 @@ function Check({ title, description, run, running, setRunning, children }: Check
     } catch {
       setReport({
         passed: false,
-        summary: "This check stopped unexpectedly. Quit Sky-Dev from its tray icon, then try again.",
+        summary:
+          "This check stopped unexpectedly. Quit Sky-Dev from its tray icon, then try again.",
         items: [],
         pictures: [],
       });
@@ -126,7 +146,6 @@ function Check({ title, description, run, running, setRunning, children }: Check
           {running === title ? "Testing…" : "Test"}
         </button>
       </div>
-      {children}
       <div aria-live="polite">{report && <Result report={report} />}</div>
     </section>
   );

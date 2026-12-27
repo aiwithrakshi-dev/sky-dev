@@ -89,11 +89,20 @@ fn main() {
     run();
 }
 
+/// Names a task that this machine cannot do without Sky-Dev either. The
+/// workflow tries that before.
+const IMPOSSIBLE: &str = "SKY_IMPOSSIBLE";
+
 async fn run_all(platform: &Arc<Platform>, folder: &Path) -> usize {
+    let impossible = std::env::var(IMPOSSIBLE).unwrap_or_default();
     let mut failed = 0;
     for task in tasks::all(folder) {
         println!("\n=== {}", task.name);
         let name = task.name;
+        if name == impossible {
+            println!("SKIPPED {name}: this machine cannot do it without Sky-Dev either");
+            continue;
+        }
         match run_one(platform, folder, task).await {
             Ok(()) => println!("PASSED {name}"),
             Err(problem) => {

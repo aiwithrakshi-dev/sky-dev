@@ -33,6 +33,14 @@ pub enum ProviderError {
     Unreadable,
     #[error("the address is not usable")]
     BadAddress(&'static str),
+    #[error("speech-to-text is not offered here")]
+    NoSpeech,
+    /// Says what to do next.
+    #[error("could not speak")]
+    NoVoice(String),
+    /// There is no provider: this computer did it itself. Says what to do next.
+    #[error("speech-to-text on this computer did not work")]
+    OnDevice(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -97,7 +105,15 @@ impl ProviderError {
             Self::Unreadable => format!(
                 "{name} sent a reply Sky-Dev does not understand. Try again, or choose another model."
             ),
+            Self::NoSpeech if local => {
+                "Your server did not take the speech. It has to offer OpenAI's audio/transcriptions address, and the model has to be one for speech-to-text. Choose another Transcriber model in Settings."
+                    .to_owned()
+            }
+            Self::NoSpeech => format!(
+                "{name} does not offer speech-to-text. Choose a Transcriber model from another provider in Settings."
+            ),
             Self::BadAddress(problem) => (*problem).to_owned(),
+            Self::NoVoice(problem) | Self::OnDevice(problem) => problem.clone(),
             Self::Cancelled => "Stopped.".to_owned(),
         }
     }

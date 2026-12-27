@@ -7,7 +7,7 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-use crate::{agent, settings_window};
+use crate::{agent, settings_window, voice};
 
 pub const LABEL: &str = "panel";
 /// The pill and room for its shadow.
@@ -51,6 +51,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn show(app: &AppHandle) {
     settings_window::show_window(app, LABEL);
+    voice::pill_opened(app);
 }
 
 /// What opening the app shows: the bar, or the settings while something is
@@ -91,4 +92,10 @@ fn hide(window: &WebviewWindow) {
     if let Err(error) = window.hide() {
         tracing::error!(%error, "could not hide the panel");
     }
+    hidden(window.app_handle());
+}
+
+/// Nobody is there to say anything to a bar that is put away.
+pub fn hidden(app: &AppHandle) {
+    voice::pill_hidden(app);
 }

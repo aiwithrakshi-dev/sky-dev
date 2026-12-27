@@ -10,6 +10,7 @@ use super::{
     Choice, ModelSettings, Models, ModelsError, Result, Role, blocking, check, clipboard, key_name,
     never,
 };
+use crate::voice;
 
 const TASKS_SHOWN: u32 = 10;
 
@@ -95,7 +96,10 @@ pub async fn remove_key(app: AppHandle, provider: ProviderId) -> Result<()> {
     blocking(&app, move |models| {
         Ok(models.keys.remove(key_name(provider))?)
     })
-    .await
+    .await?;
+    // An open microphone would go on using it.
+    voice::listener_changed(&app);
+    Ok(())
 }
 
 /// Opens the page of the provider's website where keys are made.
@@ -137,16 +141,24 @@ pub async fn set_server_address(app: AppHandle, address: String) -> Result<Strin
 
 #[tauri::command]
 pub async fn test_connection(app: AppHandle, provider: ProviderId) -> Result<String> {
-    Ok(connected(&list_models(app, provider).await?))
+    Ok(connected(&list_models(app, provider, None).await?))
 }
 
+/// The models of a provider. With a role, only the ones that can do that
+/// work, as far as the provider says.
 #[tauri::command]
-pub async fn list_models(app: AppHandle, provider: ProviderId) -> Result<Vec<ModelInfo>> {
+pub async fn list_models(
+    app: AppHandle,
+    provider: ProviderId,
+    role: Option<Role>,
+) -> Result<Vec<ModelInfo>> {
     let client = blocking(&app, move |models| models.client(provider)).await?;
-    client
-        .models(&never())
-        .await
-        .map_err(ModelsError::provider(provider))
+    let found = match role {
+        Some(Role::Transcriber) => client.speech_models(&never()).await,
+        // For the others, the list shows what each model can do.
+        Some(Role::Planner | Role::Decider) | None => client.models(&never()).await,
+    };
+    found.map_err(ModelsError::provider(provider))
 }
 
 #[tauri::command]
@@ -164,9 +176,17 @@ pub async fn set_role(
                 tested: false,
             };
             settings.roles.insert(role, choice);
+            // Whoever chooses a provider for this wants it to be used.
+            if role == Role::Transcriber {
+                settings.speech_here.model = None;
+            }
         })
     })
-    .await
+    .await?;
+    if role == Role::Transcriber {
+        voice::listener_changed(&app);
+    }
+    Ok(())
 }
 
 /// Sends the chosen model a small test, which the provider charges for.

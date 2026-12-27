@@ -1,6 +1,6 @@
 [package]
 name = "sky-voice"
-description = "Microphone capture and speech-to-text"
+description = "Microphone capture and finding speech in it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,3 +9,11 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+thiserror = "2.0.24"
+tracing = "0.1.45"
+
+# Other systems would need their own sound libraries installed to build.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.18.2"

@@ -4,8 +4,8 @@ A desktop voice-and-screen agent for macOS and Windows, by MyDesignNexus. You
 say or type what you want. Sky-Dev looks at the screen, plans with a model you
 choose and pay for directly, and clicks and types for you.
 
-**Status: Phase 4.** Give Sky-Dev a task, and it looks at your screen, plans each
-step with your own model, and works in one of three modes:
+**Status: Phase 5.** Give Sky-Dev a task, typed or spoken, and it looks at your
+screen, plans each step with your own model, and works in one of three modes:
 
 | Mode | What it does |
 |---|---|
@@ -14,9 +14,77 @@ step with your own model, and works in one of three modes:
 | Control | Uses the mouse and keyboard |
 
 Sky-Dev opens as one small pill. The first time, it asks once whether it may use
-the computer. After that you type a task and press Play. Pause holds it, and Stop
-or Esc twice ends it. It asks before dangerous steps, such as paying, deleting or
-sending. Voice is Phase 5.
+the computer. After that you type a task and press Play, or you say it. Pause
+holds it, and Stop or Esc twice ends it. It asks before dangerous steps, such as
+paying, deleting or sending.
+
+## Talking to it
+
+Something has to turn what you say into text. You choose it in the settings, under
+Models:
+
+| | This computer | A provider |
+|---|---|---|
+| How | Download a speech model there, once. The smallest is 78 MB | Choose a Transcriber model |
+| Where the sound goes | Nowhere | To the provider |
+| What it costs | Nothing | What the provider charges |
+| What it needs | A processor with AVX2. Most PCs since 2013 have it, but many with a Celeron or Pentium do not. Every Mac that runs macOS 13 will do | A key, and internet |
+
+Both know many languages. On this computer, the larger models make fewer mistakes
+and take longer. **Test** says how long.
+
+Sky-Dev then listens at these times, and at no other:
+
+| When | What it listens for |
+|---|---|
+| The bar opens, or you press its microphone button | One request. After 20 seconds without speech it stops listening |
+| It works on a task | "stop", "pause" and "continue" |
+| You hold the talk shortcut, in any app | Whatever you say. During a task, that changes the task |
+
+The talk shortcut is Ctrl+Space until you change it in the settings. The first
+two rows can be turned off there.
+
+A spoken "stop" is slower than Esc twice: Sky-Dev waits 0.4 seconds for the end of
+the word, and then for the text. It also cannot tell your voice from another one.
+[PRIVACY](PRIVACY.md) and [SECURITY](SECURITY.md) say what follows from that.
+
+### Commands that happen at once
+
+These need no plan from a model, so Sky-Dev does them as soon as it has the words.
+They are in English, and have to be said by themselves:
+
+| Say | What happens |
+|---|---|
+| "Scroll down", up, left or right. Also "a bit" or "a lot" | The wheel turns where the pointer is |
+| "Scroll to the top", "to the bottom", "page up", "page down" | The page moves |
+| "Copy", "paste", "cut", "undo", "redo", "select all", "save", "find" | The usual shortcut |
+| "New tab", "close tab", "next tab", "previous tab" | The same |
+| "Refresh", "go back", "go forward", "zoom in", "zoom out" | The same |
+| "Close window" | It closes. Sky-Dev asks first if you chose to be asked before every risky step |
+| "Press Control C", "press Enter" | Those keys |
+| "Open Notepad", "switch to Calculator" | The app opens, or its window comes to the front |
+
+- Everything else is a request, and gets a plan.
+- A single word, such as "copy", only counts while you hold the talk shortcut.
+  Otherwise people nearby would press your keys.
+- They pass the same safety gate as every other step.
+- While a task runs they are not taken, because the task has the mouse.
+- They use the mouse and keyboard, also when the bar is set to Background. Set to
+  Preview, the bar only shows what would happen.
+- They never act on Sky-Dev's own windows.
+- If there is no app or window of that name, the words become a request.
+
+### Answers
+
+If you ask aloud, Sky-Dev answers aloud, with the voice of your system. It reads out
+the result of a task, and questions. You always answer a question in the bar, never
+by voice. What you type is answered on the screen only.
+
+To make it quiet, press **Stop speaking** in the bar, press the talk shortcut, or
+hide the bar. To keep it quiet, turn answers off in the settings.
+
+While it speaks, it does not listen, or it would hear itself. The talk shortcut
+always works.
 
 ## Run it
 
@@ -24,7 +92,11 @@ You need:
 
 - Node.js 22 or later
 - Rust, through [rustup](https://rustup.rs). The right version installs itself.
-- Windows: Microsoft C++ Build Tools with "Desktop development with C++"
+- [CMake](https://cmake.org/download/), which builds the speech engine
+- Windows: Microsoft C++ Build Tools with "Desktop development with C++", and
+  [LLVM](https://github.com/llvm/llvm-project/releases), whose `libclang` reads
+  the engine's header files. Without it the build ends with errors about sizes
+  in `whisper-rs-sys`
 - macOS: `xcode-select --install`
 
 ```sh
@@ -50,7 +122,8 @@ Sky-Dev cannot be compiled on that PC while it is on.
 - [ARCHITECTURE](ARCHITECTURE.md): how the code is laid out
 - [SECURITY](SECURITY.md) and [PRIVACY](PRIVACY.md)
 - [CONTRIBUTING](CONTRIBUTING.md): checks to run before a commit
-- [Ten everyday tasks](../tests/manual.md): how Control and Background are tested
+- [Ten everyday tasks](../tests/manual.md): how Control, Background and voice are
+  tested
 
 ## Licence
 

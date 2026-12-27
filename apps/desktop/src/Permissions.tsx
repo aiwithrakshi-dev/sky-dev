@@ -41,7 +41,8 @@ export function Permissions() {
           if (current) setStatus(latest);
         },
         () => {
-          if (current) setProblem("Sky-Dev could not read the permissions. Quit it, then reopen it.");
+          if (current)
+            setProblem("Sky-Dev could not read the permissions. Quit it, then reopen it.");
         },
       );
     };

@@ -29,6 +29,7 @@ struct State {
     clicked: Vec<&'static str>,
     moves: Vec<Move>,
     shown: Vec<StepReport>,
+    looks: u32,
 }
 
 impl MailApp {
@@ -62,6 +63,16 @@ impl MailApp {
     /// Steps pointed out to the user.
     pub fn shown(&self) -> Vec<StepReport> {
         self.state().shown.clone()
+    }
+
+    /// How often the screen was looked at.
+    pub fn looks(&self) -> u32 {
+        self.state().looks
+    }
+
+    /// The user clicks into the password field themselves.
+    pub fn use_password_field(&self) {
+        self.state().focused = Some(PASSWORD);
     }
 }
 
@@ -134,6 +145,7 @@ impl State {
 impl Desktop for MailApp {
     async fn observe(&self) -> Result<Observation, PlatformError> {
         let mut state = self.state();
+        state.looks += 1;
         let controls = state.controls();
         let focused = state.focused;
         let found = controls.iter().map(|(name, role, row, value)| Found {

@@ -1,8 +1,16 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
-import type { ModelInfo, ModelsStatus, UsageSummary } from "./ipc";
+import type {
+  ModelInfo,
+  ModelsStatus,
+  ProviderId,
+  Role,
+  SpeechHere,
+  SpeechModel,
+  UsageSummary,
+} from "./ipc";
 import { Models } from "./Models";
 import { Usage } from "./Usage";
 
@@ -16,6 +24,16 @@ const model = (id: string, extra: Partial<ModelInfo> = {}): ModelInfo => ({
   ...extra,
 });
 
+const speechModel = (id: string, bytes: number): SpeechModel => ({
+  id,
+  name: `Whisper ${id}`,
+  about: "Something about it.",
+  bytes,
+  downloaded: false,
+  received: null,
+  kept: 0,
+});
+
 /** A small stand-in for the core. Commands can change the status. */
 function core(commands: Record<string, (args: never) => unknown>) {
   const status: ModelsStatus = {
@@ -27,16 +45,28 @@ function core(commands: Record<string, (args: never) => unknown>) {
     ],
     roles: {},
     serverAddress: null,
+    speechHere: { model: null, language: "en" },
+  };
+  const speech: SpeechHere = {
+    problem: null,
+    models: [speechModel("tiny", 77_691_713), speechModel("base", 147_951_465)],
+    languages: [
+      { code: "en", name: "English" },
+      { code: "hi", name: "Hindi" },
+    ],
+    model: null,
+    language: "en",
   };
   const calls: [string, unknown][] = [];
   mockIPC((command, args) => {
     calls.push([command, args]);
     if (command === "models_status") return structuredClone(status);
+    if (command === "speech_here") return structuredClone(speech);
     const run = commands[command];
     if (!run) throw new Error(`${command} is not answered`);
     return run(args as never);
   });
-  return { status, calls };
+  return { status, speech, calls };
 }
 
 const section = async (name: string) => within(await screen.findByRole("region", { name }));
@@ -132,10 +162,205 @@ test("chooses and tests a planner, leaving out models that cannot see", async ()
   expect(planner.getByText(/\$0.10 in, \$0.50 out per million tokens/)).toBeTruthy();
   fireEvent.click(planner.getByRole("button", { name: "Use this model" }));
 
-  fireEvent.click(await planner.findByRole("button", { name: "Test model" }));
+  fireEvent.click(await planner.findByRole("button", { name: "Test model for Planner" }));
   expect(await planner.findByText("✓ Tested")).toBeTruthy();
   expect(planner.getByText(/saw the test picture/)).toBeTruthy();
   expect(calls.filter(([command]) => command === "check_role")).toHaveLength(1);
+  expect(calls).toContainEqual(["list_models", { provider: "openAi", role: "planner" }]);
+});
+
+test("chooses a transcriber from the models for speech", async () => {
+  const { status, calls } = core({
+    // The core lists only what turns speech into text.
+    list_models: ({ role }: { role: Role }) =>
+      role === "transcriber" ? [model("whisper-1")] : [model("chat")],
+    set_role: (chosen: { role: Role; provider: ProviderId; model: ModelInfo }) => {
+      status.roles[chosen.role] = { provider: chosen.provider, model: chosen.model, tested: false };
+      return null;
+    },
+  });
+  render(<Models />);
+  const transcriber = await section("Transcriber");
+  fireEvent.click(transcriber.getByRole("button", { name: "Choose Transcriber" }));
+  fireEvent.change(transcriber.getByLabelText("Provider"), { target: { value: "openAi" } });
+  const list = await transcriber.findByLabelText("Model");
+  expect([...list.children].map((option) => option.textContent)).toEqual(["whisper-1"]);
+  expect(calls).toContainEqual(["list_models", { provider: "openAi", role: "transcriber" }]);
+
+  fireEvent.change(list, { target: { value: "whisper-1" } });
+  expect(transcriber.getByText(/bills speech by its length/)).toBeTruthy();
+  fireEvent.click(transcriber.getByRole("button", { name: "Use this model" }));
+  expect(
+    await transcriber.findByRole("button", { name: "Test model for Transcriber" }),
+  ).toBeTruthy();
+  expect(status.roles.transcriber?.model.id).toBe("whisper-1");
+  // Pictures and tools have nothing to do with speech.
+  expect(transcriber.queryByText(/Pictures:/)).toBeNull();
+});
+
+test("says so when a provider has no models for speech", async () => {
+  core({ list_models: () => [] });
+  render(<Models />);
+  const transcriber = await section("Transcriber");
+  fireEvent.click(transcriber.getByRole("button", { name: "Choose Transcriber" }));
+  fireEvent.change(transcriber.getByLabelText("Provider"), { target: { value: "openAi" } });
+  expect(await transcriber.findByText(/no models that turn speech into text/)).toBeTruthy();
+  expect(transcriber.queryByLabelText("Model")).toBeNull();
+});
+
+test("downloads a speech model, shows how far it is, and uses it", async () => {
+  let finish = () => {};
+  const { status, speech, calls } = core({
+    download_speech_model: ({ model }: { model: string }) => {
+      const wanted = speech.models.find(({ id }) => id === model);
+      if (wanted) wanted.received = 0;
+      return new Promise((resolve) => {
+        finish = () => {
+          if (wanted) Object.assign(wanted, { received: null, downloaded: true });
+          speech.model = model;
+          status.speechHere.model = model;
+          resolve("Whisper base is ready.");
+        };
+      });
+    },
+    test_speech_model: () => "It works.",
+    set_speech_language: ({ language }: { language: string | null }) => {
+      speech.language = language;
+      return null;
+    },
+  });
+  status.roles.transcriber = { provider: "openAi", model: model("hears"), tested: true };
+  render(<Models />);
+  // It needs no provider, so it is there without one.
+  const card = await section("Speech on this computer");
+  expect(await card.findByText("148 MB")).toBeTruthy();
+  expect((await section("Transcriber")).queryByText(/Not in use/)).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Download Whisper base" }));
+
+  const bar = await card.findByRole("progressbar", { name: "Download of Whisper base" });
+  expect(bar).toHaveProperty("value", 0);
+  // Only one at a time, and it can be cancelled.
+  expect(card.getByRole("button", { name: "Download Whisper tiny" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(card.getByRole("button", { name: "Cancel the download of Whisper base" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  const base = speech.models[1];
+  if (base) base.received = 74_000_000;
+  expect(await card.findByText("74 of 148 MB")).toBeTruthy();
+
+  finish();
+  expect(await card.findByText("Whisper base is ready.")).toBeTruthy();
+  expect(await card.findByText("✓ In use")).toBeTruthy();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  expect(await (await section("Transcriber")).findByText(/Not in use/)).toBeTruthy();
+
+  fireEvent.click(card.getByRole("button", { name: "Test Whisper base" }));
+  expect(await card.findByText("It works.")).toBeTruthy();
+  fireEvent.change(card.getByLabelText("The language you speak"), { target: { value: "hi" } });
+  await vi.waitFor(() => {
+    expect(calls).toContainEqual(["set_speech_language", { language: "hi" }]);
+  });
+  // Nothing chosen means that the model finds it out.
+  await vi.waitFor(() => {
+    expect(card.getByLabelText("The language you speak")).toHaveProperty("disabled", false);
+  });
+  fireEvent.change(card.getByLabelText("The language you speak"), { target: { value: "" } });
+  await vi.waitFor(() => {
+    expect(calls).toContainEqual(["set_speech_language", { language: null }]);
+  });
+});
+
+test("cancels a download, and says why another one did not work", async () => {
+  let end = () => {};
+  const { speech, calls } = core({
+    download_speech_model: ({ model }: { model: string }) => {
+      if (model === "tiny") {
+        if (speech.models[0]) speech.models[0].kept = 31_000_000;
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+        throw "Sky-Dev could not reach huggingface.co.";
+      }
+      const base = speech.models[1];
+      if (base) base.received = 1_000_000;
+      return new Promise((resolve) => {
+        end = () => {
+          if (base) base.received = null;
+          resolve("The download was cancelled.");
+        };
+      });
+    },
+    cancel_speech_download: () => {
+      end();
+      return null;
+    },
+  });
+  render(<Models />);
+  const card = await section("Speech on this computer");
+  fireEvent.click(await card.findByRole("button", { name: "Download Whisper tiny" }));
+  expect(await card.findByText("Sky-Dev could not reach huggingface.co.")).toBeTruthy();
+  // What arrived of it can be used later, or deleted.
+  expect(await card.findByText("31 MB are already here. Download gets the rest.")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Delete Whisper tiny" })).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Delete Whisper base" })).toBeNull();
+
+  fireEvent.click(await card.findByRole("button", { name: "Download Whisper base" }));
+  fireEvent.click(await card.findByRole("button", { name: "Cancel the download of Whisper base" }));
+  expect(await card.findByText("The download was cancelled.")).toBeTruthy();
+  expect(calls).toContainEqual(["cancel_speech_download", {}]);
+  expect(await card.findByRole("button", { name: "Download Whisper base" })).toBeTruthy();
+});
+
+test("goes back to a provider, and deletes a speech model", async () => {
+  const { status, speech, calls } = core({
+    use_speech_model: ({ model }: { model: string | null }) => {
+      speech.model = model;
+      status.speechHere.model = model;
+      return null;
+    },
+    remove_speech_model: () => {
+      const tiny = speech.models[0];
+      if (tiny) tiny.downloaded = false;
+      return null;
+    },
+  });
+  const tiny = speech.models[0];
+  if (tiny) tiny.downloaded = true;
+  speech.model = "tiny";
+  render(<Models />);
+  const card = await section("Speech on this computer");
+  expect(await card.findByText("✓ In use")).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "Stop using Whisper tiny" }));
+  const use = await card.findByRole("button", { name: "Use Whisper tiny" });
+  expect(card.queryByLabelText("The language you speak")).toBeNull();
+  await vi.waitFor(() => {
+    expect(use).toHaveProperty("disabled", false);
+  });
+  fireEvent.click(use);
+  expect(await card.findByText("✓ In use")).toBeTruthy();
+  expect(calls).toContainEqual(["use_speech_model", { model: null }]);
+  expect(calls).toContainEqual(["use_speech_model", { model: "tiny" }]);
+
+  await vi.waitFor(() => {
+    expect(card.getByRole("button", { name: "Delete Whisper tiny" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+  });
+  fireEvent.click(card.getByRole("button", { name: "Delete Whisper tiny" }));
+  expect(await card.findByText("Whisper tiny is deleted.")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Download Whisper tiny" })).toBeTruthy();
+});
+
+test("says so when this computer cannot turn speech into text", async () => {
+  const { speech } = core({});
+  speech.problem = "This computer's processor cannot run speech models.";
+  render(<Models />);
+  const card = await section("Speech on this computer");
+  expect(await card.findByText("This computer's processor cannot run speech models.")).toBeTruthy();
+  expect(card.queryByRole("button")).toBeNull();
 });
 
 test("shows usage, and says which costs are missing", async () => {

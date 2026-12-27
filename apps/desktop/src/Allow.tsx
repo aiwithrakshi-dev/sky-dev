@@ -1,10 +1,15 @@
 import { CheckIcon } from "./icons";
 import { hidePanel, type Caution } from "./ipc";
+import { whereSoundGoes } from "./speech";
 import { button, muted, quietButton } from "./ui";
 
 interface Props {
   /** Who gets what Sky-Dev sees. */
   receivers: string[];
+  /** Which provider gets what the user says, if it is one. */
+  speech: string | null;
+  /** This computer turns speech into text by itself. */
+  speechHere: boolean;
   caution: Caution;
   /** What the user typed before allowing. It starts once they do. */
   pending: string | null;
@@ -19,7 +24,7 @@ const AFTERWARDS: Record<Caution, string> = {
 };
 
 /** The one permission. Keep it in step with docs/PRIVACY.md. */
-export function Allow({ receivers, caution, pending, busy, onAllow }: Props) {
+export function Allow({ receivers, speech, speechHere, caution, pending, busy, onAllow }: Props) {
   return (
     <section aria-labelledby="allow">
       <h2 id="allow" className="text-base font-semibold">
@@ -31,6 +36,10 @@ export function Allow({ receivers, caution, pending, busy, onAllow }: Props) {
           text="It takes pictures of your displays while it works on a task."
         />
         <Line title="Use your mouse and keyboard" text="It clicks and types for you." />
+        <Line
+          title="Hear you"
+          text={`It listens while this bar is open, while it works on a task and while you hold the talk shortcut. ${whereSoundGoes(speech, speechHere)}`}
+        />
         <Line
           title={`Send what it sees to ${receivers.join(" and ")}`}
           text="Straight to the AI provider you chose. Nothing goes to us."
@@ -48,6 +57,11 @@ export function Allow({ receivers, caution, pending, busy, onAllow }: Props) {
             front, and what you ask.
           </li>
           <li>Password fields are not read, and known password managers are blacked out.</li>
+          <li>
+            {speechHere
+              ? "What you ask aloud, as text and like something you type. The sound stays on this computer, and Sky-Dev does not keep it."
+              : "What the microphone picks up while Sky-Dev listens, as short recordings of the parts that sound like speech. Sky-Dev does not keep the recordings. A request you say is handled like one you type."}
+          </li>
           <li>
             Everything else on your displays can be in the pictures. Close what you do not want to
             share.

@@ -254,11 +254,10 @@ fn pressing(keys: &[Key], target: &Target) -> Verdict {
         Some(Up | Down | Left | Right | Home | End | PageUp | PageDown | Tab | Escape | F(5)) => {
             Verdict::Allow
         }
-        Some(Char('c' | 'a' | 'z' | 'y' | 'f' | 't' | 'l' | 'r' | '+' | '=' | '-' | '0'))
-            if command =>
-        {
-            Verdict::Allow
-        }
+        // The brackets go back and forward on a Mac.
+        Some(Char(
+            'c' | 'a' | 'z' | 'y' | 'f' | 't' | 'l' | 'r' | '+' | '=' | '-' | '0' | '[' | ']',
+        )) if command => Verdict::Allow,
         // Pasting is typing: into a password field it is entering one.
         Some(Char('v' | 'x')) if command => match target.focused {
             Some(focused) if focused.secure => Verdict::HandOver,
@@ -963,6 +962,28 @@ mod tests {
             ("WindowsTerminal", field, "y", Verdict::Ask(Risk::Shell)),
             ("Mail", list, "e", Verdict::Unsure),
             ("Notes", field, "ctrl+alt+k", Verdict::Unsure),
+            // What "go back", "next tab", "zoom in" and the like stand for.
+            ("Chrome", list, "alt+left", Verdict::Allow),
+            ("Safari", list, "cmd+[", Verdict::Allow),
+            ("Safari", list, "cmd+]", Verdict::Allow),
+            ("Chrome", list, "ctrl+tab", Verdict::Allow),
+            ("Chrome", list, "ctrl+shift+tab", Verdict::Allow),
+            ("Chrome", list, "ctrl+t", Verdict::Allow),
+            ("Chrome", list, "f5", Verdict::Allow),
+            ("Chrome", list, "ctrl+r", Verdict::Allow),
+            ("Chrome", list, "ctrl+plus", Verdict::Allow),
+            ("Chrome", list, "ctrl+-", Verdict::Allow),
+            ("Chrome", list, "ctrl+home", Verdict::Allow),
+            ("Safari", list, "cmd+down", Verdict::Allow),
+            ("Chrome", list, "pagedown", Verdict::Allow),
+            ("Notes", field, "ctrl+a", Verdict::Allow),
+            ("Notes", field, "ctrl+f", Verdict::Allow),
+            ("Notes", field, "ctrl+y", Verdict::Allow),
+            ("Notes", field, "cmd+shift+z", Verdict::Allow),
+            ("Notes", field, "ctrl+x", Verdict::Allow),
+            // Nobody can say what cutting or pasting does to a list.
+            ("Photos", list, "ctrl+x", Verdict::Unsure),
+            ("Photos", list, "ctrl+v", Verdict::Unsure),
         ] {
             assert_eq!(press(app, focused, keys), expected, "{app} {keys}");
         }

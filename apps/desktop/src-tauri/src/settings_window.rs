@@ -44,5 +44,8 @@ pub fn hide_on_close(window: &Window, event: &WindowEvent) {
         if let Err(error) = window.hide() {
             tracing::error!(%error, "could not hide a window");
         }
+        if window.label() == panel::LABEL {
+            panel::hidden(window.app_handle());
+        }
     }
 }

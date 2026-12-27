@@ -8,6 +8,7 @@ mod input;
 mod open_windows;
 mod permissions;
 mod process;
+mod speech;
 mod watch;
 mod worker;
 
@@ -23,6 +24,7 @@ pub fn platform() -> Platform {
         apps: Box::new(apps::SystemApps::start()),
         permissions: Box::new(permissions::SystemPermissions),
         watch: Box::new(watch::InputWatch),
+        speech: Box::new(speech::SystemVoice::start()),
     }
 }
 
