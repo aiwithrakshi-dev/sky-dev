@@ -62,8 +62,10 @@ pub fn hide(app: &AppHandle) {
 fn put_away(window: &WebviewWindow) -> tauri::Result<()> {
     // If they were hidden before, the displays may have changed since.
     if window.is_visible()? {
+        // This asks the main thread, which may want the same lock at that moment.
+        let now = displays(window)?;
         let mut then = DISPLAYS_THEN.lock().unwrap_or_else(PoisonError::into_inner);
-        *then = Some(displays(window)?);
+        *then = Some(now);
     }
     window.hide()
 }

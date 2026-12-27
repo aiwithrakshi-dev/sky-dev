@@ -34,6 +34,10 @@ const LOOK_AGAIN: Duration = Duration::from_millis(50);
 pub struct VoiceStatus {
     #[serde(flatten)]
     settings: VoiceSettings,
+    /// The name by itself: "Jarvis" for "Hey Jarvis".
+    short_name: String,
+    /// What to say to open it: "Hey Jarvis" for "Jarvis". Empty without a name.
+    call: String,
     /// The talk shortcut as it is printed on a keyboard.
     shortcut_name: String,
     /// This system names a key by what the keyboard layout prints on it, and
@@ -86,8 +90,11 @@ pub async fn voice_status(app: AppHandle) -> Result<VoiceStatus> {
         ))
     })
     .await?;
+    let short_name = short_name(&app);
     Ok(with(&app, |inner| VoiceStatus {
         settings: inner.settings.clone(),
+        short_name,
+        call: wake::to_call(&inner.settings.name),
         shortcut_name: shortcut::name(&inner.settings.shortcut),
         keys_by_label: shortcut::KEYS_BY_LABEL,
         shortcut_problem: inner.shortcut_problem.clone(),
@@ -145,11 +152,13 @@ pub async fn save_name(app: AppHandle, name: String) -> Result<String> {
     }
     let name = wake::callable(&typed)?;
     let own = name.clone();
+    let mut hears = true;
     set(&app, |inner| {
         // Whoever gives it a first name wants to call it.
         if inner.settings.name.is_empty() {
             inner.settings.hears_name = true;
         }
+        hears = inner.settings.hears_name;
         inner.settings.name = own;
         inner.name_failed = None;
         inner.name_problem = None;
@@ -159,8 +168,12 @@ pub async fn save_name(app: AppHandle, name: String) -> Result<String> {
         }
     })
     .await?;
-    Ok(if name == typed {
-        let call = wake::to_call(&name);
+    let call = wake::to_call(&name);
+    Ok(if !hears {
+        format!(
+            "Saved as “{name}”. To open it with “{call}”, also turn on “Open when I say its name”."
+        )
+    } else if name == typed {
         format!("Saved. From now on, say “{call}” to open it.")
     } else {
         format!(

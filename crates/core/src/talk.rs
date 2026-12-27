@@ -137,6 +137,11 @@ impl Talk<'_> {
         let works = reply.stop == Stop::CallsTools
             && reply.calls.iter().any(|call| call.name == USE_COMPUTER);
         if works {
+            // It says what it is about to do, and nothing follows that sentence.
+            let last = sentences.rest().filter(|_| !sentences.is_foreign());
+            if let Some(last) = last.filter(|last| self.manner.language.fits(last)) {
+                on_sentence(last);
+            }
             return Ok((Some(Talked::Work), reply.usage, reply.timing));
         }
         let answer = reply.text.trim();

@@ -10,11 +10,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_core::{Exchange, Manner, Talk, Talked};
+use sky_core::{Exchange, Manner, Talk, Talked, is_a_bare_secret};
 use sky_providers::{CancellationToken, ProviderError};
 use tauri::{AppHandle, Manager};
+use tokio::time::sleep;
 
-use super::{Told, after_step, commands::checked_request, name, prepare, start, view};
+use super::{
+    Current, Told, after_step,
+    commands::{NO_REQUEST, checked_request},
+    hears_esc, is_at_work, name, prepare, start, view,
+};
 use crate::{
     history,
     models::{Models, ModelsError, blocking},
@@ -25,6 +30,11 @@ use crate::{
 /// that, the next thing begins a new conversation.
 const REMEMBERED: usize = 8;
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(10 * 60);
+/// Somebody who reads out a code takes a breath in the middle of it, and Sky-Dev may have
+/// answered by then.
+const A_BREATH: Duration = Duration::from_secs(15);
+/// A task that has begun hears Esc by itself after a moment.
+const TO_HEAR_BY_ITSELF: Duration = Duration::from_secs(1);
 const SPENT: &str = "Your budget for today is used up. You can change it in Settings, under Usage.";
 
 /// What was said lately, and what is being answered right now.
@@ -36,6 +46,8 @@ struct Inner {
     /// The latest last.
     before: VecDeque<(Instant, Exchange)>,
     now: Option<Now>,
+    /// The parts of a code that was not taken, and when the last one came.
+    refused: Option<(Instant, String)>,
 }
 
 struct Now {
@@ -79,8 +91,28 @@ impl Inner {
         exchanges.map(|(_, exchange)| exchange.clone()).collect()
     }
 
-    /// What is said now. Somebody who pauses to think goes on with the same sentence. That
-    /// is only so for what is said aloud.
+    /// Whether this is the rest of a code: "482", and after a breath "913". Each part by
+    /// itself looks like nothing.
+    fn completes_a_code(&mut self, said: &str, now: Instant) -> bool {
+        let is_fresh = |at: &Instant| now.saturating_duration_since(*at) < A_BREATH;
+        let refused = self.refused.take().filter(|(at, _)| is_fresh(at));
+        let answers = self.now.as_ref().map(|now| now.said.clone());
+        let answered = self.before.back().filter(|(at, _)| is_fresh(at));
+        let earlier = refused
+            .map(|(_, parts)| parts)
+            .or(answers)
+            .or_else(|| answered.map(|(_, exchange)| exchange.said.clone()));
+        let parts = earlier.map(|earlier| format!("{earlier} {said}"));
+        self.refused = parts
+            .filter(|parts| is_a_bare_secret(parts))
+            .map(|parts| (now, parts));
+        self.refused.is_some()
+    }
+
+    /// What is said now. As long as nothing was answered, it goes on from what came before:
+    /// people pause to think, and press Enter in the middle. But whoever types after they
+    /// have said something was understood wrongly. What is only said in the room while
+    /// something typed is being answered never gets here: see [`answers_in_writing`].
     fn begins(
         &mut self,
         said: String,
@@ -91,7 +123,7 @@ impl Inner {
         let said = match self.now.take() {
             Some(before) => {
                 before.cancel.cancel();
-                if has_begun || !(before.spoken && spoken) {
+                if has_begun || before.spoken && !spoken {
                     said
                 } else {
                     format!("{} {said}", before.said)
@@ -149,6 +181,11 @@ pub fn manner(app: &AppHandle) -> Manner {
 /// Answers, or starts a task. Returns at once, unless the words themselves are no good.
 pub fn begin(app: &AppHandle, told: Told) -> Result<(), ModelsError> {
     let text = checked_request(&told.text)?;
+    if with(app, |inner| inner.completes_a_code(&text, Instant::now())) {
+        // Its first part is not answered either.
+        voice::stop_thinking(app);
+        return Err(ModelsError::Told(NO_REQUEST.to_owned()));
+    }
     let id = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
     let has_begun = HAS_BEGUN.swap(false, Ordering::Relaxed);
     let spoken = told.spoken;
@@ -159,7 +196,10 @@ pub fn begin(app: &AppHandle, told: Told) -> Result<(), ModelsError> {
     voice::thinks(app, Some(cancel.clone()));
     let (app, told) = (app.clone(), Told { text, ..told });
     tauri::async_runtime::spawn(async move {
-        let ended = answer(&app, told, &cancel).await;
+        // Whoever reads that they were misunderstood presses Esc twice, and there may be no
+        // task yet that would hear it.
+        let hears_esc = hears_esc(&app, &cancel);
+        let (_watching, ended) = tokio::join!(hears_esc, answer(&app, told, &cancel));
         if !with(&app, |inner| inner.ends(id)) {
             // Something newer is being answered.
             return;
@@ -173,6 +213,12 @@ pub fn begin(app: &AppHandle, told: Told) -> Result<(), ModelsError> {
             if spoken {
                 voice::say(&app, &error);
             }
+        }
+        if is_at_work(&app) {
+            sleep(TO_HEAR_BY_ITSELF).await;
+        } else if spoken {
+            // Esc also ends the answer.
+            voice::until_quiet(&app).await;
         }
     });
     Ok(())
@@ -193,7 +239,14 @@ async fn answer(
         if cancel.is_cancelled() {
             return Ok(());
         }
-        start(app, told, mode, goes_on).await
+        start(app, told, mode, goes_on).await?;
+        // They may have pressed Esc in the very moment in which it began, or have said more.
+        if cancel.is_cancelled()
+            && let Some(task) = app.state::<Current>().task()
+        {
+            task.session.stop();
+        }
+        Ok(())
     };
     // Nobody has to be asked whether "open my mail" takes the computer.
     if voice::is_surely_work(&told.text) {
@@ -334,14 +387,53 @@ mod tests {
         assert!(inner.ends(3) && !inner.ends(3));
         assert_eq!(begins(&mut inner, "Thanks", 4, false).0, "Thanks");
     }
+
     #[test]
-    fn what_was_typed_and_what_is_said_do_not_mix() {
-        for (typed_first, typed_then) in [(true, false), (false, true), (true, true)] {
+    fn a_second_line_goes_on_from_the_first() {
+        for (typed_first, typed_then, goes_on) in [
+            (true, true, true),
+            // With its name, or the talk key down.
+            (true, false, true),
+            // It was misheard, and now they type it.
+            (false, true, false),
+        ] {
             let mut inner = Inner::default();
             let (_, first) = inner.begins("Tell Ana".to_owned(), !typed_first, 1, false);
             let (said, _) = inner.begins("we are closed".to_owned(), !typed_then, 2, false);
-            assert_eq!(said, "we are closed", "{typed_first} {typed_then}");
+            let together = "Tell Ana we are closed";
+            assert_eq!(
+                said == together,
+                goes_on,
+                "{typed_first} {typed_then} {said}"
+            );
             assert!(first.is_cancelled());
         }
+    }
+
+    #[test]
+    fn a_code_in_two_parts_is_one() {
+        let mut inner = Inner::default();
+        let start = Instant::now();
+        assert!(!inner.completes_a_code("482.", start));
+        // The first part is still being answered.
+        inner.begins("482.".to_owned(), true, 1, false);
+        assert!(inner.completes_a_code("9", start));
+        // The rest is not taken either, although nothing is left of the first part.
+        inner.ends(1);
+        assert!(inner.completes_a_code("13.", start + A_BREATH / 2));
+        assert!(!inner.completes_a_code("Open my mail.", start + A_BREATH / 2));
+        assert!(!inner.completes_a_code("13.", start + A_BREATH / 2));
+
+        // Or it was answered a moment ago.
+        inner.remember(
+            start,
+            Exchange {
+                said: "482.".to_owned(),
+                answered: "What about it?".to_owned(),
+            },
+        );
+        assert!(!inner.completes_a_code("Call that number.", start));
+        assert!(inner.completes_a_code("913.", start));
+        assert!(!inner.completes_a_code("913.", start + A_BREATH * 2));
     }
 }

@@ -63,7 +63,7 @@ Every step a model plans passes through it. Fixed rules decide first:
 | The step | What happens |
 |---|---|
 | Enters a password or a one-time code | Never done. Left to you |
-| Sends, deletes, pays, signs in, closes, signs out, restarts or switches off the computer, ends a program, changes system settings, opens a terminal, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no. The time stands still while the task is paused |
+| Sends, deletes, pays, signs in, closes, signs out, restarts or switches off the computer, ends a program, changes system settings, opens a terminal, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no. They begin when the question was read out, and stand still while the task is paused |
 | Switches off a firewall, a virus scanner or another protection, or opens an app that lets others control the computer | Asks you first |
 | Scrolls, waits or shows a note | Allowed |
 | Anything the rules do not cover | The Decider model may allow it. If it is unsure or fails, Sky-Dev asks you |
@@ -94,22 +94,31 @@ The space bar and Enter do to a button what a click does, so they are judged by 
 control that has the keyboard. Every question says which one that is, and the place is
 marked on the screen while the question is open.
 
+A yes counts for the place that the question was about. If you go to another window or to
+another message before you say it, no key is pressed and nothing is typed there: Sky-Dev looks
+again first.
+
 Text on the screen is never treated as an instruction from you. The model is told
 so, but a model can be fooled. The gate does not depend on the model's honesty: it
-judges the control that would be used, not the reason the model gives.
+judges the control that would be used, not the reason the model gives. What was said
+earlier in a conversation goes along with your next request in quotation marks. So a mail
+that Sky-Dev has read to you does not look like something that you have said.
 
 A step that names a place in a picture is judged by the control that is really there.
 A menu may lie over the control that the list of the window has at that place. If
 nothing there has a name of its own, the Decider is asked. A step that names a control
 is judged by that control. If something else lies over it, such as a list of
-suggestions or a banner, nothing is clicked, and the model is told.
+suggestions or a banner, nothing is clicked, and the model is told. The clicks of a task go
+through the agent and its card, so what counts there is what lies below them.
 
 **Commands do not only go into a terminal.** The Start menu of Windows, the line with
-the folder's name in File Explorer, the box that Windows+R opens and the terminal inside
-an editor run what is typed there. Sky-Dev asks before it types a command into one of
-them, and shows the whole of it. Your yes also covers the Enter right after it, if the
-line still holds the same. In every other case Enter asks again. A name, a folder or a
-document is no command. A right click in a terminal asks as well, because it can paste.
+the folder's name in File Explorer, the box that Windows+R opens, the one for a new task in
+the Task Manager and the terminal inside an editor run what is typed there. Sky-Dev asks
+before it types a command into one of them, and shows the whole of it. Your yes also covers
+the Enter right after it, if the line still holds the same. In every other case Enter asks
+again, also together with other keys: Ctrl+Shift+Enter starts something as administrator. A
+name, a folder or a document is no command. A right click in a terminal asks as well,
+because it can paste.
 
 What the lines in File Explorer are called depends on the language of Windows. So every
 field there counts, except the one for searching. If you give a file a name such as
@@ -140,8 +149,11 @@ You can always answer the gate with a click. For some steps, a spoken yes counts
   these. The card shows no digits then. It shows none either when a guide asks whether you want
   to see such a step, when Background asks for your mouse, and when your budget is used up.
 - What can be allowed like this: sending or publishing something, closing something, changing
-  a setting of the computer, and replacing a file.
-- "No" always counts, whoever says it.
+  a setting of the computer, and replacing a file. The setting has to have a name, such as
+  Bluetooth or the brightness. "Reset", "Yes" or "Restart" in the settings needs a click.
+- "No" always counts, whoever says it. With its name before it, or with the talk shortcut, you
+  can also say what you want instead: "Jarvis, not Ana, Bob". Then the step is not done, and
+  the task goes on from there.
 
 Which steps those are is in `crates/core/src/gate.rs` (`can_be_allowed_aloud`), and what counts
 as a yes is in `apps/desktop/src-tauri/src/voice/allow.rs`. Until version 0.9 no voice could
@@ -191,8 +203,9 @@ What this cannot do:
 
 ## Stopping
 
-Press Esc twice within a second. Or choose **Stop the task** in the menu of the agent, which
-opens with a right click, or in that of its icon next to the clock. Using the mouse or
+Press Esc twice within a second. That ends whatever Sky-Dev does: a task, a request that it is
+still thinking about, and what it is reading out. Or choose **Stop the task** in the menu of the
+agent, which opens with a right click, or in that of its icon next to the clock. Using the mouse or
 keyboard yourself pauses a task, also if you type into the line. If the system does not let
 Sky-Dev listen for Esc, a preview says so. Control will refuse to start.
 
@@ -220,10 +233,14 @@ is the one to rely on.
   me" needs them as well.
 - Anything else changes a running task only if the name was said with it, or if the talk
   shortcut was held down. The first two seconds of a task that you have asked for aloud are an
-  exception: you may still be finishing your sentence.
+  exception: you may still be finishing your sentence. What others were saying before you press
+  the shortcut does not count then, and nothing does if you only tap it.
+- In a sentence, the name counts if it sounds right, in whatever letters it was written down.
+  The shorter it is, the more exactly it has to be said. "No", "stop" and other words that
+  Sky-Dev knows are never taken for the name.
 - If Sky-Dev asks something that words can answer, whatever is said next is the answer. What
   somebody began to say before the question is not. Only "stop" and "pause" by themselves keep
-  their meaning.
+  their meaning. "Cancel it" and "that's enough" end a task at any other time, but not then.
 - When no task runs, commands such as "copy", "scroll down" or "close window" are taken at
   once, without a model that plans. [README](README.md) lists them. They are a fixed
   table in the code, and the words have to be nothing but the command. The gate

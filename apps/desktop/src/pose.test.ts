@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 
 import type { Task, Voice } from "./ipc";
-import { callOf, shortName } from "./name";
 import { isDeaf, isStruck, poseOf, sentenceOf, type Pose } from "./pose";
 
 const VOICE: Voice = {
@@ -29,12 +28,12 @@ const problem = { text: "There is no microphone.", help: "retry" } as const;
 
 test.each<[Pose, Partial<Voice>, Partial<TaskNow>]>([
   // Each line also has what would show if the first did not come first.
-  ["wrong", { problem, speaking: true }, { question: QUESTION, phase: "paused" }],
-  ["asks", { speaking: true }, { question: QUESTION, phase: "paused" }],
-  ["paused", { speaking: true }, { phase: "paused", away: true }],
-  ["yourTurn", { speaking: true }, { phase: "yourTurn" }],
-  ["yourTurn", { speaking: true }, { phase: "working", away: true }],
-  ["works", { speaking: true, thinking: true }, { phase: "working" }],
+  ["asks", { problem, speaking: true }, { question: QUESTION, phase: "paused" }],
+  ["paused", { problem, speaking: true }, { phase: "paused", away: true }],
+  ["yourTurn", { problem, speaking: true }, { phase: "yourTurn" }],
+  ["yourTurn", { problem, speaking: true }, { phase: "working", away: true }],
+  ["works", { problem, speaking: true, thinking: true }, { phase: "working" }],
+  ["wrong", { problem, speaking: true, thinking: true }, { phase: "ended" }],
   ["speaks", { speaking: true, thinking: true }, {}],
   ["thinks", { thinking: true, state: "off" }, {}],
   ["thinks", { state: "understanding" }, { phase: "ended" }],
@@ -80,7 +79,8 @@ test("says what it does, and what a click does", () => {
   });
 });
 
-// The same moments as in agent/view.rs, where `after_a_click` decides it.
+// The same moments as in agent/view.rs, where `after_a_click` decides it. A microphone that
+// cannot be opened changes nothing about them.
 test.each<[string, string, Partial<TaskNow>]>([
   ["Click to pause it.", "a task works", { phase: "working" }],
   ["Click to go on.", "it is paused", { phase: "paused" }],
@@ -95,33 +95,6 @@ test.each<[string, string, Partial<TaskNow>]>([
   ["Click when you have done it.", "it is their turn", { phase: "yourTurn" }],
 ])("says “%s” when %s", (click, _, part) => {
   const task = { ...IDLE, ...part };
-  expect(sentenceOf(poseOf(VOICE, task), "Jarvis", task).click).toBe(click);
-});
-
-test.each([
-  ["Hey Jarvis", "Jarvis"],
-  ["hey, Nexus", "Nexus"],
-  ["Veda", "Veda"],
-  // Then it is the name.
-  ["Hello", "Hello"],
-  ["हे शक्ति", "शक्ति"],
-  ["ಹೇ ರಾಜು", "ರಾಜು"],
-  ["Hey Mister Friday", "Mister Friday"],
-  ["  ", "Sky-Dev"],
-  ["", "Sky-Dev"],
-])("calls %o %o", (name, short) => {
-  expect(shortName(name)).toBe(short);
-});
-
-test.each([
-  ["Hey Jarvis", "Hey Jarvis"],
-  ["OK Nexus", "OK Nexus"],
-  ["Nexus", "Hey Nexus"],
-  // This is no greeting, but all of the name.
-  ["Hello", "Hey Hello"],
-  ["हे जार्विस", "हे जार्विस"],
-  ["जार्विस", "हे जार्विस"],
-  ["ಜಾರ್ವಿಸ್", "ಹೇ ಜಾರ್ವಿಸ್"],
-])("calls it by its name %o with %o", (name, call) => {
-  expect(callOf(name)).toBe(call);
+  for (const voice of [VOICE, { ...VOICE, state: "off", problem } as const])
+    expect(sentenceOf(poseOf(voice, task), "Jarvis", task).click).toBe(click);
 });

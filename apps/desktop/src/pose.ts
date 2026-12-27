@@ -25,15 +25,16 @@ const isATry = ({ help }: NonNullable<Voice["problem"]>) =>
   help === "retry" || help === "microphone";
 
 /**
- * What matters most comes first: what is wrong, then what waits for the user,
- * then what Sky-Dev does.
+ * What matters most comes first, as in `click_orb`: what waits for the user, then what a
+ * task does, then what is wrong. A task can do without a microphone, but only a click
+ * holds it then, or lets it go on.
  */
 export function poseOf(voice: VoiceNow, task: TaskNow): Pose {
-  if (voice.awake && voice.problem && isATry(voice.problem)) return "wrong";
   if (task.question) return "asks";
   if (task.phase === "paused") return "paused";
   if (task.phase === "yourTurn" || (task.phase === "working" && task.away)) return "yourTurn";
   if (task.phase === "working") return "works";
+  if (voice.awake && voice.problem && isATry(voice.problem)) return "wrong";
   if (voice.speaking) return "speaks";
   if (voice.thinking || voice.state === "understanding") return "thinks";
   if (!voice.awake && !voice.held) return "sleeps";

@@ -27,7 +27,6 @@ pub struct View {
     /// they say that it goes on there.
     away: bool,
     /// They have talked about something else since it ended.
-    #[serde(skip)]
     is_past: bool,
     mode: ModeName,
     /// What the user asked for.
@@ -176,7 +175,10 @@ impl View {
     /// An answer says what they want as well.
     pub fn add_answer(&mut self, answer: &str) {
         if let Some(question) = &self.question {
-            let text = format!("\n(Asked: {}) {answer}", question.text);
+            // The model has written the question. In it, a new line would look like
+            // something that the user has said.
+            let asked: Vec<&str> = question.text.split_whitespace().collect();
+            let text = format!("\n(Asked: {}) {answer}", asked.join(" "));
             self.wish.push_str(&text);
         }
     }
@@ -248,6 +250,14 @@ impl View {
         self.is_running() && self.question.is_none()
     }
 
+    /// Whether it waits until the user has done something in their app that is theirs
+    /// alone, such as entering a password.
+    pub fn is_up_to_them(&self) -> bool {
+        self.question
+            .as_ref()
+            .is_some_and(|question| question.theirs.is_some())
+    }
+
     const fn is_running(&self) -> bool {
         matches!(self.phase, Phase::Working | Phase::YourTurn | Phase::Paused)
     }
@@ -276,6 +286,12 @@ impl View {
         self.activity.clear();
         self.question = None;
         self.result = Some(TaskResult { worked, text });
+    }
+
+    /// Something else is done now, and what came of the last task would look like the answer
+    /// to that. "Do it for me" still means the last guide.
+    pub fn makes_room(&mut self) {
+        self.result = None;
     }
 
     pub fn warn(&mut self, warning: &str) {
@@ -521,11 +537,12 @@ pub fn set_marks(app: &AppHandle, marks: bool) {
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut View)) {
     let current = app.state::<Current>();
     let asked = |view: &View| view.question.as_ref().map(|question| question.id);
+    let place = |view: &View| (view.is_at_work(), view.is_up_to_them());
     let (view, moves, asks) = {
         let mut view = current.view.lock().unwrap_or_else(PoisonError::into_inner);
-        let (was_at_work, before) = (view.is_at_work(), asked(&view));
+        let (was, before) = (place(&view), asked(&view));
         change(&mut view);
-        let moves = was_at_work != view.is_at_work();
+        let moves = was != place(&view);
         (view.clone(), moves, before != asked(&view))
     };
     for label in [orb::LABEL, panel::LABEL] {
@@ -669,7 +686,8 @@ mod tests {
         assert_eq!(view.wish(), "Share it with Ana\nThen: Not Ana, Bob");
         view.ask(Question {
             id: 7,
-            text: "Which Bob?".to_owned(),
+            // Nothing in it may look like something that the user has said.
+            text: "Which\nBob?".to_owned(),
             permission: None,
             theirs: None,
             budget: None,

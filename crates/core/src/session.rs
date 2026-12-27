@@ -38,6 +38,8 @@ pub(crate) fn now() -> Instant {
 pub struct Session {
     cancel: CancellationToken,
     paused: watch::Sender<bool>,
+    /// The task waits for an answer that has no time limit, so its own time stands still.
+    clock_held: watch::Sender<bool>,
     /// How often it was paused.
     pauses: AtomicU64,
     instructions: Mutex<VecDeque<String>>,
@@ -113,6 +115,7 @@ impl Default for Session {
         Self {
             cancel: CancellationToken::new(),
             paused: watch::Sender::new(false),
+            clock_held: watch::Sender::new(false),
             pauses: AtomicU64::new(0),
             instructions: Mutex::default(),
             arrived: Notify::new(),
@@ -121,6 +124,21 @@ impl Default for Session {
             guided: Mutex::default(),
         }
     }
+}
+
+/// As long as this is kept, nothing runs out of time.
+pub(crate) struct HeldClock<'a>(&'a watch::Sender<bool>);
+
+impl Drop for HeldClock<'_> {
+    fn drop(&mut self) {
+        self.0.send_replace(false);
+    }
+}
+
+/// Returns as soon as it is as wanted.
+async fn until(state: &watch::Sender<bool>, wanted: bool) {
+    // Fails only if the sender is gone, which the caller has.
+    let _ = state.subscribe().wait_for(|is| *is == wanted).await;
 }
 
 impl Session {
@@ -422,26 +440,34 @@ impl Session {
     }
 
     /// Returns when the task has run for so long, or has waited so long for an
-    /// answer. A pause does not count: somebody may have called.
+    /// answer. A pause does not count: somebody may have called. Nor does the time in which
+    /// the clock is held.
     pub(crate) async fn until_it_has_run_for(&self, mut left: Duration) {
         loop {
             self.until_running().await;
+            until(&self.clock_held, false).await;
             let since = now();
-            if timeout(left, self.until_paused()).await.is_err() {
+            let stands_still = async {
+                tokio::select! {
+                    () = until(&self.paused, true) => {}
+                    () = until(&self.clock_held, true) => {}
+                }
+            };
+            if timeout(left, stands_still).await.is_err() {
                 return;
             }
             left = left.saturating_sub(now().saturating_duration_since(since));
         }
     }
 
-    pub(crate) async fn until_running(&self) {
-        // Fails only if the sender is gone, which `self` owns.
-        let _ = self.paused.subscribe().wait_for(|paused| !paused).await;
+    /// The user may take as long as they like to answer.
+    pub(crate) fn hold_the_clock(&self) -> HeldClock<'_> {
+        self.clock_held.send_replace(true);
+        HeldClock(&self.clock_held)
     }
 
-    async fn until_paused(&self) {
-        // As above.
-        let _ = self.paused.subscribe().wait_for(|paused| *paused).await;
+    pub(crate) async fn until_running(&self) {
+        until(&self.paused, false).await;
     }
 
     pub(crate) async fn until_instructed(&self) {

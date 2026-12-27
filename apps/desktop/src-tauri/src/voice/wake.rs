@@ -63,10 +63,11 @@ pub fn callable(name: &str) -> Result<String, ModelsError> {
     callable.map_err(|error| ModelsError::Told(error.to_string()))
 }
 
-/// What to say to open it. It also hears a name by itself, but not as surely. Keep this in
-/// step with `callOf` in name.ts.
+/// What to say to open it. It also hears a name by itself, but not as surely. Nothing if
+/// it has no name.
 pub fn to_call(name: &str) -> String {
     match names::without_greeting(name) {
+        _ if name.is_empty() => String::new(),
         Some(_) => name.to_owned(),
         None => with_hey(name),
     }
@@ -190,7 +191,6 @@ mod tests {
         }
     }
 
-    /// The same as in name.ts.
     #[test]
     fn a_name_is_called_with_a_greeting() {
         for (name, call) in [
@@ -198,6 +198,7 @@ mod tests {
             ("Nexus", "Hey Nexus"),
             ("जार्विस", "हे जार्विस"),
             ("ಹೇ ಜಾರ್ವಿಸ್", "ಹೇ ಜಾರ್ವಿಸ್"),
+            ("", ""),
         ] {
             assert_eq!(to_call(name), call);
         }

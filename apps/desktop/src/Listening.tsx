@@ -92,7 +92,7 @@ function AllowListening({ soundGoes, onPutAway }: { soundGoes: string; onPutAway
   return (
     <section aria-labelledby="listen" className={sheet}>
       <h2 id="listen" className="font-medium">
-        Let Sky-Dev listen?
+        <span role="alert">Let Sky-Dev listen?</span>
       </h2>
       <p className={`mt-1 ${muted}`}>
         It uses your microphone while it is open, while it works on a task and while you hold the

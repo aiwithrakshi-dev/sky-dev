@@ -21,12 +21,12 @@ use crate::{
 };
 
 const LONGEST_REQUEST: usize = 4000;
-const NO_REQUEST: &str = "That looks like a password or a code, so Sky-Dev does not take it. If it is something else, say what to do with it.";
+pub(super) const NO_REQUEST: &str = "That looks like a password or a code, so Sky-Dev does not take it. If it is something else, say what to do with it.";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelStatus {
-    /// What the user calls it. Empty if they have given it no name.
+    /// What it is called: "Jarvis" for "Hey Jarvis".
     name: String,
     task: View,
     /// What is missing before the first task, in words for the user.
@@ -52,7 +52,8 @@ pub struct PanelStatus {
 #[tauri::command]
 pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
     let task = view::read(&app, View::clone);
-    let (voice, shortcut, name) = (voice::view(&app), voice::shortcut(&app), voice::name(&app));
+    let (voice, shortcut) = (voice::view(&app), voice::shortcut(&app));
+    let name = voice::short_name(&app);
     let (update, voice_by) = (update::offered(&app), voice::speaks_with(&app));
     blocking(&app, move |models| {
         let (missing, receivers) = match ready(models) {
@@ -180,7 +181,7 @@ pub async fn need_help(app: AppHandle) {
 /// The user would rather have it done than be shown how.
 #[tauri::command]
 pub async fn do_it_for_me(app: AppHandle) -> Result<(), ModelsError> {
-    super::do_it(&app).await
+    super::do_it(&app, false).await
 }
 
 /// Takes everything off the screen that Sky-Dev has drawn.

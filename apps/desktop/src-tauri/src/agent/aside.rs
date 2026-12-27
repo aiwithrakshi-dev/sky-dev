@@ -8,7 +8,7 @@ use std::{
 };
 
 use sky_core::{Hands, Move};
-use sky_platform::{PlatformError, Point, Result};
+use sky_platform::{PlatformError, Point, Rect, Result};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::time::sleep;
 
@@ -69,8 +69,7 @@ impl KeepsAside {
             if label.starts_with(overlay::LABEL) || !window.is_visible().unwrap_or(false) {
                 continue;
             }
-            let area = windows::area(&window)
-                .map_err(|error| PlatformError::system("Finding our own windows", error))?;
+            let area = area(&window)?;
             let is_over_it = control.is_some_and(|control| control.within(&area).has_size());
             // The agent and its card are above everything, so they let clicks through.
             let is_above = [orb::LABEL, panel::LABEL].contains(&&*label);
@@ -111,9 +110,29 @@ impl Hands for KeepsAside {
     }
 }
 
+fn area(window: &WebviewWindow) -> Result<Rect> {
+    windows::area(window).map_err(|error| PlatformError::system("Finding our own windows", error))
+}
+
+/// Lets clicks through the agent and its card at one point, for as long as somebody keeps
+/// what this returns. Whoever asks what is there sees what such a click would reach.
+pub fn lets_through(app: &AppHandle, at: Point) -> Result<Vec<SeeThrough>> {
+    let mut see_through = Vec::new();
+    for label in [orb::LABEL, panel::LABEL] {
+        let window = app.get_webview_window(label);
+        let window = window.filter(|window| window.is_visible().unwrap_or(false));
+        if let Some(window) = window
+            && area(&window)?.contains(at)
+        {
+            see_through.push(SeeThrough::new(window)?);
+        }
+    }
+    Ok(see_through)
+}
+
 /// Clicks go through a window to what is behind it, until the last of these
 /// is dropped. Stopping the task in the middle of a step drops it as well.
-struct SeeThrough(WebviewWindow);
+pub struct SeeThrough(WebviewWindow);
 
 impl SeeThrough {
     fn new(window: WebviewWindow) -> Result<Self> {

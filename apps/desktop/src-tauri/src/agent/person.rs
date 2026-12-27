@@ -1,8 +1,11 @@
 //! The user, reached through the agent and its card.
 
-use std::sync::{
-    Mutex, OnceLock, PoisonError,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+use std::{
+    sync::{
+        Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
 use sky_core::{Confirmation, Event, HandedBack, Language, Person};
@@ -218,6 +221,19 @@ impl Person for PanelPerson {
         self.ask(confirmation.step.clone(), Some(permission), None, None)
             .await
             == Answer::Yes
+    }
+
+    fn time_to_hear(&self, step: &str, reason: &'static str, only_shows: bool) -> Duration {
+        if !self.is_spoken() {
+            return Duration::ZERO;
+        }
+        let language = voice::language(&self.app);
+        let text = if only_shows {
+            language.shall_i_show(step, reason)
+        } else {
+            language.may_i(step, reason, true)
+        };
+        voice::time_to_hear(&self.app, &text)
     }
 
     async fn answer(&self, question: &str) -> Option<String> {

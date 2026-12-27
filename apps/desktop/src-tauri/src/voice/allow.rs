@@ -170,8 +170,65 @@ const NOT: &[&str] = &[
     "ಬಿಡು",
     "ರದ್ದು",
 ];
-/// "I do not want that" says nothing else either.
-const AROUND_A_NO: &[&str] = &["i", "is", "want", "चाहिए"];
+/// In one breath with a no, these say nothing else: "I don't want to", "not at all".
+const AROUND_A_NO: &[&str] = &[
+    "absolutely",
+    "at",
+    "better",
+    "but",
+    "certainly",
+    "course",
+    "dare",
+    "definitely",
+    "of",
+    "rather",
+    "really",
+    "show",
+    "think",
+    "to",
+    "want",
+    "way",
+    "ऐसा",
+    "करना",
+    "चाहिए",
+    "दे",
+    "बिल्कुल",
+    "भेजना",
+    "मुझे",
+    "यह",
+    "ये",
+    "ಅದು",
+    "ಇದು",
+    "ಇರಲಿ",
+    "ಕಳಿಸೋದು",
+    "ಕಳುಹಿಸೋದು",
+    "ನನಗೆ",
+    "ಹಾಗೆ",
+    "ಹೋಗಲಿ",
+];
+/// And these say nothing by themselves either: "No, that's okay".
+const BESIDE_A_NO: &[&str] = &[
+    "actually",
+    "all",
+    "god",
+    "hell",
+    "i",
+    "id",
+    "is",
+    "its",
+    "said",
+    "sorry",
+    "thats",
+    "कहा",
+    "बाबा",
+    "भाई",
+    "मैंने",
+    "यार",
+    "ಅಂದೆ",
+    "ಆಯ್ತು",
+    "ಕಣೇ",
+    "ಕಣೋ",
+];
 /// Behind one of these, "ना" makes a wish of it in Hindi: "भेज दो ना" is "do send it".
 /// Elsewhere it is a no.
 const BEFORE_A_WISH: &[&str] = &["करिए", "करो", "कीजिए", "दीजिए", "दो", "भेजिए", "भेजो", "है"];
@@ -334,8 +391,9 @@ fn figures(word: &str) -> Option<Vec<u8>> {
 }
 
 /// Whether somebody says no. A few words may be around it, and any number of them behind a
-/// plain "no". `called` says that its name was said with it, or that the talk key was down:
-/// then "no, send it to Bob instead" is something to do.
+/// plain "no". `called` says that its name was said with it, or that the talk key was down,
+/// and that something else can be done: then "no, send it to Bob" is what they want, and so is
+/// "not Ana, Bob". It must not be lost, and takes the question away as well.
 pub fn is_refused(text: &str, called: bool) -> bool {
     /// So few words are about the question, whatever they are.
     const FEW: usize = 4;
@@ -343,6 +401,10 @@ pub fn is_refused(text: &str, called: bool) -> bool {
     // With a yes in it as well, nobody can tell.
     if said.iter().any(|word| is_in(YES, word)) || !has_a_no(&said) {
         return false;
+    }
+    if called {
+        let mut pieces = text.split(BETWEEN_PIECES);
+        return pieces.all(|piece| is_a_no(piece) || says_nothing(piece));
     }
     let begins_with_a_no = || {
         let mut said = said.iter().filter(|word| !is_in(BEFORE_A_NO, word));
@@ -358,14 +420,16 @@ pub fn is_refused(text: &str, called: bool) -> bool {
     let has_one_by_itself = || text.split(BETWEEN_PIECES).any(is_a_no);
     said.len() <= FEW
         || is_a_no(text)
-        || !called && (begins_with_a_no() || ends_with_a_no() || has_one_by_itself())
+        || begins_with_a_no()
+        || ends_with_a_no()
+        || has_one_by_itself()
 }
 
 /// Whether a text is a no, and says nothing else.
 fn is_a_no(text: &str) -> bool {
     let is_known = |word: &String| {
         is_plain_no(word)
-            || [NOT, OKAY, GO_AHEAD, AROUND_A_NO]
+            || [NOT, OKAY, GO_AHEAD, AROUND_A_NO, BESIDE_A_NO]
                 .iter()
                 .any(|list| is_in(list, word))
             || is_filler(word)
@@ -374,6 +438,19 @@ fn is_a_no(text: &str) -> bool {
     };
     let said = without_no_problem(text);
     has_a_no(&said) && said.iter().all(is_known)
+}
+
+/// Whether a text beside a no is only "please", "that's okay" or the like. "Save it" says what
+/// to do instead, and so does "this one".
+fn says_nothing(text: &str) -> bool {
+    // In Hindi and Kannada, "do" is one of the words that carry nothing elsewhere.
+    let is_an_order = |word: &str| !word.is_ascii() && is_in(GO_AHEAD, word);
+    let is_nothing = |word: &String| {
+        digit_named(word).is_none()
+            && !is_an_order(word)
+            && (is_filler(word) || is_in(OKAY, word) || is_in(BESIDE_A_NO, word))
+    };
+    without_no_problem(text).iter().all(is_nothing)
 }
 
 /// The words of a text, without what only sounds like a no.
@@ -397,6 +474,13 @@ fn has_a_no(said: &[String]) -> bool {
 
 fn is_plain_no(word: &str) -> bool {
     is_in(NO, word) || word.contains(NO_IN_KANNADA)
+}
+
+/// Whether a word is a yes, a no or a digit.
+pub(super) fn belongs_to_an_answer(word: &str) -> bool {
+    [YES, OKAY, NOT].iter().any(|list| is_in(list, word))
+        || is_plain_no(word)
+        || digit_named(word).is_some()
 }
 
 #[cfg(test)]
@@ -596,8 +680,18 @@ mod tests {
             "I won't allow 4 7",
             "Please do not send that.",
             "No, that's okay.",
+            "No, that's all.",
             "Okay, no.",
             "Not okay.",
+            "Not at all.",
+            "No way!",
+            "I said no.",
+            "I said no, don't do it.",
+            "I'd rather not.",
+            "I don't want to.",
+            "I don't want you to do that.",
+            "No, I don't want that at all.",
+            "No, not this one.",
             "नहीं।",
             "जी नहीं।",
             "मत करो",
@@ -605,12 +699,20 @@ mod tests {
             "ना",
             "ना ना!",
             "ऐसा ना करो।",
+            "नहीं यार।",
+            "मुझे नहीं चाहिए।",
+            "नहीं भेजना है।",
+            "मैंने कहा नहीं।",
+            "यह मत भेजो।",
             "ಬೇಡ",
             "ಇಲ್ಲ, ಬೇಡ",
             "ಸರಿ, ಬೇಡ.",
             "ಮಾಡಬೇಡಿ.",
             "ಬೇಡಪ್ಪ!",
             "ಅದನ್ನು ಕಳುಹಿಸಬೇಡ!",
+            "ನನಗೆ ಬೇಡ.",
+            "ಹಾಗೆ ಮಾಡಬೇಡ.",
+            "ಬೇಡ, ಬಿಡಿ.",
         ] {
             assert!(is_refused(text, false), "{text}");
             assert!(is_refused(text, true), "{text}");
@@ -645,12 +747,11 @@ mod tests {
     #[test]
     fn a_longer_no_counts_as_well() {
         for text in [
-            "No, I don't want that at all.",
+            "No, that's not what I have asked for.",
             "No, please don't do that now, Ana.",
             "Please don't send it to him.",
             "Oh no, that is the wrong Ana!",
             "That is the wrong Ana, don't send it!",
-            "I said no, don't do it.",
             "नहीं, मुझे यह मेल नहीं भेजना है।",
             // The verb comes last.
             "इस मेल को अभी मत भेजो।",
@@ -661,6 +762,40 @@ mod tests {
         ] {
             assert!(is_refused(text, false), "{text}");
             // With its name, it is something to do.
+            assert!(!is_refused(text, true), "{text}");
+        }
+    }
+
+    /// With its name, whatever they want instead goes to the task. Without it, only the no
+    /// counts, whoever has said it.
+    #[test]
+    fn a_correction_is_more_than_a_no() {
+        for text in [
+            "Not Ana, Bob.",
+            "No, to Bob.",
+            "No, the second one.",
+            "No, all of it.",
+            "No, this one.",
+            "No, seven.",
+            "Not today, tomorrow.",
+            "No, tomorrow at nine.",
+            "Don't send, save it.",
+            "Don't send it, save it.",
+            "No, close it.",
+            "Never mind, send it.",
+            "Skip the greeting.",
+            "Leave the subject empty.",
+            "Forget the attachment.",
+            "अना नहीं, बॉब को।",
+            "आज नहीं, कल।",
+            "नहीं, बॉब को भेजो।",
+            "मत भेजो, सेव करो।",
+            "ಅನಾ ಬೇಡ, ಬಾಬ್.",
+            "ಇವತ್ತು ಬೇಡ, ನಾಳೆ.",
+            "ಬೇಡ, ಬಾಬ್‌ಗೆ ಕಳುಹಿಸು.",
+            "ಕಳುಹಿಸಬೇಡ, ಸೇವ್ ಮಾಡು.",
+        ] {
+            assert!(is_refused(text, false), "{text}");
             assert!(!is_refused(text, true), "{text}");
         }
     }

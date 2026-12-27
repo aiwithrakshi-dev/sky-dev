@@ -1,5 +1,7 @@
 //! The tray icon (menu bar on macOS) and its menu, and the one of the agent.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use tauri::{
     AppHandle, Wry,
     image::Image,
@@ -11,6 +13,9 @@ use crate::{
     agent, keyboard, panel, settings_window, update,
     voice::{self, Woken},
 };
+
+/// How often something was chosen in one of the two menus.
+static CHOSEN: AtomicU32 = AtomicU32::new(0);
 
 const ID: &str = "main";
 const IS_MACOS: bool = cfg!(target_os = "macos");
@@ -85,6 +90,7 @@ impl TrayCommand {
     }
 
     fn run(self, app: &AppHandle) {
+        CHOSEN.fetch_add(1, Ordering::Relaxed);
         match self {
             Self::Wake => voice::wake(app, Woken::ByHand),
             Self::Type => panel::show_to_type(app),
@@ -102,6 +108,11 @@ impl TrayCommand {
             tauri::async_runtime::spawn(async move { panel::pass_on_the_keyboard(&app).await });
         }
     }
+}
+
+/// Goes up with everything that is chosen in a menu.
+pub fn times_chosen() -> u32 {
+    CHOSEN.load(Ordering::Relaxed)
 }
 
 /// Adds the tray icon.

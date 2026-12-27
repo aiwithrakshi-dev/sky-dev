@@ -43,7 +43,7 @@ use wake::Ear;
 use words::{Action, Now, Why};
 
 pub use shortcut::{resume as resume_shortcut, start, suspend as suspend_shortcut};
-pub use speak::{Line, player, say};
+pub use speak::{Line, player, say, time_to_hear};
 pub use words::{DO_IT, is_surely_work, mode_for};
 
 const SETTING: &str = "voice";
@@ -386,8 +386,11 @@ struct Inner {
     said: u64,
     /// When Sky-Dev spoke lately, the latest last.
     spoke: VecDeque<Spoke>,
-    /// What it said last, in small letters and without marks.
+    /// What it said last, in small letters and without marks, with a space before each
+    /// word.
     own_words: String,
+    /// Which of its words the microphone has found meanwhile.
+    own_found: Vec<String>,
 
     view: VoiceView,
     /// What the pages were told last.
@@ -456,6 +459,15 @@ struct Said {
     called: bool,
     /// Where the pointer was then, for someone who says "click here".
     pointer: Option<Point>,
+}
+
+impl Said {
+    /// The quiet that showed it was over is not part of it.
+    fn last_sound(&self) -> Instant {
+        self.ended
+            .checked_sub(self.utterance.pause())
+            .unwrap_or(self.ended)
+    }
 }
 
 /// What came of something that was said.
@@ -610,6 +622,7 @@ impl Inner {
             last.echo = last.echo.max(echo);
         } else {
             self.own_words.clear();
+            self.own_found.clear();
             self.spoke.push_back(Spoke {
                 from: Instant::now(),
                 until: None,
@@ -625,18 +638,33 @@ impl Inner {
     }
 
     /// Whether a word that the microphone has found is one that Sky-Dev says itself. A
-    /// little of its voice is always left, also if the microphone leaves it out.
-    fn says_itself(&self, word: &str, now: Instant) -> bool {
-        let is_audible = self.spoke.back().is_some_and(|spoke| !spoke.is_over(now));
-        is_audible && self.own_words.contains(&only_words(word))
+    /// little of its voice is always left, also if the microphone leaves it out. It can
+    /// only be found as often as it is said: after that, somebody else has said it.
+    fn says_itself(&mut self, word: &str, now: Instant) -> bool {
+        if self.spoke.back().is_none_or(|spoke| spoke.is_over(now)) {
+            return false;
+        }
+        // "Christopher" has no "stop" in it, but "stopped" does.
+        let word = format!(" {}", only_words(word));
+        let is_said = self.own_words.matches(&word).count();
+        let was_found = self.own_found.iter().filter(|found| **found == word);
+        let is_own = was_found.count() < is_said;
+        self.own_found.push(word);
+        is_own
     }
 
-    /// Whether this is its own sentence, which somebody was allowed to talk over.
-    fn has_said(&self, text: &str, from: Instant) -> bool {
+    /// Whether this is its own sentence, which somebody was allowed to talk over. It was
+    /// heard from `from` until `until`.
+    fn has_said(&self, text: &str, from: Instant, until: Instant) -> bool {
+        let is_its_voice = self.spoke.back().is_some_and(|spoke| {
+            // Its voice is gone soon after it has fallen silent. Whoever goes on is
+            // somebody else, who may have picked one of the choices that it has read out.
+            let goes_on = |silent| until >= silent + ONLY_THE_NAME;
+            !spoke.is_over(from) && !spoke.until.is_some_and(goes_on)
+        });
         let words = only_words(text);
-        let was_audible = self.spoke.back().is_some_and(|spoke| !spoke.is_over(from));
         // Whoever answers "yes" may well use one of its words.
-        was_audible && words.split(' ').count() >= A_SENTENCE && self.own_words.contains(&words)
+        is_its_voice && words.split(' ').count() >= A_SENTENCE && self.own_words.contains(&words)
     }
 
     /// Its name has cut it short, and by `until` nobody had said anything else. What the
@@ -676,6 +704,20 @@ impl Inner {
     /// one who is speaking now, or would get into what is said next.
     fn is_mixed_with_its_own(&self, now: Instant) -> bool {
         self.heard_itself(self.hearing.unwrap_or(now), now)
+    }
+
+    /// Whether nothing counts that was heard before the talk key went down. What Sky-Dev
+    /// was saying is not what the user says. Nor is what was said to somebody else while
+    /// it slept, or while it worked and had asked nothing. But whoever presses the key a
+    /// moment too late has only just begun.
+    fn begins_anew(&self, now: Instant) -> bool {
+        let slept = |open: &Open| open.attention == Attention::Name;
+        let has_gone_on = |since| now.saturating_duration_since(since) > TAP;
+        let is_for_others = self.at_work
+            && self.asked.is_none()
+            && self.called.is_none()
+            && self.hearing.is_some_and(has_gone_on);
+        is_for_others || self.is_mixed_with_its_own(now) || self.open.as_ref().is_some_and(slept)
     }
 
     /// Somebody said, heard or did something, so it stays awake.
@@ -721,12 +763,23 @@ impl Inner {
         was_awake
     }
 
-    /// Nothing of what was said before is shown any more.
+    /// Nothing of what was said before is shown any more, so nobody needs the time to read
+    /// it.
     fn forget(&mut self) {
         self.view.heard = None;
         self.view.said = None;
         self.view.note = None;
         self.view.problem = None;
+        self.last_sign = None;
+    }
+
+    /// Shows what they have said or typed. What was there to read makes room for it.
+    fn shows_request(&mut self, text: &str) {
+        self.view.heard = Some(text.to_owned());
+        self.view.said = None;
+        self.view.note = None;
+        self.last_sign = None;
+        self.has_happened();
     }
 
     /// Gives up listening until the user does something about it.
@@ -825,7 +878,7 @@ fn talk_keys(app: &AppHandle) -> String {
 }
 
 /// What the user calls it. Empty until they have given it a name.
-pub fn name(app: &AppHandle) -> String {
+fn name(app: &AppHandle) -> String {
     with(app, |inner| inner.settings.name.clone())
 }
 
@@ -920,6 +973,10 @@ async fn look_whether_somebody_is_there(app: &AppHandle) {
     let (is_locked, is_dark) = looked.await.unwrap_or_default();
     let was_locked = change(app, |inner| {
         inner.is_dark = is_dark;
+        if is_locked {
+            // Also what a task has to say, which goes on while the agent is closed.
+            inner.hush();
+        }
         mem::replace(&mut inner.is_locked, is_locked)
     });
     if is_locked && !was_locked {
@@ -1105,10 +1162,7 @@ pub fn key(app: &AppHandle, down: bool) {
             let now = Instant::now();
             inner.key_pressed = Some(now);
             inner.saw_marks = saw_marks;
-            // What Sky-Dev was saying is not what the user says, nor is what was said to
-            // somebody else while it slept.
-            let slept = |open: &Open| open.attention == Attention::Name;
-            let anew = inner.is_mixed_with_its_own(now) || inner.open.as_ref().is_some_and(slept);
+            let anew = inner.begins_anew(now);
             // Whoever starts to talk does not want to be talked over.
             inner.hush();
             inner.refused = false;
@@ -1123,11 +1177,13 @@ pub fn key(app: &AppHandle, down: bool) {
                 .key_pressed
                 .take()
                 .is_some_and(|pressed| pressed.elapsed() < TAP);
-            match &inner.open {
-                Some(open) => open.microphone.release(),
-                // It came up before the microphone was open, so nothing was
-                // heard.
-                None => inner.key_speech = false,
+            if let Some(open) = &inner.open {
+                open.microphone.release(!was_tapped);
+            }
+            // Nobody says anything with a tap. If the key came up before the microphone was
+            // open, nothing was heard either.
+            if was_tapped || inner.open.is_none() {
+                inner.key_speech = false;
             }
         }
         inner.settle(app);
@@ -1449,11 +1505,7 @@ async fn understand_all(
             continue;
         };
         let held = said.utterance.was_held();
-        // The quiet that showed it was over is not part of it.
-        let last_sound = said
-            .ended
-            .checked_sub(said.utterance.pause())
-            .unwrap_or(said.ended);
+        let last_sound = said.last_sound();
         // With the talk key down, or after its name, the user is the one who speaks.
         let is_theirs = held || said.called;
         let own = !is_theirs && with(&app, |inner| inner.heard_itself(said.began, last_sound));
@@ -1552,7 +1604,9 @@ async fn understand(
     };
 
     let arrived = Instant::now();
-    if !held && with(app, |inner| inner.has_said(&transcript.text, said.began)) {
+    let is_own =
+        |inner: &mut Inner| inner.has_said(&transcript.text, said.began, said.last_sound());
+    if !held && with(app, is_own) {
         tracing::info!("dropped a sentence that Sky-Dev said itself");
         record(app, listener, transcript.usage, transcript.timing);
         return Outcome::Done;
@@ -1630,11 +1684,7 @@ async fn understand(
         "voice command"
     );
     if !matches!(action, Action::Ignore(Why::Nothing)) {
-        change(app, |inner| {
-            inner.view.heard = Some(transcript.text.trim().to_owned());
-            inner.view.said = None;
-            inner.view.note = None;
-        });
+        change(app, |inner| inner.shows_request(transcript.text.trim()));
     }
     let heard = Words {
         text,
@@ -1724,7 +1774,7 @@ async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Ins
             agent::need_help(app);
             Outcome::Done
         }
-        Action::DoIt => match agent::do_it(app).await {
+        Action::DoIt => match agent::do_it(app, true).await {
             Ok(()) => Outcome::Done,
             Err(error) => told(error.to_string()),
         },
@@ -1746,14 +1796,15 @@ async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Ins
         Action::Ignore(Why::Nothing) => Outcome::Done,
         Action::Ignore(Why::Elsewhere) => hint(format!(
             "The step is in another app, and Sky-Dev waits until you are back. To go on from here, say “{}” first, or hold {} while you speak.",
-            short_name(app),
+            wake::to_call(&short_name(app)),
             shortcut(app)
         )),
         Action::Ignore(Why::NeedsName) => {
             if let Some(how) = agent::how_to_answer(app) {
                 return hint(how.to_owned());
             }
-            hint(language.say_my_name(&short_name(app)))
+            // Some names only count with a "hey" in the letters of another language.
+            hint(language.say_my_name(&wake::to_call(&short_name(app))))
         }
     }
 }
@@ -1811,12 +1862,7 @@ pub fn show_answer(app: &AppHandle, text: &str, goes_on: bool) {
 
 /// Shows what somebody has typed, or answered aloud, like everything else that they say.
 pub fn show_request(app: &AppHandle, text: &str) {
-    change(app, |inner| {
-        inner.has_happened();
-        inner.view.heard = Some(text.to_owned());
-        inner.view.said = None;
-        inner.view.note = None;
-    });
+    change(app, |inner| inner.shows_request(text));
 }
 
 /// Says in writing that something about talking did not work, or how it does.
@@ -2234,13 +2280,28 @@ mod tests {
         ] {
             assert_eq!(inner.says_itself(word, now()), own, "{word}");
         }
+        // It says that once. The second time, it was somebody else.
+        assert!(!inner.says_itself("stop", now()));
+
+        // The next thing that it says has other words.
+        inner.ended_speaking();
+        inner.began_speaking(Duration::from_secs(9), true, "रुकिए। ठीक है।");
+        assert!(!inner.says_itself("stop", now()) && inner.says_itself("ठीक है", now()));
         // The word is told a moment after it was said.
         inner.ended_speaking();
+        assert!(inner.says_itself("रुकिए", now()));
+        assert!(!inner.says_itself("रुकिए", now() + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn only_whole_words_count_as_its_own() {
+        let mut inner = awake();
+        let now = Instant::now;
+        inner.began_speaking(Duration::ZERO, true, "Christopher Columbus was no king.");
+        assert!(!inner.says_itself("stop", now()));
+        // It may well be heard twice then.
+        inner.began_speaking(Duration::ZERO, true, "Nobody stopped him. Why stop?");
         assert!(inner.says_itself("stop", now()));
-        assert!(!inner.says_itself("stop", now() + Duration::from_secs(10)));
-        // The next thing that it says has other words.
-        inner.began_speaking(Duration::ZERO, true, "रुकिए। ठीक है।");
-        assert!(!inner.says_itself("stop", now()) && inner.says_itself("ठीक है", now()));
     }
 
     #[test]
@@ -2261,11 +2322,65 @@ mod tests {
             ("I do.", false),
             ("", false),
         ] {
-            assert_eq!(inner.has_said(heard, began), own, "{heard}");
+            let until = began + Duration::from_secs(2);
+            assert_eq!(inner.has_said(heard, began, until), own, "{heard}");
         }
         inner.ended_speaking();
+        let silent = Instant::now();
+        // The last of it is still in the room.
+        assert!(inner.has_said("Send it to Ana.", began, silent));
+        // Somebody has cut it short with its name, and picks one of the choices.
+        let until = silent + Duration::from_millis(1200);
+        assert!(!inner.has_said("Send it to Ana.", silent, until));
         // Somebody repeats it later.
-        assert!(!inner.has_said("Send it to Ana.", began + Duration::from_secs(20)));
+        let later = began + Duration::from_secs(20);
+        assert!(!inner.has_said("Send it to Ana.", later, later));
+    }
+
+    #[test]
+    fn what_was_said_to_others_does_not_count_for_the_talk_key() {
+        let now = at(2000);
+        let works = || Inner {
+            at_work: true,
+            hearing: Some(at(0)),
+            ..awake()
+        };
+        // A task runs, and somebody in the room is talking.
+        assert!(works().begins_anew(now));
+        // Without a task, that is for Sky-Dev.
+        let mut talks = works();
+        talks.at_work = false;
+        assert!(!talks.begins_anew(now));
+        // They have only just begun, before they had the key down.
+        let mut begins = works();
+        begins.hearing = Some(at(1800));
+        assert!(!begins.begins_anew(now));
+        // It may be the answer, or what they want after its name.
+        let mut asked = works();
+        asked.asked = Some((1, now));
+        assert!(!asked.begins_anew(now));
+        let mut called = works();
+        called.called = Some(now);
+        assert!(!called.begins_anew(now));
+        // Its own voice is in it.
+        let mut speaks = awake();
+        speaks.spoke.push_back(spoke(0, None));
+        assert!(speaks.begins_anew(at(500)));
+    }
+
+    #[test]
+    fn nobody_reads_an_answer_that_is_gone() {
+        let mut inner = awake();
+        inner.has_shown(3000);
+        inner.awake = false;
+        assert!(!inner.opens());
+        assert!(inner.is_quiet(Instant::now() + QUIET));
+        // While it stays open, there is still time for it, until they ask something else.
+        inner.has_shown(3000);
+        assert!(inner.opens());
+        assert!(!inner.is_quiet(Instant::now() + QUIET));
+        inner.shows_request("What time is it?");
+        assert!(inner.is_quiet(Instant::now() + QUIET));
     }
 
     #[test]

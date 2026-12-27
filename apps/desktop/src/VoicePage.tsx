@@ -16,7 +16,6 @@ import {
 } from "./ipc";
 import { Key } from "./Key";
 import { LANGUAGES } from "./language";
-import { callOf, shortName } from "./name";
 import { TalkShortcut } from "./TalkShortcut";
 import { bad, button, card, field, muted, quietButton, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
@@ -130,6 +129,19 @@ const EARS: { ear: Ear; name: string }[] = [
   { ear: "strict", name: "Only when I say it clearly" },
 ];
 
+/** What to do with the name, or how to choose one. */
+function aboutName(status: VoiceStatus | null) {
+  if (!status?.name) {
+    return "Choose a name that you do not say otherwise. With “Hey” before it, it is heard much more surely.";
+  }
+  const { name, shortName, call, hearsName } = status;
+  const closes = `Say “Bye ${shortName}” to close it.`;
+  // While the switch below is off, nobody listens for the name.
+  if (!hearsName) return closes;
+  const opens = `Say “${call}” to open it, in any app. ${closes}`;
+  return call === name ? opens : `${opens} “${name}” by itself works too, but not as surely.`;
+}
+
 function NameCard({ status, load }: CardProps) {
   const heading = useId();
   const about = useId();
@@ -142,8 +154,6 @@ function NameCard({ status, load }: CardProps) {
   const saved = status?.name ?? "";
   const text = typed ?? saved;
   const isChanged = typed !== null && typed.trim() !== saved;
-  const short = shortName(saved);
-  const call = callOf(saved);
 
   return (
     <section aria-labelledby={heading} className={card}>
@@ -190,10 +200,7 @@ function NameCard({ status, load }: CardProps) {
         </button>
       </form>
       <p id={about} className={`mt-2 ${muted}`}>
-        {saved === ""
-          ? "Choose a name that you do not say otherwise. With “Hey” before it, it is heard much more surely."
-          : `Say “${call}” to open it, in any app. Say “Bye ${short}” to close it.`}
-        {saved !== "" && call !== saved && ` “${saved}” by itself works too, but not as surely.`}
+        {aboutName(status)}
       </p>
       <OutcomeText outcome={isChanged && saving.outcome?.worked ? null : saving.outcome} />
 
@@ -248,7 +255,7 @@ function NameCard({ status, load }: CardProps) {
           {trying.busy ? "Listening…" : "Try it"}
         </button>
         <p role="status" className="font-medium">
-          {trying.busy && `Say “${call}” now.`}
+          {status && trying.busy && `Say “${status.call}” now.`}
         </p>
       </div>
       <div className="pl-7">
@@ -424,7 +431,7 @@ function TalkingCard({ status, load }: CardProps) {
         status={status}
         load={load}
         label="Show it in the corner while it sleeps"
-        about="Otherwise you open it by its name, with the talk shortcut or with its icon next to the clock."
+        about={`Otherwise you open it ${status?.hearsName ? "by its name, " : ""}with the talk shortcut or with its icon next to the clock.`}
       />
       <TalkShortcut status={status} load={load} />
     </section>

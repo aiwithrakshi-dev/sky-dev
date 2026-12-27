@@ -282,6 +282,25 @@ Part 'Esc twice stops a task that hangs' {
   Wait-Until 'The connection to the server is closed' { @(Read-Requests)[-1].kind -eq 'hung up' } 10 { @(Read-Requests)[-1].kind }
 }
 
+# It is no task yet. With the keyboard in another app, only the listener for Esc can end it.
+Part 'Esc twice ends what it is thinking about' {
+  $notepad = Open-Notepad
+  Ask 'Think forever about lunch'
+  Wait-Until 'The server was asked' { @(Read-Requests)[-1].kind -eq 'talk' } 10 { @(Read-Requests)[-1].kind }
+  Wait-ForAgent '*is thinking*'
+  $area = Get-Area $notepad.Text
+  Click-At ($area.X + 30) ($area.Y + 12)
+  Wait-Until 'Notepad has the keyboard' { (Get-Front) -eq $notepad.Window } 5 { "in front is $(Get-Title (Get-Front))" }
+  foreach ($press in 1..2) {
+    Send-Keys '{ESC}'
+    Start-Sleep -Milliseconds 200
+  }
+  Wait-Until 'The connection to the server is closed' { @(Read-Requests)[-1].kind -eq 'hung up' } 10 { @(Read-Requests)[-1].kind }
+  Wait-Until 'It does not think any more' { (Read-Agent) -notlike '*is thinking*' } 5 { Read-Agent }
+  Assert-Note $notepad '' 'Something was written'
+  Stop-Notepad
+}
+
 # Nobody turns speech into text yet. That is no reason not to pause.
 Part 'Using the mouse pauses it until a click on the agent' {
   Move-To 200 200
@@ -442,7 +461,7 @@ Part 'Work becomes a task, and its own voice is no request' {
 
   # It reads the question out. That comes back through the microphone, and must not be
   # taken for somebody else. It hears others again when it is done. A no comes by itself
-  # 30 seconds after the question, so there is not much time left.
+  # 30 seconds after that.
   Wait-ForLog 'spoke' $spoke 40
   Start-Sleep 2
   $question = @(Read-Log 'spoke')[-1]
@@ -687,6 +706,8 @@ Part 'No password into Sky-Dev' {
   Set-Choice Mode
   Ask 'Sign me in'
   Wait-ForCard 'Please enter your password.' 30
+  # It must not lie over the page where that belongs.
+  Wait-ForAgentIn 'the corner'
   if (Find-Named '*' $theCard 'Edit') { throw 'There is a line that a password could be typed into' }
   # Whoever asks for the line gets one that takes nothing.
   Choose-FromAgent 'Type…'

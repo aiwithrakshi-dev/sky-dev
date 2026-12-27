@@ -23,6 +23,7 @@ const IDLE: Task = {
   question: null,
   questionWaits: false,
   result: null,
+  isPast: false,
   marks: false,
 };
 const ASLEEP: Voice = {
@@ -47,7 +48,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   calls = [];
   calm = false;
-  status = { name: "Hey Jarvis", big: false, voice: ASLEEP, task: IDLE };
+  status = { name: "Jarvis", big: false, voice: ASLEEP, task: IDLE };
   mockWindows("orb");
   mockIPC(
     (command) => {
@@ -92,6 +93,15 @@ const pictures = async (ms: number) => {
   await wait(ms);
   return vi.mocked(drawOrb).mock.calls.length - before;
 };
+/** The same while the core tells again and again how loud somebody is. */
+const picturesWhile = async (event: "voice-level" | "speech-level", level: number) => {
+  let count = 0;
+  for (let told = 0; told < 20; told++) {
+    await tell(event, level);
+    count += await pictures(60);
+  }
+  return count;
+};
 const lastMoment = () => vi.mocked(drawOrb).mock.lastCall?.[1] as Moment;
 
 test("says what it does and what a click does", async () => {
@@ -107,6 +117,20 @@ test("says what it does and what a click does", async () => {
   expect(button().getAttribute("aria-label")).toBe("Jarvis is paused. Click to go on.");
   await tell("task", { ...IDLE, phase: "paused", continuesAlone: true });
   expect(button().getAttribute("aria-label")).toBe("Jarvis is paused. Click to keep it paused.");
+});
+
+test("a click holds a task and lets it go on, also if the microphone cannot be opened", async () => {
+  const problem = { text: "Sky-Dev found no microphone.", help: "retry" } as const;
+  status.voice = { ...LISTENING, state: "off", problem };
+  await open();
+  const says = () => button().getAttribute("aria-label");
+  expect(says()).toBe("Jarvis cannot listen. Click to try again.");
+  await tell("task", { ...IDLE, phase: "working" });
+  expect(says()).toBe("Jarvis is working. Click to pause it.");
+  await tell("task", { ...IDLE, phase: "paused" });
+  expect(says()).toBe("Jarvis is paused. Click to go on.");
+  await tell("task", { ...IDLE, phase: "ended" });
+  expect(says()).toBe("Jarvis cannot listen. Click to try again.");
 });
 
 test("two quick clicks are one, or the second would close it again", async () => {
@@ -132,6 +156,26 @@ test("draws nothing while nothing changes", async () => {
   expect(await pictures(5000)).toBe(0);
 });
 
+test("draws nothing for a loudness that changes nothing", async () => {
+  await open();
+  await tell("voice", LISTENING);
+  await wait(1000);
+  // The room is quiet.
+  expect(await picturesWhile("voice-level", 0.1)).toBe(0);
+  // Somebody talks, or it reads something out. These poses show neither.
+  const question = { id: 1, text: "Which Ana?", permission: null, theirs: null, budget: null };
+  for (const part of [
+    { phase: "yourTurn" },
+    { phase: "paused" },
+    { phase: "working", question },
+  ] as Partial<Task>[]) {
+    await tell("task", { ...IDLE, ...part });
+    await wait(1000);
+    expect(await picturesWhile("voice-level", 0.7), part.phase).toBe(0);
+    expect(await picturesWhile("speech-level", 0.7), part.phase).toBe(0);
+  }
+});
+
 test("draws about 30 pictures a second for slow motion, and none while it is hidden", async () => {
   await open();
   await tell("voice", { ...LISTENING, thinking: true });
@@ -153,7 +197,7 @@ test("grows and shrinks with its window, and the button with it", async () => {
   expect(lastMoment().place).toEqual({ middle: 36, radius: 28 });
   expect(button().className).toContain("size-14");
   // Somebody has given it another name since.
-  status.name = "Hey Veda";
+  status.name = "Veda";
   await tell("orb-size", { big: true, ms: 300 });
   await wait(100);
   expect(lastMoment().place.radius).toBeGreaterThan(28);
@@ -164,13 +208,18 @@ test("grows and shrinks with its window, and the button with it", async () => {
   expect(button().getAttribute("aria-label")).toContain("Veda");
 });
 
-test("moves with the loudness of the user", async () => {
+test("moves with the loudness of the user, and does not jump after a quiet while", async () => {
   status.voice = LISTENING;
   await open();
-  expect(lastMoment().look.bulge).toBe(0);
+  await wait(5000);
+  const bulge = () => lastMoment().look.bulge;
+  expect(bulge()).toBe(0);
   await tell("voice-level", 0.7);
+  await wait(20);
+  expect(bulge()).toBeGreaterThan(0);
+  expect(bulge()).toBeLessThan(0.15);
   await wait(200);
-  expect(lastMoment().look.bulge).toBeGreaterThan(0.15);
+  expect(bulge()).toBeGreaterThan(0.2);
 });
 
 test("with less motion it only changes from one picture to the next", async () => {
@@ -178,4 +227,7 @@ test("with less motion it only changes from one picture to the next", async () =
   await open();
   await tell("voice", { ...LISTENING, thinking: true });
   expect(await pictures(3000)).toBeLessThan(3);
+  await tell("voice", LISTENING);
+  await wait(1000);
+  expect(await picturesWhile("voice-level", 0.7)).toBe(0);
 });

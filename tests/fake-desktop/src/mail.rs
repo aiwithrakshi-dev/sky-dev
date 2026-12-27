@@ -546,6 +546,23 @@ impl Desktop for MailApp {
         }
     }
 
+    async fn focus(&self) -> Option<WindowContents> {
+        let mut state = self.state();
+        let OpenWindow { id, app, title } = state.window();
+        let field = state.controls().into_iter().find(|(name, ..)| {
+            // What is in this app is behind the other one.
+            state.elsewhere.is_none() && state.focused == Some(*name)
+        });
+        let field = field.map(|control| state.found(control));
+        Some(WindowContents {
+            window: id,
+            app,
+            title,
+            elements: state.ids.add(field),
+            secrets: Vec::new(),
+        })
+    }
+
     async fn behind_ours(&self) -> Option<OpenWindow> {
         Some(self.state().window())
     }

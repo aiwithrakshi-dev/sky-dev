@@ -21,7 +21,6 @@ import {
 } from "./ipc";
 import { codeOf } from "./language";
 import { Listening } from "./Listening";
-import { shortName } from "./name";
 import { isDeaf } from "./pose";
 import { Progress } from "./Progress";
 import { QuestionCard } from "./QuestionCard";
@@ -198,16 +197,21 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
   const running = isRunning(task);
   if (before.awake !== awake || before.running !== running) {
     setBefore({ awake, running });
-    // The line makes room for a task, and closing the agent closes it as well.
-    if ((running && !before.running) || (before.awake && !awake)) setIsAsked(false);
-    if (running && !before.running) setPutAway(false);
+    const begins = running && !before.running;
+    // The line makes room for a task, and closing the agent closes it as well. Whoever is
+    // typing keeps it, or the rest would go to the app. Their next letter holds the task.
+    if ((begins && text.trim() === "") || (before.awake && !awake)) setIsAsked(false);
+    if (begins) setPutAway(false);
     if (before.awake && !awake) {
       setSilenced(null);
       // What is finished has been seen. What is not stays.
       if (!running) setPutAway(true);
     }
   }
-  if (problem === null && silenced !== null) setSilenced(null);
+  // Each try begins without a problem, also one that fails a moment later. So it is over
+  // only when it hears them.
+  const hears = voice.state !== "off" && voice.state !== "starting";
+  if (hears && problem === null && silenced !== null) setSilenced(null);
 
   const isSetUp = setup.missing === null && setup.allowed;
   const isOpen = awake || isAsked;
@@ -353,14 +357,16 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
     // The card stands on the agent, so the newest is at the bottom. With very
     // large text, a small display may be too low for all of it. Then it scrolls,
     // from there on up. A scroll bar would flicker whenever the window grows,
-    // which is a moment after the page.
+    // which is a moment after the page. So only whoever is asked for the permission
+    // gets one, because they have to know that there is more. It lies in the room for
+    // the shadow, and the card stays as wide as it is.
     <main
       ref={page}
       tabIndex={-1}
-      className="flex h-screen flex-col-reverse overflow-y-auto text-sm outline-none [scrollbar-width:none]"
+      className={`flex h-screen flex-col-reverse overflow-x-hidden overflow-y-auto text-sm outline-none ${setup.allowed ? "[scrollbar-width:none]" : "[scrollbar-color:var(--color-neutral-500)_transparent] [scrollbar-width:thin]"}`}
     >
-      <h1 className="sr-only">{shortName(setup.name)}</h1>
-      <div ref={measure} className="flex shrink-0 flex-col px-3 pt-1 pb-3">
+      <h1 className="sr-only">{setup.name}</h1>
+      <div ref={measure} className="mr-[calc(100%-100vw)] flex shrink-0 flex-col px-3 pt-1 pb-3">
         {isOpen && setup.missing !== null && !running && (
           <section aria-labelledby="set-up" className={sheet}>
             <h2 id="set-up" className="font-medium">
@@ -394,6 +400,7 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
         {isListed && (
           <Progress
             task={task}
+            voice={voice}
             folded={running && task.mode === "guide" && !hasKeyboard && task.warning === null}
             onTouch={setIsRead}
             onPutAway={() => {

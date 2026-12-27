@@ -5,7 +5,7 @@
 | What | Who gets it |
 |---|---|
 | The sound of what you say | Whoever turns it into text: this computer, or the provider of your Transcriber model |
-| What you say or type, as text | The provider of your Planner model. If something is to be done, also the one of your Decider model |
+| What you say or type, as text | The provider of your Planner model. If something is to be done, also the one of your Decider model. If your words answer a question of Sky-Dev, that goes along, with what you had said before it |
 | Pictures of your screen | The provider of your Planner model, and only for a task |
 | The text of what Sky-Dev says aloud | ElevenLabs, if you use a voice of it. Otherwise nobody |
 | The sound in the room while Sky-Dev sleeps | Nobody. This computer looks for its name in it |
@@ -99,7 +99,9 @@ shown as dots.
 
 While a task runs, Sky-Dev also notices that you use the mouse or keyboard, so
 that it can pause or stop. It does not know or record which keys. It only learns whether
-one was Esc, or one of those that lead to another app, such as Alt and Tab together.
+one was Esc, or one of those that lead to another app, such as Alt and Tab together. While it
+thinks about something that you have asked for, or reads the answer out, it only waits for Esc
+like this.
 
 ## In a guide
 
@@ -170,7 +172,8 @@ counts, also in the same breath. Your system shows all the time that the microph
 **While it is open**, it takes everything for something that is said to it: also what people
 near you say, and what a video says. It cannot tell one voice from another. If a provider turns
 your speech into text, it gets all of that. You see that Sky-Dev is open, because the agent is
-large and in the middle. If answers are said aloud, two short notes tell you as well when it
+large and in the middle, unless that would cover something that it has marked for you. If
+answers are said aloud, two short notes tell you as well when it
 opens and closes. It closes with a click, and by itself after 30 seconds in which nobody
 speaks or uses its card. A long answer gets the time to read it on top of that. While you
 type, the card stays open for longer, but after 30 quiet seconds the microphone listens for the
@@ -207,7 +210,8 @@ and says so. That is a room full of sound, and no conversation.
 ## When it speaks
 
 If you asked aloud, Sky-Dev says its answers and questions aloud. People near you can hear it:
-an answer may contain what is on your screen. You can turn this off under Voice.
+an answer may contain what is on your screen. You can turn this off under Voice. While your
+computer is locked, it says nothing: what a task has found out then is only on its card.
 
 - **With the voice of your computer**, nothing is sent anywhere. It works without internet.
 - **With a voice of ElevenLabs**, ElevenLabs gets the text of everything that is said aloud:

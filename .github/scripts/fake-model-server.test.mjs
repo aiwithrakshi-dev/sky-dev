@@ -169,21 +169,26 @@ test("a guide shows the controls that the app has listed last", async (t) => {
   assert.equal((await server.notes())[0].kind, "guide");
 });
 
-test("one task is never answered, and that ends with the connection", async (t) => {
-  const server = await start(t);
-  const hangsUp = AbortSignal.timeout(300);
-  const body = JSON.stringify(task("Please never answer"));
-  await assert.rejects(server.post("chat/completions", { body, signal: hangsUp }), {
-    name: "TimeoutError",
+for (const [name, asked, kind] of [
+  ["one task", task("Please never answer"), "plan"],
+  ["one request", talk("The person says: Think forever about lunch"), "talk"],
+]) {
+  test(`${name} is never answered, and that ends with the connection`, async (t) => {
+    const server = await start(t);
+    const hangsUp = AbortSignal.timeout(300);
+    const body = JSON.stringify(asked);
+    await assert.rejects(server.post("chat/completions", { body, signal: hangsUp }), {
+      name: "TimeoutError",
+    });
+    for (let look = 0; look < 40 && (await server.notes()).length < 2; look += 1) {
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    assert.deepEqual(
+      (await server.notes()).map((noted) => noted.kind),
+      [kind, "hung up"],
+    );
   });
-  for (let look = 0; look < 40 && (await server.notes()).length < 2; look += 1) {
-    await new Promise((done) => setTimeout(done, 50));
-  }
-  assert.deepEqual(
-    (await server.notes()).map(({ kind }) => kind),
-    ["plan", "hung up"],
-  );
-});
+}
 
 test("every step is harmless, and none needs a word of caution", async (t) => {
   const server = await start(t);

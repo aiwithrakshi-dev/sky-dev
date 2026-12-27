@@ -44,13 +44,14 @@ export function TypeLine({ task, text, onText, onUse, busy, asked, onSend }: Pro
   const canSend = text.trim() !== "" && !busy && !isTheirs;
 
   // The line is there for typing into it. It takes the keyboard from nothing
-  // else in the card, unless the user has asked for it.
+  // else in the card, unless the user has asked for it. It is always in sight, and
+  // the card above it must not move for it.
   useEffect(() => {
-    if (asked > 0) box.current?.focus();
+    if (asked > 0) box.current?.focus({ preventScroll: true });
   }, [asked]);
   useEffect(() => {
     const focus = () => {
-      if (document.activeElement === document.body) box.current?.focus();
+      if (document.activeElement === document.body) box.current?.focus({ preventScroll: true });
     };
     focus();
     window.addEventListener("focus", focus);

@@ -20,7 +20,7 @@ use sky_providers::{
 use tokio::time::{self, sleep, timeout};
 
 use crate::{
-    Caution, Glance, Manner, Observation, Pace, Risk, Session, Target, Verdict,
+    Caution, Exchange, Glance, Manner, Observation, Pace, Risk, Session, Target, Verdict,
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
     gate::{
@@ -74,6 +74,12 @@ pub trait Desktop: Send + Sync {
         Err(PlatformError::NoWindow)
     }
 
+    /// The same for a place under the agent or its card, which let every click of a task
+    /// through.
+    async fn what_is_below_ours(&self, at: Point) -> Result<WindowContents, PlatformError> {
+        self.what_is_at(at).await
+    }
+
     /// Shows the user where a step happens, or would happen. One that is shown
     /// again takes its own place.
     async fn point_out(&self, report: &StepReport);
@@ -81,6 +87,12 @@ pub trait Desktop: Send + Sync {
     /// What has become of what is pointed out. What is drawn moves along.
     async fn glance(&self) -> Glance {
         Glance::default()
+    }
+
+    /// The window that keys would reach now, with nothing in it but the control that has
+    /// the keyboard. `None` if nobody can tell.
+    async fn focus(&self) -> Option<WindowContents> {
+        None
     }
 
     /// The window that the user worked in before they used one of Sky-Dev's
@@ -124,6 +136,12 @@ pub trait Person: Send + Sync {
     /// `perhaps` says that it may be no such thing, only a question about a
     /// password.
     async fn hand_over(&self, request: &str, perhaps: bool) -> HandedBack;
+
+    /// How long it takes until the user has heard a question, if it is read out to them.
+    /// Their time for an answer begins after that.
+    fn time_to_hear(&self, _step: &str, _reason: &'static str, _only_shows: bool) -> Duration {
+        Duration::ZERO
+    }
 
     /// Whether the task may go on spending money. Asked before each request to
     /// the Planner. Waits as long as the user takes to decide.
@@ -745,7 +763,7 @@ impl Agent {
         };
         let mut reach = self.reach();
         // What the user wants, including later changes.
-        let mut wishes = vec![task.to_owned()];
+        let mut wishes = vec![wish(&self.settings.manner.before, task)];
         let before = prompt::before(&self.settings.manner.before);
         let mut news: Vec<_> = before
             .into_iter()
@@ -781,8 +799,10 @@ impl Agent {
                 Err(error) => return Outcome::ScreenFailed(error),
             };
             if mem::take(&mut is_new) {
-                now.pointer = session.take_pointer().or(now.pointer);
-                news.extend(self.pointed_at(&now).await.map(Input::Text));
+                let when_said = session.take_pointer();
+                now.pointer = when_said.or(now.pointer);
+                let pointed_at = self.pointed_at(&now, when_said.is_some());
+                news.extend(pointed_at.await.map(Input::Text));
             }
             news.extend(describe_changes(&now, seen.as_ref()));
             // The same step again is only hopeless if it changed nothing: some
@@ -799,10 +819,14 @@ impl Agent {
                 return Outcome::TooManySteps(steps);
             }
             replies += 1;
-            let may_spend = tokio::select! {
-                biased;
-                () = session.until_instructed() => continue,
-                may_spend = self.person.may_spend() => may_spend,
+            let may_spend = {
+                // Whoever is away for lunch finds the task where they have left it.
+                let _held = session.hold_the_clock();
+                tokio::select! {
+                    biased;
+                    () = session.until_instructed() => continue,
+                    may_spend = self.person.may_spend() => may_spend,
+                }
             };
             if !may_spend {
                 return Outcome::BudgetSpent;
@@ -1168,13 +1192,19 @@ impl Agent {
     }
 
     /// Says what the user points at, so that a model knows what they mean by
-    /// "this" and "here".
-    async fn pointed_at(&self, screen: &Observation) -> Option<String> {
+    /// "this" and "here". `said` means that they were talking.
+    async fn pointed_at(&self, screen: &Observation, said: bool) -> Option<String> {
         if screen.one_window {
             return None;
         }
-        match self.desktop.what_is_at(screen.pointer?).await {
-            // They have just used the agent or its card, and the pointer is still there.
+        let at = screen.pointer?;
+        let mut there = self.desktop.what_is_at(at).await;
+        // Whoever has typed has just used the card, and the pointer is still there. But when
+        // it is called, the agent comes up over what they point at.
+        if said && there == Err(PlatformError::OwnWindow) {
+            there = self.desktop.what_is_below_ours(at).await;
+        }
+        match there {
             Err(PlatformError::OwnWindow) => None,
             there => screen.pointed_at(there.ok().as_ref()),
         }
@@ -1411,11 +1441,22 @@ impl Agent {
         // nothing about this spot.
         let is_around_it = |element: &Element, roles: &[&str]| roles.contains(&element.role);
         let tells = |element: &Element| !is_around_it(element, &["window", "document"]);
-        let Ok(there) = self.desktop.what_is_at(at).await else {
-            return Ok(Spot {
-                element: listed.element.filter(tells),
-                ..listed
-            });
+        let mut there = self.desktop.what_is_at(at).await;
+        if there == Err(PlatformError::OwnWindow) {
+            there = self.desktop.what_is_below_ours(at).await;
+        }
+        let there = match there {
+            Ok(there) => there,
+            // Nobody has seen what is there, so nobody may click it.
+            Err(PlatformError::OwnWindow) if matches!(self.mode, Mode::Control(_)) => {
+                return Err(PlatformError::OwnWindow.to_string());
+            }
+            Err(_) => {
+                return Ok(Spot {
+                    element: listed.element.filter(tells),
+                    ..listed
+                });
+            }
         };
         let same_window = screen
             .window
@@ -1446,7 +1487,7 @@ impl Agent {
             asked,
             ..
         } = check;
-        let aim = match self.aim(&step.action, screen, None).await {
+        let mut aim = match self.aim(&step.action, screen, None).await {
             Ok(aim) => aim,
             Err(problem) => return Taken::NotDone(Refusal::NoPlace(problem)),
         };
@@ -1482,7 +1523,7 @@ impl Agent {
             return Taken::NotDone(Refusal::NewWish);
         }
 
-        let (Some(hands), Some(movement)) = (reach.hands, aim.movement) else {
+        let (Some(hands), Some(movement)) = (reach.hands, aim.movement.take()) else {
             report.would_ask = match verdict {
                 Verdict::Ask(risk) => Some(risk.reason()),
                 _ => None,
@@ -1503,6 +1544,10 @@ impl Agent {
                 // They see which place it is about while they decide.
                 self.desktop.point_out(&report).await;
                 let refusal = match self.may(session, description, risk.reason(), false).await {
+                    // It is allowed for the place that the question has named.
+                    Permission::Yes if !self.still_reaches(screen, &aim, &movement).await => {
+                        Some(Refusal::TakenOver)
+                    }
                     Permission::Yes => None,
                     Permission::No => Some(Refusal::NotAllowed),
                     Permission::NewWish => Some(Refusal::NewWish),
@@ -1999,10 +2044,11 @@ impl Agent {
         reason: &'static str,
         only_shows: bool,
     ) -> Permission {
+        let time = self.settings.time_to_confirm;
         let confirmation = Confirmation {
+            time: time + self.person.time_to_hear(&step, reason, only_shows),
             step,
             reason,
-            time: self.settings.time_to_confirm,
             only_shows,
             can_be_said: !only_shows && Risk::of(reason).is_some_and(Risk::can_be_allowed_aloud),
         };
@@ -2018,6 +2064,42 @@ impl Agent {
             },
             () = session.until_it_has_run_for(confirmation.time) => Permission::No,
         }
+    }
+
+    /// Whether a step would still reach what it was judged by. A question can be open for a
+    /// long time, and the person may have gone to another window meanwhile, or to another
+    /// message in the same one. A click on a control finds that out by itself.
+    async fn still_reaches(&self, screen: &Observation, aim: &Aim, movement: &Move) -> bool {
+        // There it does not matter what is in front.
+        if screen.one_window {
+            return true;
+        }
+        let still = match movement {
+            Move::TypeText(_) | Move::PressKeys(_) => {
+                let judged = screen.window.as_ref();
+                let now = self.desktop.focus().await;
+                judged.zip(now.as_ref()).is_none_or(|(judged, now)| {
+                    let field = now.elements.iter().find(|control| control.focused);
+                    let same = |(then, now): (&Element, &Element)| is_the_same_field(then, now);
+                    judged.window == now.window && aim.focused.as_ref().zip(field).is_none_or(same)
+                })
+            }
+            Move::Click {
+                at, element: None, ..
+            }
+            | Move::Drag { from: at, .. } => {
+                let judged = aim.inside.as_ref().map(|window| window.id);
+                let now = self.desktop.what_is_at(*at).await.ok();
+                judged
+                    .zip(now)
+                    .is_none_or(|(judged, now)| judged == now.window)
+            }
+            _ => true,
+        };
+        if !still {
+            tracing::info!("what was allowed is no longer in front");
+        }
+        still
     }
 
     async fn show(&self, report: &StepReport) {
@@ -2059,6 +2141,33 @@ impl Agent {
             .tell(Event::DeciderUsed(decision.usage, decision.timing));
         Some(decision.answer)
     }
+}
+
+/// Whether what has the keyboard is still what was asked about. Pages build a field anew,
+/// so its name counts as well. Somebody may have added a word to what is in it, but
+/// another message is something else.
+fn is_the_same_field(then: &Element, now: &Element) -> bool {
+    let is_same = then.id == now.id || (then.role, &then.label) == (now.role, &now.label);
+    let text = |field: &Element| field.value.clone().unwrap_or_default();
+    let (then, now) = (text(then), text(now));
+    // Where Sky-Dev has cut it.
+    let (then, now) = (then.trim_end_matches('…'), now.trim_end_matches('…'));
+    is_same && (then.starts_with(now) || now.starts_with(then))
+}
+
+/// What the user wants, for whoever does not know what was said before. "Yes, please" says
+/// nothing by itself.
+fn wish(before: &[Exchange], task: &str) -> String {
+    let asked = before
+        .last()
+        .filter(|last| last.answered.trim_end().ends_with('?'));
+    asked.map_or_else(
+        || task.to_owned(),
+        |last| {
+            let answer = prompt::answered(last.answered.trim(), task);
+            format!("{}\n{answer}", last.said)
+        },
+    )
 }
 
 /// How many times in a row this step was planned, counting this one.
@@ -2204,13 +2313,14 @@ fn describe(action: &Action, aim: &Aim, app: &str) -> String {
         Action::PressKeys { keys, written } => {
             // What these do depends on what has the keyboard, and on what is in
             // it: a message, or a command.
-            let presses = matches!(keys.as_slice(), [Key::Enter] | [Key::Space]);
+            let enters = keys.contains(&Key::Enter);
+            let presses = enters || keys.as_slice() == [Key::Space];
             let Some(there) = aim.focused.as_ref().filter(|_| presses) else {
                 return format!("Press {written}{place}");
             };
             let control = name(Some(there));
             match &there.value {
-                Some(text) if keys.as_slice() == [Key::Enter] && starts_things(&aim.target()) => {
+                Some(text) if enters && starts_things(&aim.target()) => {
                     format!("Press {written} to start “{text}”{place}")
                 }
                 Some(text) => format!("Press {written} after “{text}” in {control}{place}"),

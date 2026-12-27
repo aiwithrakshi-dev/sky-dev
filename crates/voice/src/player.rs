@@ -277,6 +277,8 @@ impl Speakers {
         let device = cpal::default_host()
             .default_output_device()
             .ok_or(VoiceError::NoSpeakers)?;
+        // A Mac without one names one that does not exist.
+        device.id().map_err(|_| VoiceError::NoSpeakers)?;
         let supported = device
             .default_output_config()
             .map_err(|error| explain(&error))?;
