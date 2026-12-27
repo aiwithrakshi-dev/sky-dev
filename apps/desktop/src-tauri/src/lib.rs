@@ -13,9 +13,11 @@ mod platform;
 mod preferences;
 mod settings_window;
 mod tray;
+mod update;
 mod voice;
 
 use models::Models;
+pub use models::{FORGET_KEYS, forget_keys};
 use tauri::{App, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -38,6 +40,7 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .arg(preferences::AT_LOGIN)
@@ -50,6 +53,7 @@ pub fn run() -> tauri::Result<()> {
         .manage(agent::Current::default())
         .manage(agent::marks::Marks::default())
         .manage(voice::Voice::default())
+        .manage(update::Updates::default())
         .setup(|app| {
             start(app);
             Ok(())
@@ -114,6 +118,10 @@ pub fn run() -> tauri::Result<()> {
             preferences::set_mode,
             preferences::set_starts_at_login,
             preferences::starts_at_login,
+            update::check_for_update,
+            update::install_update,
+            update::put_off_update,
+            update::update_status,
             voice::commands::hold_talk_shortcut,
             voice::commands::listen,
             voice::commands::set_talk_shortcut,
@@ -190,10 +198,13 @@ fn start(app: &mut App) {
             // Before the bar shows, so that it knows how the user wants to
             // talk.
             voice::start(app.handle());
-            // Whoever has just signed in has not asked for anything yet.
-            if !std::env::args().any(|argument| argument == preferences::AT_LOGIN) {
+            // Whoever has just signed in has not asked for anything yet. Whoever
+            // has just updated waits for the app to come back.
+            let at_login = std::env::args().any(|argument| argument == preferences::AT_LOGIN);
+            if update::has_just_updated(app.handle()) || !at_login {
                 panel::show_main(app.handle());
             }
+            update::watch(app.handle());
         }
     }
 }

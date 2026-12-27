@@ -1,14 +1,15 @@
 //! The tray icon (menu bar on macOS) and its menu.
 
 use tauri::{
-    AppHandle,
+    AppHandle, Wry,
     image::Image,
-    menu::{MenuBuilder, MenuItem},
+    menu::{Menu, MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
 
-use crate::{agent, panel, settings_window};
+use crate::{agent, panel, settings_window, update};
 
+const ID: &str = "main";
 const IS_MACOS: bool = cfg!(target_os = "macos");
 
 // macOS recolours a black template image to suit the menu bar.
@@ -22,15 +23,18 @@ enum TrayCommand {
     OpenPanel,
     StopTask,
     ClearMarks,
+    /// Only there if there is a newer version.
+    Update,
     OpenSettings,
     Quit,
 }
 
 impl TrayCommand {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::OpenPanel,
         Self::StopTask,
         Self::ClearMarks,
+        Self::Update,
         Self::OpenSettings,
         Self::Quit,
     ];
@@ -40,6 +44,7 @@ impl TrayCommand {
             Self::OpenPanel => "open-panel",
             Self::StopTask => "stop-task",
             Self::ClearMarks => "clear-marks",
+            Self::Update => "update",
             Self::OpenSettings => "open-settings",
             Self::Quit => "quit",
         }
@@ -50,6 +55,7 @@ impl TrayCommand {
             Self::OpenPanel => "Ask Sky-Dev…",
             Self::StopTask => "Stop the task",
             Self::ClearMarks => "Clear marks",
+            Self::Update => "Update Sky-Dev…",
             Self::OpenSettings => "Settings…",
             Self::Quit => "Quit Sky-Dev",
         }
@@ -64,6 +70,7 @@ impl TrayCommand {
             Self::OpenPanel => panel::show(app),
             Self::StopTask => agent::stop(app),
             Self::ClearMarks => agent::marks::clear(app),
+            Self::Update => update::offer_now(app),
             Self::OpenSettings => settings_window::show(app),
             Self::Quit => app.exit(0),
         }
@@ -76,22 +83,10 @@ impl TrayCommand {
 ///
 /// Returns an error if the operating system refuses the icon or its menu.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    let item = |command: TrayCommand| {
-        MenuItem::with_id(app, command.id(), command.label(), true, None::<&str>)
-    };
-    let menu = MenuBuilder::new(app)
-        .item(&item(TrayCommand::OpenPanel)?)
-        .item(&item(TrayCommand::StopTask)?)
-        .item(&item(TrayCommand::ClearMarks)?)
-        .separator()
-        .item(&item(TrayCommand::OpenSettings)?)
-        .item(&item(TrayCommand::Quit)?)
-        .build()?;
-
-    TrayIconBuilder::with_id("main")
+    TrayIconBuilder::with_id(ID)
         .icon_templated(ICON)
         .tooltip("Sky-Dev")
-        .menu(&menu)
+        .menu(&menu(app, None)?)
         // A left click opens the menu on macOS and the panel on Windows,
         // which is what people expect on each.
         .show_menu_on_left_click(IS_MACOS)
@@ -103,6 +98,47 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_tray_icon_event(on_click)
         .build(app)?;
     Ok(())
+}
+
+/// Adds a newer version to the menu, or takes that line away again.
+pub fn offer(app: &AppHandle, version: Option<&str>) {
+    let Some(tray) = app.tray_by_id(ID) else {
+        return;
+    };
+    let changed = menu(app, version).and_then(|menu| tray.set_menu(Some(menu)));
+    if let Err(error) = changed {
+        tracing::warn!(%error, "could not change the menu of the tray icon");
+    }
+}
+
+/// Takes the icon away for a while, or puts it back.
+pub fn set_visible(app: &AppHandle, is_visible: bool) {
+    let Some(tray) = app.tray_by_id(ID) else {
+        return;
+    };
+    if let Err(error) = tray.set_visible(is_visible) {
+        tracing::warn!(%error, is_visible, "could not change the tray icon");
+    }
+}
+
+/// `update` is the newer version, if there is one.
+fn menu(app: &AppHandle, update: Option<&str>) -> tauri::Result<Menu<Wry>> {
+    let named = |command: TrayCommand, label: &str| {
+        MenuItem::with_id(app, command.id(), label, true, None::<&str>)
+    };
+    let item = |command: TrayCommand| named(command, command.label());
+    let mut menu = MenuBuilder::new(app)
+        .item(&item(TrayCommand::OpenPanel)?)
+        .item(&item(TrayCommand::StopTask)?)
+        .item(&item(TrayCommand::ClearMarks)?)
+        .separator();
+    if let Some(version) = update {
+        let label = format!("Update to {version}…");
+        menu = menu.item(&named(TrayCommand::Update, &label)?);
+    }
+    menu.item(&item(TrayCommand::OpenSettings)?)
+        .item(&item(TrayCommand::Quit)?)
+        .build()
 }
 
 fn on_click(tray: &TrayIcon, event: TrayIconEvent) {

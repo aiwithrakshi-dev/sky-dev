@@ -1,32 +1,23 @@
-import { useEffect, useState } from "react";
+import type { Ref } from "react";
 
+import { About } from "./About";
 import { Access } from "./Access";
-import { getAppInfo, openPanel, type AppInfo } from "./ipc";
+import { openPanel } from "./ipc";
 import { button } from "./ui";
+import { useChoices } from "./useChoices";
 import { VoiceSettings } from "./VoiceSettings";
 import { Working } from "./Working";
 
-const OS_NAMES: Record<string, string> = { macos: "macOS", windows: "Windows" };
+interface Props {
+  /** Opens the page with the licences. The keyboard comes back to it from there. */
+  licencesButton: Ref<HTMLButtonElement>;
+  onLicences: () => void;
+}
 
-type State = { status: "loading" } | { status: "ready"; info: AppInfo } | { status: "failed" };
-
-export function General() {
-  const [state, setState] = useState<State>({ status: "loading" });
-
-  useEffect(() => {
-    let current = true;
-    getAppInfo().then(
-      (info) => {
-        if (current) setState({ status: "ready", info });
-      },
-      () => {
-        if (current) setState({ status: "failed" });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, []);
+export function General({ licencesButton, onLicences }: Props) {
+  // All choices are saved together. With a copy in each part, one would take back
+  // what another has saved.
+  const { choices, outcome, save } = useChoices();
 
   return (
     <>
@@ -43,32 +34,14 @@ export function General() {
         Ask Sky-Dev
       </button>
       <Access />
-      <Working />
+      <Working choices={choices} outcome={outcome} save={save} />
       <VoiceSettings />
-      {state.status === "failed" && (
-        <p role="alert" className="mt-6 text-sm text-red-700 dark:text-red-400">
-          Sky-Dev could not read its version. Quit Sky-Dev from its icon next to the clock, then
-          open it again.
-        </p>
-      )}
-      {state.status === "ready" && (
-        <dl className="mt-6 divide-y divide-neutral-200 rounded-lg border border-neutral-200 text-sm dark:divide-neutral-700 dark:border-neutral-700">
-          <Row label="Version" value={state.info.version} />
-          <Row
-            label="System"
-            value={`${OS_NAMES[state.info.os] ?? state.info.os} (${state.info.arch})`}
-          />
-        </dl>
-      )}
+      <About
+        choices={choices}
+        save={save}
+        licencesButton={licencesButton}
+        onLicences={onLicences}
+      />
     </>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex justify-between px-4 py-3">
-      <dt className="text-neutral-600 dark:text-neutral-400">{label}</dt>
-      <dd>{value}</dd>
-    </div>
   );
 }

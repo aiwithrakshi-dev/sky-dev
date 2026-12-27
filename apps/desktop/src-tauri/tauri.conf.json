@@ -45,6 +45,8 @@
       "msi"
     ],
     "publisher": "MyDesignNexus",
+    "homepage": "https://github.com/aiwithrakshi-dev/sky-dev",
+    "license": "MIT",
     "copyright": "Copyright © 2026 MyDesignNexus",
     "category": "Productivity",
     "shortDescription": "Desktop voice-and-screen agent",
@@ -58,6 +60,20 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "entitlements": "Entitlements.plist"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/aiwithrakshi-dev/sky-dev/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
     }
   }
 }

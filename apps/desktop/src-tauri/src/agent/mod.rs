@@ -32,7 +32,7 @@ use crate::{
     models::{Choice, Models, ModelsError, Role, blocking},
     platform::System,
     preferences::{Choices, ModeName, Preferences},
-    settings_window, voice,
+    settings_window, update, voice,
 };
 use aside::KeepsAside;
 use desktop::{By, ScreenDesktop, SpokenDesktop};
@@ -456,6 +456,27 @@ pub fn is_running(app: &AppHandle) -> bool {
         .is_some_and(|task| !task.single)
 }
 
+/// Whether it does anything at all, even if it is only one step.
+pub fn is_at_work(app: &AppHandle) -> bool {
+    app.state::<Current>().task().is_some()
+}
+
+/// Fails if something else is running, or if a newer version of this app is about to
+/// take its place.
+fn begin(app: &AppHandle, task: &Task) -> Result<(), ModelsError> {
+    let current = app.state::<Current>();
+    current.begin(task)?;
+    // In this order, because the update looks for a task after it has announced
+    // itself. So one of the two always sees the other.
+    if update::is_installing(app) {
+        current.end();
+        return Err(ModelsError::Told(
+            "Sky-Dev is being updated. Ask again when it has opened again.".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Whether nothing but the user's consent is missing for a task.
 pub fn is_set_up(app: &AppHandle) -> bool {
     ready(&app.state::<Models>()).is_ok()
@@ -535,7 +556,7 @@ async fn start(app: &AppHandle, told: Told, mode: ModeName) -> Result<(), Models
     let task = Task::new(app, person, mode, false);
     task.used_panel();
     task.session.pointed_at(pointer);
-    app.state::<Current>().begin(&task)?;
+    begin(app, &task)?;
     view::update(app, |view| view.start(&text, mode));
     voice::task_started(app);
 
@@ -734,8 +755,8 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
     // Whoever says "scroll down" may still be moving the pointer to where it
     // should happen. That is not taking over. A click or a key is.
     task.used_panel();
+    begin(app, &task)?;
     let current = app.state::<Current>();
-    current.begin(&task)?;
     *current.last.lock().unwrap_or_else(PoisonError::into_inner) =
         Some((spoken.step.clone(), Instant::now()));
     // An answer that is still on the screen would be in the way.

@@ -2,6 +2,7 @@ target/
 node_modules/
 dist/
 apps/desktop/src-tauri/gen/schemas/
+apps/desktop/src/licences.txt
 *.tsbuildinfo
 *.log
 .env

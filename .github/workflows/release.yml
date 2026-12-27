@@ -1,0 +1,170 @@
+# Makes a new version of Sky-Dev for everybody: docs/RELEASING.md says how.
+#
+# A tag such as v1.2.3 builds and tests the installers, signs them, and writes a
+# draft of the release. Nobody sees that before the owner presses "Publish". From
+# then on, every copy of Sky-Dev finds the new version within a day.
+#
+# A pull request that changes any of this rehearses all of it, with a key that is
+# made for the rehearsal, and publishes nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/installers.yml
+      - .github/scripts/**
+
+permissions:
+  contents: read
+
+# A newer push replaces a rehearsal. A release is never interrupted.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # First what takes a second, so that nobody waits an hour for a wrong number.
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      IS_RELEASE: ${{ github.event_name == 'push' }}
+      HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      # Which of the secrets of a certificate are there.
+      WINDOWS: ${{ secrets.WINDOWS_CERTIFICATE != '' }} ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
+      MACOS: ${{ secrets.APPLE_CERTIFICATE != '' }} ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }} ${{ secrets.APPLE_ID != '' }} ${{ secrets.APPLE_PASSWORD != '' }} ${{ secrets.APPLE_TEAM_ID != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test .github/scripts/updates.test.mjs
+      - id: version
+        run: |
+          set -euo pipefail
+          version=$(node .github/scripts/updates.mjs version .)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          grep -qx "## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no part called \"## $version\""; exit 1; }
+          [ $IS_RELEASE = false ] && exit 0
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, and Cargo.toml says $version"; exit 1; }
+          [ $HAS_KEY = true ] || { echo "::error::There is no key for updates yet: see docs/RELEASING.md"; exit 1; }
+          jq --exit-status '.plugins.updater.pubkey != ""' apps/desktop/src-tauri/tauri.conf.json > /dev/null || {
+            echo "::error::The app does not know the public half of the key: see docs/RELEASING.md"; exit 1
+          }
+          for system in "Windows $WINDOWS" "macOS $MACOS"; do
+            case "$system" in *true*false* | *false*true*)
+              echo "::error::Only some of the secrets for ${system%% *} are there: see docs/RELEASING.md"; exit 1 ;;
+            esac
+          done
+
+  installers:
+    needs: version
+    uses: ./.github/workflows/installers.yml
+    with:
+      signed: ${{ github.event_name == 'push' }}
+    # Not the key for updates: only the job after this one needs it.
+    secrets:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+  updates:
+    needs: [version, installers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - working-directory: apps/desktop
+        run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installer-*
+          path: release
+          merge-multiple: true
+
+      # The updater of the app only takes what is signed with the key of the owner,
+      # and for this version.
+      - name: Sign the updates
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          key=
+          if [ $GITHUB_EVENT_NAME = pull_request ]; then
+            node .github/scripts/updates.mjs pretend rehearsal
+            TAURI_SIGNING_PRIVATE_KEY=$(cat rehearsal/test.key)
+            key=$(cat rehearsal/test.key.pub)
+          fi
+          for file in release/*.exe release/*.msi release/*.tar.gz; do
+            (cd apps/desktop && npx --no-install tauri signer sign --app-version "$VERSION" "../../$file" > /dev/null)
+          done
+          node .github/scripts/updates.mjs release release "$VERSION" ${key:+"$key"}
+          ls -l release
+          cat release/latest.json release/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.event_name == 'push' && 'release' || 'rehearsal' }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 5
+
+  # The only job that may write anything. So it runs nothing from the repository,
+  # and only for a tag.
+  draft:
+    if: github.event_name == 'push'
+    needs: [version, updates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      # Lets anybody check that a file was built here, from this source.
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release/*.exe
+            release/*.msi
+            release/*.dmg
+            release/*.tar.gz
+      - name: Write the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release list --repo "$GITHUB_REPOSITORY" --json tagName --jq '.[].tagName' | grep -qx "v$VERSION"; then
+            echo "::error::There is a release or a draft of v$VERSION already. Delete the draft, then run this job again"; exit 1
+          fi
+          jq --raw-output .notes release/latest.json > notes.md
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Sky-Dev $VERSION" --notes-file notes.md release/*
+          echo "The draft is ready: look at it, then press Publish: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

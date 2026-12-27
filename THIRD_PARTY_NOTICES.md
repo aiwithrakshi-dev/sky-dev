@@ -3,8 +3,10 @@
 No third-party source code has been copied into this repository.
 
 The packages Sky-Dev depends on are listed in `Cargo.lock` and
-`apps/desktop/package-lock.json`. Their licences will be collected here when
-the release build is set up (Phase 8).
+`apps/desktop/package-lock.json`. The licences of everything that is inside the
+installed app come with it: open the settings, then **General**, then
+**Open-source licences**. `apps/desktop/scripts/licences.mjs` puts them together
+for each build, and stops the build if it finds a licence that is not allowed.
 
 ## Speech to text on this computer
 

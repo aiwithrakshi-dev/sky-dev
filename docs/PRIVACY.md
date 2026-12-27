@@ -217,6 +217,19 @@ was and what kind of thing Sky-Dev did about it, and for a guide, that you went 
 another app and came back. It holds neither your screen nor what you typed or said, nor
 the names of windows, of apps or of your microphone. Logs are deleted after seven days.
 
+## Looking for new versions
+
+Once a day, Sky-Dev asks GitHub for the newest version. It downloads one small file that is
+the same for everybody. GitHub learns your internet address, as with every download, and that
+the updater of an app asks. The request says nothing about you, your version or your tasks.
+If you press **Update**, the installer is downloaded from the same place.
+
+It also asks one minute after a start, if it knew of a newer version before that is not
+installed yet. If GitHub does not answer, it tries again after an hour.
+
+Sky-Dev only does this after you have allowed it to use your computer. You can turn it off
+under General. Then it only looks when you press the button.
+
 There is no telemetry.
 
 This page changes with each phase, so that it always describes what the app really

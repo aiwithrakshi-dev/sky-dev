@@ -182,6 +182,21 @@ with **Speech on this computer**.
 | Press **Delete the history**, then **Delete**. Do it again while a task runs | Nothing is left, and the folder with pictures is gone. The task that runs does not come back into it |
 | Turn on starting at login, sign out and in again | Its icon is there, and no window opens |
 
+## New versions
+
+Only with a published release. The workflow *Release* updates an older version on Windows and
+on a Mac, and removes Sky-Dev on Windows while it runs. It does not test the bar, and not
+what a computer says about a new download.
+
+| Do | Then |
+|---|---|
+| Open the bar while there is a newer version | It offers it in one line. **Later** hides that for a day |
+| Press **Update** while a task runs | Sky-Dev asks you to wait until it has ended |
+| Press **Update** | It downloads, closes and opens again. Settings, keys and history are there |
+| Turn off the internet and press **Look for updates** | It says that it could not reach GitHub |
+| Remove Sky-Dev on Windows, with "Delete the application data" ticked | Nothing of it is in Credential Manager, and it does not start any more |
+| Download the installer with a browser on a PC and a Mac that have never seen it | Without a certificate, the system warns. With one, it opens and shows the publisher |
+
 ## Results
 
 Add a row for each run. Leave out nothing that failed.

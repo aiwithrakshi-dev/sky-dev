@@ -15,6 +15,7 @@ use super::{
 use crate::{
     models::{ModelsError, Role, blocking},
     preferences::{ModeName, Preferences},
+    update,
     voice::{self, VoiceView},
 };
 
@@ -37,6 +38,8 @@ pub struct PanelStatus {
     voice: VoiceView,
     /// The keys that are held down to talk.
     shortcut: String,
+    /// A newer version that the bar offers.
+    update: Option<String>,
     #[serde(flatten)]
     preferences: Preferences,
 }
@@ -45,6 +48,7 @@ pub struct PanelStatus {
 pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
     let task = view::read(&app, View::clone);
     let (voice, shortcut) = (voice::view(&app), voice::shortcut(&app));
+    let update = update::offered(&app);
     blocking(&app, move |models| {
         let (missing, receivers) = match ready(models) {
             Err(ModelsError::Told(missing)) => (Some(missing), Vec::new()),
@@ -68,6 +72,7 @@ pub async fn panel_status(app: AppHandle) -> Result<PanelStatus, ModelsError> {
             speech_here,
             voice,
             shortcut,
+            update,
             preferences: Preferences::load(models)?,
         })
     })

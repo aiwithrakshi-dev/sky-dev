@@ -22,6 +22,9 @@ pub use listener::Listener;
 /// The name next to the keys in Keychain Access and Credential Manager.
 const KEY_SERVICE: &str = "com.aiwithrakshi.Sky-Dev";
 const SETTING: &str = "models";
+/// Takes the keys out of the computer's password store, and does nothing else.
+/// For whoever removes Sky-Dev: they are not in its folders.
+pub const FORGET_KEYS: &str = "--forget-keys";
 /// Where the speech models are kept.
 const SPEECH_MODELS: &str = "speech-models";
 
@@ -170,6 +173,17 @@ impl Models {
 }
 
 /// These names are saved, so they must not change.
+/// See [`FORGET_KEYS`].
+///
+/// # Errors
+///
+/// Returns an error if the password store cannot be used.
+pub fn forget_keys() -> std::result::Result<(), StoreError> {
+    let keys = Keys::new(KEY_SERVICE);
+    let mut all = ProviderId::ALL.into_iter();
+    all.try_for_each(|provider| keys.remove(key_name(provider)))
+}
+
 const fn key_name(provider: ProviderId) -> &'static str {
     match provider {
         ProviderId::Anthropic => "anthropic",

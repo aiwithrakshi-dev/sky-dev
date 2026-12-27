@@ -92,6 +92,23 @@ the user wants that. Usage is linked to the task by its number. Before each requ
 Planner the loop asks `Person::may_spend`. If the money for today is used up, that is a
 question in the bar, and it waits. A yes allows the same amount once more for that day.
 
+## New versions
+
+`update.rs` in the app looks once a day and holds what it finds. `Status` is all that the
+pages know about it. The work itself does Tauri's updater, only from Rust: no page may call
+it. On Windows the installer closes the app, puts the new one in its place and opens it. On a
+Mac the app replaces itself and starts again. `latest.json` in a release names one file for
+each kind of computer. `.github/scripts/updates.mjs` writes it and checks every signature in
+it the way the app does.
+
+`release.yml` calls `installers.yml`, so what is published is what was tested. There, an
+older version with a key of its own is installed and is offered updates by a server on the
+same machine. It refuses what was not signed for that version, and becomes the new one. On
+Windows it also has to stay there if the system does not start the installer.
+
+A task and an update never run at the same time. Each announces itself first and then looks
+for the other, in `agent::begin` and in `update::download_and_install`.
+
 ## Running a task
 
 `Agent` in `sky-core` repeats: look, plan, check, act. It knows no operating

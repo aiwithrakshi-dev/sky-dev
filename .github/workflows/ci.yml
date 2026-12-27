@@ -48,6 +48,8 @@ jobs:
       - name: UI tests
         working-directory: apps/desktop
         run: npm test
+      - name: Tests of the scripts
+        run: node --test ".github/scripts/*.test.mjs" "apps/desktop/scripts/*.test.mjs"
       # Also type-checks. The Rust build embeds the result, so it comes first.
       - name: Build UI
         working-directory: apps/desktop

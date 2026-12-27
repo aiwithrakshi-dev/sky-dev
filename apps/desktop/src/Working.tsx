@@ -4,7 +4,7 @@ import { setStartsAtLogin, startsAtLogin, type Choices, type Pace } from "./ipc"
 import { NumberField } from "./NumberField";
 import { button, card, field, muted, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
-import { useChoices, type Save } from "./useChoices";
+import type { Save, useChoices } from "./useChoices";
 
 const PACES: { id: Pace; name: string; description: string }[] = [
   {
@@ -32,9 +32,8 @@ const NEARLY_FULL = 1500;
 const part = "mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-700";
 
 /** When Sky-Dev starts, how fast it works, what it always gets told and when it ends. */
-export function Working() {
+export function Working({ choices, outcome, save }: ReturnType<typeof useChoices>) {
   const heading = useId();
-  const { choices, outcome, save } = useChoices();
   return (
     <section aria-labelledby={heading} className={`${card} mt-6 text-sm`}>
       <h2 id={heading} className="font-medium">

@@ -9,6 +9,19 @@ export interface AppInfo {
   arch: string;
 }
 
+/** What is known about a newer version, mirroring update.rs. */
+export type Update =
+  /** This copy cannot update itself. */
+  | { state: "off" }
+  /** Nothing newer is known. It last looked then, in seconds since 1970. */
+  | { state: "none"; checked: number | null; refused: boolean }
+  | { state: "checking" }
+  /** The notes say what is new. They may be empty. */
+  | { state: "ready"; version: string; notes: string }
+  /** `null` if nobody knows how large it is. */
+  | { state: "downloading"; version: string; percent: number | null }
+  | { state: "installing"; version: string };
+
 export type Permission = "screenRecording" | "accessibility" | "microphone" | "inputMonitoring";
 
 export interface PermissionStatus {
@@ -174,6 +187,8 @@ export interface Choices {
   keepsPictures: boolean;
   /** For a day. `null` without a limit. */
   budgetCents: number | null;
+  /** Asks GitHub once a day whether there is a newer version. */
+  looksForUpdates: boolean;
 }
 
 /** One finished task, mirroring crates/store. */
@@ -303,6 +318,8 @@ export interface PanelStatus extends Preferences {
   voice: Voice;
   /** The keys that are held down to talk, as they are printed on a keyboard. */
   shortcut: string;
+  /** The newer version that the bar offers, if there is one. */
+  update: string | null;
 }
 
 /** Everything Sky-Dev draws on one display, in the units of its page. */
@@ -403,6 +420,14 @@ export const wipeHistory = () => invoke("wipe_history");
 export const openPictures = () => invoke("open_pictures");
 export const startsAtLogin = () => invoke<boolean>("starts_at_login");
 export const setStartsAtLogin = (starts: boolean) => invoke("set_starts_at_login", { starts });
+
+export const getUpdate = () => invoke<Update>("update_status");
+/** Rejects with a message for the user, and so does the next one. */
+export const checkForUpdate = () => invoke<Update>("check_for_update");
+/** Downloads it, installs it and opens the new version. Only ends if that fails. */
+export const installUpdate = () => invoke<null>("install_update");
+/** The bar does not offer this version again for a day. */
+export const putOffUpdate = () => invoke<null>("put_off_update");
 
 export const startListening = () => invoke("listen");
 /** Also puts away what the bar said about listening. */
