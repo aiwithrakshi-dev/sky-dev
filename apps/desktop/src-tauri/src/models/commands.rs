@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use sky_providers::{ModelInfo, PRICES_FROM, ProviderId};
-use sky_store::{TaskTotal, Totals};
+use sky_store::{TaskTotal, Totals, Week};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
@@ -47,6 +47,8 @@ struct ProviderStatus {
 #[serde(rename_all = "camelCase")]
 pub struct UsageSummary {
     today: Totals,
+    #[serde(flatten)]
+    week: Week,
     tasks: Vec<TaskTotal>,
     prices_from: &'static str,
 }
@@ -232,6 +234,7 @@ pub async fn usage(app: AppHandle) -> Result<UsageSummary> {
         }
         Ok(UsageSummary {
             today: models.database.usage_today()?,
+            week: models.database.usage_this_week()?,
             tasks,
             prices_from: PRICES_FROM,
         })

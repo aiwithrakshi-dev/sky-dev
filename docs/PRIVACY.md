@@ -143,7 +143,7 @@ see below.
 ## When it listens
 
 The one Allow covers the microphone. You can take that part back by itself in the settings,
-under General. Then Sky-Dev does not listen at all.
+under Modes & safety. Then Sky-Dev does not listen at all.
 
 | When | What it listens for | Who hears it |
 |---|---|---|
@@ -154,7 +154,7 @@ under General. Then Sky-Dev does not listen at all.
 | It speaks | Its name, and words such as "stop" | Only this computer |
 | You hold the talk shortcut | Everything that is said | This computer, or your Transcriber |
 
-Under Voice you can turn off the first (**Open when I say its name**) and the third (**Keep
+Under Name & voice you can turn off the first (**Open when I say its name**), and under Voice the third (**Keep
 listening while Sky-Dev works**). Saving its first name turns the first one on. As long as the
 third is on, everything that is said near you during a task is turned into text. What is not
 for Sky-Dev is shown on the card for a moment, and that is all. If you turn the third off, it
@@ -210,7 +210,7 @@ and says so. That is a room full of sound, and no conversation.
 ## When it speaks
 
 If you asked aloud, Sky-Dev says its answers and questions aloud. People near you can hear it:
-an answer may contain what is on your screen. You can turn this off under Voice. While your
+an answer may contain what is on your screen. You can turn this off under Name & voice. While your
 computer is locked, it says nothing: what a task has found out then is only on its card.
 
 - **With the voice of your computer**, nothing is sent anywhere. It works without internet.
@@ -284,7 +284,7 @@ and no picture. What may help goes to the same provider with what you ask later.
 codes and card numbers are not kept. You see all of it in Settings, under Memory, can take away
 each sentence, and can turn it off. Then nothing is learned, and nothing of it is sent.
 
-**Your voice**, if you teach it to Sky-Dev under Voice, is kept as a list of 256 numbers in the
+**Your voice**, if you teach it to Sky-Dev under Name & voice, is kept as a list of 256 numbers in the
 same file. The sentences that you read are not kept. Nobody can turn the numbers back into
 speech, but they say how you sound. They never leave this computer, and **Forget my voice**
 deletes them. What another voice says is then compared here and goes to nobody. Only while
@@ -324,7 +324,7 @@ It also asks one minute after a start, if it knew of a newer version before that
 installed yet. If GitHub does not answer, it tries again after an hour.
 
 Sky-Dev only does this after you have allowed it to use your computer. You can turn it off
-under General. Then it only looks when you press the button.
+under About. Then it only looks when you press the button.
 
 There is no telemetry.
 

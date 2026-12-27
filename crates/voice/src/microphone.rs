@@ -1,7 +1,10 @@
-//! The microphone the system has chosen, on a thread of its own.
+//! The microphone, on a thread of its own.
 
 use std::{
-    sync::mpsc::{self, Receiver, Sender, SyncSender},
+    sync::{
+        PoisonError, RwLock,
+        mpsc::{self, Receiver, Sender, SyncSender},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -51,8 +54,8 @@ enum Message {
 }
 
 impl Microphone {
-    /// Opens the microphone that is chosen in the system's sound settings, and
-    /// follows that choice when it changes. What is written to `echo` is left
+    /// Opens the microphone of [`choose_microphone`], or the one that is chosen in the
+    /// system's sound settings, and follows that choice when it changes. What is written to `echo` is left
     /// out of what it hears. Every word is listened to until
     /// [`attend`](Self::attend) says otherwise.
     ///
@@ -222,17 +225,58 @@ fn run(
     }
 }
 
+/// The one that the user wants, by its name. `None` for the one of the system.
+static CHOSEN: RwLock<Option<String>> = RwLock::new(None);
+
+/// Takes this microphone from the next opening on. While it is not plugged in, the one of
+/// the system is used.
+pub fn choose_microphone(name: Option<String>) {
+    *CHOSEN.write().unwrap_or_else(PoisonError::into_inner) = name;
+}
+
+/// The names of the microphones of this computer, each one once.
+#[must_use]
+pub fn microphones() -> Vec<String> {
+    let Ok(devices) = cpal::default_host().input_devices() else {
+        return Vec::new();
+    };
+    let mut names: Vec<_> = devices
+        .map(|device| name_of(&device))
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+fn name_of(device: &Device) -> String {
+    device
+        .description()
+        .map(|description| description.name().to_owned())
+        .unwrap_or_default()
+}
+
+/// The device to listen through now.
+fn wanted() -> Option<Device> {
+    let host = cpal::default_host();
+    let chosen = CHOSEN
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    chosen
+        .and_then(|chosen| {
+            let mut devices = host.input_devices().ok()?;
+            devices.find(|device| name_of(device) == chosen)
+        })
+        .or_else(|| host.default_input_device())
+}
+
 impl Input {
     fn open(messages: &Sender<Message>) -> Result<Self, VoiceError> {
-        let device = cpal::default_host()
-            .default_input_device()
-            .ok_or(VoiceError::NoMicrophone)?;
+        let device = wanted().ok_or(VoiceError::NoMicrophone)?;
         // A Mac without a microphone names one that does not exist.
         device.id().map_err(|_| VoiceError::NoMicrophone)?;
-        let name = device
-            .description()
-            .map(|description| description.name().to_owned())
-            .unwrap_or_default();
+        let name = name_of(&device);
         let supported = device
             .default_input_config()
             .map_err(|error| explain(&error))?;
@@ -271,10 +315,9 @@ impl Input {
         })
     }
 
-    /// Whether this is still the microphone that is chosen in the system.
+    /// Whether this is still the microphone that it should listen through.
     fn is_chosen(&self) -> bool {
-        let chosen = cpal::default_host().default_input_device();
-        chosen.is_none_or(|chosen| chosen == self.device)
+        wanted().is_none_or(|wanted| wanted == self.device)
     }
 }
 

@@ -37,6 +37,7 @@ const HELP: Record<Exclude<Trouble["help"], "agree">, string> = {
   retry: "Try again",
   settings: "Open Settings",
   voice: "Open Settings",
+  name: "Open Settings",
   microphone: "Open microphone settings",
 };
 
@@ -54,7 +55,8 @@ function Problem({ text, help, onPutAway }: ProblemProps) {
     try {
       if (help === "retry") await startListening();
       else if (help === "settings") await openSettings("Providers & models");
-      else if (help === "voice") await openSettings("Name & voice");
+      else if (help === "voice") await openSettings("Voice");
+      else if (help === "name") await openSettings("Name & voice");
       // Resolves to a message if the system's settings did not open.
       else setFailed(await requestPermission("microphone"));
     } catch {

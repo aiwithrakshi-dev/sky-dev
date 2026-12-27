@@ -299,11 +299,11 @@ To be safer, from a little to a lot:
 
 - Take a longer name that nobody says otherwise, with "Hey" before it.
 - When you leave your computer, lock it. Sky-Dev hears nobody then.
-- Under Voice, turn off **Open when I say its name**. It then opens only with a click or with
+- Under Name & voice, turn off **Open when I say its name**. It then opens only with a click or with
   the talk shortcut. After that it listens to everybody until it sleeps again.
 - There, also turn off **Keep listening while Sky-Dev works**. Then nobody in the room can
   steer a task, except when Sky-Dev asks something.
-- Under General, turn off **Sky-Dev may listen through my microphone**. You type then.
+- Under Modes & safety, turn off **Sky-Dev may listen through my microphone**. You type then.
 
 ### What else voice cannot do
 

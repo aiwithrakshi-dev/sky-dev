@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
 use sky_voice::{Echo, Heard, Microphone, Spotters, VoiceError};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use tokio::{sync::mpsc, time::timeout};
 
 use super::{CheckError, Item, Report};
-use crate::voice;
+use crate::{settings_window, voice};
 
 /// How long the check listens.
 const LISTEN: Duration = Duration::from_secs(3);
@@ -56,6 +56,51 @@ pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
         "Sky-Dev can hear this microphone. Nothing was recorded or sent.",
         "The microphone is on, but it gives no sound at all. Check that it is not muted, or choose another input device in your sound settings, then try again.",
     ))
+}
+
+/// How long the settings show how loud it is.
+const SHOW: Duration = Duration::from_secs(5);
+
+/// The names of the microphones that the user can choose from.
+#[tauri::command]
+pub async fn microphones() -> Vec<String> {
+    let names = tauri::async_runtime::spawn_blocking(sky_voice::microphones);
+    names.await.unwrap_or_default()
+}
+
+/// Shows for a while how loud it is. Nothing is kept, and nothing is sent.
+#[tauri::command]
+pub async fn hear_level(app: AppHandle) -> Result<(), String> {
+    voice::stop(&app);
+    if !voice::system_allows(&app, || true).await {
+        return Err(VoiceError::NotAllowed.to_string());
+    }
+    let (own, (send, mut events)) = (app.clone(), mpsc::unbounded_channel());
+    let microphone = tauri::async_runtime::spawn_blocking(move || {
+        Microphone::open(
+            Spotters::default(),
+            Echo::default(),
+            move |event| match event {
+                Heard::Level(level) => {
+                    let _ = own.emit_to(settings_window::LABEL, voice::LEVEL_IN_SETTINGS, level);
+                }
+                Heard::Failed(error) => {
+                    let _ = send.send(error);
+                }
+                _ => {}
+            },
+        )
+    })
+    .await
+    .map_err(|_| VoiceError::NoAnswer.to_string())?
+    .map_err(|error| error.to_string())?;
+    let failed = timeout(SHOW, events.recv()).await;
+    drop(microphone);
+    voice::listen_again(&app);
+    match failed {
+        Ok(Some(error)) => Err(error.to_string()),
+        _ => Ok(()),
+    }
 }
 
 fn describe(loudest: f32) -> String {

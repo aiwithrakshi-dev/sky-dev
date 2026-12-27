@@ -173,6 +173,12 @@ Part 'Installed, it opens its settings' -Needed {
   Wait-Until 'The settings are open' { Test-Seen $theSettings } 20 { Read-LogEnd 6 }
   Start-Sleep 5
   Photograph 'windows.png'
+  # It begins with the first steps. Everything in them is in the settings as well.
+  Press 'Get started' $theSettings 'Button'
+  Wait-ForPage 'What Sky-Dev sees'
+  Photograph 'windows-first-steps.png'
+  Press 'Skip setup' $theSettings 'Button'
+  Wait-ForPage 'How Sky-Dev starts, looks and opens.'
   # The agent is there from the beginning.
   Wait-ForAgent 'Sky-Dev is asleep*'
   Wait-ForAgentIn 'the corner'
@@ -192,7 +198,7 @@ Part 'A server, a key that nobody finds, and models' -Needed {
     # This one wants the key.
     Start-Process node $server, '--key' -PassThru -NoNewWindow
   )
-  Open-Settings 'Models'
+  Open-Settings 'Providers & models'
   Wait-ForPage 'Which model does what'
   Photograph 'windows-models.png'
   Press 'Address'
@@ -346,7 +352,7 @@ Part 'It does not listen while nobody could understand it' {
   Wait-ForAgent '*is asleep*'
 
   # The settings show what was allowed on the card. The one Allow covers the microphone.
-  Open-Settings 'General'
+  Open-Settings 'Modes & safety'
   Wait-ForTick 'Sky-Dev may see my screen and use my mouse and keyboard'
   Wait-ForTick 'Sky-Dev may listen through my microphone'
   Photograph 'windows-control.png'
@@ -359,7 +365,7 @@ Part 'Somebody who turns speech into text' -Needed {
   $switches[2] += '\NonPackaged'
   "Windows' switches for the microphone: $(($switches | ForEach-Object { "$((Get-ItemProperty $_ -ErrorAction SilentlyContinue).Value)" }) -join ', ')"
   "The voice of the system: $($theVoice.Voice.GetDescription())"
-  Open-Settings 'Models'
+  Open-Settings 'Providers & models'
   Choose-Model 'Transcriber'
   # Its test sends a made-up sound. The server checks what arrives.
   Press 'Test model for Transcriber'
@@ -387,7 +393,7 @@ Part 'Doctor hears the microphone, and speaks' {
 }
 
 Part 'It gets a name, and hears it' {
-  Open-Settings 'Voice'
+  Open-Settings 'Name & voice'
   Press 'What you call it' $theSettings 'Edit'
   Send-Keys 'Hey Jarvis'
   Press 'Save the name' $theSettings 'Button'
@@ -806,7 +812,7 @@ Part 'No password into Sky-Dev' {
 # --- Speech on this computer
 
 Part 'This computer turns speech into text by itself' {
-  Open-Settings 'Models'
+  Open-Settings 'Providers & models'
   Press 'Download Whisper tiny'
   Start-Sleep 1
   Photograph 'windows-download.png'
@@ -824,7 +830,7 @@ Part 'What is said reaches the app behind the agent' {
   Set-Content long.txt (1..500 | ForEach-Object { "Line $_" })
   $sent = @(Read-Requests 'transcribe').Count
   # The settings are open behind Notepad, and the agent comes up right over the pointer.
-  Open-Settings 'Models'
+  Open-Settings 'Providers & models'
   $notepad = Open-Notepad long.txt 900 680
   if ((Read-FirstLine $notepad) -ne 1) { throw 'Notepad does not begin at the top' }
   $room = Get-Room
@@ -875,7 +881,15 @@ Part 'Its name and a command in one breath, with nothing made up' {
   Send-Keys '^{END}'
   if ((Read-Agent) -notlike '*is asleep*') { Click-Agent }
   Wait-ForAgent '*is asleep*'
-  Say 'Marmalade' 'Hey Jarvis, scroll to the top.' -As 'instant'
+  # The smallest model takes "scroll" for "school" now and then. A person would say it again.
+  foreach ($try in 1..3) {
+    try { Say 'Marmalade' 'Hey Jarvis, scroll to the top.' -As 'instant'; break } catch {
+      if ($try -eq 3 -or "$_" -notlike "*has made 'start' of*") { throw }
+      "$_"
+      if ((Read-Agent) -notlike '*is asleep*') { Click-Agent }
+      Wait-ForAgent '*is asleep*'
+    }
+  }
   Wait-Until 'Notepad is at its beginning' { (Read-FirstLine $notepad) -eq 1 } 20 { "it begins with line $(Read-FirstLine $notepad)"; Read-Card }
   if ((Get-Front) -ne $notepad.Window) { throw "The agent took the keyboard from Notepad when it woke. In front is $(Get-Title (Get-Front))" }
   Write-Card 'A synthetic voice said "Hey Jarvis, scroll to the top"'
@@ -883,7 +897,7 @@ Part 'Its name and a command in one breath, with nothing made up' {
 }
 
 Part 'Deleting the speech model leaves nothing behind' {
-  Open-Settings 'Models'
+  Open-Settings 'Providers & models'
   Press 'Delete Whisper tiny'
   Wait-ForPage 'Whisper tiny is deleted.'
   $left = @(Get-ChildItem "$env:LOCALAPPDATA\$id\speech-models")

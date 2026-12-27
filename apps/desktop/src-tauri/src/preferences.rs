@@ -4,12 +4,12 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 use sky_core::{Caution, Language, Pace, is_a_bare_secret};
-use sky_platform::{Sight, app_known_as, app_name, set_sight};
-use tauri::{AppHandle, Manager};
+use sky_platform::{Sight, app_known_as, app_name, set_sight, set_speech_speed};
+use tauri::{AppHandle, Manager, Theme};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::{
-    agent,
+    agent, history,
     models::{Models, ModelsError, Result, blocking},
     platform::System,
     voice,
@@ -19,6 +19,12 @@ const SETTING: &str = "preferences";
 /// Sky-Dev was started by the system, and not by the user.
 pub const AT_LOGIN: &str = "--at-login";
 const LONGEST_INSTRUCTIONS: usize = 2000;
+/// Notes for single apps. The settings have as many.
+const MOST_NOTES: usize = 30;
+const LONGEST_APP: usize = 60;
+const LONGEST_NOTE: usize = 300;
+/// How long the history can be kept, in days.
+const DAYS: RangeInclusive<u32> = 1..=3650;
 const STEPS: RangeInclusive<u32> = 5..=200;
 const MINUTES: RangeInclusive<u32> = 1..=120;
 /// The longer side of a picture, in pixels.
@@ -48,6 +54,44 @@ pub struct KnownApp {
     pub name: String,
 }
 
+/// How light the windows of Sky-Dev are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Appearance {
+    /// As the rest of the computer.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeechSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl SpeechSpeed {
+    /// Compared to the usual speed of a voice.
+    fn factor(self) -> f32 {
+        match self {
+            Self::Slow => 0.8,
+            Self::Normal => 1.0,
+            Self::Fast => 1.2,
+        }
+    }
+}
+
+/// What Sky-Dev always does in one app, in the words of the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppNote {
+    pub app: String,
+    pub note: String,
+}
+
 /// What the user can set about the work itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -56,6 +100,8 @@ pub struct Choices {
     pub language: Language,
     /// What the user always wants, in their own words.
     pub instructions: String,
+    /// The same, but each only for one app.
+    pub app_notes: Vec<AppNote>,
     pub pace: Pace,
     pub most_steps: u32,
     pub most_minutes: u32,
@@ -66,6 +112,8 @@ pub struct Choices {
     /// Private mode: Sky-Dev sees nothing but this app.
     pub only_app: Option<KnownApp>,
     pub keeps_history: bool,
+    /// Older tasks go by themselves. `None` keeps them all.
+    pub history_days: Option<u32>,
     /// Learns from talks and tasks, and uses what it has learned.
     pub learns: bool,
     /// Keeps the pictures of each task, for finding mistakes.
@@ -74,6 +122,14 @@ pub struct Choices {
     pub budget_cents: Option<u64>,
     /// Asks GitHub once a day whether there is a newer version.
     pub looks_for_updates: bool,
+    pub appearance: Appearance,
+    /// The kingfisher flies in the card while it works.
+    pub shows_bird: bool,
+    /// The card stays after a task until the user puts it away.
+    pub keeps_card: bool,
+    pub speech_speed: SpeechSpeed,
+    /// The microphone that it listens through. `None` for the one of the system.
+    pub microphone: Option<String>,
 }
 
 impl Default for Choices {
@@ -81,6 +137,7 @@ impl Default for Choices {
         Self {
             language: Language::default(),
             instructions: String::new(),
+            app_notes: Vec::new(),
             pace: Pace::default(),
             most_steps: 40,
             most_minutes: 10,
@@ -88,10 +145,16 @@ impl Default for Choices {
             hidden_apps: Vec::new(),
             only_app: None,
             keeps_history: true,
+            history_days: None,
             learns: true,
             keeps_pictures: false,
             budget_cents: None,
             looks_for_updates: true,
+            appearance: Appearance::default(),
+            shows_bird: true,
+            keeps_card: false,
+            speech_speed: SpeechSpeed::default(),
+            microphone: None,
         }
     }
 }
@@ -106,6 +169,21 @@ impl Choices {
             ));
         }
         self.instructions = text.chars().take(LONGEST_INSTRUCTIONS).collect();
+        if self.app_notes.iter().any(|one| is_a_bare_secret(&one.note)) {
+            return Err(ModelsError::Told(
+                "This note looks like a password or a code. Take it out: notes are sent to your AI provider with every task.".to_owned(),
+            ));
+        }
+        self.app_notes = self
+            .app_notes
+            .iter()
+            .filter_map(AppNote::checked)
+            .take(MOST_NOTES)
+            .collect();
+        self.history_days = self
+            .history_days
+            .map(|days| days.clamp(*DAYS.start(), *DAYS.end()));
+        self.microphone = self.microphone.filter(|name| !name.trim().is_empty());
         self.most_steps = self.most_steps.clamp(*STEPS.start(), *STEPS.end());
         self.most_minutes = self.most_minutes.clamp(*MINUTES.start(), *MINUTES.end());
         let wanted = self.picture_size;
@@ -127,11 +205,53 @@ impl Choices {
         Ok(self)
     }
 
+    /// Everything that the user wants in every task, as it is told to the model.
+    pub fn standing(&self) -> String {
+        let notes = self
+            .app_notes
+            .iter()
+            .map(|AppNote { app, note }| format!("Only while you work in {app:?}: {note}"));
+        let all: Vec<_> = Some(self.instructions.clone())
+            .filter(|words| !words.is_empty())
+            .into_iter()
+            .chain(notes)
+            .collect();
+        all.join("\n")
+    }
+
+    /// Whatever of it holds at once, and not only from the next task on.
+    fn apply(&self, app: &AppHandle) {
+        set_sight(self.sight());
+        set_speech_speed(self.speech_speed.factor());
+        app.set_theme(match self.appearance {
+            Appearance::System => None,
+            Appearance::Dark => Some(Theme::Dark),
+            Appearance::Light => Some(Theme::Light),
+        });
+        voice::use_microphone(app, self.microphone.clone());
+        voice::set_language(app, self.language);
+    }
+
     fn sight(&self) -> Sight {
         Sight {
             hidden: self.hidden_apps.iter().map(|app| app.id.clone()).collect(),
             only: self.only_app.as_ref().map(|app| app.id.clone()),
         }
+    }
+}
+
+impl AppNote {
+    /// On one line, and `None` if something is missing.
+    fn checked(&self) -> Option<Self> {
+        let short = |text: &str, most: usize| -> String {
+            let words: Vec<_> = text.split_whitespace().collect();
+            words.join(" ").chars().take(most).collect()
+        };
+        let (app, note) = (
+            short(&self.app, LONGEST_APP),
+            short(&self.note, LONGEST_NOTE),
+        );
+        (!app.is_empty() && !note.is_empty()).then_some(Self { app, note })
     }
 }
 
@@ -291,37 +411,61 @@ pub async fn save_choices(app: AppHandle, choices: Choices) -> Result<Choices> {
     let choices = choices.checked()?;
     // Holds for the next look, also of a task that runs right now.
     set_sight(choices.sight());
-    let (saved, language) = (choices.clone(), choices.language);
+    let saved = choices.clone();
     blocking(&app, move |models| {
         Preferences {
             choices,
             ..Preferences::load(models)?
         }
-        .save(models)
+        .save(models)?;
+        history::forget_the_old(models);
+        Ok(())
     })
     .await?;
     // From the next word on.
-    voice::set_language(&app, language);
+    saved.apply(&app);
     Ok(saved)
 }
 
 /// Which apps Sky-Dev may see, from the start on, and in which language it talks. If
 /// nobody knows, it sees none.
 pub fn apply(app: &AppHandle) {
-    let sight = match Preferences::load(&app.state::<Models>()) {
+    let models = app.state::<Models>();
+    match Preferences::load(&models) {
         Ok(preferences) => {
-            voice::set_language(app, preferences.choices.language);
-            preferences.choices.sight()
+            preferences.choices.apply(app);
+            history::forget_the_old(&models);
         }
         Err(error) => {
             tracing::error!(%error, "could not read which apps are hidden");
-            Sight {
+            set_sight(Sight {
                 hidden: Vec::new(),
                 only: Some(String::new()),
-            }
+            });
         }
-    };
-    set_sight(sight);
+    }
+}
+
+/// Where it is kept that the first steps are done.
+const WELCOMED: &str = "welcomed";
+
+/// Whether the settings open as usual, and not with the first steps. Whoever has set up
+/// everything before there were any does not need them.
+#[tauri::command]
+pub async fn is_welcomed(app: AppHandle) -> Result<bool> {
+    let is_known = blocking(&app, |models| {
+        let is_done = models.database.setting(WELCOMED)?.unwrap_or(false);
+        Ok(is_done || Preferences::load(models)?.allowed)
+    });
+    Ok(is_known.await? || agent::is_set_up(&app))
+}
+
+#[tauri::command]
+pub async fn set_welcomed(app: AppHandle) -> Result<()> {
+    blocking(&app, |models| {
+        Ok(models.database.save_setting(WELCOMED, &true)?)
+    })
+    .await
 }
 
 /// The apps that have a window open, for the user to choose from.
@@ -362,7 +506,7 @@ fn not_changed(error: tauri_plugin_autostart::Error) -> ModelsError {
 mod tests {
     use sky_core::Caution;
 
-    use super::{Choices, KnownApp, ModeName, Preferences};
+    use super::{AppNote, Choices, KnownApp, ModeName, Preferences};
 
     #[test]
     fn nothing_is_allowed_by_default() {
@@ -385,7 +529,7 @@ mod tests {
         assert_eq!(preferences.choices, Choices::default());
         let saved = serde_json::to_string(&preferences).unwrap();
         assert!(saved.starts_with(
-            r#"{"allowed":true,"hears":false,"mode":"control","caution":"dangerous","language":"english","instructions":"","pace":"normal","mostSteps":40"#
+            r#"{"allowed":true,"hears":false,"mode":"control","caution":"dangerous","language":"english","instructions":"","appNotes":[],"pace":"normal","mostSteps":40"#
         ));
         assert_eq!(
             serde_json::from_str::<Preferences>(&saved).unwrap(),
@@ -421,6 +565,40 @@ mod tests {
 
         let secret = Choices {
             instructions: "Be brief.\nhunter2".to_owned(),
+            ..Choices::default()
+        };
+        assert!(secret.checked().is_err());
+    }
+
+    #[test]
+    fn a_note_counts_in_its_own_app() {
+        let note = |app: &str, note: &str| AppNote {
+            app: app.to_owned(),
+            note: note.to_owned(),
+        };
+        let choices = Choices {
+            instructions: "Be brief.".to_owned(),
+            app_notes: vec![
+                note(" Gmail ", "Show me the draft\nfirst."),
+                note("", "Nowhere"),
+                note("Word", " "),
+            ],
+            history_days: Some(0),
+            ..Choices::default()
+        };
+        let checked = choices.checked().unwrap();
+        assert_eq!(
+            checked.app_notes,
+            [note("Gmail", "Show me the draft first.")]
+        );
+        assert_eq!(checked.history_days, Some(1));
+        assert_eq!(
+            checked.standing(),
+            "Be brief.\nOnly while you work in \"Gmail\": Show me the draft first."
+        );
+        assert_eq!(Choices::default().standing(), "");
+        let secret = Choices {
+            app_notes: vec![note("Bank", "hunter2")],
             ..Choices::default()
         };
         assert!(secret.checked().is_err());

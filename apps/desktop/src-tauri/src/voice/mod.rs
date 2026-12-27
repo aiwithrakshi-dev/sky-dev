@@ -26,7 +26,9 @@ use serde::{Deserialize, Serialize};
 use sky_core::Language;
 use sky_platform::{Access, Permission, Point};
 use sky_providers::{CancellationToken, ProviderError, ProviderId, Timing, Usage};
-use sky_voice::{Attention, Earlier, Echo, Heard, Microphone, Pace, Utterance, VoiceError};
+use sky_voice::{
+    Attention, Earlier, Echo, Heard, Microphone, Pace, Utterance, VoiceError, choose_microphone,
+};
 use sky_wake::Voiceprint;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
@@ -40,11 +42,13 @@ use crate::{
     orb, panel,
     platform::System,
     preferences::Preferences,
+    settings_window,
 };
 use owner::Who;
 use wake::Ear;
 use words::{Action, Now, Why};
 
+pub use owner::LEVEL_EVENT as LEVEL_IN_SETTINGS;
 pub use shortcut::{resume as resume_shortcut, start, suspend as suspend_shortcut};
 pub use speak::{Line, player, say, time_to_hear};
 pub use words::{DO_IT, is_surely_work, mode_for};
@@ -236,10 +240,12 @@ enum Help {
     Retry,
     /// The user has not said yet that Sky-Dev may listen.
     Agree,
-    /// Something has to be fixed in the settings, under Models.
+    /// Something has to be fixed in the settings, under Providers & models.
     Settings,
     /// The same, under Voice.
     Voice,
+    /// The same, under Name & voice.
+    Name,
     /// The system keeps the microphone from Sky-Dev.
     Microphone,
 }
@@ -293,9 +299,9 @@ impl Problem {
                 | ProviderError::TimedOut
                 | ProviderError::Interrupted,
             ) => Help::Retry,
-            // Its key is under Voice, and everybody else's is under Models.
+            // Its key is under Name & voice, and everybody else's is under Providers & models.
             (Listener::Provider { choice, .. }, _) if choice.provider == ProviderId::ElevenLabs => {
-                Help::Voice
+                Help::Name
             }
             _ => Help::Settings,
         };
@@ -307,7 +313,7 @@ impl Problem {
         match self.help {
             Help::Retry => "failed",
             Help::Agree => "not agreed to",
-            Help::Settings | Help::Voice => "not set up",
+            Help::Settings | Help::Voice | Help::Name => "not set up",
             Help::Microphone => "not allowed by the system",
         }
     }
@@ -1127,6 +1133,21 @@ pub fn set_language(app: &AppHandle, language: Language) {
     }
 }
 
+/// Listens through this microphone from now on. `None` is the one of the system.
+pub fn use_microphone(app: &AppHandle, name: Option<String>) {
+    static BEFORE: Mutex<Option<String>> = Mutex::new(None);
+    let mut before = BEFORE.lock().unwrap_or_else(PoisonError::into_inner);
+    if *before == name {
+        return;
+    }
+    before.clone_from(&name);
+    choose_microphone(name);
+    // If it listens now, it opens again, with the other one.
+    if with(app, |inner| inner.open.is_some()) {
+        change(app, Inner::close);
+    }
+}
+
 /// Tries to listen once more.
 pub fn listen_again(app: &AppHandle) {
     change(app, |inner| {
@@ -1383,6 +1404,9 @@ async fn hear(
             Heard::Level(level) => {
                 // The next one comes in a moment.
                 let _ = app.emit_to(orb::LABEL, LEVEL_EVENT, level);
+                if with(&app, |inner| inner.teacher.is_some()) {
+                    let _ = app.emit_to(settings_window::LABEL, owner::LEVEL_EVENT, level);
+                }
                 true
             }
             Heard::Started => {

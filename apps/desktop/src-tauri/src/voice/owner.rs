@@ -37,6 +37,9 @@ const THEIRS: [(Duration, f32); 3] = [
 /// A command is no longer than this.
 const A_COMMAND: Duration = Duration::from_millis(2500);
 
+/// Tells the settings how loud it is while somebody reads aloud.
+pub const LEVEL_EVENT: &str = "microphone-level";
+
 static PEOPLE: OnceCell<Arc<People>> = OnceCell::const_new();
 /// The sentences that were read so far.
 static READ: Mutex<Vec<Voiceprint>> = Mutex::new(Vec::new());

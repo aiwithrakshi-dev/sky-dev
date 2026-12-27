@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use sky_core::Language;
+use sky_platform::speech_speed;
 use sky_providers::{
     CancellationToken, Client, ModelInfo, ProviderError, ProviderId, Transcriber, VoiceInfo,
 };
@@ -299,7 +300,14 @@ pub async fn save_voice(app: AppHandle, id: String) -> Result<String> {
     };
     let sentence = language.hello(&name);
     let spoken = client
-        .speak(&id, language.code(), &sentence, &mut take, &never)
+        .speak(
+            &id,
+            language.code(),
+            &sentence,
+            speech_speed(),
+            &mut take,
+            &never,
+        )
         .await
         .map_err(explain)?;
     speak::record(&app, spoken.model, spoken.usage.nanodollars(None));
@@ -335,7 +343,7 @@ pub async fn save_voice(app: AppHandle, id: String) -> Result<String> {
         (None, listener) => {
             let by = listener.map_or("nobody", |listener| listener.name_in_a_sentence());
             format!(
-                "It works. {speaks}. What you say is still turned into text by {by}. You can change that under Models."
+                "It works. {speaks}. What you say is still turned into text by {by}. You can change that under Providers & models."
             )
         }
     })

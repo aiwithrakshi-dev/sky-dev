@@ -51,6 +51,10 @@ const MIGRATIONS: &[&str] = &[
 ",
 ];
 
+/// The usage of tasks that are no longer in the history says nothing about them.
+const FORGET_WHAT_IT_WAS: &str = "UPDATE usage SET task = '', task_id = NULL
+    WHERE task_id IS NOT NULL AND task_id NOT IN (SELECT id FROM task)";
+
 /// Tasks in the history. The oldest make room for new ones.
 const MOST_TASKS: u32 = 500;
 
@@ -122,6 +126,36 @@ pub struct TaskTotal {
     #[serde(flatten)]
     pub totals: Totals,
 }
+
+/// What the last seven days have cost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Week {
+    pub week: Totals,
+    pub tasks_this_week: u32,
+    /// The most expensive one first.
+    pub by_provider: Vec<ProviderTotal>,
+    /// Seven of them, the oldest first.
+    pub days: Vec<Day>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProviderTotal {
+    pub provider: String,
+    pub tasks: u32,
+    #[serde(flatten)]
+    pub totals: Totals,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Day {
+    /// From 0 for Sunday on.
+    pub weekday: u8,
+    pub nanodollars: u64,
+}
+
+/// When the first of the last seven days began, in the user's own time zone.
+const A_WEEK_AGO: &str = "unixepoch('now', 'localtime', 'start of day', '-6 days', 'utc')";
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
@@ -230,6 +264,55 @@ impl Database {
         )?)
     }
 
+    /// The last seven days, today included.
+    pub fn usage_this_week(&self) -> Result<Week> {
+        let connection = self.connection();
+        let (totals, tasks) = connection.query_row(
+            &format!(
+                "SELECT {TOTALS}, count(DISTINCT task_id) FROM usage WHERE at >= {A_WEEK_AGO}"
+            ),
+            [],
+            |row| Ok((totals(row, 0)?, row.get(5)?)),
+        )?;
+        let mut query = connection.prepare(&format!(
+            "SELECT provider, count(DISTINCT task_id), {TOTALS} FROM usage
+             WHERE at >= {A_WEEK_AGO}
+             GROUP BY provider ORDER BY coalesce(sum(nanodollars), 0) DESC, count(*) DESC"
+        ))?;
+        let by_provider = query.query_map([], |row| {
+            Ok(ProviderTotal {
+                provider: row.get(0)?,
+                tasks: row.get(1)?,
+                totals: self::totals(row, 2)?,
+            })
+        })?;
+        let by_provider = by_provider.collect::<rusqlite::Result<_>>()?;
+        // A day without any usage is a day as well.
+        let mut query = connection.prepare(
+            "WITH RECURSIVE day (ago) AS (SELECT 6 UNION ALL SELECT ago - 1 FROM day WHERE ago > 0)
+             SELECT CAST(strftime('%w', 'now', 'localtime', printf('%+d days', -ago)) AS INTEGER),
+                    (SELECT coalesce(sum(nanodollars), 0) FROM usage
+                     WHERE at >= unixepoch('now', 'localtime', 'start of day',
+                                           printf('%+d days', -ago), 'utc')
+                       AND at < unixepoch('now', 'localtime', 'start of day',
+                                          printf('%+d days', 1 - ago), 'utc'))
+             FROM day ORDER BY ago DESC",
+        )?;
+        let days = query.query_map([], |row| {
+            Ok(Day {
+                weekday: row.get(0)?,
+                nanodollars: row.get::<_, i64>(1)?.unsigned_abs(),
+            })
+        })?;
+        let days = days.collect::<rusqlite::Result<_>>()?;
+        Ok(Week {
+            week: totals,
+            tasks_this_week: tasks,
+            by_provider,
+            days,
+        })
+    }
+
     /// The latest tasks, newest first.
     pub fn usage_by_task(&self, limit: u32) -> Result<Vec<TaskTotal>> {
         let connection = self.connection();
@@ -257,11 +340,7 @@ impl Database {
             [MOST_TASKS - 1],
         )?;
         // What it has cost stays, because the budget depends on it, but not what it was.
-        connection.execute(
-            "UPDATE usage SET task = '', task_id = NULL
-             WHERE task_id IS NOT NULL AND task_id NOT IN (SELECT id FROM task)",
-            [],
-        )?;
+        connection.execute(FORGET_WHAT_IT_WAS, [])?;
         connection.execute(
             "INSERT INTO task (request, mode) VALUES (?1, ?2)",
             [request, mode],
@@ -307,6 +386,26 @@ impl Database {
             Ok(PastTask { steps, ..task })
         })
         .collect()
+    }
+
+    /// Takes away the tasks that are older than this. What they have cost stays.
+    pub fn forget_tasks_before(&self, days: u32) -> Result<()> {
+        let mut connection = self.connection();
+        let change = connection.transaction()?;
+        change.execute(
+            "DELETE FROM task WHERE at < unixepoch('now', printf('%+d days', -?1))",
+            [days],
+        )?;
+        change.execute(FORGET_WHAT_IT_WAS, [])?;
+        change.commit()?;
+        Ok(())
+    }
+
+    /// A time as it is where the user is, such as "2026-12-27 21:05". Without one, this
+    /// moment.
+    pub fn local_time(&self, at: Option<i64>) -> Result<String> {
+        let time = "SELECT strftime('%Y-%m-%d %H:%M', coalesce(?1, unixepoch()), 'unixepoch', 'localtime')";
+        Ok(self.connection().query_row(time, [at], |row| row.get(0))?)
     }
 
     /// Takes away everything that says what the user has done. What it has cost
@@ -462,6 +561,68 @@ mod tests {
         assert_eq!(words.len(), 5, "{now}");
         assert!(words[0].ends_with("day,"), "{now}");
         assert!(words[3].starts_with("20"), "{now}");
+    }
+
+    #[test]
+    fn the_last_seven_days_are_added_up() {
+        let database = database();
+        let empty = database.usage_this_week().unwrap();
+        assert_eq!((empty.week, empty.tasks_this_week), (Totals::default(), 0));
+        assert_eq!(empty.days.len(), 7);
+        let task = database.begin_task("one", "control").unwrap();
+        let of_a_task = |nanodollars| UsageRecord {
+            task_id: Some(task),
+            ..record("one", Some(nanodollars))
+        };
+        let elsewhere = UsageRecord {
+            provider: "other".into(),
+            ..record("two", Some(9))
+        };
+        for record in [of_a_task(5), of_a_task(7), elsewhere, of_a_task(100)] {
+            database.add_usage(&record).unwrap();
+        }
+        database
+            .connection()
+            .execute("UPDATE usage SET at = at - 864000 WHERE id = 4", [])
+            .unwrap();
+        let week = database.usage_this_week().unwrap();
+        assert_eq!((week.week.nanodollars, week.tasks_this_week), (21, 1));
+        let providers: Vec<_> = week
+            .by_provider
+            .iter()
+            .map(|one| (one.provider.as_str(), one.tasks, one.totals.nanodollars))
+            .collect();
+        assert_eq!(providers, [("test", 1, 12), ("other", 0, 9)]);
+        assert_eq!(week.days.last().unwrap().nanodollars, 21);
+        // One day after the other.
+        for pair in week.days.windows(2) {
+            assert_eq!((pair[0].weekday + 1) % 7, pair[1].weekday);
+        }
+    }
+
+    #[test]
+    fn old_tasks_go_and_what_they_have_cost_stays() {
+        let database = database();
+        let old = database.begin_task("old", "control").unwrap();
+        database.begin_task("new", "control").unwrap();
+        let used = UsageRecord {
+            task_id: Some(old),
+            ..record("old", Some(5))
+        };
+        database.add_usage(&used).unwrap();
+        database
+            .connection()
+            .execute("UPDATE task SET at = at - 864000 WHERE id = ?1", [old])
+            .unwrap();
+        database.forget_tasks_before(30).unwrap();
+        assert_eq!(database.tasks().unwrap().len(), 2);
+        database.forget_tasks_before(7).unwrap();
+        let left: Vec<_> = database.tasks().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].request, "new");
+        assert_eq!(database.usage_by_task(10).unwrap()[0].task, "");
+        assert_eq!(database.usage_today().unwrap().nanodollars, 5);
+        assert_eq!(database.local_time(None).unwrap().len(), 16);
     }
 
     #[test]

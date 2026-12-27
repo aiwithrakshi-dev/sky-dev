@@ -278,7 +278,7 @@ export interface Voice {
   /** Why Sky-Dev does not listen, and what would help. */
   problem: {
     text: string;
-    help: "retry" | "agree" | "settings" | "voice" | "microphone";
+    help: "retry" | "agree" | "settings" | "voice" | "name" | "microphone";
   } | null;
 }
 

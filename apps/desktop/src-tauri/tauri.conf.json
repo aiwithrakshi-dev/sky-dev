@@ -15,8 +15,8 @@
       {
         "label": "settings",
         "title": "Sky-Dev Settings",
-        "width": 760,
-        "height": 560,
+        "width": 980,
+        "height": 680,
         "minWidth": 480,
         "minHeight": 360,
         "center": true,

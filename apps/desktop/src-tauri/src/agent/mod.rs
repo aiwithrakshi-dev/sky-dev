@@ -630,7 +630,7 @@ async fn start(
         patience: PATIENCE,
         caution: preferences.caution,
         pace: choices.pace,
-        instructions: choices.instructions.clone(),
+        instructions: choices.standing(),
         manner: talk::manner(app, &text).await,
         only_app: choices.only_app.as_ref().map(|app| app.name.clone()),
     };

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use sky_platform::{PlatformError, Result, SPEECH_RATE, Speech};
+use sky_platform::{PlatformError, Result, SPEECH_RATE, Speech, speech_speed};
 use windows::{
     Win32::{
         Foundation::{E_OUTOFMEMORY, WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -87,6 +87,11 @@ fn number_of(language: &str) -> Option<&'static str> {
         "kn" => Some(KANNADA),
         _ => None,
     }
+}
+
+/// Windows counts from -10, a third of the usual speed, to 10, three times of it.
+fn rate(speed: f32) -> i32 {
+    (10.0 * speed.log(3.0)).round() as i32
 }
 
 /// Why it says nothing in this language, and what to do about that.
@@ -221,6 +226,7 @@ impl Voice {
         // the call, which copies it.
         unsafe {
             voice.SetOutput(&output, false)?;
+            voice.SetRate(rate(speech_speed()))?;
             voice.Speak(PCWSTR(text.as_ptr()), flags as u32, None)?;
         }
         self.sound = Some(sound);

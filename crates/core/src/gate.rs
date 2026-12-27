@@ -183,7 +183,7 @@ impl Risk {
             Self::Overwrite => "this may replace a file or saved work",
             Self::Unclear => "it is not clear what this will do",
             Self::Unchecked => {
-                "the Decider model did not answer. Check it in the settings, under Models"
+                "the Decider model did not answer. Check it in the settings, under Providers & models"
             }
         }
     }

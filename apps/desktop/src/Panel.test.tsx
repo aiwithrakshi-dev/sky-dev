@@ -974,7 +974,7 @@ test("says why it cannot listen, and offers what helps", async () => {
   expect(calls).toContainEqual(["open_settings", { page: "Providers & models" }]);
   await hear({ problem: { text: "ElevenLabs does not accept the key.", help: "voice" } });
   press("Open Settings");
-  expect(calls).toContainEqual(["open_settings", { page: "Name & voice" }]);
+  expect(calls).toContainEqual(["open_settings", { page: "Voice" }]);
 
   const text = "The system keeps the microphone from Sky-Dev.";
   await hear({ problem: { text, help: "microphone" } });

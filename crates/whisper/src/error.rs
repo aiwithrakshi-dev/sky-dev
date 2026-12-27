@@ -14,14 +14,16 @@ pub enum WhisperError {
         "This computer's processor cannot run speech models, because it has no AVX2. Choose a Transcriber model from a provider instead."
     )]
     Processor,
-    #[error("The speech model is not on this computer. Download it in Settings, under Models.")]
+    #[error(
+        "The speech model is not on this computer. Download it in Settings, under Providers & models."
+    )]
     NotDownloaded,
     #[error(
-        "The speech model on this computer was damaged, so Sky-Dev deleted it. Download it again in Settings, under Models."
+        "The speech model on this computer was damaged, so Sky-Dev deleted it. Download it again in Settings, under Providers & models."
     )]
     Damaged,
     #[error(
-        "The speech model did not work. Try again. If it keeps failing, choose another one in Settings, under Models."
+        "The speech model did not work. Try again. If it keeps failing, choose another one in Settings, under Providers & models."
     )]
     Broken,
     #[error("Another speech model is being downloaded. Wait until it is done, or cancel it.")]

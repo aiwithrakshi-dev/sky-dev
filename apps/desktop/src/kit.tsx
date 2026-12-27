@@ -245,12 +245,13 @@ export function Segmented<T extends string>({
       {options.map(({ id, name: text, icon: Sign, tint, lang, also }) => (
         <label
           key={id}
-          className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-transparent px-3 text-xs font-medium text-soft hover:text-ink has-checked:border-line has-checked:bg-surface has-checked:text-ink has-disabled:cursor-default has-disabled:opacity-60 has-focus-visible:outline-2 has-focus-visible:outline-focus forced-colors:has-checked:outline-2"
+          className="relative flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-transparent px-3 text-xs font-medium text-soft hover:text-ink has-checked:border-line has-checked:bg-surface has-checked:text-ink has-disabled:cursor-default has-disabled:opacity-60 has-focus-visible:outline-2 has-focus-visible:outline-focus forced-colors:has-checked:outline-2"
         >
           <input
             type="radio"
             name={name}
-            className="sr-only"
+            // It lies over all of its label, so that every way of clicking finds it.
+            className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
             checked={value === id}
             disabled={disabled}
             onChange={() => {

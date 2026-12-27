@@ -2,7 +2,7 @@ import { Layers, KeyRound, Mic, Monitor, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { drawOrb, SIZE } from "./drawOrb";
-import { agree, getModelsStatus, type Language, type ModelsStatus } from "./ipc";
+import { agree, getModelsStatus, setRole, type Language, type ModelsStatus } from "./ipc";
 import { Key } from "./Key";
 import { Kingfisher } from "./Kingfisher";
 import { Key as Cap, Segmented, Tile, type Hue } from "./kit";
@@ -237,7 +237,13 @@ function Connect({ onNext }: StepProps) {
   const [status, setStatus] = useState<ModelsStatus | null>(null);
   const { outcome, run } = useAction();
   const refresh = useCallback(async () => {
-    setStatus(await getModelsStatus());
+    const found = await getModelsStatus();
+    const { planner, decider } = found.roles;
+    // Both jobs have to be given to somebody. One model can do both, to begin with.
+    if (planner && !decider) {
+      await setRole("decider", planner.provider, planner.model);
+      setStatus(await getModelsStatus());
+    } else setStatus(found);
     return null;
   }, []);
   useEffect(() => {
@@ -266,7 +272,7 @@ function Connect({ onNext }: StepProps) {
         <RolePicker
           job="planner"
           title="Which model plans"
-          description="It looks at the screen and plans each step, so it has to accept pictures and use tools."
+          description="It looks at the screen and plans each step, so it has to accept pictures and use tools. It also answers quick questions, until you give that job to a smaller model."
           choice={status?.roles.planner}
           providers={usable}
           refresh={refresh}
