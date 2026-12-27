@@ -1,20 +1,27 @@
 //! Mouse and keyboard input through SendInput.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
 
 use sky_platform::{INPUT_TAG, Input, Key, MouseButton, PlatformError, Point, Result};
 use windows::Win32::{
     Foundation::POINT,
+    System::SystemInformation::GetTickCount,
     UI::{
         Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
-            MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
-            MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-            MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MapVirtualKeyW, SendInput,
-            VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
-            VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
-            VK_SPACE, VK_TAB, VK_UP, VkKeyScanW,
+            GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
+            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO,
+            MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
+            MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+            MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
+            VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR,
+            VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VkKeyScanW,
         },
         WindowsAndMessaging::{
             GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
@@ -24,6 +31,11 @@ use windows::Win32::{
 };
 
 use crate::failed;
+
+/// When Sky-Dev itself last sent something, as Windows counts time.
+static LAST_SENT: AtomicU32 = AtomicU32::new(0);
+/// Windows counts it in steps of up to 16 ms.
+const SAME_MOMENT: u32 = 50;
 
 #[derive(Default)]
 pub struct SystemInput {
@@ -45,6 +57,28 @@ impl SystemInput {
 }
 
 impl Input for SystemInput {
+    fn idle_for(&self) -> Option<Duration> {
+        let mut last = LASTINPUTINFO {
+            cbSize: size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        // SAFETY: `last` outlives the call, and says how large it is.
+        if !unsafe { GetLastInputInfo(&raw mut last) }.as_bool() {
+            return None;
+        }
+        // The count begins anew after 49 days.
+        let after = last
+            .dwTime
+            .wrapping_sub(LAST_SENT.load(Ordering::Relaxed))
+            .wrapping_add(SAME_MOMENT);
+        if after <= 2 * SAME_MOMENT {
+            return None;
+        }
+        // SAFETY: takes no arguments.
+        let now = unsafe { GetTickCount() };
+        Some(Duration::from_millis(now.wrapping_sub(last.dwTime).into()))
+    }
+
     fn pointer(&self) -> Result<Point> {
         let mut position = POINT::default();
         // SAFETY: `position` outlives the call.
@@ -262,6 +296,8 @@ fn send(events: &[INPUT]) -> Result<()> {
     if events.is_empty() {
         return Ok(());
     }
+    // SAFETY: takes no arguments.
+    LAST_SENT.store(unsafe { GetTickCount() }, Ordering::Relaxed);
     // SAFETY: the size passed is the size of one event.
     let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
     if sent as usize == events.len() {

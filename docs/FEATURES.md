@@ -40,9 +40,9 @@ This is the main difference between the three products.
 | Starts acting before you finish speaking | S1, S2 | Not in the spec. We send when you stop speaking or let go of the key | 9 |
 | Live video of the screen, not single screenshots | S1 | F2 sends changed frames only. Provider chat APIs take images, not video | 1, 3 |
 | Click, type, scroll and move between apps | S1, S2 | F3, F4 Control | 4 |
-| Guides you through an app instead of acting | S1, S3 | F4 Guide | 6 |
-| Text, drawings and annotations over the screen | S1, S2 | F5 | 1, 6 |
-| Clear a drawing by asking or with a close button | S3 | F5 | 6 |
+| Guides you through an app instead of acting | S1, S3 | F4 Guide. Sky-Dev notices when you have done a step | 6 |
+| Text, drawings and annotations over the screen | S1, S2 | F5. Frames, circles, arrows and notes that follow what they point at | 1, 6 |
+| Clear a drawing by asking or with a close button | S3 | F5. Also in the bar and in the tray menu | 6 |
 | Restyle on-screen text by asking | S1 | Not in the spec | - |
 | Stop button, and Esc twice within one second | S1, S2 | F8 | 3 |
 | Moving the mouse or typing takes over | S1, S2 | F8 Takeover | 3 |

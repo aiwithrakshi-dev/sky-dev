@@ -185,7 +185,7 @@ export function VoiceSettings() {
           Say answers aloud when you ask by voice
           <span className={`block ${muted}`}>
             With your system’s voice, which sends nothing anywhere. People near you can hear it.
-            Questions are still answered in the bar.
+            Whether something is allowed, you still answer with a button.
           </span>
         </span>
       </label>

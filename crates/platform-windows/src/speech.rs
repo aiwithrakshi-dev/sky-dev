@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -23,8 +23,9 @@ use windows::{
 
 use crate::worker::Worker;
 
-/// The first words load the voice, which can take a moment.
-const TIME_TO_BEGIN: Duration = Duration::from_secs(10);
+/// The first words load the voice. On a busy computer that takes more than ten
+/// seconds.
+const TIME_TO_BEGIN: Duration = Duration::from_secs(30);
 const TIME_TO_ANSWER: Duration = Duration::from_secs(2);
 /// How long one look at the voice waits for it to finish. Stopping takes at
 /// most this long.
@@ -53,6 +54,18 @@ impl SystemVoice {
 
 impl Speech for SystemVoice {
     fn say(&self, text: &str, stop: &AtomicBool) -> Result<()> {
+        self.speak(text, stop).map_err(|error| match error {
+            // Which has nothing to do with the app in front.
+            PlatformError::TimedOut(_) => {
+                PlatformError::NoVoice("the system's voice took too long".to_owned())
+            }
+            error => error,
+        })
+    }
+}
+
+impl SystemVoice {
+    fn speak(&self, text: &str, stop: &AtomicBool) -> Result<()> {
         let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         if stop.load(Ordering::Relaxed) {
             return Ok(());
@@ -63,9 +76,19 @@ impl Speech for SystemVoice {
             .filter(|unit| *unit != 0)
             .chain([0])
             .collect();
-        self.worker.run(TIME_TO_BEGIN, move |voice| {
-            voice.begin(&text).map_err(no_voice)
-        })?;
+        let late = Arc::new(AtomicBool::new(false));
+        let is_late = Arc::clone(&late);
+        let begun = self.worker.run(TIME_TO_BEGIN, move |voice| {
+            voice.begin(&text).map_err(no_voice)?;
+            // By now nobody expects to hear it, and Sky-Dev would take it for
+            // somebody else.
+            if is_late.load(Ordering::Relaxed) {
+                voice.hush().map_err(no_voice)?;
+            }
+            Ok(())
+        });
+        late.store(begun.is_err(), Ordering::Relaxed);
+        begun?;
         loop {
             if stop.load(Ordering::Relaxed) {
                 return self

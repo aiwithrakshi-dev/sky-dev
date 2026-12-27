@@ -12,19 +12,21 @@ export function useAction() {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
-  /** The core rejects with a message for the user. */
+  /** The core rejects with a message for the user. Returns whether it worked. */
   const run = useCallback(async (action: () => Promise<string | null>) => {
     setBusy(true);
     setOutcome(null);
     try {
       const message = await action();
       if (message) setOutcome({ worked: true, message });
+      return true;
     } catch (error) {
       const message =
         typeof error === "string"
           ? error
-          : "Something went wrong. Quit Sky-Dev from its tray icon, then try again.";
+          : "Something went wrong. Quit Sky-Dev from its icon next to the clock, then try again.";
       setOutcome({ worked: false, message });
+      return false;
     } finally {
       setBusy(false);
     }

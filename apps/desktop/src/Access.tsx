@@ -16,13 +16,13 @@ const LEVELS: { id: Caution; name: string; description: string }[] = [
     id: "dangerous",
     name: "Before dangerous steps",
     description:
-      "Paying, deleting, sending, signing in, running a command and changing system settings.",
+      "Paying, deleting, sending, signing in, restarting, running a command, changing system settings, and when Sky-Dev is not sure what a step does.",
   },
   {
     id: "always",
     name: "Before every risky step",
     description:
-      "Also before closing an app or saving over a file, and whenever a step is unclear.",
+      "Also before closing something, saving over a file or opening a terminal, and before buttons such as OK, Yes or Continue.",
   },
   {
     id: "never",

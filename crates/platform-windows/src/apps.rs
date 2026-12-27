@@ -5,21 +5,29 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_platform::{Apps, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId};
+use sky_platform::{
+    Apps, MARKS_TITLE, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Rect, Result, WindowId,
+};
 use windows::{
     Win32::{
-        Foundation::{HWND, POINT},
-        System::Com::CoTaskMemFree,
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        System::{
+            Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
+            Threading::GetCurrentThreadId,
+        },
         UI::{
             Shell::{
-                BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
-                SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
-                ShellExecuteW,
+                BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem,
+                IVirtualDesktopManager, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN,
+                SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteW,
+                VirtualDesktopManager,
             },
             WindowsAndMessaging::{
-                GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
-                GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-                SetForegroundWindow, ShowWindow, WindowFromPoint,
+                CallNextHookEx, GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow,
+                GetGUIThreadInfo, GetWindowThreadProcessId, HCBT_ACTIVATE, HHOOK, HWND_TOPMOST,
+                IsIconic, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow,
+                SetWindowPos, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, WH_CBT,
             },
         },
     },
@@ -37,9 +45,12 @@ const RAISE_AGAIN: Duration = Duration::from_millis(50);
 /// A window that does not answer holds a step up no longer than this.
 const SETTLE_TIMEOUT: Duration = Duration::from_millis(100);
 const LOOK_AGAIN: Duration = Duration::from_millis(2);
+/// How long there may be no window in front while one comes after another.
+const BETWEEN_WINDOWS: Duration = Duration::from_millis(200);
+const FINDING_THE_DESKTOP: Duration = Duration::from_millis(500);
 
 pub struct SystemApps {
-    /// The Start menu needs COM.
+    /// The Start menu and the virtual desktops need COM.
     worker: Worker<()>,
 }
 
@@ -55,11 +66,7 @@ impl Apps for SystemApps {
     fn windows(&self) -> Result<Vec<OpenWindow>> {
         Ok(open_windows::of_others()?
             .into_iter()
-            .map(|window| OpenWindow {
-                id: open_windows::id(window),
-                app: process::name(process::id_of(window)).unwrap_or_default(),
-                title: open_windows::title(window),
-            })
+            .map(describe)
             .collect())
     }
 
@@ -67,20 +74,100 @@ impl Apps for SystemApps {
         Ok(process::id_of(front()) == std::process::id())
     }
 
-    fn ours_at(&self, point: Point) -> Result<Option<bool>> {
-        let point = POINT {
-            x: point.x.round() as i32,
-            y: point.y.round() as i32,
+    fn front(&self) -> Result<Option<OpenWindow>> {
+        let window = front();
+        let theirs = !window.is_invalid() && process::id_of(window) != std::process::id();
+        let window = if open_windows::is_desktop(window) {
+            open_windows::desktop()
+        } else {
+            window
         };
-        // SAFETY: neither takes a pointer, and an invalid window gives an
-        // invalid result.
-        let window = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
-        // The overlay lies over everything and lets clicks through. It says
-        // nothing about what is below it.
-        if window.is_invalid() || open_windows::title(window) == OVERLAY_TITLE {
-            return Ok(None);
+        Ok(theirs.then(|| describe(window)))
+    }
+
+    fn behind_ours(&self) -> Result<Option<OpenWindow>> {
+        open_windows::behind_ours().map(|window| Some(describe(window)))
+    }
+
+    fn ours_at(&self, point: Point) -> Result<Option<bool>> {
+        // The overlay lies over everything and lets clicks through. Should
+        // Windows name it all the same, that says nothing about what is below.
+        Ok(open_windows::at(point)
+            .filter(|(_, window)| open_windows::title(*window) != OVERLAY_TITLE)
+            .map(|(_, window)| process::id_of(window) == std::process::id()))
+    }
+
+    fn lift_drawings(&self) -> Result<()> {
+        // From back to front, because each one ends up above all the others.
+        for window in open_windows::shown()?.into_iter().rev() {
+            let ours = process::id_of(window) == std::process::id();
+            if !ours || ![OVERLAY_TITLE, MARKS_TITLE].contains(&&*open_windows::title(window)) {
+                continue;
+            }
+            // SAFETY: takes no pointers, and an invalid window makes it fail.
+            unsafe {
+                SetWindowPos(
+                    window,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    // The bar owns these windows, and stays where it is.
+                    SWP_ASYNCWINDOWPOS
+                        | SWP_NOACTIVATE
+                        | SWP_NOMOVE
+                        | SWP_NOOWNERZORDER
+                        | SWP_NOSIZE,
+                )
+            }
+            .map_err(failed("Drawing on the screen"))?;
         }
-        Ok(Some(process::id_of(window) == std::process::id()))
+        Ok(())
+    }
+
+    fn is_on_another_desktop(&self, window: WindowId) -> Result<bool> {
+        self.worker.run(FINDING_THE_DESKTOP, move |()| {
+            // SAFETY: COM is running on this thread.
+            let desktops: IVirtualDesktopManager =
+                unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }
+                    .map_err(failed("Finding the desktop of a window"))?;
+            let window = open_windows::handle(window);
+            // SAFETY: takes no pointers. Of a window that was closed or hidden,
+            // Windows does not know a desktop, and gives an error.
+            let is_here = unsafe { desktops.IsWindowOnCurrentVirtualDesktop(window) };
+            Ok(is_here.is_ok_and(|is_here| !is_here.as_bool()))
+        })
+    }
+
+    fn ours_is_next(&self) -> Result<bool> {
+        open_windows::ours_is_next()
+    }
+
+    fn front_hides_drawings(&self) -> Result<bool> {
+        Ok(open_windows::is_over_everything(front()))
+    }
+
+    fn front_area(&self) -> Result<Option<Rect>> {
+        Ok(open_windows::area(front()))
+    }
+
+    fn without_the_keyboard(&self, show: &mut dyn FnMut()) {
+        let stays = Stays::begin()
+            .inspect_err(|error| tracing::warn!(%error, "a window may take the keyboard"));
+        show();
+        drop(stays);
+    }
+
+    fn may_take_the_keyboard(&self) -> Result<()> {
+        input::nudge()
+    }
+
+    fn leave_ours(&self) -> Result<()> {
+        if nobody_is_in_front() || self.ours_in_front()? {
+            self.bring_to_front(open_windows::id(open_windows::behind_ours()?))?;
+        }
+        Ok(())
     }
 
     fn bring_to_front(&self, window: WindowId) -> Result<()> {
@@ -94,11 +181,16 @@ impl Apps for SystemApps {
             }
             small
         };
-        if front() == window && !restored {
+        // Windows may put another window behind the icons of the desktop.
+        let is_there = || {
+            let front = front();
+            front == window || open_windows::is_desktop(window) && open_windows::is_desktop(front)
+        };
+        if is_there() && !restored {
             return Ok(());
         }
         let start = Instant::now();
-        while front() != window {
+        while !is_there() {
             if start.elapsed() > RAISE_TIMEOUT {
                 return Err(PlatformError::system(RAISING, "Windows did not allow it"));
             }
@@ -111,7 +203,7 @@ impl Apps for SystemApps {
             }
             // It is usually in front at once.
             let asked = Instant::now();
-            while front() != window && asked.elapsed() < RAISE_AGAIN {
+            while !is_there() && asked.elapsed() < RAISE_AGAIN {
                 thread::sleep(LOOK_AGAIN);
             }
         }
@@ -155,6 +247,56 @@ impl Apps for SystemApps {
             }
         })
     }
+}
+
+/// While this exists, no window of this thread can come to the front. A program
+/// whose hot key was just pressed has the right to do that, and showing a window
+/// uses it.
+struct Stays(HHOOK);
+
+impl Stays {
+    fn begin() -> windows::core::Result<Self> {
+        unsafe extern "system" fn refuse(code: i32, what: WPARAM, more: LPARAM) -> LRESULT {
+            if u32::try_from(code) == Ok(HCBT_ACTIVATE) {
+                return LRESULT(1);
+            }
+            // SAFETY: passes on what Windows gave us.
+            unsafe { CallNextHookEx(None, code, what, more) }
+        }
+        // SAFETY: `refuse` has the right signature and lives as long as the
+        // program. It is only for this thread.
+        unsafe { SetWindowsHookExW(WH_CBT, Some(refuse), None, GetCurrentThreadId()) }.map(Self)
+    }
+}
+
+impl Drop for Stays {
+    fn drop(&mut self) {
+        // SAFETY: this type is the only owner of the hook.
+        if let Err(error) = unsafe { UnhookWindowsHookEx(self.0) } {
+            tracing::error!(%error, "Sky-Dev's windows can no longer take the keyboard");
+        }
+    }
+}
+
+fn describe(window: HWND) -> OpenWindow {
+    OpenWindow {
+        id: open_windows::id(window),
+        app: open_windows::app(window),
+        title: open_windows::title(window),
+    }
+}
+
+/// Whether Windows has left no window in front, so that whatever is typed is
+/// lost.
+fn nobody_is_in_front() -> bool {
+    let start = Instant::now();
+    while front().is_invalid() {
+        if start.elapsed() >= BETWEEN_WINDOWS {
+            return true;
+        }
+        thread::sleep(LOOK_AGAIN);
+    }
+    false
 }
 
 fn front() -> HWND {

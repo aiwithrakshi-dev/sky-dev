@@ -5,6 +5,7 @@ use sky_core::Caution;
 use tauri::AppHandle;
 
 use crate::{
+    agent,
     models::{Models, Result, blocking},
     voice,
 };
@@ -18,6 +19,8 @@ pub enum ModeName {
     /// Only shows what it would do.
     #[default]
     Preview,
+    /// Shows the user how to do it themselves, step by step.
+    Guide,
     /// Works in one window, without the pointer and keyboard.
     Background,
     /// Uses the mouse and keyboard.
@@ -71,6 +74,15 @@ impl Preferences {
         .save(models)
     }
 
+    /// The mode for this task and the ones after it.
+    pub fn choose(models: &Models, mode: ModeName) -> Result<()> {
+        Self {
+            mode,
+            ..Self::load(models)?
+        }
+        .save(models)
+    }
+
     /// Gives or takes back seeing the screen and acting on it.
     pub fn allow(models: &Models, allowed: bool) -> Result<()> {
         let before = Self::load(models)?;
@@ -100,6 +112,7 @@ pub async fn preferences(app: AppHandle) -> Result<Preferences> {
 pub async fn allow_control(app: AppHandle, allowed: bool) -> Result<()> {
     blocking(&app, move |models| Preferences::allow(models, allowed)).await?;
     if !allowed {
+        agent::stop(&app);
         voice::stop(&app);
     }
     Ok(())
@@ -125,18 +138,13 @@ pub async fn allow_microphone(app: AppHandle, allowed: bool) -> Result<()> {
 /// The bar's choice of how to work. A task that is spoken uses it, too.
 #[tauri::command]
 pub async fn set_mode(app: AppHandle, mode: ModeName) -> Result<()> {
-    blocking(&app, move |models| {
-        Preferences {
-            mode,
-            ..Preferences::load(models)?
-        }
-        .save(models)
-    })
-    .await
+    blocking(&app, move |models| Preferences::choose(models, mode)).await
 }
 
 #[tauri::command]
 pub async fn set_caution(app: AppHandle, caution: Caution) -> Result<()> {
+    // It holds for what is going on right now as well.
+    agent::set_caution(&app, caution);
     blocking(&app, move |models| {
         Preferences {
             caution,

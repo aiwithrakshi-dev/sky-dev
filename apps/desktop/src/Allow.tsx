@@ -18,7 +18,8 @@ interface Props {
 }
 
 const AFTERWARDS: Record<Caution, string> = {
-  dangerous: "After that it only asks before it pays, deletes or sends something.",
+  dangerous:
+    "After that it only asks before dangerous steps, such as paying, deleting or sending, and when it is not sure what a step does.",
   always: "After that it asks before every risky step.",
   never: "After that it does not ask again, not even before it pays or deletes something.",
 };

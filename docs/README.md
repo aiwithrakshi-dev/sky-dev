@@ -4,19 +4,66 @@ A desktop voice-and-screen agent for macOS and Windows, by MyDesignNexus. You
 say or type what you want. Sky-Dev looks at the screen, plans with a model you
 choose and pay for directly, and clicks and types for you.
 
-**Status: Phase 5.** Give Sky-Dev a task, typed or spoken, and it looks at your
-screen, plans each step with your own model, and works in one of three modes:
+**Status: Phase 6.** Give Sky-Dev a task, typed or spoken, and it looks at your
+screen, plans each step with your own model, and works in one of four modes:
 
 | Mode | What it does |
 |---|---|
-| Preview | Shows each step on the screen. Touches nothing |
-| Background | Works in one window. Your mouse and keyboard stay yours |
 | Control | Uses the mouse and keyboard |
+| Guide | Shows you how, one step at a time. You click and type yourself |
+| Background | Works in one window. Your mouse and keyboard stay yours |
+| Preview | Shows each step on the screen. Touches nothing |
 
 Sky-Dev opens as one small pill. The first time, it asks once whether it may use
 the computer. After that you type a task and press Play, or you say it. Pause
-holds it, and Stop or Esc twice ends it. It asks before dangerous steps, such as
-paying, deleting or sending.
+holds it, and Stop or Esc twice ends it. It also waits as soon as you use the mouse or
+type into the bar. It asks before dangerous steps, such as paying, deleting or sending,
+and when it is not sure what a step does.
+
+## Being shown how
+
+Choose **Guide** in the options, or just begin with "show me how", "how do I" or
+"what does this button do". Then Sky-Dev guides you for that one request, also when
+the bar is set to Control or Background.
+
+**If you ask about something**, Sky-Dev frames or circles it on the screen, writes a
+few words beside it, and gives the answer in the bar. The drawings go away with your
+next click or key in an app, or after two minutes. After a task in Background no click
+takes them away, because you were busy with something else: they stay for the two minutes,
+or until you press **Clear marks**.
+
+**If you ask how something is done**, it shows you one step after the other:
+
+1. It frames the place, and says what to do in the language you asked in. Below that
+   it always writes the exact step itself, such as: Click the button "Insert".
+2. You do it. Sky-Dev notices, and shows the next step. You can also press
+   **I did it**, or say "next".
+3. If you do something else, it waits a few seconds, looks again and goes on from
+   there. If you switch to another app, it waits until you come back, without looking.
+   **Go on here** tells it to go on where you are now.
+
+| In the bar | What it does |
+|---|---|
+| **I did it** | Goes on, if Sky-Dev did not notice |
+| **Go on here** | In the same place, while you are in another app: goes on there |
+| **Pause** and **Play** | While it is paused, Sky-Dev draws, notices and looks at nothing. It is quiet, and does not listen |
+| **Show again** | Draws the step anew and reads it out |
+| **I need help** | Has the step explained in another way |
+| **Do it for me** | Starts the same request in Control, with everything you have said about it since |
+| **Clear marks** | Takes the drawings off the screen. The guide goes on |
+
+Click the bar to see all of them: while you work in your app, it is only one line.
+You can ask a question at any time, typed or with the talk shortcut. A quick press of
+the talk shortcut puts the keyboard into the bar.
+
+In a guide, Sky-Dev never clicks or types. It ends after 40 steps, after an hour, or
+after ten minutes without any sign of you.
+
+"Clear marks" is also a small button at the bottom of the screen after an answer, a
+line in the tray menu, and something you can say.
+
+Sky-Dev does not notice everything. Scrolling with two fingers on a touchpad, for
+example, is not told to other programs in every app. **I did it** always works.
 
 ## Talking to it
 
@@ -38,7 +85,7 @@ Sky-Dev then listens at these times, and at no other:
 | When | What it listens for |
 |---|---|
 | The bar opens, or you press its microphone button | One request. After 20 seconds without speech it stops listening |
-| It works on a task | "stop", "pause" and "continue" |
+| It works on a task | "stop", "pause" and "continue". In a guide also "next", "again" and "help" |
 | You hold the talk shortcut, in any app | Whatever you say. During a task, that changes the task |
 
 The talk shortcut is Ctrl+Space until you change it in the settings. The first
@@ -61,6 +108,9 @@ They are in English, and have to be said by themselves:
 | "New tab", "close tab", "next tab", "previous tab" | The same |
 | "Refresh", "go back", "go forward", "zoom in", "zoom out" | The same |
 | "Close window" | It closes. Sky-Dev asks first if you chose to be asked before every risky step |
+| "Click here", "double-click", "right-click" | A click where the pointer is. Only while you hold the talk shortcut |
+| "Type see you at five" | Those words, where the keyboard is |
+| "Again" | The command before it, once more |
 | "Press Control C", "press Enter" | Those keys |
 | "Open Notepad", "switch to Calculator" | The app opens, or its window comes to the front |
 
@@ -70,15 +120,20 @@ They are in English, and have to be said by themselves:
 - They pass the same safety gate as every other step.
 - While a task runs they are not taken, because the task has the mouse.
 - They use the mouse and keyboard, also when the bar is set to Background. Set to
-  Preview, the bar only shows what would happen.
+  Preview or Guide, the bar only shows what would happen.
 - They never act on Sky-Dev's own windows.
+- "Again" repeats scrolling and changing tabs without the talk shortcut. Everything
+  else has to be repeated with it, within 20 seconds.
+- "Click" happens where the pointer was when you had said it. If you have moved it
+  further since then, nothing is clicked.
 - If there is no app or window of that name, the words become a request.
 
 ### Answers
 
 If you ask aloud, Sky-Dev answers aloud, with the voice of your system. It reads out
-the result of a task, and questions. You always answer a question in the bar, never
-by voice. What you type is answered on the screen only.
+the result of a task, and questions. Whether something is allowed, you always answer
+with a button in the bar. Any other question you can answer in the bar's own line, or
+with the talk shortcut held down. What you type is answered on the screen only.
 
 To make it quiet, press **Stop speaking** in the bar, press the talk shortcut, or
 hide the bar. To keep it quiet, turn answers off in the settings.
@@ -122,8 +177,8 @@ Sky-Dev cannot be compiled on that PC while it is on.
 - [ARCHITECTURE](ARCHITECTURE.md): how the code is laid out
 - [SECURITY](SECURITY.md) and [PRIVACY](PRIVACY.md)
 - [CONTRIBUTING](CONTRIBUTING.md): checks to run before a commit
-- [Ten everyday tasks](../tests/manual.md): how Control, Background and voice are
-  tested
+- [Ten everyday tasks](../tests/manual.md): how Control, Background, Guide and voice
+  are tested
 
 ## Licence
 

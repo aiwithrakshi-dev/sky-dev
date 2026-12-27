@@ -8,10 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_core::{Access, BackgroundHands, ControlHands, HandedOver, Hands, Move, Session};
+use sky_core::{
+    Access, BackgroundHands, ControlHands, HandedOver, Hands, Move, Secrets, Session,
+    look_at_window,
+};
 use sky_fake_desktop::FakeComputer;
-use sky_platform::{Element, Key, MouseButton, PlatformError, WindowId};
-use tokio::time::sleep;
+use sky_platform::{Element, Key, MouseButton, PlatformError, Point, Rect, WindowId};
+use tokio::time::{sleep, timeout};
 
 struct Test {
     computer: FakeComputer,
@@ -78,6 +81,42 @@ async fn clicks_follow_a_control_that_moved() {
 }
 
 #[tokio::test]
+async fn a_long_text_is_clicked_where_it_can_be_seen() {
+    // The model saw a letter that is higher than the display.
+    let whole = Rect::new(100.0, -500.0, 700.0, 1600.0);
+    let in_view = Rect::new(100.0, 200.0, 700.0, 160.0);
+    let test = Test::new();
+    let clicks = async |at: Point, in_sight: Option<Point>| {
+        let mut element = test.element(1);
+        element.bounds = whole;
+        {
+            let mut state = test.computer.state();
+            state.controls[1].bounds = in_view;
+            state.in_sight = in_sight;
+            state.input.clear();
+        }
+        let step = Move::Click {
+            at,
+            element: Some(element),
+            button: MouseButton::Left,
+            count: 1,
+        };
+        test.control().act(&step).await.unwrap();
+        test.input()[0].clone()
+    };
+    let middle = whole.center();
+    assert_eq!(clicks(middle, None).await, "move 450,280");
+    // Something lies over its middle.
+    let above = Some(Point::new(450.0, 224.0));
+    assert_eq!(clicks(middle, above).await, "move 450,224");
+    // The model has named the place itself.
+    let chosen = Point::new(300.0, 250.0);
+    assert_eq!(clicks(chosen, above).await, "move 300,250");
+    let out_of_view = Point::new(300.0, 900.0);
+    assert_eq!(clicks(out_of_view, None).await, "move 450,280");
+}
+
+#[tokio::test]
 async fn nothing_is_clicked_if_the_control_became_something_else() {
     type Change = fn(&mut Element);
     let changes: [(Change, PlatformError); 4] = [
@@ -106,6 +145,49 @@ async fn nothing_is_clicked_if_the_control_became_something_else() {
         assert_eq!(background.act(&step).await, Err(expected));
         assert!(test.done().is_empty());
     }
+}
+
+#[tokio::test]
+async fn nothing_is_clicked_where_a_control_was_scrolled_away() {
+    let test = Test::new();
+    let step = click(&test.element(0));
+    test.computer.state().controls[0].bounds.height = 0.0;
+    let gone = Err(PlatformError::ControlGone);
+    assert_eq!(test.control().act(&step).await, gone);
+    assert!(test.input().is_empty());
+    // Without the mouse it does not have to be in sight.
+    let background = BackgroundHands::new(test.access.clone());
+    assert_eq!(background.act(&step).await, Ok(()));
+}
+
+/// The gate has judged the control, and nobody has judged what lies over it.
+#[tokio::test]
+async fn nothing_is_clicked_through_what_lies_over_a_control() {
+    let test = Test::new();
+    let step = click(&test.element(0));
+    let there = |role, label| Some(FakeComputer::control(9, role, label));
+    for (role, label) in [("button", "Delete draft"), ("text", "Ana Ruiz")] {
+        test.computer.state().on_top = there(role, label);
+        let clicked = test.control().act(&step).await;
+        assert_eq!(clicked, Err(PlatformError::Covered), "{role} {label}");
+        assert!(test.input().is_empty(), "{role} {label}");
+    }
+    // It is only on its way out, such as the window that was in front.
+    let (computer, hands) = (test.computer.clone(), test.control());
+    let act = {
+        let step = step.clone();
+        tokio::spawn(async move { hands.act(&step).await })
+    };
+    sleep(Duration::from_millis(100)).await;
+    computer.state().on_top = None;
+    assert_eq!(act.await.unwrap(), Ok(()));
+    let clicks = ["move 140,110", "click Left 1"];
+    assert_eq!(test.input(), clicks);
+    // Pages draw a box of their own over the real one, with its name beside it.
+    test.computer.state().on_top = there("text", "Send");
+    test.computer.state().input.clear();
+    assert_eq!(test.control().act(&step).await, Ok(()));
+    assert_eq!(test.input(), clicks);
 }
 
 #[tokio::test]
@@ -215,6 +297,17 @@ async fn apps_and_windows_are_found_by_name() {
 }
 
 #[tokio::test]
+async fn an_app_that_is_open_already_is_not_waited_for() {
+    let test = Test::new();
+    test.computer.state().is_open_already = Some(WindowId(2));
+    let (hands, step) = (test.control(), Move::OpenApp("Outlook".into()));
+    let opening = timeout(Duration::from_secs(5), hands.act(&step));
+    opening.await.unwrap().unwrap();
+    // Not the app itself, which was in front before its window was.
+    assert_eq!(test.done(), ["open Outlook false", "front 2"]);
+}
+
+#[tokio::test]
 async fn the_background_leaves_mouse_and_keyboard_alone() {
     let test = Test::new();
     let hands = BackgroundHands::new(test.access.clone());
@@ -248,6 +341,89 @@ async fn the_background_leaves_mouse_and_keyboard_alone() {
     assert!(test.input().is_empty());
 }
 
+/// The window in front is the user's own. It may be a chat.
+#[tokio::test]
+async fn the_background_never_looks_at_another_window_instead() {
+    let test = Test::new();
+    let platform = test.computer.platform();
+    let hands = BackgroundHands::new(test.access.clone());
+    let secrets = Secrets::default();
+    let look = || look_at_window(&platform, &hands, &secrets).unwrap();
+    hands.work_in(WindowId(2));
+    let title = |seen: &sky_core::Observation| Some(seen.window.as_ref()?.title.clone());
+    assert_eq!(title(&look()).as_deref(), Some("Shopping"));
+
+    // Its app does not answer for a moment, and then it was closed.
+    let shopping = test.computer.state().windows[1].clone();
+    for is_closed in [false, true] {
+        {
+            let mut state = test.computer.state();
+            state.done.clear();
+            state.busy = Some(WindowId(2));
+            if is_closed {
+                state.windows.retain(|window| window.id != WindowId(2));
+            }
+        }
+        let seen = look();
+        assert!(seen.window.is_none() && seen.shots.is_empty());
+        assert!(seen.one_window);
+        assert!(test.done().is_empty(), "{:?}", test.done());
+        assert_eq!(hands.window(), Some(WindowId(2)));
+    }
+
+    // It goes on where it was.
+    {
+        let mut state = test.computer.state();
+        state.busy = None;
+        state.windows.push(shopping);
+    }
+    assert_eq!(title(&look()).as_deref(), Some("Shopping"));
+}
+
+#[tokio::test]
+async fn a_window_that_the_user_opens_is_not_the_app_that_starts() {
+    let test = Test::new();
+    test.computer.state().opened_by_user = Some(FakeComputer::window(7, "Chat", "Mum"));
+    let hands = BackgroundHands::new(test.access.clone());
+    hands.act(&Move::OpenApp("Paint".into())).await.unwrap();
+    assert_eq!(hands.window(), Some(WindowId(99)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_word_in_a_title_does_not_make_it_that_app() {
+    let mine = [
+        ("Word", "Change your password - My Bank"),
+        ("Mail", "Inbox - ana@gmail.com"),
+        ("Excel", "An excellent recipe"),
+    ];
+    for (app, title) in mine {
+        // It is slow, and the user has something else open.
+        let test = Test::new();
+        let mine = FakeComputer::window(5, "Browser", title);
+        test.computer.state().windows = vec![mine];
+        test.computer.state().start_takes = Some(Duration::from_secs(4));
+        let hands = BackgroundHands::new(test.access.clone());
+        let error = hands.act(&Move::FocusWindow(app.into())).await.unwrap_err();
+        assert!(matches!(error, PlatformError::NoSuchWindow { .. }), "{app}");
+        hands.act(&Move::OpenApp(app.into())).await.unwrap();
+        assert_eq!(hands.window(), Some(WindowId(99)), "{app}");
+    }
+    // It is found by what it is called, and by what the title ends with.
+    let test = Test::new();
+    test.computer.state().windows = vec![
+        FakeComputer::window(5, "Browser", "Word of the day"),
+        FakeComputer::window(6, "WINWORD", "A letter - Word"),
+    ];
+    let hands = BackgroundHands::new(test.access.clone());
+    for name in ["Word", "a letter", "A letter - Wo"] {
+        hands.act(&Move::FocusWindow(name.into())).await.unwrap();
+        assert_eq!(hands.window(), Some(WindowId(6)), "{name}");
+    }
+    let page = Move::FocusWindow("the day".into());
+    hands.act(&page).await.unwrap();
+    assert_eq!(hands.window(), Some(WindowId(5)));
+}
+
 #[tokio::test]
 async fn the_mouse_continues_where_the_background_left_off() {
     let test = Test::new();
@@ -262,7 +438,7 @@ async fn the_mouse_continues_where_the_background_left_off() {
         Err(PlatformError::NeedsControl)
     );
 
-    let hands = HandedOver::new(background.clone());
+    let hands = HandedOver::new(background.clone(), Arc::new(test.control()));
     hands.act(&text).await.unwrap();
     assert!(!background.in_background());
     assert_eq!(test.done(), ["front 2"]);

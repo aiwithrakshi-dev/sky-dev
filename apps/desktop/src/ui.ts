@@ -6,12 +6,15 @@ export const button =
 export const quietButton =
   "shrink-0 rounded-md border border-neutral-400 px-3 py-1.5 text-sm hover:bg-neutral-100 disabled:cursor-default disabled:border-neutral-200 disabled:text-neutral-500 dark:border-neutral-500 dark:hover:bg-neutral-800 dark:disabled:border-neutral-700 dark:disabled:text-neutral-400";
 
-/** A card under the pill. */
+/** A card beside the pill: under it, or above it at the bottom of a display. */
 export const sheet =
-  "mt-2 rounded-2xl border border-neutral-200 bg-white p-4 shadow-lg shadow-black/20 dark:border-neutral-700 dark:bg-neutral-900";
+  "my-1 rounded-2xl border border-neutral-200 bg-white p-4 shadow-lg shadow-black/20 dark:border-neutral-700 dark:bg-neutral-900";
 
 export const field =
   "rounded-md border border-neutral-400 bg-white px-2 py-1.5 text-sm dark:border-neutral-500 dark:bg-neutral-900";
+
+/** A button that is only words. */
+export const link = "shrink-0 underline text-neutral-600 dark:text-neutral-400";
 
 export const muted = "text-neutral-600 dark:text-neutral-400";
 export const good = "text-green-800 dark:text-green-400";

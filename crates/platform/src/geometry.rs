@@ -44,6 +44,21 @@ impl Rect {
         (self.x..self.x + self.width).contains(&point.x)
             && (self.y..self.y + self.height).contains(&point.y)
     }
+
+    /// The part of it that is inside another one. Without a size if nothing is.
+    #[must_use]
+    pub fn within(&self, other: &Self) -> Self {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let right = (self.x + self.width).min(other.x + other.width);
+        let bottom = (self.y + self.height).min(other.y + other.height);
+        Self::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+    }
+
+    /// Whether there is anything of it to see.
+    #[must_use]
+    pub fn has_size(&self) -> bool {
+        self.width >= 1.0 && self.height >= 1.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -17,3 +17,7 @@ sky-core = { path = "../../crates/core" }
 sky-platform = { path = "../../crates/platform" }
 sky-providers = { path = "../../crates/providers" }
 tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+# Lets ten minutes pass at once.
+tokio = { version = "1.55.0", features = ["test-util"] }

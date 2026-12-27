@@ -62,10 +62,16 @@ jobs:
 
           $exe = "$env:LOCALAPPDATA\Sky-Dev\sky-dev.exe"
           $app = Start-Process $exe -PassThru
-          Start-Sleep 15
-          $app.Refresh()
-          if ($app.HasExited) { throw "The app closed by itself: $($app.ExitCode)" }
-          "Window title: '$($app.MainWindowTitle)'"
+          # The first start of a new program takes longest, on some machines more
+          # than 15 seconds.
+          foreach ($second in 1..60) {
+            Start-Sleep 1
+            $app.Refresh()
+            if ($app.HasExited) { throw "The app closed by itself: $($app.ExitCode)" }
+            if ($app.MainWindowTitle -eq 'Sky-Dev Settings') { break }
+          }
+          Start-Sleep 5
+          "Window title: '$($app.MainWindowTitle)', $second seconds after the start"
           if ($app.MainWindowTitle -ne 'Sky-Dev Settings') { throw 'The settings window did not open' }
 
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -400,7 +406,7 @@ jobs:
           # The voice of the system says a sentence. A person would have to say
           # whether they heard it. This only shows that it took its time.
           Press 'Test Speak aloud'
-          Wait-For 'Sky-Dev said a sentence with your system'
+          Wait-For 'Sky-Dev said a sentence with your system' 45
           "Doctor: $((Read-Window) -match 'One sentence in' -join ' | ')"
           Photograph 'windows-speak.png'
 
@@ -436,8 +442,11 @@ jobs:
           # microphone, and Sky-Dev must not take it for a request. It hears
           # others again when it is done.
           function Wait-Quiet {
-            foreach ($attempt in 1..50) {
-              if (-not ((Read-Window) -ceq 'Stop speaking')) { Start-Sleep 1; return }
+            # The words are shown a moment before the voice begins.
+            $quiet = 0
+            foreach ($attempt in 1..60) {
+              $quiet = if ((Read-Window) -ceq 'Stop speaking') { 0 } else { $quiet + 1 }
+              if ($quiet -eq 4) { Start-Sleep 1; return }
               Start-Sleep -Milliseconds 500
             }
             throw 'It does not stop speaking'
@@ -509,6 +518,179 @@ jobs:
           "Heard itself $itself times, and did nothing about it"
           if (-not $itself) { throw 'Its own voice did not come back, so this test shows nothing' }
 
+          # A guide. Sky-Dev shows the steps, and the test does them with its
+          # own mouse and keyboard, as a user would. What is drawn is read the
+          # way the bar is: no picture of the screen has it.
+          Set-Content said.txt ''
+          Add-Type -Namespace Win32 -Name Find -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string kind, string title); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
+          function Read-Titled($title) {
+            $handle = [Win32.Find]::FindWindowW([NullString]::Value, $title)
+            if ($handle -eq [IntPtr]::Zero) { return }
+            [System.Windows.Automation.AutomationElement]::FromHandle($handle).FindAll(
+              'Descendants', [System.Windows.Automation.Condition]::TrueCondition) |
+              ForEach-Object { $_.Current.Name } | Where-Object { $_ }
+          }
+          function Wait-ForDrawing($text, $seconds = 20) {
+            foreach ($attempt in 1..(2 * $seconds)) {
+              if ((Read-Titled 'Sky-Dev Overlay') -match [regex]::Escape($text)) { "Drawn: $text"; return }
+              Start-Sleep -Milliseconds 500
+            }
+            Photograph 'windows-problem.png'
+            throw "Nothing on the screen says '$text', only: $((Read-Titled 'Sky-Dev Overlay') -join ' | '). The bar says: $((Read-Window) -join ' | ')"
+          }
+          function Write-Drawing($moment) {
+            Add-Content windows-bar.txt "$moment, on the screen`n  $((Read-Titled 'Sky-Dev Overlay') -join "`n  ")`n"
+          }
+          function Click-At($x, $y) {
+            [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($x, $y)
+            Start-Sleep -Milliseconds 200
+            [Win32.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 50
+            [Win32.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+          }
+          function Click-Middle($element) {
+            if (-not $element) { throw 'There is nothing to click' }
+            $place = $element.Current.BoundingRectangle
+            Click-At ($place.X + $place.Width / 2) ($place.Y + $place.Height / 2)
+          }
+          # Where an item of a classic menu is. Windows itself knows best.
+          Add-Type -Namespace Win32 -Name Menu -MemberDefinition @'
+            [StructLayout(LayoutKind.Sequential)] public struct Area { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr window);
+            [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int index);
+            [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuStringW(IntPtr menu, uint item, System.Text.StringBuilder text, int most, uint flags);
+            [DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr window, IntPtr menu, uint item, out Area area);
+          '@
+          function Click-MenuItem($window, $menu, $name) {
+            foreach ($index in 0..([Win32.Menu]::GetMenuItemCount($menu) - 1)) {
+              $text = [System.Text.StringBuilder]::new(100)
+              # By its place, and not by its number.
+              $null = [Win32.Menu]::GetMenuStringW($menu, $index, $text, 100, 0x400)
+              if ($text.ToString().Replace('&', '') -notlike $name) { continue }
+              $area = [Win32.Menu+Area]::new()
+              if (-not [Win32.Menu]::GetMenuItemRect($window, $menu, $index, [ref]$area)) { throw "$name has no place" }
+              $x, $y = (($area.Left + $area.Right) / 2), (($area.Top + $area.Bottom) / 2)
+              $there = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x, $y)).Current
+              "Clicking $name at $x, $y, where there is '$($there.Name)' of process $($there.ProcessId)"
+              Click-At $x $y
+              return
+            }
+            throw "The menu has no item called $name"
+          }
+          function Find-In($root, $name) {
+            $root.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) |
+              Where-Object { $_.Current.Name -like $name } | Select-Object -First 1
+          }
+          function Count-Plans { @(Read-Log | Where-Object { $_.fields.message -eq 'model replied' -and $_.fields.role -eq 'planner' }).Count }
+          $plans = Count-Plans
+          if (-not ((Read-Window) -ceq 'Settings')) { Press 'Options' }
+          Press 'Guide'
+          Wait-For 'Shows you how, one step at a time'
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Show me how to write a note')
+          Press 'Play'
+          Wait-ForDrawing 'Open Notepad first.'
+          Wait-ForName 'Your turn'
+          Write-Bar 'A guide waits for the user'
+          Write-Drawing 'A guide waits for the user'
+          Start-Sleep 3
+          if (Get-Process notepad -ErrorAction SilentlyContinue) { throw 'The guide opened Notepad itself' }
+
+          # The user opens it, and the guide goes on without being told.
+          $notepad = Start-Process notepad -PassThru
+          Start-Sleep 2
+          $notepad.Refresh()
+          $editor = [System.Windows.Automation.AutomationElement]::FromHandle($notepad.MainWindowHandle)
+          $note = $editor.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
+          Click-Middle $note
+          Wait-ForDrawing 'Write your note here.'
+          Wait-ForDrawing 'Type “Lunch on Friday” into'
+          [System.Windows.Forms.SendKeys]::SendWait('Lunch on Friday')
+          Wait-ForDrawing 'Open the Edit menu.'
+          Write-Drawing 'The note was written'
+          $menuBar = [Win32.Menu]::GetMenu($notepad.MainWindowHandle)
+          Click-MenuItem $notepad.MainWindowHandle $menuBar 'Edit'
+          # The next step is an item of the menu. Drawing it must not close it.
+          Wait-ForDrawing 'Choose the whole note.'
+          $menu = [Win32.Find]::FindWindowW('#32768', [NullString]::Value)
+          if (-not [Win32.User]::IsWindowVisible($menu)) { throw 'The menu has closed' }
+          Photograph 'windows-guide-menu.png'
+          Click-MenuItem $notepad.MainWindowHandle ([Win32.Menu]::GetSubMenu($menuBar, 1)) 'Select All*'
+          Wait-ForDrawing 'This is your note'
+          Wait-For 'You have written a note.'
+          Write-Bar 'The guide is over'
+          Write-Drawing 'The guide is over'
+          # Sky-Dev typed nothing itself, and asked the model once for each
+          # reply, not once for each thing the user did.
+          if ((Read-Note) -ne 'Lunch on Friday') { throw "The note reads '$(Read-Note)'" }
+          $plans = (Count-Plans) - $plans
+          "The guide took $plans plans"
+          if ($plans -ne 4) { throw "The guide should take 4 plans, not $plans" }
+
+          # What was explained stays, with a small button to be rid of it. The
+          # keyboard stays in Notepad when that is clicked.
+          $marks = [Win32.Find]::FindWindowW([NullString]::Value, 'Sky-Dev Marks')
+          if (-not [Win32.User]::IsWindowVisible($marks)) { throw 'There is no button to clear the marks' }
+          Click-Middle (Find-In ([System.Windows.Automation.AutomationElement]::FromHandle($marks)) 'Clear marks')
+          Start-Sleep 2
+          foreach ($title in 'Sky-Dev Overlay', 'Sky-Dev Marks') {
+            if ([Win32.Find]::FindWindowW([NullString]::Value, $title) -ne [IntPtr]::Zero) { throw "$title is still there" }
+          }
+          if ([Win32.Find]::GetForegroundWindow() -ne $notepad.MainWindowHandle) { throw 'The button took the keyboard from Notepad' }
+
+          # Whoever asks to be shown how is guided, also when the bar is set to
+          # Control. Esc twice takes everything off the screen.
+          if (-not ((Read-Window) -ceq 'Settings')) { Press 'Options' }
+          Press 'Control'
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Show me how to write a note')
+          Press 'Play'
+          Wait-ForDrawing 'Write your note here.'
+          foreach ($press in 1..2) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Milliseconds 200
+          }
+          Wait-For 'Stopped.'
+          Start-Sleep 1
+          if ([Win32.Find]::FindWindowW([NullString]::Value, 'Sky-Dev Overlay') -ne [IntPtr]::Zero) { throw 'Stopping left drawings on the screen' }
+          if ((Read-Note) -ne 'Lunch on Friday') { throw "Stopping changed the note to '$(Read-Note)'" }
+
+          # Spoken commands for what the pointer is on, and for typing.
+          $place = $note.Current.BoundingRectangle
+          [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($place.X + $place.Width - 80, $place.Y + $place.Height - 80)
+          Hold-TalkShortcut { Say $word 'Click here' }
+          Wait-For 'Done: Click the'
+          Write-Bar 'Click here was said'
+          Hold-TalkShortcut { Say $word 'Type marmalade' }
+          foreach ($attempt in 1..40) { if ((Read-Note) -match 'marmalade') { break }; Start-Sleep -Milliseconds 500 }
+          Start-Sleep 1
+          Hold-TalkShortcut { Say $word 'Again' }
+          foreach ($attempt in 1..40) { if ((Read-Note) -match 'marmalademarmalade') { break }; Start-Sleep -Milliseconds 500 }
+          Write-Bar 'Type marmalade and again were said'
+          "The note reads: $(Read-Note)"
+          if ((Read-Note) -notmatch 'marmalademarmalade') { throw "The spoken words were not typed twice. The bar says: $((Read-Window) -join ' | ')" }
+          if ((Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log") -match 'marmalade|lunch on friday') { throw 'What was typed is in the log' }
+          Stop-Process $notepad
+          Set-Content said.txt ''
+
+          # Nobody is asked to type a password into Sky-Dev: there is no place
+          # for it, and the model only hears that it was done.
+          if (-not ((Read-Window) -ceq 'Settings')) { Press 'Options' }
+          Press 'Control'
+          Press 'What should Sky-Dev do?'
+          [System.Windows.Forms.SendKeys]::SendWait('Sign me in')
+          Press 'Play'
+          Wait-For 'Please enter your password.'
+          Wait-ForName 'Do this in the app first'
+          Write-Bar 'A password is needed'
+          $line = $window.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Do this in the app first'))
+          if ($line.Current.IsEnabled) { throw 'A password could be typed into the bar' }
+          Press 'I have done it'
+          Wait-For 'You are signed in.'
+
           # The settings open from the bar as well. A single command that is
           # spoken only happens for real if the bar is not set to Preview.
           function Open-Settings($mode) {
@@ -558,6 +740,26 @@ jobs:
               Start-Sleep -Milliseconds 700
             }
           }
+          # The bar comes up while the talk shortcut is held down, and never has
+          # the keyboard for a moment: an open menu would close.
+          $app.Refresh()
+          "The bar can be seen: $([Win32.User]::IsWindowVisible($bar))"
+          foreach ($key in 0x11, 0x20) { [Win32.Keys]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
+          try {
+            $until = (Get-Date).AddSeconds(3)
+            while ((Get-Date) -lt $until) {
+              $front = [Win32.Find]::GetForegroundWindow()
+              if ($front -ne $notepad.MainWindowHandle) { throw "The bar took the keyboard from Notepad: $front is in front, and the bar is $bar" }
+            }
+            if (-not [Win32.User]::IsWindowVisible($bar)) { throw 'The talk shortcut did not show the bar' }
+          } finally {
+            foreach ($key in 0x20, 0x11) { [Win32.Keys]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
+          }
+          'Notepad kept the keyboard while the bar came up'
+          Press 'Hide'
+          Start-Sleep 1
+          [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($place.X + 40, $place.Y + 40)
+
           # The settings are open behind Notepad, and the bar lies over it. The
           # wheel has to reach what is in between.
           Say-Aloud 'Scroll down.'
@@ -635,7 +837,30 @@ jobs:
           if ([Win32.User]::IsWindowVisible($bar)) { throw 'The bar did not hide' }
           $running = @(Get-Process sky-dev).Count
           if ($running -ne 1) { throw "Expected one copy of the app, found $running" }
+          $app.Kill()
 
+          # Windows makes our pages larger for someone who wants larger text.
+          # Everything still has to be in the bar.
+          $setting = 'HKCU:\Software\Microsoft\Accessibility'
+          if (-not (Test-Path $setting)) { $null = New-Item $setting }
+          Set-ItemProperty $setting TextScaleFactor 175 -Type DWord
+          Start-Sleep 2
+          $app = Start-Process $exe -PassThru
+          foreach ($second in 1..60) {
+            Start-Sleep 1
+            $handle = [Win32.Find]::FindWindowW([NullString]::Value, 'Ask Sky-Dev')
+            if ($handle -ne [IntPtr]::Zero) { break }
+          }
+          Start-Sleep 5
+          $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+          Wait-ForName 'Hide'
+          $bar = $window.Current.BoundingRectangle
+          foreach ($name in 'Options', 'Play', 'Hide') {
+            $button = $window.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::NameProperty, $name)).Current.BoundingRectangle
+            "With text at 175 percent, the bar is at $bar, and $name at $button"
+            if (-not $bar.Contains($button)) { throw "$name is outside of the bar" }
+          }
           Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log"
           $app.Kill()
       - uses: actions/upload-artifact@v7
@@ -721,8 +946,42 @@ jobs:
           wait $app || status=$?
           cat self-test.json
           exit $status
+      # A browser may fill the display, and macOS shows few other windows there.
+      # Informational as well, until it is known how that goes.
+      - name: The bar over an app that fills the display
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          cat > windows.swift <<'END'
+          import CoreGraphics
+          let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+          for window in all {
+            let owner = window[kCGWindowOwnerName as String] as? String ?? ""
+            guard ["Sky-Dev", "TextEdit"].contains(owner) else { continue }
+            print(owner, window[kCGWindowLayer as String] ?? "", window[kCGWindowBounds as String] ?? "")
+          }
+          END
+          swiftc windows.swift -o list-windows
+          press() { osascript -e "tell application \"System Events\" to key code $1 using $2 down" || true; }
+          open /Applications/Sky-Dev.app; sleep 10
+          open -a TextEdit; sleep 5
+          press 45 command; sleep 2
+          echo '--- before'; press 49 control; sleep 2; ./list-windows
+          osascript -e 'tell application "System Events" to tell process "TextEdit" to set value of attribute "AXFullScreen" of window 1 to true' || true
+          # On this machine it takes its time. Then the settings, an ordinary
+          # window, are not listed any more, but the bar should be.
+          for n in {1..20}; do
+            sleep 2
+            [ "$(./list-windows | grep -c '^Sky-Dev 0')" = 0 ] && break
+          done
+          echo "--- TextEdit fills the display, after $n looks"; ./list-windows
+          press 49 control; sleep 2
+          echo '--- after the talk shortcut'; ./list-windows
+          screencapture -x macos-full.png
+          tail -5 ~/Library/Logs/com.aiwithrakshi.Sky-Dev/*.log
+          pkill -x sky-dev; pkill -x TextEdit
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshot-macos
-          path: macos.png
+          path: macos*.png

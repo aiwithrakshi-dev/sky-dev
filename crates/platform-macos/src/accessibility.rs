@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    iter,
     ptr::{self, NonNull},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
@@ -14,12 +15,12 @@ use objc2_application_services::{
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, Type};
 use sky_platform::{
-    Accessibility, Element, ElementIds, Found, Gesture, PlatformError, Result, Which,
-    WindowContents, is_password_manager,
+    Accessibility, Element, ElementIds, Found, Gesture, Hit, PlatformError, Point, Rect, Result,
+    Which, WindowContents, is_password_manager, meant_by_a_click, place_to_click,
 };
 
 use crate::{
-    apps,
+    apps::{self, Owner},
     ax::{self, Control, KnownWindows, attribute, cast, flag, text},
 };
 
@@ -28,6 +29,22 @@ const TIME_LIMIT: Duration = Duration::from_secs(2);
 const MOST_ELEMENTS: usize = 2000;
 /// Apps take a moment to show text they were given.
 const SETTLE: Duration = Duration::from_millis(100);
+/// How far a control is looked for around what lies on it.
+const MOST_LAYERS: usize = 8;
+/// How far around it something that scrolls is looked for. Web pages put one
+/// box into another many times.
+const MOST_BOXES: usize = 60;
+/// Shows a part of what is in it.
+const SCROLLS: &str = "AXScrollArea";
+/// These belong to something and are drawn outside of it.
+const FLOATS: [&str; 6] = [
+    "AXDialog",
+    "AXDrawer",
+    "AXMenu",
+    "AXPopover",
+    "AXSheet",
+    "AXWindow",
+];
 /// How far one step of the wheel scrolls, in points.
 const WHEEL_STEP: f64 = 48.0;
 
@@ -58,31 +75,40 @@ impl WindowReader {
 
 fn require_permission() -> Result<()> {
     // SAFETY: takes no arguments.
-    if unsafe { AXIsProcessTrusted() } {
-        Ok(())
-    } else {
-        Err(PlatformError::NotAllowed("read other apps"))
+    if !unsafe { AXIsProcessTrusted() } {
+        return Err(PlatformError::NotAllowed("read other apps"));
     }
+    // For everything in every app. macOS would wait six seconds for one that
+    // hangs.
+    // SAFETY: a plain setting.
+    let limited =
+        unsafe { AXUIElement::new_system_wide().set_messaging_timeout(TIME_LIMIT.as_secs_f32()) };
+    if limited != AXError::Success {
+        tracing::debug!(code = limited.0, "could not limit the waiting time");
+    }
+    Ok(())
 }
 
 impl Accessibility for WindowReader {
-    fn read(&self, which: Which, token_budget: usize) -> Result<WindowContents> {
+    fn read(&self, which: Which) -> Result<WindowContents> {
         require_permission()?;
-        let (app, window) = if let Which::Window(id) = which {
+        let (app, window, menu_bar) = if let Which::Window(id) = which {
             let known = self.known.find(id).ok_or(PlatformError::NoWindow)?;
             let app = NSRunningApplication::runningApplicationWithProcessIdentifier(known.process)
                 .ok_or(PlatformError::NoWindow)?;
-            (app, known.element.0)
+            (app, known.element.0, None)
         } else {
-            let app = apps::front()
+            let app = apps::spotlight()
+                .or_else(apps::front)
                 .filter(|app| which == Which::InFront || !apps::is_ours(app))
                 // Sky-Dev has no menu bar of its own, so while its panel is in
                 // use the bar still belongs to the app behind it.
                 .or_else(|| NSWorkspace::sharedWorkspace().menuBarOwningApplication())
                 .ok_or(PlatformError::NoWindow)?;
-            let window = apps::main_window(&apps::connect(app.processIdentifier()))
-                .ok_or(PlatformError::NoWindow)?;
-            (app, window)
+            let connection = apps::connect(app.processIdentifier());
+            let window = apps::main_window(&connection).ok_or(PlatformError::NoWindow)?;
+            let menu_bar = ax::element(attribute(&connection, "AXMenuBar"));
+            (app, window, menu_bar)
         };
         let id = self.known.id_of(window.clone(), app.processIdentifier());
         let name = apps::name(&app);
@@ -90,14 +116,70 @@ impl Accessibility for WindowReader {
             return Ok(WindowContents::withheld(id, name));
         }
         let title = text(attribute(&window, "AXTitle"));
-        let (elements, truncated) = self.ids().snapshot(controls(window)?, token_budget);
+        let mut found = menu_bar.map(menus).unwrap_or_default();
+        found.extend(controls(window)?);
+        let mut ids = self.ids();
+        let secrets = ids.secrets(&mut found);
         Ok(WindowContents {
             window: id,
             app: name,
             title,
-            elements,
-            truncated,
+            elements: ids.snapshot(found),
+            secrets,
         })
+    }
+
+    fn read_at(&self, point: Point) -> Result<WindowContents> {
+        require_permission()?;
+        let process = match apps::who_is_at(point) {
+            Some(Owner::Us) => return Err(PlatformError::OwnWindow),
+            Some(Owner::App(process)) => process,
+            None => return Err(PlatformError::NoWindow),
+        };
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(process)
+            .ok_or(PlatformError::NoWindow)?;
+        let innermost =
+            ax::at_point(&apps::connect(process), point).ok_or(PlatformError::NoWindow)?;
+        // A menu, for example, is in no window.
+        let window =
+            ax::element(attribute(&innermost, "AXWindow")).unwrap_or_else(|| innermost.clone());
+        let id = self.known.id_of(window.clone(), process);
+        let name = apps::name(&app);
+        if is_password_manager(&name) {
+            return Ok(WindowContents::withheld(id, name));
+        }
+        let outwards = iter::successors(Some(innermost), |element| {
+            ax::element(attribute(element, "AXParent"))
+        });
+        let found = meant_by_a_click(
+            outwards.map_while(|element| Values::of(&element).ok()?.describe(element)),
+        );
+        let found = found.map(|found| Found {
+            // It can be seen at this point, whatever is around it.
+            view: view(&found.key.0).filter(|view| view.contains(point)),
+            ..found
+        });
+        Ok(WindowContents {
+            window: id,
+            app: name,
+            title: text(attribute(&window, "AXTitle")),
+            elements: self.ids().add(found),
+            secrets: Vec::new(),
+        })
+    }
+
+    fn place_in_sight(&self, control: u32) -> Result<Option<Point>> {
+        let bounds = self.check(control)?.bounds;
+        if !bounds.has_size() {
+            return Ok(None);
+        }
+        let element = self.control(control)?;
+        Ok(place_to_click(bounds, |place| hit(&element, place)))
+    }
+
+    fn keep(&self, controls: &[u32]) -> Result<()> {
+        self.ids().keep(controls);
+        Ok(())
     }
 
     /// macOS has no such windows: one permission covers every app.
@@ -107,10 +189,18 @@ impl Accessibility for WindowReader {
 
     fn check(&self, control: u32) -> Result<Element> {
         let element = self.control(control)?;
-        let values = Values::of(&element).map_err(|_| PlatformError::ControlGone)?;
+        let values = Values::of(&element).map_err(|status| {
+            if status == AXError::CannotComplete {
+                // The app is busy, and the control is most likely still there.
+                PlatformError::TimedOut(ACTION)
+            } else {
+                PlatformError::ControlGone
+            }
+        })?;
+        let view = view(&element);
         values
             .describe(element)
-            .map(|found| found.into_element(control).1)
+            .map(|found| self.ids().again(control, Found { view, ..found }))
             .ok_or(PlatformError::ControlGone)
     }
 
@@ -233,10 +323,11 @@ fn scroll(element: &AXUIElement, right: i32, down: i32) -> AXError {
 fn controls(window: CFRetained<AXUIElement>) -> Result<Vec<Found<Control>>> {
     let deadline = Instant::now() + TIME_LIMIT;
     let mut found = Vec::new();
-    let mut waiting = VecDeque::from([window]);
+    // Each with where it can be seen.
+    let mut waiting = VecDeque::from([(window, None)]);
     // Taking from the front and putting children back at the front keeps the
     // reading order.
-    while let Some(element) = waiting.pop_front() {
+    while let Some((element, view)) = waiting.pop_front() {
         if found.len() >= MOST_ELEMENTS || Instant::now() > deadline {
             break;
         }
@@ -251,12 +342,107 @@ fn controls(window: CFRetained<AXUIElement>) -> Result<Vec<Found<Control>>> {
             // This control disappeared while the window was being read.
             Err(_) => continue,
         };
-        for child in ax::elements(values.get(8)).into_iter().rev() {
-            waiting.push_front(child);
+        let (role, bounds) = (text(values.get(0)), values.bounds());
+        // A long list has thousands of rows, and shows a few of them.
+        let is_out_of_view =
+            |bounds: Rect| view.is_some_and(|view| !bounds.within(&view).has_size());
+        if role == "AXRow" && bounds.is_some_and(is_out_of_view) {
+            continue;
         }
-        found.extend(values.describe(element));
+        let inside = view_in(&role, bounds, view);
+        for child in values.children().into_iter().rev() {
+            waiting.push_front((child, inside));
+        }
+        found.extend(
+            values
+                .describe(element)
+                .map(|found| Found { view, ..found }),
+        );
     }
     Ok(found)
+}
+
+/// Where the parts of something can be seen that can itself be seen in `view`.
+fn view_in(role: &str, bounds: Option<Rect>, view: Option<Rect>) -> Option<Rect> {
+    if FLOATS.contains(&role) {
+        return None;
+    }
+    bounds
+        .filter(|bounds| role == SCROLLS && bounds.has_size())
+        .map(|bounds| view.map_or(bounds, |view| bounds.within(&view)))
+        .or(view)
+}
+
+/// Where a control can be seen: in everything around it that scrolls. `None` if
+/// nothing does.
+fn view(element: &CFRetained<AXUIElement>) -> Option<Rect> {
+    let around = |element: &CFRetained<AXUIElement>| ax::element(attribute(element, "AXParent"));
+    iter::successors(around(element), around)
+        .take(MOST_BOXES)
+        .map(|area| (text(attribute(&area, "AXRole")), area))
+        .take_while(|(role, _)| !FLOATS.contains(&role.as_str()))
+        .filter(|(role, _)| role == SCROLLS)
+        .filter_map(|(_, area)| {
+            ax::bounds(attribute(&area, "AXPosition"), attribute(&area, "AXSize"))
+        })
+        .filter(Rect::has_size)
+        .reduce(|inner, outer| inner.within(&outer))
+}
+
+fn hit(element: &CFRetained<AXUIElement>, place: Point) -> Hit {
+    let process = match apps::who_is_at(place) {
+        // Whoever clicks there has moved it out of the way before.
+        Some(Owner::Us) => return Hit::Control,
+        Some(Owner::App(process)) => process,
+        None => return Hit::Other,
+    };
+    let Some(there) = ax::at_point(&apps::connect(process), place) else {
+        return Hit::Around;
+    };
+    let is_in = |start: &CFRetained<AXUIElement>, layers, wanted: &CFRetained<AXUIElement>| {
+        iter::successors(Some(start.clone()), |element| {
+            ax::element(attribute(element, "AXParent"))
+        })
+        .take(layers)
+        .any(|element| Control(element) == Control(wanted.clone()))
+    };
+    if is_in(&there, MOST_BOXES, element) {
+        Hit::Control
+    } else if is_in(element, MOST_LAYERS, &there) {
+        Hit::Around
+    } else {
+        Hit::Other
+    }
+}
+
+/// The menu bar, and what is in the menu that is open. They belong to the app
+/// and are in none of its windows.
+fn menus(bar: CFRetained<AXUIElement>) -> Vec<Found<Control>> {
+    let deadline = Instant::now() + TIME_LIMIT;
+    let mut found = Vec::new();
+    let mut waiting = VecDeque::from(ax::elements(attribute(&bar, "AXChildren")));
+    while let Some(item) = waiting.pop_front() {
+        if found.len() >= MOST_ELEMENTS || Instant::now() > deadline {
+            break;
+        }
+        let Ok(values) = Values::of(&item) else {
+            continue;
+        };
+        // Every app has hundreds of items in menus that are closed.
+        if flag(values.get(Values::SELECTED)) == Some(true) {
+            for menu in values.children() {
+                for item in ax::elements(attribute(&menu, "AXChildren"))
+                    .into_iter()
+                    .rev()
+                {
+                    waiting.push_front(item);
+                }
+            }
+        }
+        // Lines between items have no name.
+        found.extend(values.describe(item).filter(|item| !item.label.is_empty()));
+    }
+    found
 }
 
 /// What macOS says about one control, fetched in one call.
@@ -264,7 +450,7 @@ struct Values(CFRetained<CFArray<CFType>>);
 
 impl Values {
     /// `AXValue` is not in this list, so a password is never even requested.
-    const NAMES: [&'static str; 9] = [
+    const NAMES: [&'static str; 11] = [
         "AXRole",
         "AXSubrole",
         "AXTitle",
@@ -274,7 +460,10 @@ impl Values {
         "AXEnabled",
         "AXFocused",
         "AXChildren",
+        "AXSelected",
+        "AXExpanded",
     ];
+    const SELECTED: usize = 9;
 
     fn of(element: &AXUIElement) -> std::result::Result<Self, AXError> {
         let names = CFArray::from_retained_objects(&Self::NAMES.map(CFString::from_static_str));
@@ -299,6 +488,25 @@ impl Values {
         self.0.get(index)
     }
 
+    fn children(&self) -> Vec<CFRetained<AXUIElement>> {
+        ax::elements(self.get(8))
+    }
+
+    fn bounds(&self) -> Option<Rect> {
+        ax::bounds(self.get(4), self.get(5))
+    }
+
+    /// Ticked, chosen or unfolded. `None` for something that never is.
+    fn is_on(&self, role: &str, element: &AXUIElement) -> Option<bool> {
+        if ["checkbox", "radio button"].contains(&role) {
+            return attribute(element, "AXValue")
+                .and_then(cast::<CFNumber>)
+                .and_then(|value| value.as_i32())
+                .map(|value| value == 1);
+        }
+        flag(self.get(10)).or_else(|| flag(self.get(Self::SELECTED)))
+    }
+
     /// `None` for something that has no place on the screen.
     fn describe(&self, element: CFRetained<AXUIElement>) -> Option<Found<Control>> {
         let (role, interactive, has_value) = role(&text(self.get(0)));
@@ -306,18 +514,27 @@ impl Values {
         let label = Some(text(self.get(2)))
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| text(self.get(3)));
-        let bounds = ax::bounds(self.get(4), self.get(5))?;
+        let bounds = self.bounds()?;
         let value = (has_value && !secure).then(|| text(attribute(&element, "AXValue")));
+        // On a Mac the words of a text are its value. Everywhere else they are
+        // its name, and the safety gate goes by names.
+        let label = match &value {
+            Some(words) if role == "text" && label.is_empty() => words.clone(),
+            _ => label,
+        };
         Some(Found {
             role,
             interactive,
             label,
             value,
             bounds,
+            view: None,
             // Most controls that cannot be disabled do not say so.
             enabled: flag(self.get(6)).unwrap_or(true),
             focused: flag(self.get(7)).unwrap_or(false),
+            on: self.is_on(role, &element),
             secure,
+            ordinary: false,
             key: Control(element),
         })
     }
@@ -344,5 +561,32 @@ fn role(name: &str) -> (&'static str, bool, bool) {
         "AXProgressIndicator" => ("progress bar", false, false),
         "AXWindow" | "AXSheet" | "AXDialog" => ("window", false, false),
         _ => ("group", false, false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn something_that_scrolls_shows_a_part_of_what_is_in_it() {
+        let list = Rect::new(0.0, 100.0, 300.0, 400.0);
+        let page = Rect::new(50.0, 300.0, 400.0, 900.0);
+        let both = Rect::new(50.0, 300.0, 250.0, 200.0);
+        let nothing = Rect::new(0.0, 0.0, 0.0, 0.0);
+        for (role, bounds, view, inside) in [
+            (SCROLLS, Some(list), None, Some(list)),
+            (SCROLLS, Some(page), Some(list), Some(both)),
+            // Some apps do not say how large it is.
+            (SCROLLS, Some(nothing), Some(list), Some(list)),
+            (SCROLLS, None, None, None),
+            ("AXGroup", Some(page), Some(list), Some(list)),
+            ("AXTextArea", Some(page), None, None),
+            // A bubble at a row of the list is drawn beside the list.
+            ("AXPopover", Some(page), Some(list), None),
+            ("AXSheet", Some(page), Some(list), None),
+        ] {
+            assert_eq!(view_in(role, bounds, view), inside, "{role} {bounds:?}");
+        }
     }
 }

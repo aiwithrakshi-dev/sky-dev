@@ -1,6 +1,7 @@
 //! The Sky-Dev desktop shell: tray icon, windows, logging and Doctor.
 
 mod agent;
+mod bar_place;
 mod commands;
 mod doctor;
 mod logging;
@@ -41,6 +42,7 @@ pub fn run() -> tauri::Result<()> {
         .manage(doctor::TestPageState::default())
         .manage(overlay::Painted::default())
         .manage(agent::Current::default())
+        .manage(agent::marks::Marks::default())
         .manage(voice::Voice::default())
         .setup(|app| {
             start(app);
@@ -50,9 +52,14 @@ pub fn run() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             agent::commands::agree,
             agent::commands::answer,
+            agent::commands::clear_marks,
             agent::commands::continue_task,
+            agent::commands::did_it,
+            agent::commands::do_it_for_me,
+            agent::commands::need_help,
             agent::commands::panel_status,
             agent::commands::pause_task,
+            agent::commands::show_again,
             agent::commands::start_task,
             agent::commands::stop_task,
             agent::commands::tell_task,

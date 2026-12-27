@@ -12,16 +12,20 @@ Then, for each step of a task, it sends the provider of your Planner model:
 - what you typed or said, as text
 - a picture of every display that changed, made smaller
 - the name of the front window and its app, and the names and contents of its
-  controls
+  controls, also of menus that are open
+- where your pointer is and what it is on, when you ask for something. So Sky-Dev
+  knows what you mean by "this"
 
 In Background mode it sends the picture and the controls of the one window it
-works in, and nothing of the rest of your screen.
+works in, and nothing of the rest of your screen. If that window was closed or does not
+answer, it sends no picture at all.
 
 If the model asks for a window that is not open, it gets the titles of up to 15
 windows that are.
 
 The provider of your Decider model gets what you typed or said, a description of
-the step and the names of the app and window. It gets no pictures.
+the step and the names of the app and window. The description names the control, and for
+Enter also what is written in it. It gets no pictures.
 
 Everything goes straight to the provider, never to us. What the provider keeps
 depends on your agreement with it.
@@ -29,15 +33,62 @@ depends on your agreement with it.
 Left out are:
 
 - password fields, whose contents are never read
-- the windows of known password managers, which are blacked out. The list is in
+- fields in the front window that are called "verification code", "PIN" or something
+  like it, in English and in the common words of about thirty other languages. Their
+  contents are not read, and they are black in the pictures. A field that was for a
+  password stays one when the page shows what you typed. A field that is only called
+  "Code", and a row of boxes for one digit each, are left out if the same window says
+  that a code was sent. Beside a city or an address, "PIN code" is a postal code, and
+  is read. [SECURITY](SECURITY.md) says more
+- the windows of known password managers, which are blacked out, whatever they are
+  called in your language. The list is in
   `crates/platform/src/secrets.rs`, and an app that is not on it is not left out
 - Sky-Dev's own panel and drawings
 
 Everything else on your displays can be in the pictures. Close what you do not
 want to share. Your own list of apps to leave out comes in Phase 7.
 
+Fields are only found where an app tells what is in its window. On a Mac, Chrome and many
+other apps that are made of web pages say little about it. There, a field for a code may
+not be recognised, and what is in it can be in the picture. Passwords themselves are
+shown as dots.
+
 While a task runs, Sky-Dev also notices that you use the mouse or keyboard, so
-that it can pause or stop. It does not know or record which keys, other than Esc.
+that it can pause or stop. It does not know or record which keys. It only learns whether
+one was Esc, or one of those that lead to another app, such as Alt and Tab together.
+
+## In a guide
+
+You do the steps yourself, so Sky-Dev has to notice when one is done. For that it
+uses where you click, that you press some key, and what becomes of the control it has
+marked. As in the other modes, it only learns whether a key was Esc or one that leads to
+another app. It also asks your system how long ago the mouse, the keyboard or a touch
+screen was last used, to know whether you are still there.
+
+It takes and sends pictures after each step, as in the other modes, and when you have
+done something else in the same app. It does not take any while the guide is paused, or
+while you are in another app, unless the step itself has led you there. A click on the
+taskbar does that, for example. What you click and type in the other app never counts
+as the step. If you press **I did it**, **Go on here**, **I have done it** or **I need
+help**, or ask something while you are there, Sky-Dev looks at that app.
+
+Nobody can tell for sure why an app has come to the front. If one opens by itself within
+20 seconds after a step, and you have done nothing else since, Sky-Dev takes it for what
+the step has opened, and looks at it. That can be a call that comes in at that moment.
+
+Press **Pause** before you do something that is none of its business in the same app.
+It then also stops speaking and closes the microphone. **Play** or the talk shortcut
+go on.
+
+If Sky-Dev asks for a password or a code, there is no place in the bar to type it. You
+enter it in the app, and the model only hears that you have.
+
+What you type into a field is on the screen afterwards, and so in the next picture,
+unless it is one of the fields above.
+
+After an answer, the drawings stay until your next click or key, for two minutes at
+most. Until then Sky-Dev notices clicks and keys, and asks where the marked controls
+are. It takes no pictures.
 
 Pictures are kept in memory until the task ends and are never saved. The start of
 what you typed is saved on this computer as the task's name on the Usage page.
@@ -51,7 +102,9 @@ that the microphone is open:
 
 - when the bar opens or you press its microphone button, until you have made a
   request or nobody has spoken for 20 seconds
-- while a task runs, to hear "stop", "pause" and "continue"
+- while a task runs, to hear "stop", "pause" and "continue", and in a guide also
+  "next", "again" and "help". Not after you have pressed **Pause**, until you press
+  **Play**. After you have said "pause", it stays open to hear "continue"
 - while you hold the talk shortcut
 
 The bar shows when Sky-Dev listens, and its microphone button turns listening
@@ -129,9 +182,9 @@ its button, and says how loud it was. It keeps and sends nothing.
 
 It writes a local log with its version, your operating system, the result of each
 check, how long each step took and any errors. For speech it notes how long it
-was and what kind of thing Sky-Dev did about it. It holds neither your screen
-nor what you typed or said, nor the name of your microphone. Logs are deleted
-after seven days.
+was and what kind of thing Sky-Dev did about it, and for a guide, that you went to
+another app and came back. It holds neither your screen nor what you typed or said, nor
+the names of windows, of apps or of your microphone. Logs are deleted after seven days.
 
 There is no telemetry.
 

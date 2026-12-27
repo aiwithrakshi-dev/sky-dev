@@ -8,20 +8,24 @@ use std::{
 };
 
 use sky_platform::{
-    INPUT_TAG, PlatformError, Point, Result, UserEvent, UserInput, Watch, Watching,
+    INPUT_TAG, MouseButton, PlatformError, Point, Result, UserEvent, UserInput, Watch, Watching,
 };
 use windows::Win32::{
-    Foundation::{LPARAM, LRESULT, WPARAM},
+    Foundation::{LPARAM, LRESULT, POINT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
-        Input::KeyboardAndMouse::VK_ESCAPE,
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LWIN, VK_MENU,
+            VK_RMENU, VK_RWIN, VK_TAB,
+        },
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT,
-            LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW,
-            PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-            WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-            WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
-            WM_SYSKEYUP, WM_XBUTTONDOWN, WindowFromPoint,
+            LLKHF_ALTDOWN, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
+            PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+            WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+            WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+            WM_XBUTTONDOWN, WM_XBUTTONUP, WindowFromPoint,
         },
     },
 };
@@ -135,6 +139,21 @@ fn report(input: UserInput, in_our_window: bool) {
     });
 }
 
+/// Whether a key is one of those that bring another app to the front: Alt, and
+/// Tab while it is held, or anything together with the Windows key. AltGr is
+/// none: it is for writing, and arrives as a left Ctrl and a right Alt.
+fn switches_apps(key: &KBDLLHOOKSTRUCT) -> bool {
+    const ALT: [VIRTUAL_KEY; 3] = [VK_MENU, VK_LMENU, VK_RMENU];
+    const WINDOWS: [VIRTUAL_KEY; 2] = [VK_LWIN, VK_RWIN];
+    let is = |wanted: VIRTUAL_KEY| key.vkCode == u32::from(wanted.0);
+    // SAFETY: takes no pointers.
+    let is_held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0.into()) } < 0;
+    let is_alt_gr = is(VK_RMENU) && is_held(VK_LCONTROL);
+    ALT.into_iter().any(is) && !is_alt_gr
+        || is(VK_TAB) && key.flags.contains(LLKHF_ALTDOWN)
+        || WINDOWS.into_iter().any(|key| is(key) || is_held(key))
+}
+
 /// Other programs, such as an on-screen keyboard or remote control, act for
 /// the user. Only our own input is left out.
 fn is_our_input(injected: bool, tag: usize) -> bool {
@@ -148,7 +167,10 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
         if !is_our_input(key.flags.contains(LLKHF_INJECTED), key.dwExtraInfo) {
             let escape = key.vkCode == u32::from(VK_ESCAPE.0);
             let input = match message.0 as u32 {
-                WM_KEYDOWN | WM_SYSKEYDOWN => Some(UserInput::KeyDown { escape }),
+                WM_KEYDOWN | WM_SYSKEYDOWN => Some(UserInput::KeyDown {
+                    escape,
+                    switches: switches_apps(key),
+                }),
                 WM_KEYUP | WM_SYSKEYUP => Some(UserInput::KeyUp { escape }),
                 _ => None,
             };
@@ -162,24 +184,32 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
     unsafe { CallNextHookEx(None, code, message, data) }
 }
 
+fn pointer_input(message: u32, at: POINT) -> Option<UserInput> {
+    let at = Point::new(at.x.into(), at.y.into());
+    let down = |button| Some(UserInput::ButtonDown { button, at });
+    let up = |button| Some(UserInput::ButtonUp { button, at });
+    match message {
+        WM_MOUSEMOVE => Some(UserInput::PointerMoved(at)),
+        WM_LBUTTONDOWN => down(Some(MouseButton::Left)),
+        WM_RBUTTONDOWN => down(Some(MouseButton::Right)),
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN => down(None),
+        WM_LBUTTONUP => up(Some(MouseButton::Left)),
+        WM_RBUTTONUP => up(Some(MouseButton::Right)),
+        WM_MBUTTONUP | WM_XBUTTONUP => up(None),
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(UserInput::Wheel),
+        _ => None,
+    }
+}
+
 unsafe extern "system" fn on_mouse(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
     if code >= 0 {
         // SAFETY: Windows passes this structure for mouse events.
         let mouse = unsafe { &*(data.0 as *const MSLLHOOKSTRUCT) };
-        if !is_our_input(mouse.flags & LLMHF_INJECTED != 0, mouse.dwExtraInfo) {
-            let input = match message.0 as u32 {
-                WM_MOUSEMOVE => Some(UserInput::PointerMoved(Point::new(
-                    mouse.pt.x.into(),
-                    mouse.pt.y.into(),
-                ))),
-                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
-                | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(UserInput::PointerUsed),
-                _ => None,
-            };
-            if let Some(input) = input {
-                // SAFETY: takes no pointers.
-                report(input, is_ours(unsafe { WindowFromPoint(mouse.pt) }));
-            }
+        if !is_our_input(mouse.flags & LLMHF_INJECTED != 0, mouse.dwExtraInfo)
+            && let Some(input) = pointer_input(message.0 as u32, mouse.pt)
+        {
+            // SAFETY: takes no pointers.
+            report(input, is_ours(unsafe { WindowFromPoint(mouse.pt) }));
         }
     }
     // SAFETY: passes on exactly what Windows gave us.

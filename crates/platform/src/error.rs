@@ -12,7 +12,7 @@ pub enum PlatformError {
     #[error("{0} took too long. The app in front may be busy. Try again in a moment.")]
     TimedOut(&'static str),
     #[error(
-        "The system refused Sky-Dev's mouse or keyboard input. The window in front may belong to an app that runs as administrator."
+        "The system refused Sky-Dev's mouse or keyboard input. The window in front may belong to an app that runs as administrator. Ask the person to do this step, or to open that app again without administrator rights."
     )]
     InputRefused,
     #[error("There is no key for “{0}” on this keyboard layout. Type it as text instead.")]
@@ -25,6 +25,10 @@ pub enum PlatformError {
     ControlGone,
     #[error("That control has changed since it was last seen. Look at the window again.")]
     ControlChanged,
+    #[error(
+        "Something else lies over that control. Close or move what is in the way, then try again."
+    )]
+    Covered,
     #[error("That is a password field. Only the person may type in it.")]
     PasswordField,
     #[error("That is one of Sky-Dev's own windows, which it does not use itself.")]
@@ -45,6 +49,18 @@ pub enum PlatformError {
 }
 
 impl PlatformError {
+    /// What happened, for the log. That one holds no names of windows, and
+    /// nothing that was typed or said.
+    #[must_use]
+    pub fn for_log(&self) -> String {
+        match self {
+            Self::NoSuchKey(_) => "no such key".to_owned(),
+            Self::NoSuchApp(_) => "no such app".to_owned(),
+            Self::NoSuchWindow { .. } => "no such window".to_owned(),
+            other => other.to_string(),
+        }
+    }
+
     pub fn system(action: &'static str, reason: impl ToString) -> Self {
         // System messages often end in a full stop and a line break.
         let reason = reason.to_string();
@@ -52,5 +68,29 @@ impl PlatformError {
             action,
             reason: reason.trim_end_matches(['.', '\r', '\n', ' ']).to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_gets_no_names() {
+        for error in [
+            PlatformError::NoSuchKey('Ü'),
+            PlatformError::NoSuchApp("Ana salary".into()),
+            PlatformError::NoSuchWindow {
+                title: "Ana salary".into(),
+                open: "“Ana salary letter”".into(),
+            },
+        ] {
+            let log = error.for_log();
+            assert!(!log.contains("Ana") && !log.contains('Ü'), "{log}");
+        }
+        assert_eq!(
+            PlatformError::ControlGone.for_log(),
+            PlatformError::ControlGone.to_string()
+        );
     }
 }

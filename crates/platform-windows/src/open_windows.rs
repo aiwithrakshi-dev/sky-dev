@@ -1,19 +1,30 @@
 //! Finds windows and tells what they belong to.
 
-use sky_platform::{OVERLAY_TITLE, Rect, Result, WindowId, is_password_manager};
+use std::{mem, sync::OnceLock};
+
+use sky_platform::{OVERLAY_TITLE, Point, Rect, Result, WindowId, is_password_manager};
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, RECT},
-        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+        Foundation::{HWND, LPARAM, POINT, RECT},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        },
+        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
         UI::WindowsAndMessaging::{
-            EnumWindows, GA_ROOT, GetAncestor, GetShellWindow, GetWindowRect, GetWindowTextW,
-            IsWindowVisible,
+            EnumWindows, FindWindowExW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
+            GetClassNameW, GetShellWindow, GetWindowLongW, GetWindowRect, InternalGetWindowText,
+            IsIconic, IsWindowVisible, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
         },
     },
-    core::BOOL,
+    core::{BOOL, PCWSTR, s, w},
 };
 
-use crate::{failed, process};
+use crate::{failed, last_front, process};
+
+/// The taskbar on the main display and on the others.
+const TASKBARS: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
 /// Whether a window, or the window around it, is one the user can use in
 /// Sky-Dev. The overlay lets everything through, so it does not count.
@@ -21,6 +32,25 @@ pub fn is_ours(window: HWND) -> bool {
     // SAFETY: an invalid window gives an invalid result.
     let root = unsafe { GetAncestor(window, GA_ROOT) };
     !root.is_invalid() && process::id_of(root) == std::process::id() && title(root) != OVERLAY_TITLE
+}
+
+/// What a click at a point would reach: the innermost window there, and the
+/// one around it. Windows that let clicks through do not count.
+pub fn at(point: Point) -> Option<(HWND, HWND)> {
+    // SAFETY: neither takes a pointer, and an invalid window gives an invalid
+    // result.
+    unsafe {
+        let inner = WindowFromPoint(pixel(point));
+        let root = GetAncestor(inner, GA_ROOT);
+        (!root.is_invalid()).then_some((inner, root))
+    }
+}
+
+pub fn pixel(point: Point) -> POINT {
+    POINT {
+        x: point.x.round() as i32,
+        y: point.y.round() as i32,
+    }
 }
 
 /// Windows are numbered by their Windows handle.
@@ -32,10 +62,152 @@ pub fn handle(id: WindowId) -> HWND {
     HWND(id.0 as usize as *mut _)
 }
 
+/// The desktop with its icons is a window as well.
+pub fn desktop() -> HWND {
+    // SAFETY: takes no arguments.
+    unsafe { GetShellWindow() }
+}
+
+/// Windows sometimes puts another window behind the icons.
+pub fn is_desktop(window: HWND) -> bool {
+    window == desktop() || class(window) == "WorkerW"
+}
+
+/// The program that a window is of. One program shows the windows of many of
+/// Windows' own modern apps, and only what is in them belongs to the app.
+pub fn app(window: HWND) -> String {
+    const HOST: &str = "ApplicationFrameHost";
+    let name = process::name(process::id_of(window)).unwrap_or_default();
+    if !name.eq_ignore_ascii_case(HOST) {
+        return name;
+    }
+    let kind = w!("Windows.UI.Core.CoreWindow");
+    // SAFETY: the text outlives the call, and an invalid window has nothing in
+    // it. While the app sleeps, there is none.
+    unsafe { FindWindowExW(Some(window), None, kind, PCWSTR::null()) }
+        .and_then(|inside| process::name(process::id_of(inside)))
+        .unwrap_or(name)
+}
+
+/// Whether a window lies over those of every ordinary program, also over the
+/// ones that always stay on top. Windows does that with the Start menu, its
+/// search and the quick settings, and has no documented way to ask. Without an
+/// answer, the name of the program tells.
+pub fn is_over_everything(window: HWND) -> bool {
+    type GetWindowBand = unsafe extern "system" fn(HWND, *mut u32) -> BOOL;
+    const ORDINARY: u32 = 1;
+    static ASK: OnceLock<Option<GetWindowBand>> = OnceLock::new();
+
+    let ask = ASK.get_or_init(|| {
+        // SAFETY: both texts end in zero, and every program with windows has this
+        // library. The function takes a window and writes one number.
+        unsafe {
+            let library = GetModuleHandleW(w!("user32.dll")).ok()?;
+            let function = GetProcAddress(library, s!("GetWindowBand"))?;
+            Some(mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                GetWindowBand,
+            >(function))
+        }
+    });
+    let mut band = 0;
+    // SAFETY: `band` outlives the call, and an invalid window makes it fail.
+    if ask.is_some_and(|ask| unsafe { ask(window, &raw mut band) }.as_bool()) {
+        return band > ORDINARY;
+    }
+    [
+        "searchhost",
+        "searchapp",
+        "shellexperiencehost",
+        "shellhost",
+        "startmenuexperiencehost",
+    ]
+    .contains(&app(window).to_lowercase().as_str())
+}
+
+/// Whether a window is one that people work in. Some programs keep others above
+/// everything, to show or to catch something. Nobody can use the keyboard
+/// there, and many of them cannot even be seen.
+pub fn is_for_people(window: HWND) -> bool {
+    let style = ex_style(window);
+    ![WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT]
+        .into_iter()
+        .any(|kind| style.contains(kind))
+}
+
+/// The window behind Sky-Dev's own: the one that the user worked in before
+/// they used ours, or the desktop.
+pub fn behind_ours() -> Result<HWND> {
+    // SAFETY: takes no pointers.
+    let is_small = |window: HWND| unsafe { IsIconic(window) }.as_bool();
+    let last = last_front::get()
+        .filter(|window| is_desktop(*window) || is_shown(*window) && !is_small(*window));
+    if let Some(last) = last {
+        return Ok(last);
+    }
+    // Windows did not tell. One that always stays on top says nothing about
+    // where the user is, so it comes last.
+    let mut others = of_others()?;
+    others.retain(|window| is_for_people(*window) && !is_small(*window));
+    others.sort_by_key(|window| ex_style(*window).contains(WS_EX_TOPMOST));
+    Ok(others.first().copied().unwrap_or_else(desktop))
+}
+
+/// Where a window is, unless it says that it fills its display.
+pub fn area(window: HWND) -> Option<Rect> {
+    let mut area = RECT::default();
+    let mut display = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: both outlive the calls, and `display` says how large it is.
+    unsafe {
+        GetWindowRect(window, &raw mut area).ok()?;
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &raw mut display).ok().ok()?;
+    }
+    let size = |area: RECT| (area.right - area.left, area.bottom - area.top);
+    let ((width, height), room) = (size(area), size(display.rcWork));
+    (width < room.0 || height < room.1).then(|| {
+        Rect::new(
+            area.left.into(),
+            area.top.into(),
+            width.into(),
+            height.into(),
+        )
+    })
+}
+
+/// Whether the first window below those that always stay on top is one of
+/// Sky-Dev's own.
+pub fn ours_is_next() -> Result<bool> {
+    let next = shown()?.into_iter().find(|window| {
+        // SAFETY: takes no pointers.
+        let is_small = unsafe { IsIconic(*window) }.as_bool();
+        !is_small
+            && is_for_people(*window)
+            && !ex_style(*window).contains(WS_EX_TOPMOST)
+            && !title(*window).is_empty()
+    });
+    Ok(next.is_some_and(is_ours))
+}
+
+fn ex_style(window: HWND) -> WINDOW_EX_STYLE {
+    // SAFETY: takes no pointers. An invalid window has no style.
+    WINDOW_EX_STYLE(unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32)
+}
+
+/// What kind of window it is, by the name that its program gave that kind.
+fn class(window: HWND) -> String {
+    let mut text = [0; 64];
+    // SAFETY: Windows is told the size of `text` and writes no further.
+    let length = unsafe { GetClassNameW(window, &mut text) };
+    String::from_utf16_lossy(&text[..usize::try_from(length).unwrap_or(0)])
+}
+
 /// The user's windows, front to back.
 pub fn of_others() -> Result<Vec<HWND>> {
-    // SAFETY: takes no arguments.
-    let desktop = unsafe { GetShellWindow() };
+    let desktop = desktop();
     Ok(shown()?
         .into_iter()
         .filter(|window| {
@@ -46,6 +218,29 @@ pub fn of_others() -> Result<Vec<HWND>> {
                 && !process::name(process).is_ok_and(|name| is_password_manager(&name))
         })
         .collect())
+}
+
+/// Open menus, lists that have dropped down and the like, front to back.
+/// Windows gives them windows of their own, in front of the one that they
+/// belong to.
+pub fn opened_by(window: HWND) -> Vec<HWND> {
+    const MOST: usize = 4;
+    let is_opened = |window: HWND| {
+        // SAFETY: takes no pointers. An invalid window has no style.
+        let style = WINDOW_STYLE(unsafe { GetWindowLongW(window, GWL_STYLE) } as u32);
+        style.contains(WS_POPUP)
+            && !style.contains(WS_CAPTION)
+            // It belongs to the same program as the windows of folders.
+            && !TASKBARS.contains(&&*class(window))
+    };
+    let process = process::id_of(window);
+    shown()
+        .unwrap_or_default()
+        .into_iter()
+        .take_while(|other| *other != window)
+        .filter(|other| process::id_of(*other) == process && is_opened(*other))
+        .take(MOST)
+        .collect()
 }
 
 /// Where password managers are on the screen.
@@ -69,10 +264,13 @@ pub fn secret_areas() -> Result<Vec<Rect>> {
         .collect())
 }
 
+/// Never waits. The usual function would ask one of our own windows with a
+/// message, and wait for its thread to be free. The input hooks call this, and
+/// Windows removes a hook that takes too long, without telling anyone.
 pub fn title(window: HWND) -> String {
     let mut text = [0; 256];
     // SAFETY: Windows is told the size of `text` and writes no further.
-    let length = unsafe { GetWindowTextW(window, &mut text) };
+    let length = unsafe { InternalGetWindowText(window, &mut text) };
     String::from_utf16_lossy(&text[..usize::try_from(length).unwrap_or(0)])
 }
 
