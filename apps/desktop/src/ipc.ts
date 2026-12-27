@@ -220,6 +220,8 @@ export interface Voice {
   speaking: boolean;
   /** It works out what to answer. */
   thinking: boolean;
+  /** The computer is locked, so nobody can read anything. */
+  locked: boolean;
   /** What the user said last. */
   heard: string | null;
   /** What Sky-Dev answers, also if it is not said aloud. */

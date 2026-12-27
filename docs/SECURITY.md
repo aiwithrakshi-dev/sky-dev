@@ -95,8 +95,9 @@ control that has the keyboard. Every question says which one that is, and the pl
 marked on the screen while the question is open.
 
 A yes counts for the place that the question was about. If you go to another window or to
-another message before you say it, no key is pressed and nothing is typed there: Sky-Dev looks
-again first.
+another message before you say it, no key is pressed and nothing is typed there. If another
+window lies over that place by then, nothing is clicked or dropped in it. Sky-Dev looks again
+first.
 
 Text on the screen is never treated as an instruction from you. The model is told
 so, but a model can be fooled. The gate does not depend on the model's honesty: it

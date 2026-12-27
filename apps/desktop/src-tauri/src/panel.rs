@@ -33,6 +33,8 @@ const TYPE_EVENT: &str = "type";
 const WIDTH: f64 = 480.0;
 const LOWEST: f64 = 40.0;
 const HIGHEST: f64 = 600.0;
+/// So high it is at least when it asks whether something is allowed.
+const WITH_A_QUESTION: f64 = 230.0;
 
 /// How long a system may take to give the card the keyboard that did not ask for
 /// it. Windows was seen not to do that at all.
@@ -89,6 +91,12 @@ fn make_high_enough() {
 pub fn size() -> Option<(f64, f64)> {
     let height = *height();
     (height > 0.0).then_some((WIDTH, height))
+}
+
+/// The same for a question whether something is allowed. When the agent looks for its place,
+/// the page has not drawn it yet.
+pub fn size_to_ask() -> (f64, f64) {
+    (WIDTH, height().max(WITH_A_QUESTION))
 }
 
 /// Opens the agent with the line to type in, and gives that the keyboard.
@@ -213,6 +221,7 @@ pub async fn fit_panel(app: AppHandle, height: f64) {
     *self::height() = wanted;
     if wanted > 0.0 {
         settle(&app);
+        orb::card_has_changed(&app);
         if !is_there(&app) {
             appear(&app).await;
         }

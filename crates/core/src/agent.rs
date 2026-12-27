@@ -1,6 +1,7 @@
 //! The loop: look, plan, check, act, and look again.
 
 use std::{
+    collections::HashSet,
     future::pending,
     mem,
     pin::Pin,
@@ -543,6 +544,8 @@ struct Aim {
     from: Option<(Point, Option<Element>)>,
     /// The window there, if it had to be asked for.
     inside: Option<OpenWindow>,
+    /// Each place that nobody looks at again before the step, and which window was there.
+    windows: Vec<(Point, WindowId)>,
     app: String,
     window: String,
     /// The control that has the keyboard.
@@ -559,6 +562,12 @@ struct Spot {
     element: Option<Element>,
     /// The window there, if it had to be asked for.
     inside: Option<OpenWindow>,
+}
+
+impl Spot {
+    fn window(&self) -> Option<(Point, WindowId)> {
+        self.inside.as_ref().map(|window| (self.at, window.id))
+    }
 }
 
 impl Reach<'_> {
@@ -578,6 +587,7 @@ impl Aim {
             element: None,
             from: None,
             inside: None,
+            windows: Vec::new(),
             app: target.app.to_owned(),
             window: target.window.to_owned(),
             focused: target.focused.cloned(),
@@ -594,6 +604,7 @@ impl Aim {
         }
         Self {
             at: Some(spot.at),
+            windows: spot.window().into_iter().collect(),
             element: spot.element,
             inside: spot.inside,
             ..aim
@@ -1345,6 +1356,14 @@ impl Agent {
                     screen::usable(control)?;
                 }
                 aim.movement = aim.at.map(|to| Move::Drag { from: from.at, to });
+                // Whoever drags gets two places, also for controls that have a number.
+                aim.windows.clear();
+                let ends = [Some(from.at), aim.at].into_iter().flatten();
+                for at in ends.filter(|_| !screen.one_window) {
+                    if let Ok(there) = self.what_lies_at(at).await {
+                        aim.windows.push((at, there.window));
+                    }
+                }
                 aim.from = Some((from.at, from.element));
                 return Ok(aim);
             }
@@ -1433,6 +1452,13 @@ impl Agent {
             element: element.cloned(),
             inside: None,
         };
+        if matches!(place, Place::Pointer) {
+            // There, the look was only at what is under the pointer.
+            return Ok(Spot {
+                inside: screen.in_front(),
+                ..listed
+            });
+        }
         // What covers a window in the background does not matter.
         if screen.one_window || !matches!(place, Place::Pixel { .. }) {
             return Ok(listed);
@@ -1441,11 +1467,7 @@ impl Agent {
         // nothing about this spot.
         let is_around_it = |element: &Element, roles: &[&str]| roles.contains(&element.role);
         let tells = |element: &Element| !is_around_it(element, &["window", "document"]);
-        let mut there = self.desktop.what_is_at(at).await;
-        if there == Err(PlatformError::OwnWindow) {
-            there = self.desktop.what_is_below_ours(at).await;
-        }
-        let there = match there {
+        let there = match self.what_lies_at(at).await {
             Ok(there) => there,
             // Nobody has seen what is there, so nobody may click it.
             Err(PlatformError::OwnWindow) if matches!(self.mode, Mode::Control(_)) => {
@@ -1475,6 +1497,15 @@ impl Agent {
                 title: there.title,
             }),
         })
+    }
+
+    /// The window that a click at a point would reach. The agent and its card let it through.
+    async fn what_lies_at(&self, at: Point) -> Result<WindowContents, PlatformError> {
+        let there = self.desktop.what_is_at(at).await;
+        if there == Err(PlatformError::OwnWindow) {
+            return self.desktop.what_is_below_ours(at).await;
+        }
+        there
     }
 
     /// Checks a step, then shows it or carries it out.
@@ -2068,34 +2099,25 @@ impl Agent {
 
     /// Whether a step would still reach what it was judged by. A question can be open for a
     /// long time, and the person may have gone to another window meanwhile, or to another
-    /// message in the same one. A click on a control finds that out by itself.
+    /// message in the same one.
     async fn still_reaches(&self, screen: &Observation, aim: &Aim, movement: &Move) -> bool {
         // There it does not matter what is in front.
         if screen.one_window {
             return true;
         }
-        let still = match movement {
-            Move::TypeText(_) | Move::PressKeys(_) => {
-                let judged = screen.window.as_ref();
-                let now = self.desktop.focus().await;
-                judged.zip(now.as_ref()).is_none_or(|(judged, now)| {
-                    let field = now.elements.iter().find(|control| control.focused);
-                    let same = |(then, now): (&Element, &Element)| is_the_same_field(then, now);
-                    judged.window == now.window && aim.focused.as_ref().zip(field).is_none_or(same)
-                })
-            }
-            Move::Click {
-                at, element: None, ..
-            }
-            | Move::Drag { from: at, .. } => {
-                let judged = aim.inside.as_ref().map(|window| window.id);
-                let now = self.desktop.what_is_at(*at).await.ok();
-                judged
-                    .zip(now)
-                    .is_none_or(|(judged, now)| judged == now.window)
-            }
-            _ => true,
-        };
+        let mut still = true;
+        if matches!(movement, Move::TypeText(_) | Move::PressKeys(_)) {
+            let now = self.desktop.focus().await;
+            still = (screen.window.as_ref().zip(now.as_ref()))
+                .is_none_or(|(then, now)| has_the_same_focus(then, now));
+        }
+        // A click on a control that has a number is not in here: it finds out by itself what
+        // lies over that.
+        for (at, window) in &aim.windows {
+            // If nobody can tell, the yes counts.
+            let there = self.what_lies_at(*at).await.ok();
+            still &= there.is_none_or(|there| there.window == *window);
+        }
         if !still {
             tracing::info!("what was allowed is no longer in front");
         }
@@ -2143,16 +2165,51 @@ impl Agent {
     }
 }
 
+/// Whether keys would still reach what was asked about.
+fn has_the_same_focus(then: &WindowContents, now: &WindowContents) -> bool {
+    // A list says that it has the keyboard, and so does the entry in it.
+    let had_it: Vec<&Element> = then.elements.iter().filter(|it| it.focused).collect();
+    let has_it = now.elements.iter().find(|it| it.focused);
+    let is_same_title = have_the_same_name(&then.title, &now.title);
+    let is_same = match has_it {
+        Some(now) if !had_it.is_empty() => {
+            let mut before = had_it.into_iter();
+            before.any(|then| is_the_same_field(then, now, is_same_title))
+        }
+        _ => is_same_title,
+    };
+    then.window == now.window && is_same
+}
+
 /// Whether what has the keyboard is still what was asked about. Pages build a field anew,
 /// so its name counts as well. Somebody may have added a word to what is in it, but
-/// another message is something else.
-fn is_the_same_field(then: &Element, now: &Element) -> bool {
-    let is_same = then.id == now.id || (then.role, &then.label) == (now.role, &now.label);
+/// another message is something else. An empty line looks the same in every chat. So there
+/// only the line itself counts, as long as it and its window have the same name.
+fn is_the_same_field(then: &Element, now: &Element, is_same_title: bool) -> bool {
+    let is_itself = then.id == now.id;
+    let has_its_name = then.role == now.role && have_the_same_name(&then.label, &now.label);
+    let is_a_line = ["text field", "document", "combo box"].contains(&now.role);
     let text = |field: &Element| field.value.clone().unwrap_or_default();
     let (then, now) = (text(then), text(now));
     // Where Sky-Dev has cut it.
     let (then, now) = (then.trim_end_matches('…'), now.trim_end_matches('…'));
-    is_same && (then.starts_with(now) || now.starts_with(then))
+    if then.is_empty() || now.is_empty() {
+        return is_same_title && has_its_name && (is_itself || !is_a_line);
+    }
+    (is_itself || has_its_name) && (then.starts_with(now) || now.starts_with(then))
+}
+
+/// Whether two names are of the same thing. One of them may have more words: how many messages
+/// are new, or that something was changed.
+fn have_the_same_name(then: &str, now: &str) -> bool {
+    let words = |name: &str| -> HashSet<String> {
+        name.split(|letter: char| !letter.is_alphabetic())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let (then, now) = (words(then), words(now));
+    then.is_subset(&now) || now.is_subset(&then)
 }
 
 /// What the user wants, for whoever does not know what was said before. "Yes, please" says

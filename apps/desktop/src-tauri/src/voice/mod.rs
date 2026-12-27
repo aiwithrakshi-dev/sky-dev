@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use sky_core::Language;
 use sky_platform::{Access, Permission, Point};
 use sky_providers::{CancellationToken, ProviderError, ProviderId, Timing, Usage};
-use sky_voice::{Attention, Echo, Heard, Microphone, Pace, Utterance, VoiceError};
+use sky_voice::{Attention, Earlier, Echo, Heard, Microphone, Pace, Utterance, VoiceError};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -174,6 +174,8 @@ pub struct VoiceView {
     speaking: bool,
     /// It works out what to answer.
     thinking: bool,
+    /// The computer is locked, so nobody can read anything.
+    locked: bool,
     /// What the user said last.
     heard: Option<String>,
     /// What Sky-Dev answers, also if nobody hears it.
@@ -193,6 +195,7 @@ impl fmt::Debug for VoiceView {
             .field("held", &self.held)
             .field("speaking", &self.speaking)
             .field("thinking", &self.thinking)
+            .field("locked", &self.locked)
             .finish_non_exhaustive()
     }
 }
@@ -381,6 +384,8 @@ struct Inner {
     thinking: Option<CancellationToken>,
     /// What is being said aloud.
     speaking: Option<Speaking>,
+    /// When the user has cut that short, if nothing else was said since.
+    cut_short: Option<Instant>,
     /// How many things were said aloud. The end of an earlier one must not
     /// be taken for the end of a later one.
     said: u64,
@@ -604,6 +609,7 @@ impl Inner {
         if let Some(speaking) = &speaking {
             speaking.cancel.cancel();
             self.ended_speaking();
+            self.cut_short = Some(Instant::now());
         }
         speaking.is_some()
     }
@@ -621,6 +627,7 @@ impl Inner {
             last.is_left_out &= is_left_out;
             last.echo = last.echo.max(echo);
         } else {
+            self.cut_short = None;
             self.own_words.clear();
             self.own_found.clear();
             self.spoke.push_back(Spoke {
@@ -644,9 +651,11 @@ impl Inner {
         if self.spoke.back().is_none_or(|spoke| spoke.is_over(now)) {
             return false;
         }
-        // "Christopher" has no "stop" in it, but "stopped" does.
-        let word = format!(" {}", only_words(word));
-        let is_said = self.own_words.matches(&word).count();
+        // "Christopher" has no "stop" in it, but "stopped" and "nonstop" do.
+        let word = only_words(word);
+        let begins = self.own_words.matches(&format!(" {word}")).count();
+        let ends = |said: &&str| said.ends_with(&word) && !said.starts_with(&word);
+        let is_said = begins + self.own_words.split(' ').filter(ends).count();
         let was_found = self.own_found.iter().filter(|found| **found == word);
         let is_own = was_found.count() < is_said;
         self.own_found.push(word);
@@ -706,18 +715,24 @@ impl Inner {
         self.heard_itself(self.hearing.unwrap_or(now), now)
     }
 
-    /// Whether nothing counts that was heard before the talk key went down. What Sky-Dev
-    /// was saying is not what the user says. Nor is what was said to somebody else while
-    /// it slept, or while it worked and had asked nothing. But whoever presses the key a
-    /// moment too late has only just begun.
-    fn begins_anew(&self, now: Instant) -> bool {
+    /// What becomes of what was heard before the talk key went down. What Sky-Dev was saying
+    /// is not what the user says. Nor is what was said to somebody else while it slept, or
+    /// while it worked and had asked nothing. But whoever presses the key a moment too late
+    /// has only just begun.
+    fn earlier(&self, now: Instant) -> Earlier {
         let slept = |open: &Open| open.attention == Attention::Name;
         let has_gone_on = |since| now.saturating_duration_since(since) > TAP;
         let is_for_others = self.at_work
             && self.asked.is_none()
             && self.called.is_none()
             && self.hearing.is_some_and(has_gone_on);
-        is_for_others || self.is_mixed_with_its_own(now) || self.open.as_ref().is_some_and(slept)
+        if self.is_mixed_with_its_own(now) || self.open.as_ref().is_some_and(slept) {
+            Earlier::IsLeftOut
+        } else if is_for_others {
+            Earlier::IsApart
+        } else {
+            Earlier::Counts
+        }
     }
 
     /// Somebody said, heard or did something, so it stays awake.
@@ -810,6 +825,7 @@ impl Inner {
         self.view.held = self.key_down && self.open.is_some();
         self.view.speaking = self.speaking.is_some() && self.is_audible();
         self.view.thinking = self.thinking.is_some();
+        self.view.locked = self.is_locked;
         if self.view == self.shown {
             return;
         }
@@ -1162,14 +1178,14 @@ pub fn key(app: &AppHandle, down: bool) {
             let now = Instant::now();
             inner.key_pressed = Some(now);
             inner.saw_marks = saw_marks;
-            let anew = inner.begins_anew(now);
+            let earlier = inner.earlier(now);
             // Whoever starts to talk does not want to be talked over.
             inner.hush();
             inner.refused = false;
             inner.view.problem = None;
             inner.key_speech = true;
             if let Some(open) = &inner.open {
-                open.microphone.hold(anew);
+                open.microphone.hold(earlier);
             }
         } else {
             inner.key_released = Some(Instant::now());
@@ -1252,7 +1268,7 @@ async fn open(app: AppHandle, turn: u64) {
         match opened {
             Ok((open, name_problem)) => {
                 if inner.key_down {
-                    open.microphone.hold(false);
+                    open.microphone.hold(Earlier::Counts);
                 }
                 let can_hear_name = name_problem.is_none();
                 inner.name_problem = name_problem;
@@ -1477,6 +1493,8 @@ async fn understand_all(
 ) {
     let mut listener: Option<Listener> = None;
     let mut sent = VecDeque::new();
+    // When the user has pressed Esc twice.
+    let mut taken_back: Option<Instant> = None;
     while let Some(work) = queue.recv().await {
         if !with(&app, |inner| inner.turn == turn) {
             return;
@@ -1512,9 +1530,30 @@ async fn understand_all(
         let outcome = if own {
             tracing::info!("dropped what was heard while Sky-Dev spoke");
             Outcome::Done
+        } else if taken_back.is_some_and(|at| said.ended <= at) {
+            tracing::info!("dropped what was said before Esc");
+            Outcome::Done
         } else {
             let was_only_called = !held && with(&app, |inner| inner.was_only_called(last_sound));
-            understand(&app, listener, &cancel, &mut sent, &said, was_only_called).await
+            let cancel = cancel.child_token();
+            let understood = understand(&app, listener, &cancel, &mut sent, &said, was_only_called);
+            // It says that it is thinking from here on, and no task hears Esc yet.
+            let (watching, outcome) = if agent::situation(&app) == Situation::Idle {
+                tokio::join!(agent::hears_esc(&app, &cancel), understood)
+            } else {
+                (None, understood.await)
+            };
+            if cancel.is_cancelled() {
+                taken_back = Some(Instant::now());
+            }
+            // What begins now hears Esc by itself after a moment.
+            if watching.is_some() {
+                tauri::async_runtime::spawn(async move {
+                    sleep(agent::TO_HEAR_BY_ITSELF).await;
+                    drop(watching);
+                });
+            }
+            outcome
         };
         let mut answer = None;
         let going = during(&app, turn, |inner| {
@@ -1603,6 +1642,10 @@ async fn understand(
         }
     };
 
+    if cancel.is_cancelled() {
+        record(app, listener, transcript.usage, transcript.timing);
+        return Outcome::Done;
+    }
     let arrived = Instant::now();
     let is_own =
         |inner: &mut Inner| inner.has_said(&transcript.text, said.began, said.last_sound());
@@ -1629,11 +1672,13 @@ async fn understand(
         });
     // What follows the beginning of a task in the same breath belongs to it.
     let called = held || was_called || addressed.by_name || agent::has_just_begun(app, said.began);
-    let (saw_marks, is_busy, asked) = with(app, |inner| {
+    let (saw_marks, is_busy, asked, cut_short) = with(app, |inner| {
+        let cut_short = inner.cut_short;
         (
             held && inner.saw_marks,
             inner.speaking.is_some() || inner.thinking.is_some(),
             inner.view.said.as_deref().is_some_and(ends_with_a_question),
+            cut_short.is_some_and(|at| said.began < at + CALLED_FOR),
         )
     });
     let situation = agent::situation(app);
@@ -1644,6 +1689,7 @@ async fn understand(
         drawn: saw_marks || agent::marks::can_be_cleared(app),
         busy: is_busy || situation != Situation::Idle,
         asked,
+        cut_short,
         last: agent::last_spoken(app),
     };
     let mut action = words::decide(situation, words::understand(text, &now), called);
@@ -2198,6 +2244,9 @@ mod tests {
         assert!(cancel.is_cancelled());
         // From now on its voice fades from the room.
         assert!(inner.speaking.is_none() && !inner.is_audible());
+        assert!(inner.cut_short.is_some());
+        inner.began_speaking(Duration::ZERO, true, "Something else.");
+        assert!(inner.cut_short.is_none());
         // Nothing to end is no trouble either.
         assert!(!Inner::default().hush());
     }
@@ -2299,9 +2348,9 @@ mod tests {
         let now = Instant::now;
         inner.began_speaking(Duration::ZERO, true, "Christopher Columbus was no king.");
         assert!(!inner.says_itself("stop", now()));
-        // It may well be heard twice then.
-        inner.began_speaking(Duration::ZERO, true, "Nobody stopped him. Why stop?");
+        inner.began_speaking(Duration::ZERO, true, "Nobody stopped his nonstop trip.");
         assert!(inner.says_itself("stop", now()));
+        assert!(!inner.says_itself("stop", now()));
     }
 
     #[test]
@@ -2346,26 +2395,26 @@ mod tests {
             ..awake()
         };
         // A task runs, and somebody in the room is talking.
-        assert!(works().begins_anew(now));
+        assert_eq!(works().earlier(now), Earlier::IsApart);
         // Without a task, that is for Sky-Dev.
         let mut talks = works();
         talks.at_work = false;
-        assert!(!talks.begins_anew(now));
+        assert_eq!(talks.earlier(now), Earlier::Counts);
         // They have only just begun, before they had the key down.
         let mut begins = works();
         begins.hearing = Some(at(1800));
-        assert!(!begins.begins_anew(now));
+        assert_eq!(begins.earlier(now), Earlier::Counts);
         // It may be the answer, or what they want after its name.
         let mut asked = works();
         asked.asked = Some((1, now));
-        assert!(!asked.begins_anew(now));
+        assert_eq!(asked.earlier(now), Earlier::Counts);
         let mut called = works();
         called.called = Some(now);
-        assert!(!called.begins_anew(now));
+        assert_eq!(called.earlier(now), Earlier::Counts);
         // Its own voice is in it.
         let mut speaks = awake();
         speaks.spoke.push_back(spoke(0, None));
-        assert!(speaks.begins_anew(at(500)));
+        assert_eq!(speaks.earlier(at(500)), Earlier::IsLeftOut);
     }
 
     #[test]
@@ -2441,6 +2490,7 @@ mod tests {
             held: true,
             speaking: true,
             thinking: false,
+            locked: false,
             heard: Some("Hello".to_owned()),
             said: Some("Hi!".to_owned()),
             note: None,
@@ -2455,6 +2505,7 @@ mod tests {
                 "held": true,
                 "speaking": true,
                 "thinking": false,
+                "locked": false,
                 "heard": "Hello",
                 "said": "Hi!",
                 "note": null,

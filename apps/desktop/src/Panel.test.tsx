@@ -44,6 +44,7 @@ const QUIET: Voice = {
   held: false,
   speaking: false,
   thinking: false,
+  locked: false,
   heard: null,
   said: null,
   note: null,
@@ -324,24 +325,44 @@ test("whoever is typing when a task begins keeps the line, and the task waits", 
   const { calls, called } = core();
   render(<Panel />);
   await ready();
+  comeBack();
   await askForLine();
   type("What should Sky-Dev do?", "Remind Ana of dinner");
   await enter();
   // They go on while Sky-Dev still thinks about that.
   type("What should Sky-Dev do?", "Tell her that ei");
+  // A guide clicks nowhere, so nothing takes the keyboard away from them.
+  await show({ ...WORKING, mode: "guide" });
+  await show(IDLE);
+  expect(called("pause_task")).toBe(false);
   await show(WORKING);
   const field = screen.getByLabelText("Change the task");
   expect(field).toHaveProperty("value", "Tell her that ei");
   expect(document.activeElement).toBe(field);
   // Otherwise the rest would be typed into the app behind the card.
   expect(called("leave_line")).toBe(false);
-  expect(called("pause_task")).toBe(false);
-  type("Change the task", "Tell her that eight is fine");
   expect(called("pause_task")).toBe(true);
+  type("Change the task", "Tell her that eight is fine");
   await enter();
   expect(calls).toContainEqual(["tell_task", { text: "Tell her that eight is fine" }]);
   expect(line()).toBeNull();
   expect(called("leave_line")).toBe(true);
+});
+
+test("whoever is not typing when a task begins does not hold it", async () => {
+  const { called } = core();
+  render(<Panel />);
+  await ready();
+  comeBack();
+  await askForLine();
+  type("What should Sky-Dev do?", "Remind Ana of dinner");
+  await enter();
+  // They go back to their app with Alt and Tab, and the line makes room.
+  fireEvent.keyDown(document.body, { key: "Alt" });
+  leave();
+  await show(WORKING);
+  expect(line()).toBeNull();
+  expect(called("pause_task")).toBe(false);
 });
 
 test("a conversation can be typed line after line", async () => {
@@ -789,6 +810,44 @@ test("what a task has left goes when they talk about something else", async () =
   await hear({ heard: "How are you?", said: "Fine, thank you." });
   expect(captions()?.textContent).toBe("You: How are you?Fine, thank you.");
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("a finished guide makes room for a single step", async () => {
+  core();
+  render(<Panel />);
+  await ready();
+  const result = { worked: true, text: "You have sent it." };
+  const ended: Task = { ...GUIDING, phase: "ended", result };
+  await show(ended);
+  expect(screen.getByRole("button", { name: "Clear" })).toBeTruthy();
+  // "Scroll down." Nothing may look as if it were still to be done.
+  await show({ ...ended, result: null });
+  expect(screen.queryByRole("region")).toBeNull();
+});
+
+test("what comes while the computer is locked waits for them", async () => {
+  core();
+  render(<Panel />);
+  await ready();
+  leave();
+  vi.useFakeTimers();
+  const asleep = { awake: false, state: "off" } as const;
+  const text = "The bill is 40 euros.";
+  const result = { worked: true, text };
+  for (const mode of ["control", "preview"] as const) {
+    const task: Task = { ...WORKING, mode, steps: [OPEN_MAIL] };
+    await show(task);
+    await hear({ ...asleep, locked: true });
+    await show({ ...task, phase: "ended", result });
+    await pass(600_000);
+    // Now they are back, and read it.
+    await hear(asleep);
+    await pass(4000);
+    expect(screen.getByText(text)).toBeTruthy();
+    await pass(30_000);
+    expect(screen.queryByText(text)).toBeNull();
+    await hear({});
+  }
 });
 
 test("a preview shows its steps, their dangers and the result", async () => {

@@ -170,7 +170,8 @@ impl<'a> Sentence<'a> {
     }
 
     /// Whether nothing else belongs to these words, at the beginning or at the end: there is a
-    /// mark beside them, or a command that needs no more words, as in "नेहा रुको".
+    /// mark beside them, or something that ends a task, as in "नेहा रुको". A stop must not be
+    /// lost. "मेल खोलो" says to open the mail, also if its name is Mel.
     fn stands_apart(&self, from: usize, to: usize) -> bool {
         if to < self.words.len() {
             return self.has_a_mark(to - 1, to) || is_an_end(self.split_at(to).1);
@@ -607,6 +608,9 @@ mod tests {
             ("नेहा, बॉब को भेजो।", "Neha", true, "बॉब को भेजो।"),
             ("मेल खोलो, नेहा।", "Neha", true, "मेल खोलो"),
             ("नेहा रुको", "Neha", true, "रुको"),
+            ("नेहा बंद करो।", "Neha", true, "बंद करो।"),
+            ("बंद करो नेहा।", "Neha", true, "बंद करो"),
+            ("ನೇಹಾ ಬಂದ್ ಮಾಡು.", "Neha", true, "ಬಂದ್ ಮಾಡು."),
             ("बाय नेहा।", "Neha", true, "बाय"),
             ("अरे नेहा।", "Neha", true, ""),
             ("नेक्सस, रुको।", "Nexus", true, "रुको।"),

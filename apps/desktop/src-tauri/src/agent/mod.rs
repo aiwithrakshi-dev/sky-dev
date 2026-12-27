@@ -61,6 +61,8 @@ const TIME_FOR_A_STEP_TO_END: Duration = Duration::from_secs(2);
 /// "Again" means the command before it only for this long.
 const TIME_TO_REPEAT: Duration = Duration::from_secs(20);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// Whatever has begun hears Esc by itself after this moment.
+pub const TO_HEAR_BY_ITSELF: Duration = Duration::from_secs(1);
 /// What begins this soon after a task belongs to what the user has asked for.
 const STILL_TALKING: Duration = Duration::from_secs(2);
 /// How the user sees a task in the list of usage.
@@ -295,6 +297,10 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
     task.person.set_spoken(told.spoken);
     // Whatever was being read out is about how it was before.
     voice::hush(app);
+    if let Words::No(question) = words {
+        commands::press(app, question, commands::Button::No);
+        return Ok(());
+    }
     if let Words::Answer(question) = words {
         view::update(app, |view| view.add_answer(&text));
         task.resume(app);
@@ -628,11 +634,6 @@ async fn start(
     let language = voice::language(app);
     view::update(app, |view| view.start(&text, mode, language));
     voice::task_started(app, goes_on);
-    // Whoever has gone on typing is about to say more. The first click of the task would take
-    // the keyboard away from them.
-    if is_writing() && mode == ModeName::Control {
-        task.pause(app);
-    }
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1073,14 +1074,11 @@ async fn watch(app: &AppHandle, task: &Task) -> Option<Arc<dyn Watching>> {
 
 /// Listens for Esc while Sky-Dev thinks about something, and there is no task yet. `None`
 /// if the system does not allow it.
-async fn hears_esc(app: &AppHandle, cancel: &CancellationToken) -> Option<Box<dyn Watching>> {
+pub async fn hears_esc(app: &AppHandle, cancel: &CancellationToken) -> Option<Box<dyn Watching>> {
     let (handle, cancel) = (app.clone(), cancel.clone());
     let watch = Mutex::new(TakeoverWatch::default());
     let watching = System::run(app, move |platform| {
         platform.watch.start(Box::new(move |event| {
-            if event.in_our_window && matches!(event.input, UserInput::KeyDown { .. }) {
-                IS_WRITING.store(true, Ordering::Relaxed);
-            }
             let mut watch = watch.lock().unwrap_or_else(PoisonError::into_inner);
             if watch.react(event) == Some(Reaction::Stop) {
                 cancel.cancel();

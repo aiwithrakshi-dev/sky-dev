@@ -14,10 +14,10 @@ use sky_core::{
     Move, Outcome, Pace, Place, Refusal, Session, Settings, Step, Taken, Talk, Talked,
 };
 use sky_fake_desktop::{
-    Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
-    says, says_and_calls, together,
+    Answers, FakePerson, MailApp, SCREEN, Script, ScriptedDecider, ScriptedPlanner, call, fails,
+    hangs, says, says_and_calls, together,
 };
-use sky_platform::{HIDDEN, PlatformError, parse_keys};
+use sky_platform::{HIDDEN, PlatformError, Rect, parse_keys};
 use sky_providers::{CancellationToken, Input, ProviderError, Turn};
 use tokio::time::{sleep, timeout};
 
@@ -84,6 +84,9 @@ impl Test {
         tokio::spawn(async move { agent.run("Write to Sam", &session).await })
     }
 }
+
+/// What happens in the mail app while a question is open.
+type Happens = fn(&MailApp);
 
 /// Writes and sends a message, as a model would.
 fn email() -> Vec<Script> {
@@ -980,7 +983,7 @@ async fn a_yes_counts_for_the_window_that_the_question_was_about() {
         script[5] = call("press_keys", json!({ "keys": "ctrl+enter" }));
         Test::new(Answers::Yes, script)
     };
-    let goes = |test: Test, what: fn(&MailApp)| async move {
+    let goes = |test: Test, what: Happens| async move {
         let mail = Arc::clone(&test.mail);
         test.person.when_asked(move || what(&mail));
         test.run().await;
@@ -993,7 +996,10 @@ async fn a_yes_counts_for_the_window_that_the_question_was_about() {
     // They may have added a word.
     let (sent, _) = goes(send(), |mail| drop(mail.is_typed_into("!"))).await;
     assert!(sent);
-    let elsewhere: [fn(&MailApp); 2] = [
+    let in_a_list = send();
+    in_a_list.mail.is_a_list();
+    assert!(goes(in_a_list, |_| {}).await.0);
+    let elsewhere: [Happens; 2] = [
         |mail| mail.is_in("Word", "Letter"),
         |mail| drop(mail.is_tabbed_to("To")),
     ];
@@ -1001,6 +1007,93 @@ async fn a_yes_counts_for_the_window_that_the_question_was_about() {
         let (sent, news) = goes(send(), what).await;
         assert!(!sent);
         assert!(news.contains("in the meantime"), "{news}");
+    }
+}
+
+#[tokio::test]
+async fn a_yes_for_one_chat_is_none_for_another_one() {
+    // The line is empty in both, and it is the same window. It has another title then, or
+    // at least another line.
+    let cases: [(Happens, bool); 4] = [
+        (|_| {}, true),
+        (|mail| mail.is_called("(2) Ana | Chat | new messages"), true),
+        (|mail| mail.is_called("Bob | Chat"), false),
+        (|mail| mail.is_loaded_again(), false),
+    ];
+    for (case, (happens, is_typed)) in cases.into_iter().enumerate() {
+        let test = Test::new(
+            Answers::Yes,
+            [
+                call("click", json!({ "element_id": "$New message" })),
+                call("click", json!({ "element_id": "$Message" })),
+                call("type_text", json!({ "text": "On my way\n" })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        test.mail.is_called("Ana | Chat");
+        let mail = Arc::clone(&test.mail);
+        test.person.when_asked(move || happens(&mail));
+        test.run().await;
+        assert_eq!(test.person.confirmations().len(), 1, "{case}");
+        let mut moves = test.mail.moves().into_iter();
+        let typed = moves.any(|step| matches!(step, Move::TypeText(_)));
+        assert_eq!(typed, is_typed, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_clicked_in_a_window_that_came_after_the_question() {
+    for comes in [false, true] {
+        let test = Test::new(
+            Answers::Yes,
+            [
+                call("click", json!({ "x": 150, "y": 60 })),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        let mail = Arc::clone(&test.mail);
+        test.person.when_asked(move || {
+            if comes {
+                mail.is_beside("Word", Rect::new(0.0, 0.0, 1280.0, 720.0));
+            }
+        });
+        test.run().await;
+        assert_eq!(test.person.confirmations().len(), 1);
+        assert_eq!(test.mail.moves().is_empty(), comes);
+        assert_eq!(test.mail.emptied(), !comes);
+    }
+}
+
+#[tokio::test]
+async fn what_was_allowed_may_be_dragged_into_another_window() {
+    const BESIDE: Rect = Rect::new(640.0, 0.0, 640.0, 720.0);
+    let into_another = json!({ "from_element_id": "$New message", "to_x": 500, "to_y": 300 });
+    // Neither of them is a place in a picture.
+    let inside = json!({ "from_element_id": "$New message", "to_element_id": "$Delete all mail" });
+    let nothing: Happens = |_| {};
+    // Something else is there by now, at the end or at the beginning.
+    let comes: Happens = |mail| mail.is_beside("Chat", SCREEN);
+    for (places, happens, is_dragged) in [
+        (&into_another, nothing, true),
+        (&inside, nothing, true),
+        (&into_another, comes, false),
+        (&inside, comes, false),
+    ] {
+        let test = Test::new(
+            Answers::Yes,
+            [
+                call("drag", places.clone()),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        test.mail.is_beside("Word", BESIDE);
+        let mail = Arc::clone(&test.mail);
+        test.person.when_asked(move || happens(&mail));
+        test.run().await;
+        assert_eq!(test.person.confirmations().len(), 1, "{places}");
+        let moves = test.mail.moves();
+        let dragged = matches!(moves[..], [Move::Drag { .. }]);
+        assert_eq!(dragged, is_dragged, "{places}: {moves:?}");
     }
 }
 
@@ -1036,7 +1129,7 @@ async fn the_decider_knows_what_a_yes_was_about() {
         }];
         test.run().await;
         let facts = test.decider.questions()[0].facts.clone();
-        let asked = "Does Sam know about dinner?\n(Asked: Shall I write to him?) Write to Sam";
+        let asked = "Does Sam know about dinner?\n(Asked: “Shall I write to him?”) Write to Sam";
         assert_eq!(facts.contains(asked), knows, "{facts}");
         assert!(facts.contains("Write to Sam"), "{facts}");
     }

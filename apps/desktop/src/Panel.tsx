@@ -13,6 +13,7 @@ import {
   getPanelStatus,
   leaveLine,
   openSettings,
+  pauseTask,
   startTask,
   tellTask,
   type PanelStatus,
@@ -190,6 +191,8 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
   /** Why the line was there when the user has put it away. */
   const [notFor, setNotFor] = useState<string | null>(null);
   const [before, setBefore] = useState({ awake: false, running: false });
+  /** They were typing when the task began. */
+  const [cutsIn, setCutsIn] = useState(false);
   const hasKeyboard = useKeyboard();
   const page = useRef<HTMLElement>(null);
 
@@ -198,9 +201,11 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
   if (before.awake !== awake || before.running !== running) {
     setBefore({ awake, running });
     const begins = running && !before.running;
+    const hasText = text.trim() !== "";
     // The line makes room for a task, and closing the agent closes it as well. Whoever is
-    // typing keeps it, or the rest would go to the app. Their next letter holds the task.
-    if ((begins && text.trim() === "") || (before.awake && !awake)) setIsAsked(false);
+    // typing keeps it, or the rest would go to the app.
+    if ((begins && !hasText) || (before.awake && !awake)) setIsAsked(false);
+    setCutsIn(begins && hasText && hasKeyboard && task.mode === "control");
     if (begins) setPutAway(false);
     if (before.awake && !awake) {
       setSilenced(null);
@@ -208,6 +213,11 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
       if (!running) setPutAway(true);
     }
   }
+  // The first click of the task would take the keyboard away from them, before their next
+  // letter holds it. What is left of a line that they have put away does not matter.
+  useEffect(() => {
+    if (cutsIn && document.activeElement instanceof HTMLTextAreaElement) void pauseTask();
+  }, [cutsIn]);
   // Each try begins without a problem, also one that fails a moment later. So it is over
   // only when it hears them.
   const hears = voice.state !== "off" && voice.state !== "starting";
@@ -295,7 +305,7 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
   const { shown, touch } = useCaptions(
     captionsOf(task, voice, setup.language),
     awake,
-    voice.speaking || isThinking,
+    voice.speaking || isThinking || voice.locked,
   );
 
   const send = (text: string) =>
@@ -323,12 +333,15 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
       return null;
     });
 
-  const isListed = hasSteps(task) && task.phase !== "idle" && !putAway;
+  // What came of it goes as soon as something else is done. Then its steps would look as if
+  // they were still to come.
+  const isListed = hasSteps(task) && (running || task.result !== null) && !putAway;
   // Nothing says that the pointer has left something that is gone.
   if (!isListed && isRead) setIsRead(false);
   // While it sleeps, nobody closes it to be rid of what a task has left. So that goes by
   // itself, as the captions do. In a preview, the steps are what it is about.
-  const isLeft = isListed && !isOpen && !running && !voice.speaking && !isRead && !hasKeyboard;
+  const isKept = voice.speaking || voice.locked || isRead || hasKeyboard;
+  const isLeft = isListed && !isOpen && !running && !isKept;
   const letters = [task.result?.text, ...(task.mode === "preview" ? task.steps.map(wordsOf) : [])];
   const time = readingTime(letters.join("").length);
   useEffect(() => {

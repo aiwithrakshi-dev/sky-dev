@@ -117,10 +117,7 @@ impl Desktop for ScreenDesktop {
     }
 
     async fn what_is_at(&self, at: Point) -> Result<WindowContents> {
-        System::run(&self.app, move |platform| {
-            platform.accessibility.read_at(at)
-        })
-        .await
+        what_is_at(&self.app, at).await
     }
 
     async fn what_is_below_ours(&self, at: Point) -> Result<WindowContents> {
@@ -265,11 +262,24 @@ impl Desktop for SpokenDesktop {
         .await
     }
 
+    async fn what_is_at(&self, at: Point) -> Result<WindowContents> {
+        what_is_at(&self.app, at).await
+    }
+
+    async fn what_is_below_ours(&self, at: Point) -> Result<WindowContents> {
+        let _through = aside::lets_through(&self.app, at)?;
+        self.what_is_at(at).await
+    }
+
     async fn point_out(&self, _report: &StepReport) {}
 
     async fn focus(&self) -> Option<WindowContents> {
         focus(&self.app).await
     }
+}
+
+async fn what_is_at(app: &AppHandle, at: Point) -> Result<WindowContents> {
+    System::run(app, move |platform| platform.accessibility.read_at(at)).await
 }
 
 /// What keys would reach now. While the card has the keyboard, no control behind it does.

@@ -86,6 +86,12 @@ struct State {
     touched: Option<Instant>,
     /// Lies over everything, and is in no list: its role and its name.
     on_top: Option<(&'static str, &'static str)>,
+    /// Another app beside this one or over it, with nothing in it, and where that is.
+    beside: Option<(&'static str, Rect)>,
+    /// What the window of this app is called, if not "Inbox".
+    title: Option<&'static str>,
+    /// Windows says that the keyboard is in the list, and in the entry as well.
+    has_a_list: bool,
     /// How many looks fail, because the system hides the screen.
     hidden: u32,
     /// It is grey, and cannot be used.
@@ -260,6 +266,21 @@ impl MailApp {
         self.state().on_top = Some((role, name));
     }
 
+    /// The window has another title now, but it is the same one.
+    pub fn is_called(&self, title: &'static str) {
+        self.state().title = Some(title);
+    }
+
+    /// All the controls are in a list, which has the keyboard whenever one of them has it.
+    pub fn is_a_list(&self) {
+        self.state().has_a_list = true;
+    }
+
+    /// The window of another app stands there.
+    pub fn is_beside(&self, app: &'static str, area: Rect) {
+        self.state().beside = Some((app, area));
+    }
+
     pub fn is_grey(&self, control: &'static str) {
         self.state().disabled = Some(control);
     }
@@ -353,7 +374,7 @@ impl State {
         self.elsewhere.clone().unwrap_or_else(|| OpenWindow {
             id: WindowId(1),
             app: "Mail".to_owned(),
-            title: "Inbox".to_owned(),
+            title: self.title.unwrap_or("Inbox").to_owned(),
         })
     }
 
@@ -450,6 +471,11 @@ impl Desktop for MailApp {
             .iter()
             .map(|control| state.found(control.clone()))
             .collect();
+        if state.has_a_list {
+            let list = state.found(("Mails", "group", 0, None));
+            let focused = found.iter().any(|one| one.focused);
+            found.insert(0, Found { focused, ..list });
+        }
         let secrets = state.ids.secrets(&mut found);
         let elements = state.ids.snapshot(found);
         let OpenWindow { id, app, title } = state.window();
@@ -503,7 +529,16 @@ impl Desktop for MailApp {
         if let Some((role, name)) = state.on_top {
             found = Some(state.found((name, role, 0, None)));
         }
-        let OpenWindow { id, app, title } = state.window();
+        let mut window = state.window();
+        if let Some((app, _)) = state.beside.filter(|(_, area)| area.contains(at)) {
+            found = None;
+            window = OpenWindow {
+                id: window_of(app),
+                app: app.to_owned(),
+                title: app.to_owned(),
+            };
+        }
+        let OpenWindow { id, app, title } = window;
         Ok(WindowContents {
             window: id,
             app,

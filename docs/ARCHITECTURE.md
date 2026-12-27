@@ -152,13 +152,14 @@ than Esc, and `TakeoverWatch` decides whether that means stop or pause. A click 
 or the word "pause" holds the session until the user wants to go on, in every mode. So does
 typing into the line while Sky-Dev uses the computer. Whoever moves the mouse to the agent has
 paused the task on the way there, so `agent/takeover.rs` tells that click from one that goes on.
-While Sky-Dev only thinks about a request there is no task yet, so `hears_esc` listens for Esc.
+While Sky-Dev only thinks about a request there is no task yet, so `hears_esc` listens for Esc,
+from the moment in which the sound is on its way to become text.
 
 A question can be open for long. After a yes, `Agent::still_reaches` looks once more at the
-window and at the field that the step would reach, because the user may have gone elsewhere. The
-time for an answer begins when the question has been read out (`Person::time_to_hear`), and the
-limit of the task stands still during a pause and while it asks about the budget
-(`Session::hold_the_clock`).
+window and at the field that keys would reach, or at the window that lies where it would click,
+because the user may have gone elsewhere. The time for an answer begins when the question has
+been read out (`Person::time_to_hear`), and the limit of the task stands still during a pause and
+while it asks about the budget (`Session::hold_the_clock`).
 
 A request for permission says whether a spoken yes can answer it (`Confirmation::can_be_said`).
 `Risk::can_be_allowed_aloud` in `gate.rs` decides that for each kind of risk.
