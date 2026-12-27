@@ -2,6 +2,8 @@
 //! name the way it likes, and in the letters of the language it listens for. So names
 //! are compared by how they sound.
 
+use std::iter;
+
 use super::words::{Word, words};
 
 /// What people say before a name to be heard, in lower case and without marks.
@@ -142,9 +144,10 @@ fn is_greeting(word: &Word<'_>) -> bool {
 }
 
 /// How many of the words the name takes up, if they begin with it. A name of one word may
-/// have been written as two.
+/// have been written as two. As many as it has come first: "Computer" alone also sounds
+/// like "Computer ji", and "ji" would be left.
 fn begins_with(said: &[Word<'_>], name: &Name, length: usize) -> Option<usize> {
-    (1..=length + 1).find(|count| {
+    iter::once(length).chain(1..=length + 1).find(|count| {
         let said = said.get(..*count);
         said.is_some_and(|said| Name::of(said).is_like(name))
     })
@@ -313,6 +316,10 @@ mod tests {
                 true,
                 "what time is it?",
             ),
+            ("Computer ji, pause.", "Computer ji", true, "pause."),
+            ("Bye Computer ji.", "Hey Computer ji", true, "Bye"),
+            ("Computer, pause.", "Computer ji", true, "pause."),
+            ("Jarvis two, continue.", "Jarvis two", true, "continue."),
             // Nobody was called.
             ("Hey, open my mail.", "Jarvis", false, "Hey, open my mail."),
             (

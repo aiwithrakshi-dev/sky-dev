@@ -187,6 +187,11 @@ fn start(app: &mut App) {
         return;
     }
 
+    let platform = platform::System::platform(app.handle());
+    if let Err(error) = platform.apps.stay_when_hidden() {
+        tracing::warn!(%error, "hiding the settings may hide the agent as well");
+    }
+
     // Without a tray icon there would be no way to reopen or quit the app.
     if let Err(error) = tray::create(app.handle()) {
         tracing::error!(%error, "could not create the tray icon");

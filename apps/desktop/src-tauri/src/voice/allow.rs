@@ -9,7 +9,11 @@
 
 use std::{
     hash::{BuildHasher, RandomState},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use sky_core::{digit_named, digits_in};
@@ -18,6 +22,10 @@ use super::words::{BETWEEN_PIECES, is_filler, is_in, plain, words};
 
 /// How many digits the number has. They are said one after the other.
 const DIGITS: usize = 2;
+/// After this many wrong numbers within this time, only a button allows something. A page
+/// that plays sound could try a number with each question that it brings about.
+const MOST_GUESSES: usize = 2;
+const COUNTED_FOR: Duration = Duration::from_secs(30 * 60);
 /// "Zero" has too many names, and "one" is in too many sentences. "Two" is also "give" in
 /// Hindi.
 const FIRST: u8 = 3;
@@ -228,6 +236,30 @@ pub fn is_allowed(text: &str, number: &str) -> bool {
 /// so somebody may be trying one after the other.
 pub fn is_a_guess(text: &str, number: &str) -> bool {
     said_with_a_yes(text).is_some_and(|digits| digits.len() >= DIGITS && !are(&digits, number))
+}
+
+/// When somebody has said a wrong number.
+struct Guesses(Vec<Instant>);
+
+impl Guesses {
+    fn are_too_many(&mut self, now: Instant) -> bool {
+        self.0.retain(|at| now.duration_since(*at) < COUNTED_FOR);
+        self.0.len() >= MOST_GUESSES
+    }
+}
+
+static GUESSES: Mutex<Guesses> = Mutex::new(Guesses(Vec::new()));
+
+/// Remembers that somebody has said a wrong number.
+pub fn guessed() {
+    let mut guesses = GUESSES.lock().unwrap_or_else(PoisonError::into_inner);
+    guesses.0.push(Instant::now());
+}
+
+/// Whether a spoken yes counts at the moment.
+pub fn takes_a_yes() -> bool {
+    let mut guesses = GUESSES.lock().unwrap_or_else(PoisonError::into_inner);
+    !guesses.are_too_many(Instant::now())
 }
 
 /// Somebody may say the number twice, to be sure.
@@ -526,6 +558,22 @@ mod tests {
         ] {
             assert!(!is_a_guess(text, "4 7"), "{text}");
         }
+    }
+
+    #[test]
+    fn nobody_goes_on_guessing() {
+        let start = Instant::now();
+        let mut guesses = Guesses(Vec::new());
+        assert!(!guesses.are_too_many(start));
+        // Everybody may be misheard once.
+        guesses.0.push(start);
+        assert!(!guesses.are_too_many(start));
+        let second = start + COUNTED_FOR / 2;
+        guesses.0.push(second);
+        assert!(guesses.are_too_many(second));
+        // The first one is forgotten.
+        assert!(!guesses.are_too_many(start + COUNTED_FOR));
+        assert_eq!(guesses.0, [second]);
     }
 
     #[test]

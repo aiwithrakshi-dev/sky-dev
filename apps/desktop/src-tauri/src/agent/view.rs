@@ -27,7 +27,6 @@ pub struct View {
     /// they say that it goes on there.
     away: bool,
     /// They have talked about something else since it ended.
-    #[serde(skip)]
     is_past: bool,
     mode: ModeName,
     /// What the user asked for.
@@ -246,6 +245,14 @@ impl View {
     /// talking with them.
     pub fn is_at_work(&self) -> bool {
         self.is_running() && self.question.is_none()
+    }
+
+    /// Whether it waits until the user has done something in their app that is theirs
+    /// alone, such as entering a password.
+    pub fn is_up_to_them(&self) -> bool {
+        self.question
+            .as_ref()
+            .is_some_and(|question| question.theirs.is_some())
     }
 
     const fn is_running(&self) -> bool {
@@ -521,11 +528,12 @@ pub fn set_marks(app: &AppHandle, marks: bool) {
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut View)) {
     let current = app.state::<Current>();
     let asked = |view: &View| view.question.as_ref().map(|question| question.id);
+    let place = |view: &View| (view.is_at_work(), view.is_up_to_them());
     let (view, moves, asks) = {
         let mut view = current.view.lock().unwrap_or_else(PoisonError::into_inner);
-        let (was_at_work, before) = (view.is_at_work(), asked(&view));
+        let (was, before) = (place(&view), asked(&view));
         change(&mut view);
-        let moves = was_at_work != view.is_at_work();
+        let moves = was != place(&view);
         (view.clone(), moves, before != asked(&view))
     };
     for label in [orb::LABEL, panel::LABEL] {

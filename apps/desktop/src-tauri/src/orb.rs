@@ -136,8 +136,10 @@ fn is_near(one: Rect, other: Rect) -> bool {
 /// Where the agent should be. `None` if it is not to be seen.
 fn wanted(app: &AppHandle) -> Option<Seat> {
     let (is_awake, shows_asleep) = voice::is_seen(app);
+    let (works, is_up_to_them) = view::read(app, |view| (view.is_at_work(), view.is_up_to_them()));
     let now = Moment {
-        works: view::read(app, View::is_at_work),
+        works,
+        is_up_to_them,
         explains: marks::are_left(app),
         is_awake,
         shows_asleep,
@@ -172,6 +174,12 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
     let Some(here) = here else {
         // There is no display while they sleep.
         return Ok(());
+    };
+    // Whoever has to allow something wants to see what it is.
+    let seat = if seat.is_large() {
+        seat.clear_of(&marks::areas(app), panel::size(), here)
+    } else {
+        seat
     };
     let there = seat.agent(here);
     {
@@ -366,7 +374,7 @@ pub async fn orb_status(app: AppHandle, still: bool) -> OrbStatus {
         inner.is_drawn_large
     };
     OrbStatus {
-        name: voice::name(&app),
+        name: voice::short_name(&app),
         big,
         voice: voice::view(&app),
         task: view::read(&app, View::clone),
@@ -378,14 +386,15 @@ pub async fn orb_status(app: AppHandle, still: bool) -> OrbStatus {
 #[tauri::command]
 pub async fn click_orb(app: AppHandle) {
     let ours = keyboard::before_the_click();
-    if voice::has_problem(&app) {
-        voice::listen_again(&app);
-    } else if let Some(click) = view::read(&app, View::after_a_click) {
+    // A task first: it can do without a microphone, but nobody else can hold it.
+    if let Some(click) = view::read(&app, View::after_a_click) {
         match click {
             Click::Pauses => agent::pause(&app),
             Click::GoesOn => agent::go_on(&app),
             Click::IsDone => agent::did_it(&app, Instant::now()),
         }
+    } else if voice::has_problem(&app) {
+        voice::listen_again(&app);
     } else if !voice::hush(&app) {
         if voice::is_seen(&app).0 {
             voice::go_to_sleep(&app);
@@ -409,7 +418,13 @@ pub async fn open_orb_menu(app: AppHandle, window: WebviewWindow) {
     }
     // Windows gives the keyboard to whoever opens a menu. What was chosen may want it.
     sleep(TIME_TO_CHOOSE).await;
-    if wants_keyboard() == before {
+    let ours_in_front = System::run(&app, |platform| platform.apps.ours_in_front()).await;
+    // Whoever has closed the menu with a click elsewhere has said where the keyboard belongs.
+    let has_moved_on = !ours_in_front.unwrap_or(false)
+        || [panel::LABEL, settings_window::LABEL]
+            .into_iter()
+            .any(keyboard::is_in);
+    if wants_keyboard() == before && !has_moved_on {
         keyboard::goes_back(&app, ours).await;
     }
 }

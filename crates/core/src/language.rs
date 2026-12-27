@@ -217,6 +217,17 @@ impl Language {
         }
     }
 
+    /// Whether a text only says how to answer a question. It is of no use after that.
+    #[must_use]
+    pub fn is_how_to_answer(self, text: &str) -> bool {
+        [
+            self.how_to_allow(true),
+            self.press_a_button(),
+            self.do_it_yourself(),
+        ]
+        .contains(&text)
+    }
+
     /// Before a step that Sky-Dev asks about. `step` is only in English, so that
     /// others find it on the screen. `can_be_said` means that a spoken yes counts,
     /// together with the number on the screen.
@@ -389,6 +400,19 @@ mod tests {
                 for other in Language::ALL.into_iter().filter(|other| *other != language) {
                     assert!(!other.fits(&text), "{text} is {other:?}, not {language:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn how_to_answer_is_told_from_everything_else() {
+        for language in Language::ALL {
+            for can_be_said in [true, false] {
+                assert!(language.is_how_to_answer(language.how_to_allow(can_be_said)));
+            }
+            assert!(language.is_how_to_answer(language.do_it_yourself()));
+            for text in [language.heard_it(), language.speak_this(), ""] {
+                assert!(!language.is_how_to_answer(text), "{text}");
             }
         }
     }

@@ -184,6 +184,7 @@ each language.
 | Listen to the question | It does not say the two digits |
 | Say "yes" | Nothing is allowed. The card says how it goes |
 | Say "yes" and two other digits | Nothing is allowed. The digits are gone, and now only a button counts |
+| Do that with the next question as well | There are no digits any more for half an hour, or until Sky-Dev is started anew |
 | Say "okay, the train leaves at", and then the two digits | Nothing is allowed |
 | Say "yes" and the two digits | It sends the message |
 | Say "no" | It does not send it, and does not try another way |

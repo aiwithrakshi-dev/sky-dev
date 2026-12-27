@@ -10,8 +10,7 @@ use std::{
 
 use serde_json::json;
 use sky_providers::{
-    CancellationToken, Input, Planner, ProviderError, Request, Result, Stop, Timing, Tool, Turn,
-    Usage,
+    CancellationToken, Input, Planner, Request, Result, Stop, Timing, Tool, Turn, Usage,
 };
 
 use crate::{Language, prompt};
@@ -53,6 +52,8 @@ pub enum Talked {
     Answer(String),
     /// There is something to do on the computer, or to look at.
     Work,
+    /// Both replies were empty or in another language.
+    Nothing,
 }
 
 impl fmt::Debug for Talked {
@@ -60,6 +61,7 @@ impl fmt::Debug for Talked {
         formatter.write_str(match self {
             Self::Answer(_) => "Answer",
             Self::Work => "Work",
+            Self::Nothing => "Nothing",
         })
     }
 }
@@ -98,7 +100,7 @@ impl Talk<'_> {
         let (second, more, _) = self.ask(&again, on_sentence, cancel).await?;
         // Not a task instead: that takes pictures of the screen, and nobody has said that
         // there is something to see.
-        let talked = second.ok_or(ProviderError::Unreadable)?;
+        let talked = second.unwrap_or(Talked::Nothing);
         Ok((talked, sum(usage, more), timing))
     }
 
@@ -135,6 +137,11 @@ impl Talk<'_> {
         let works = reply.stop == Stop::CallsTools
             && reply.calls.iter().any(|call| call.name == USE_COMPUTER);
         if works {
+            // It says what it is about to do, and nothing follows that sentence.
+            let last = sentences.rest().filter(|_| !sentences.is_foreign());
+            if let Some(last) = last.filter(|last| self.manner.language.fits(last)) {
+                on_sentence(last);
+            }
             return Ok((Some(Talked::Work), reply.usage, reply.timing));
         }
         let answer = reply.text.trim();

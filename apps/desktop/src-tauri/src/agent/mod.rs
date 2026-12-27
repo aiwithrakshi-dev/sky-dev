@@ -21,10 +21,10 @@ use std::{
 
 use sky_core::{
     Access, Action, Agent, BackgroundHands, Caution, ControlHands, HandedOver, Hands, Manner, Mode,
-    Outcome, Pace, Reaction, Refusal, Session, Settings, Step, Taken,
+    Outcome, Pace, Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
 };
 use sky_platform::{PlatformError, Point, UserEvent, UserInput, Watching};
-use sky_providers::{Client, ProviderId};
+use sky_providers::{CancellationToken, Client, ProviderId};
 use tauri::{AppHandle, Manager};
 use tokio::time::sleep;
 
@@ -321,7 +321,11 @@ pub fn answer_aloud(app: &AppHandle, text: &str, is_done: bool, called: bool) ->
         .permission
         .as_ref()
         .and_then(|permission| permission.number.as_deref());
-    let button = if voice::allow::is_refused(text, called) {
+    // Whoever has called it can also say what to do instead, if that changes the task. With
+    // anything else, a no is all that there is to say.
+    let can_change =
+        called && question.permission.is_some() && situation(app) != Situation::Stepping;
+    let button = if voice::allow::is_refused(text, can_change) {
         commands::Button::No
     } else if number.is_some_and(|number| voice::allow::is_allowed(text, number)) {
         commands::Button::Yes
@@ -330,11 +334,13 @@ pub fn answer_aloud(app: &AppHandle, text: &str, is_done: bool, called: bool) ->
     } else {
         if number.is_some_and(|number| voice::allow::is_a_guess(text, number)) {
             tracing::warn!("a yes with other digits");
+            voice::allow::guessed();
             view::update(app, |view| view.takes_no_voice(question.id));
         }
         return false;
     };
     tracing::info!(?button, "a question was answered aloud");
+    voice::show_request(app, text);
     commands::press(app, question.id, button);
     true
 }
@@ -394,15 +400,14 @@ pub fn need_help(app: &AppHandle) {
 }
 
 /// The user would rather have it done than do it: the same wish, once more and
-/// in Control.
-pub async fn do_it(app: &AppHandle) -> Result<(), ModelsError> {
+/// in Control. Whoever has `said` so wants to hear how it goes. The button leaves that as it
+/// was in the guide.
+pub async fn do_it(app: &AppHandle, said: bool) -> Result<(), ModelsError> {
     let wish = view::read(app, |view| view.wish().to_owned());
     // Checked before anything ends.
     let text = commands::checked(&format!("{} {wish}", voice::DO_IT))?;
-    let spoken = app
-        .state::<Current>()
-        .task()
-        .is_some_and(|task| task.person.is_spoken());
+    let guide = app.state::<Current>().task();
+    let spoken = said || guide.is_some_and(|task| task.person.is_spoken());
     stop(app);
     let start_waiting = Instant::now();
     while is_running(app) && start_waiting.elapsed() < TIME_FOR_A_STEP_TO_END {
@@ -814,8 +819,8 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
         manner: Manner::default(),
         only_app: None,
     };
-    let name = name(&said, &preferences.choices);
-    let person = PanelPerson::new(app.clone(), name, ready, true, true);
+    // It is in no history, so its words are not kept with what it has cost either.
+    let person = PanelPerson::new(app.clone(), String::new(), ready, true, true);
     let task = Task::new(app, person, mode, true);
     // Whoever says "scroll down" may still be moving the pointer to where it
     // should happen. That is not taking over. A click or a key is.
@@ -1058,6 +1063,26 @@ async fn watch(app: &AppHandle, task: &Task) -> Option<Arc<dyn Watching>> {
         .inspect_err(|error| tracing::warn!(%error, "cannot listen for Esc"))
         .ok()
         .map(Arc::from)
+}
+
+/// Listens for Esc while Sky-Dev thinks about something, and there is no task yet. `None`
+/// if the system does not allow it.
+async fn hears_esc(app: &AppHandle, cancel: &CancellationToken) -> Option<Box<dyn Watching>> {
+    let (handle, cancel) = (app.clone(), cancel.clone());
+    let watch = Mutex::new(TakeoverWatch::default());
+    let watching = System::run(app, move |platform| {
+        platform.watch.start(Box::new(move |event| {
+            let mut watch = watch.lock().unwrap_or_else(PoisonError::into_inner);
+            if watch.react(event) == Some(Reaction::Stop) {
+                cancel.cancel();
+                hush_soon(&handle);
+            }
+        }))
+    });
+    watching
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "cannot listen for Esc"))
+        .ok()
 }
 
 /// Runs on the system's input thread, so it must be quick.

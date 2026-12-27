@@ -18,6 +18,8 @@ pub enum Script {
     /// `"$button/*"` the first with that role.
     Call(Vec<(&'static str, Value)>),
     Say(String),
+    /// Says something, and calls a tool in the same reply.
+    SayAndCall(String, &'static str),
     Fail(ProviderError),
     /// Never answers.
     Hang,
@@ -44,6 +46,10 @@ pub fn together(calls: Vec<(&'static str, Value)>) -> Script {
 
 pub fn says(text: &str) -> Script {
     Script::Say(text.to_owned())
+}
+
+pub fn says_and_calls(text: &str, tool: &'static str) -> Script {
+    Script::SayAndCall(text.to_owned(), tool)
 }
 
 pub fn fails(error: ProviderError) -> Script {
@@ -144,6 +150,7 @@ impl Planner for ScriptedPlanner {
         let (text, calls) = match next {
             None | Some(Script::Meanwhile(..)) => ("The script is over.".to_owned(), Vec::new()),
             Some(Script::Say(text)) => (text, Vec::new()),
+            Some(Script::SayAndCall(text, tool)) => (text, vec![(tool, json!({}))]),
             Some(Script::Fail(error)) => return Err(error),
             Some(Script::Hang) => {
                 cancel.cancelled().await;

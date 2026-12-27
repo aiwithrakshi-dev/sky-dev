@@ -759,6 +759,12 @@ pub fn is_button(window: &WebviewWindow) -> bool {
     window.label().starts_with(BUTTON_LABEL)
 }
 
+/// Everything on the screen that the user has to see. What they are to use, or to allow,
+/// comes last.
+pub fn areas(app: &AppHandle) -> Vec<Rect> {
+    lock(app).drawings.areas()
+}
+
 /// Whether something that a task has explained is still there after its end.
 pub fn are_left(app: &AppHandle) -> bool {
     lock(app).left.is_some()

@@ -18,7 +18,7 @@ use sky_platform::{Apps, OpenWindow, PlatformError, Point, Result, WindowContent
 use tauri::{AppHandle, Manager};
 use tokio::time::sleep;
 
-use super::{Task, marks};
+use super::{Task, aside, marks};
 use crate::{
     models::Models,
     platform::System,
@@ -123,6 +123,11 @@ impl Desktop for ScreenDesktop {
         .await
     }
 
+    async fn what_is_below_ours(&self, at: Point) -> Result<WindowContents> {
+        let _through = aside::lets_through(&self.app, at)?;
+        self.what_is_at(at).await
+    }
+
     async fn point_out(&self, report: &StepReport) {
         let guides = self.mode == ModeName::Guide;
         let explains = report.deed.is_none();
@@ -157,6 +162,10 @@ impl Desktop for ScreenDesktop {
     async fn glance(&self) -> Glance {
         let moves_agent = !self.session.is_typing_to_us();
         marks::keep_up(&self.app, moves_agent, self.session.is_elsewhere()).await
+    }
+
+    async fn focus(&self) -> Option<WindowContents> {
+        focus(&self.app).await
     }
 
     async fn behind_ours(&self) -> Option<OpenWindow> {
@@ -231,7 +240,14 @@ impl SpokenDesktop {
 impl Desktop for SpokenDesktop {
     async fn observe(&self) -> Result<Observation> {
         if let By::Pointer(then) = self.by {
-            let now = System::run(&self.app, look_at_pointer).await?;
+            let mut now = System::run(&self.app, look_at_pointer).await;
+            // When it is called, the agent comes up over what they point at. The click goes
+            // through it, and so does this look.
+            if let (Err(PlatformError::OwnWindow), Some(at)) = (&now, then) {
+                let _through = aside::lets_through(&self.app, at)?;
+                now = System::run(&self.app, look_at_pointer).await;
+            }
+            let now = now?;
             let has_moved = then
                 .zip(now.pointer)
                 .is_some_and(|(then, now)| (now.x - then.x).hypot(now.y - then.y) > STILL);
@@ -250,6 +266,23 @@ impl Desktop for SpokenDesktop {
     }
 
     async fn point_out(&self, _report: &StepReport) {}
+
+    async fn focus(&self) -> Option<WindowContents> {
+        focus(&self.app).await
+    }
+}
+
+/// What keys would reach now. While the card has the keyboard, no control behind it does.
+async fn focus(app: &AppHandle) -> Option<WindowContents> {
+    let looked = System::run(app, |platform| {
+        leave_our_window(platform)?;
+        Ok(look_at_focus(platform).window)
+    });
+    looked
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "could not tell what has the keyboard"))
+        .ok()
+        .flatten()
 }
 
 /// Makes sure that keys go to the app that the user means. Whoever says "close the window"

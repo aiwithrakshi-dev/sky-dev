@@ -351,15 +351,17 @@ the way through:
    Sky-Dev asks for the chosen one.
 3. Every prompt ends with the language and its script, because models slip back into the
    language of the screen. In a talk, each sentence is looked at before it is said. If one is
-   in another language, the model is asked once more.
+   in another language, the model is asked once more. If that does not help, the user is told
+   so, and no task begins.
 4. `aloud` in `speaker.rs` never reads out a text in another language. It says that the answer
    is on the screen.
 5. ElevenLabs gets the language as well, and its table only has models that know all three.
    For the voice of the computer, the platform looks for one that knows it.
 
 What Sky-Dev says by itself is in `language.rs`, each text in all three languages. What it
-understands by itself is in `voice/`: commands in `words.rs`, yes, no and digits in `allow.rs`,
-greetings in `names.rs`, and in `wake.rs` the words that end what it is saying. Tests hold that
+understands by itself is in `voice/`: commands in `words.rs`, yes and no in `allow.rs`,
+greetings in `names.rs`, and in `wake.rs` the words that end what it is saying. The names of the
+digits are in `crates/core/src/digits.rs`, because the gate knows codes by them. Tests hold that
 each text is in the right script, and that each command is found as it is written. Whether they
 are good Hindi and Kannada, only people can tell: see [the tests by hand](../tests/manual.md).
 The pages, the exact steps and the explanations of what went wrong are in English.
@@ -461,14 +463,16 @@ the device.
 - **Its name in a sentence.** Speech-to-text writes a name the way it likes, and in the letters
   of the language it listens for. So `names.rs` compares how names sound, in all three scripts.
 - **Words.** `words.rs` is a table from what was said and what Sky-Dev is doing
-  to one `Action`. Stop, pause and continue act by themselves. Anything else is a
-  request. While no task runs, it is answered or done. It changes a task that runs only if
-  the name was said with it or the talk key was down. A request that begins with
+  to one `Action`. Stop, pause and continue act by themselves, and a "stop" also counts with
+  other words around it (`calls_to_stop`). Anything else is a request. While no task runs, it
+  is answered or done. It changes a task that runs only if the name was said with it or the
+  talk key was down. A request that begins with
   "show me how" or the like becomes a guide (`mode_for`).
 - **A spoken yes.** `agent::answer_aloud` looks first whether there is a question that only a
   button answers otherwise. A yes needs the number that `allow.rs` has made for that question. It
   is on the card and nowhere else: `read_out` in `person.rs` only says that there is one. After a
-  yes with other digits it is gone, and only the buttons are left.
+  yes with other digits it is gone, and only the buttons are left. After a second one, `Guesses`
+  gives no question a number for half an hour.
 - **No answer from before.** `Inner::asked` has the moment of each question. What somebody began
   to say before that is no answer to it.
 - **Single commands.** `words.rs` also knows sentences that are one step, such as

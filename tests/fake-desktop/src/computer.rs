@@ -47,7 +47,7 @@ pub struct Computer {
     pub silent_app: bool,
     /// How long it takes to say something aloud.
     pub speech_takes: Duration,
-    /// There is no loudspeaker.
+    /// It has no voice.
     pub mute: bool,
     /// Only somebody who knows the password can use it.
     pub locked: bool,
@@ -325,7 +325,9 @@ impl Speech for FakeComputer {
         let takes = {
             let mut state = self.state();
             if state.mute {
-                return Err(PlatformError::NoVoice("no loudspeaker".to_owned()));
+                return Err(PlatformError::NoVoice(
+                    "there is no voice. Add one in the settings of your computer".to_owned(),
+                ));
             }
             state.done.push(if language == "en" {
                 format!("say {text}")

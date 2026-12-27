@@ -175,7 +175,8 @@ impl Default for Preferences {
         Self {
             allowed: false,
             hears: false,
-            mode: ModeName::default(),
+            // Without the permission, nothing happens in any of them.
+            mode: ModeName::Control,
             caution: Caution::Dangerous,
             choices: Choices::default(),
         }
@@ -191,12 +192,12 @@ impl Preferences {
         Ok(models.database.save_setting(SETTING, self)?)
     }
 
-    /// The user pressed Allow: everything Sky-Dev is for.
+    /// The user pressed Allow: everything Sky-Dev is for. It works the way that the
+    /// settings show, also after that.
     pub fn agree(models: &Models) -> Result<()> {
         Self {
             allowed: true,
             hears: true,
-            mode: ModeName::Control,
             ..Self::load(models)?
         }
         .save(models)
@@ -218,12 +219,6 @@ impl Preferences {
             allowed,
             // Without it there is nothing to say to Sky-Dev.
             hears: before.hears && allowed,
-            // Whoever allows it wants Sky-Dev to act.
-            mode: if allowed {
-                ModeName::Control
-            } else {
-                before.mode
-            },
             ..before
         }
         .save(models)
@@ -371,7 +366,7 @@ mod tests {
         let fresh: Preferences = serde_json::from_str("{}").unwrap();
         assert!(!fresh.allowed);
         assert!(!fresh.hears);
-        assert_eq!(fresh.mode, ModeName::Preview);
+        assert_eq!(fresh.mode, ModeName::Control);
         assert_eq!(fresh.caution, Caution::Dangerous);
     }
 

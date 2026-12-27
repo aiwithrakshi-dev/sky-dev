@@ -220,7 +220,8 @@ buttons. No answer in 30 seconds means no.
 - **With a click.** That always works.
 - **With your voice**, if the card shows two digits. Say "yes" and these digits: "yes, four
   seven". Sky-Dev never reads them out, so only somebody who sees your screen knows them. After
-  a yes with wrong digits, only a click counts for that question.
+  a yes with wrong digits, only a click counts for that question. After the second one, only
+  clicks count for half an hour.
 - Deleting, paying, signing in, running a command, and switching off the computer or
   something that protects it always need a click. So does a step of which nobody can say what
   it does. The card shows no digits then.

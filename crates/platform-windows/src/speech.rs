@@ -76,13 +76,27 @@ struct Voice {
     sound: Option<IStream>,
 }
 
+const HINDI: &str = "439";
+const KANNADA: &str = "44B";
+
 /// What Windows calls a language. `None` for English, which every voice of Windows
 /// knows.
 fn number_of(language: &str) -> Option<&'static str> {
     match language {
-        "hi" => Some("439"),
-        "kn" => Some("44B"),
+        "hi" => Some(HINDI),
+        "kn" => Some(KANNADA),
         _ => None,
+    }
+}
+
+/// Why it says nothing in this language, and what to do about that.
+fn missing(language: Option<&'static str>) -> &'static str {
+    match language {
+        // Microsoft has made none, so nobody has to look for one.
+        Some(KANNADA) => "Windows has no voice for Kannada",
+        _ => {
+            "Windows has no voice for this language yet. Add one in the settings of Windows, under Time & language, then Speech"
+        }
     }
 }
 
@@ -101,7 +115,7 @@ impl Speech for SystemVoice {
         sound.map_err(|error| match error {
             // Which has nothing to do with the app in front.
             PlatformError::TimedOut(_) => {
-                PlatformError::NoVoice("the system's voice took too long".to_owned())
+                PlatformError::broken_voice("the system's voice took too long")
             }
             error => error,
         })
@@ -129,10 +143,7 @@ impl SystemVoice {
         let is_late = Arc::clone(&late);
         let begun = self.worker.run(TIME_TO_BEGIN, move |voice| {
             if !voice.knows(language).map_err(no_voice)? {
-                return Err(PlatformError::NoVoice(
-                    "Windows has no voice for this language. Look for one in the settings of Windows, under Time & language, then Speech"
-                        .to_owned(),
-                ));
+                return Err(PlatformError::NoVoice(missing(language).to_owned()));
             }
             voice.begin(&text).map_err(no_voice)?;
             // Nobody waits for it any more.
@@ -301,11 +312,10 @@ fn no_voice(error: windows::core::Error) -> PlatformError {
     tracing::warn!(code = %error.code(), "the system's voice failed");
     // Windows has no words for the speech system's own errors.
     let message = error.message();
-    let reason = message.trim_end_matches(['.', '\r', '\n', ' ']);
-    PlatformError::NoVoice(if reason.is_empty() {
+    PlatformError::broken_voice(if message.trim().is_empty() {
         format!("Windows error {}", error.code())
     } else {
-        reason.to_owned()
+        message
     })
 }
 

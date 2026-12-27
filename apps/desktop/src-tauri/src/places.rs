@@ -38,6 +38,8 @@ pub enum Seat {
 pub struct Moment {
     /// A task runs, and does not ask anything.
     pub works: bool,
+    /// It waits until the user has done something in their app, such as signing in.
+    pub is_up_to_them: bool,
     /// What the last task has explained is still on the screen.
     pub explains: bool,
     pub is_awake: bool,
@@ -49,7 +51,7 @@ impl Moment {
     /// The corner for the agent, if it was in this one until now. It may have made way for
     /// what a task shows, or has left. Once that is gone, it goes back to its usual one.
     pub fn corner(self, before: Seat) -> Seat {
-        if self.works == self.explains {
+        if (self.works || self.is_up_to_them) == self.explains {
             Seat::default()
         } else {
             before
@@ -58,10 +60,12 @@ impl Moment {
 
     /// Where the agent should be. `None` if it is not to be seen.
     pub fn seat(self, corner: Seat) -> Option<Seat> {
-        if self.is_awake && !self.works {
+        // In the middle it would lie over what they are to use, or have just asked about.
+        let stays_aside = self.works || self.is_up_to_them || self.explains && self.is_awake;
+        if self.is_awake && !stays_aside {
             return Some(Seat::Middle);
         }
-        (self.works || self.shows_asleep).then_some(corner)
+        (stays_aside || self.shows_asleep).then_some(corner)
     }
 }
 
@@ -122,14 +126,10 @@ impl Seat {
 
     /// The corner from which the agent and its card cover the least of what the user has
     /// to see. The last of that is what they are to use, and matters more than the others
-    /// together. Stays where it is if the other corner is no better.
+    /// together. Stays where it is if the other corner is no better. It leaves the middle
+    /// only if it covers that very thing: whoever it talks with looks at it.
     #[must_use]
     pub fn clear_of(self, seen: &[Rect], card: Option<(f64, f64)>, room: Room) -> Self {
-        let other = match self {
-            Self::Right => Self::Left,
-            Self::Left => Self::Right,
-            Self::Middle => return self,
-        };
         let is_large =
             |seen: &Rect| seen.width * seen.height > room.area.width * room.area.height * MOST;
         let around = ROOM * room.unit;
@@ -149,10 +149,12 @@ impl Seat {
             let all = seen.iter().filter(|seen| covers(seat, seen)).count();
             (last, all)
         };
-        if harm(other) < harm(self) {
-            other
-        } else {
-            self
+        let better = |one: Self, other: Self| if harm(other) < harm(one) { other } else { one };
+        match self {
+            Self::Right => better(self, Self::Left),
+            Self::Left => better(self, Self::Right),
+            Self::Middle if harm(self).0 => better(Self::Right, Self::Left),
+            Self::Middle => self,
         }
     }
 }
@@ -398,13 +400,27 @@ mod tests {
                 vec![Rect::new(0.0, 60.0, 1920.0, 960.0)],
                 Seat::Right,
             ),
-            // Whoever it talks with looks at it.
+            // Whoever it talks with looks at it, but not if it asks about something there.
+            (
+                "beside the middle",
+                Seat::Middle,
+                card,
+                vec![at(900.0, 700.0), at(300.0, 700.0)],
+                Seat::Middle,
+            ),
             (
                 "in the middle",
                 Seat::Middle,
                 card,
-                vec![at(900.0, 900.0)],
+                vec![at(900.0, 700.0)],
+                Seat::Right,
+            ),
+            (
+                "in the middle, and there before",
                 Seat::Middle,
+                card,
+                vec![right, at(900.0, 700.0)],
+                Seat::Left,
             ),
         ] {
             assert_eq!(before.clear_of(&seen, card, HERE), after, "{name}");
@@ -416,14 +432,19 @@ mod tests {
         use Seat::{Left, Middle, Right};
         // It has made way to the left corner. What it does now: it works, something
         // explained is still there, it is awake, and it is shown while it sleeps.
+        // Whoever has to sign in themselves is not in its way either.
+        let waits = Moment {
+            works: false,
+            is_up_to_them: true,
+            explains: false,
+            is_awake: true,
+            shows_asleep: false,
+        };
+        assert_eq!(waits.corner(Left), Left);
+        assert_eq!(waits.seat(Left), Some(Left));
         for (name, [works, explains, is_awake, shows_asleep], corner, seat) in [
             ("works", [true, false, true, true], Left, Some(Left)),
-            (
-                "has explained",
-                [false, true, true, true],
-                Left,
-                Some(Middle),
-            ),
+            ("has explained", [false, true, true, true], Left, Some(Left)),
             // The frame around that control stays for up to two minutes.
             (
                 "falls asleep then",
@@ -460,6 +481,7 @@ mod tests {
         ] {
             let now = Moment {
                 works,
+                is_up_to_them: false,
                 explains,
                 is_awake,
                 shows_asleep,

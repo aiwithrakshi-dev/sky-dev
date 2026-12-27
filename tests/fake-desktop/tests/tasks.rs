@@ -15,7 +15,7 @@ use sky_core::{
 };
 use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
-    says, together,
+    says, says_and_calls, together,
 };
 use sky_platform::{HIDDEN, PlatformError, parse_keys};
 use sky_providers::{CancellationToken, Input, ProviderError, Turn};
@@ -973,6 +973,76 @@ async fn a_yes_still_counts_after_reaching_for_the_mouse_to_give_it() {
 }
 
 #[tokio::test]
+async fn a_yes_counts_for_the_window_that_the_question_was_about() {
+    // They look something up in another app, or in this one, and say yes from there.
+    let send = || {
+        let mut script = email();
+        script[5] = call("press_keys", json!({ "keys": "ctrl+enter" }));
+        Test::new(Answers::Yes, script)
+    };
+    let goes = |test: Test, what: fn(&MailApp)| async move {
+        let mail = Arc::clone(&test.mail);
+        test.person.when_asked(move || what(&mail));
+        test.run().await;
+        let moves = test.mail.moves();
+        let sent = moves.iter().any(|step| matches!(step, Move::PressKeys(_)));
+        (sent, test.planner.news(6).0)
+    };
+    let (sent, _) = goes(send(), |_| {}).await;
+    assert!(sent);
+    // They may have added a word.
+    let (sent, _) = goes(send(), |mail| drop(mail.is_typed_into("!"))).await;
+    assert!(sent);
+    let elsewhere: [fn(&MailApp); 2] = [
+        |mail| mail.is_in("Word", "Letter"),
+        |mail| drop(mail.is_tabbed_to("To")),
+    ];
+    for what in elsewhere {
+        let (sent, news) = goes(send(), what).await;
+        assert!(!sent);
+        assert!(news.contains("in the meantime"), "{news}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_hears_a_question_has_all_the_time_after_that() {
+    const LISTENS: Duration = Duration::from_secs(28);
+    let mut test = Test::of_steps(Answers::Never);
+    test.settings.time_to_confirm = Duration::from_secs(30);
+    test.settings.most_time = Duration::from_secs(120);
+    *test.person.listens_for.lock().unwrap() = LISTENS;
+    let start = tokio::time::Instant::now();
+    let taken = test.take(press("alt+f4")).await;
+    assert_eq!(taken, Taken::NotDone(Refusal::NotAllowed));
+    assert_eq!(start.elapsed().as_secs(), 58);
+    // The card counts the same seconds.
+    assert_eq!(test.person.confirmations()[0].time.as_secs(), 58);
+}
+
+#[tokio::test]
+async fn the_decider_knows_what_a_yes_was_about() {
+    for (answered, knows) in [
+        ("Shall I write to him? ", true),
+        ("He is your brother.", false),
+    ] {
+        let script = [
+            call("click", json!({ "element_id": "$Sync" })),
+            call("done", json!({ "summary": "x" })),
+        ];
+        let mut test = Test::new(Answers::Yes, script);
+        test.settings.manner.before = vec![Exchange {
+            said: "Does Sam know about dinner?".into(),
+            answered: answered.into(),
+        }];
+        test.run().await;
+        let facts = test.decider.questions()[0].facts.clone();
+        let asked = "(Asked: Shall I write to him?) Write to Sam";
+        assert_eq!(facts.contains(asked), knows, "{facts}");
+        assert!(facts.contains("Write to Sam"), "{facts}");
+    }
+}
+
+#[tokio::test]
 async fn a_plan_from_before_the_user_took_over_is_not_carried_out() {
     // The user starts using the computer just as Sky-Dev is about to act.
     let test = Test::new(
@@ -1475,6 +1545,21 @@ async fn a_budget_ends_a_task_before_the_next_request() {
     assert_eq!(test.planner.requests().len(), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_question_about_the_budget_has_no_time_limit() {
+    let test = Test::new(Answers::Yes, [call("done", json!({ "summary": "x" }))]);
+    let limit = test.settings.most_time;
+    *test.person.thinks_for.lock().unwrap() = limit * 10;
+    assert_eq!(test.run().await, finished("x"));
+
+    // Everything else still counts.
+    let test = Test::new(Answers::Yes, [hangs()]);
+    *test.person.thinks_for.lock().unwrap() = limit * 10;
+    let start = tokio::time::Instant::now();
+    assert_eq!(test.run().await, Outcome::TooMuchTime(limit));
+    assert_eq!(start.elapsed().as_secs(), (limit * 11).as_secs());
+}
+
 #[tokio::test]
 async fn the_planner_gets_what_the_user_always_wants() {
     let mut test = Test::new(Answers::Yes, [call("done", json!({ "summary": "x" }))]);
@@ -1571,6 +1656,14 @@ async fn talking_needs_no_look_at_the_screen() {
     let (talked, spoken, _) = talk(Language::English, vec![call("use_computer", json!({}))]).await;
     assert_eq!(talked, Ok(Talked::Work));
     assert!(spoken.is_empty());
+    // What it is about to do is said, but not in another language.
+    let looks_up = || vec![says_and_calls("Sure. I'll look it up.", "use_computer")];
+    let (talked, spoken, _) = talk(Language::English, looks_up()).await;
+    assert_eq!(talked, Ok(Talked::Work));
+    assert_eq!(spoken, ["Sure.", "I'll look it up."]);
+    let (talked, spoken, _) = talk(Language::Kannada, looks_up()).await;
+    assert_eq!(talked, Ok(Talked::Work));
+    assert!(spoken.is_empty(), "{spoken:?}");
 }
 
 #[tokio::test]
@@ -1592,7 +1685,7 @@ async fn a_model_that_cannot_answer_gets_no_pictures_instead() {
     for replies in [["Fine.", "Fine."], ["Fine.", ""], ["", "Fine."], ["", " "]] {
         let script = replies.map(says).into();
         let (talked, spoken, requests) = talk(Language::Hindi, script).await;
-        assert_eq!(talked, Err(ProviderError::Unreadable), "{replies:?}");
+        assert_eq!(talked, Ok(Talked::Nothing), "{replies:?}");
         assert!(spoken.is_empty(), "{replies:?}");
         assert_eq!(requests, 2, "{replies:?}");
     }

@@ -59,7 +59,7 @@ impl Speech for SystemVoice {
         let file = fs::read(&file.0).map_err(no_voice)?;
         samples(&file).ok_or_else(|| {
             tracing::warn!(bytes = file.len(), "the system's voice made something else");
-            PlatformError::NoVoice("macOS made a sound that Sky-Dev cannot read".to_owned())
+            PlatformError::broken_voice("macOS made a sound that Sky-Dev cannot read")
         })
     }
 }
@@ -127,7 +127,7 @@ fn voice_for(language: &str) -> Result<String> {
     let list = String::from_utf8_lossy(&list.stdout);
     find(&list, language).ok_or_else(|| {
         PlatformError::NoVoice(
-            "this Mac has no voice for this language. Add one in System Settings, under Accessibility, then Spoken Content"
+            "this Mac has no voice for this language yet. Add one in System Settings, under Accessibility, then Spoken Content"
                 .to_owned(),
         )
     })
@@ -154,7 +154,11 @@ fn follow(voice: &mut Child, text: &str, stop: &AtomicBool) -> Result<bool> {
     loop {
         match voice.try_wait().map_err(no_voice)? {
             Some(status) if status.success() => return Ok(true),
-            Some(status) => return Err(PlatformError::NoVoice(format!("say ended with {status}"))),
+            Some(status) => {
+                return Err(PlatformError::broken_voice(format!(
+                    "the system's voice ended with {status}"
+                )));
+            }
             None => {}
         }
         if stop.load(Ordering::Relaxed) {
@@ -173,7 +177,7 @@ fn hush(voice: &mut Child) {
 
 fn no_voice(error: std::io::Error) -> PlatformError {
     tracing::warn!(%error, "the system's voice failed");
-    PlatformError::NoVoice(error.to_string())
+    PlatformError::broken_voice(error)
 }
 
 #[cfg(test)]

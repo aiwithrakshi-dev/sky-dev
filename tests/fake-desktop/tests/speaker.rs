@@ -82,7 +82,7 @@ async fn it_stops_when_nobody_waits_for_it_any_more() {
 }
 
 #[tokio::test]
-async fn a_computer_without_a_loudspeaker_says_what_to_do() {
+async fn a_computer_without_a_voice_says_what_to_do() {
     let computer = FakeComputer::default();
     computer.state().mute = true;
     let (said, heard) = speak(&computer, Language::English, "Hello.").await;
@@ -91,8 +91,10 @@ async fn a_computer_without_a_loudspeaker_says_what_to_do() {
         Err(ProviderError::NoVoice(problem)) => problem,
         other => panic!("{other:?}"),
     };
-    assert!(problem.contains("no loudspeaker"), "{problem}");
-    assert!(problem.contains("Check that a loudspeaker"), "{problem}");
+    assert_eq!(
+        problem,
+        "Sky-Dev could not say that aloud: there is no voice. Add one in the settings of your computer."
+    );
     // It is shown to the user as it is.
     assert_eq!(
         ProviderError::NoVoice(problem.clone()).explain(ProviderId::OpenAi),

@@ -72,6 +72,13 @@ pub trait Apps: Send + Sync {
         Ok(None)
     }
 
+    /// Keeps the agent and what belongs to it on the screen when the user hides the app: on
+    /// a Mac, Command and H is meant for the settings. Call this once these windows are
+    /// there.
+    fn stay_when_hidden(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Puts Sky-Dev's drawings above everything else, also above a menu that
     /// was opened after them. Clicks go through them, so they are in nobody's
     /// way.

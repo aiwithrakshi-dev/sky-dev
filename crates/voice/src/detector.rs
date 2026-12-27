@@ -351,10 +351,17 @@ impl Detector {
         self.begin(true, tell);
     }
 
-    /// The talk key came up.
-    pub fn release(&mut self, tell: &mut dyn FnMut(Heard)) {
-        if self.is_held() {
+    /// The talk key came up. `counts` is false if it was down for so short a time that
+    /// nobody can have said anything with it. What was heard then is about something else.
+    pub fn release(&mut self, counts: bool, tell: &mut dyn FnMut(Heard)) {
+        if !self.is_held() {
+            return;
+        }
+        if counts {
             self.finish(tell);
+        } else {
+            self.state = State::Waiting(0);
+            tell(Heard::Dropped);
         }
     }
 
@@ -736,7 +743,7 @@ mod tests {
             &[tone(300, LOUD), quiet(1500), tone(300, LOUD), quiet(100)],
         ));
         assert_eq!(heard, [Heard::Started]);
-        detector.release(&mut |event| heard.push(event));
+        detector.release(true, &mut |event| heard.push(event));
 
         assert_eq!(heard.len(), 2, "{heard:?}");
         let Heard::Spoke(utterance) = &heard[1] else {
@@ -750,7 +757,7 @@ mod tests {
         assert!((2450..=2550).contains(&length), "{length} ms");
 
         // Letting go again does nothing.
-        detector.release(&mut |event| heard.push(event));
+        detector.release(true, &mut |event| heard.push(event));
         assert_eq!(heard.len(), 2);
     }
 
@@ -760,7 +767,7 @@ mod tests {
         let mut heard = Vec::new();
         detector.hold(false, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[quiet(1000)]));
-        detector.release(&mut |event| heard.push(event));
+        detector.release(true, &mut |event| heard.push(event));
         assert_eq!(heard, [Heard::Started, Heard::Dropped]);
     }
 
@@ -771,8 +778,29 @@ mod tests {
         detector.hold(false, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[quiet(1500)]));
         assert_eq!(heard, [Heard::Started]);
-        detector.release(&mut |event| heard.push(event));
+        detector.release(true, &mut |event| heard.push(event));
         assert!(matches!(&heard[1], Heard::Spoke(utterance) if utterance.was_held()));
+    }
+
+    #[test]
+    fn nothing_counts_if_the_key_was_only_tapped() {
+        let mut detector = any_voice();
+        // Somebody in the room is talking.
+        let mut heard = hear(&mut detector, &[quiet(500), tone(300, LOUD)]);
+        detector.hold(false, &mut |event| heard.push(event));
+        heard.extend(hear(&mut detector, &[tone(150, LOUD)]));
+        detector.release(false, &mut |event| heard.push(event));
+        assert_eq!(heard, [Heard::Started, Heard::Dropped]);
+        // The key is up. That does not end anything else.
+        heard.clear();
+        detector.release(true, &mut |event| heard.push(event));
+        assert!(heard.is_empty(), "{heard:?}");
+        // What is said later is heard as ever.
+        let heard = hear(&mut detector, &[quiet(1000), tone(500, LOUD), quiet(1500)]);
+        assert!(
+            matches!(heard.as_slice(), [Heard::Started, Heard::Spoke(said)] if !said.was_held()),
+            "{heard:?}"
+        );
     }
 
     #[test]
@@ -785,7 +813,7 @@ mod tests {
             &mut detector,
             &[quiet(300), tone(500, LOUD), quiet(100)],
         ));
-        detector.release(&mut |event| heard.push(event));
+        detector.release(true, &mut |event| heard.push(event));
         let [Heard::Started, Heard::Started, said] = heard.as_slice() else {
             panic!("{heard:?}")
         };
@@ -867,7 +895,7 @@ mod tests {
         let mut heard = Vec::new();
         detector.hold(false, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[tone(800, 0.6), quiet(100)]));
-        detector.release(&mut |event| heard.push(event));
+        detector.release(true, &mut |event| heard.push(event));
         assert!(
             matches!(heard[..], [Heard::Started, Heard::Spoke(_)]),
             "{heard:?}"
@@ -1081,7 +1109,7 @@ mod tests {
             levels += 1;
         });
         assert_eq!(levels, 5);
-        detector.release(&mut |event| heard.push(event));
+        detector.release(true, &mut |event| heard.push(event));
         let length = milliseconds(&heard[1]);
         assert!((800..=900).contains(&length), "{length} ms");
 

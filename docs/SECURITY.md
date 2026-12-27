@@ -131,7 +131,8 @@ You can always answer the gate with a click. For some steps, a spoken yes counts
   cannot answer itself.
 - No model and no web page can find them out. The card is in no picture that a model gets,
   and the digits are in no text for it and in no log. After a yes with wrong digits the card
-  takes them away, and only a button answers that question. So nobody can try them all.
+  takes them away, and only a button answers that question. If that happens twice, no question
+  has digits for half an hour. So nobody can try them all.
 - What is hard to take back always needs a hand at the computer: deleting, paying, signing
   in, ending programs, signing out or switching off the computer, switching off a protection
   or letting others in, opening a terminal, and running a command. So does a step of which
@@ -150,8 +151,8 @@ What this does not protect against:
 
 - **Somebody else who sees your screen and can speak.** They can say what you can say. That
   may be a person behind you, or one who looks through a camera.
-- **Guessing.** There are 31 pairs of digits, and each question allows one try. So somebody
-  who can speak near your computer is right once in 31 times.
+- **Guessing.** There are 31 pairs of digits, and there are two tries in half an hour. So
+  somebody who can speak near your computer may be right once in 31 times.
 - **A step that the gate takes for another one.** It goes by the name of the button and the
   title of the window. "Submit" counts as sending, also if it pays for something and neither of
   them says so. The card shows digits then.

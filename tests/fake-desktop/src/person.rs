@@ -1,6 +1,7 @@
 use std::{
     future::pending,
     sync::{Mutex, MutexGuard},
+    time::Duration,
 };
 
 use sky_core::{Confirmation, Event, HandedBack, Person};
@@ -32,6 +33,10 @@ pub struct FakePerson {
     /// How often they let Sky-Dev go on spending. Without one, as often as it
     /// asks.
     pub spends: Mutex<Option<u32>>,
+    /// How long they take to decide about that.
+    pub thinks_for: Mutex<Duration>,
+    /// How long a question is read out to them.
+    pub listens_for: Mutex<Duration>,
     /// Signals every event and question.
     pub noticed: Notify,
 }
@@ -47,6 +52,8 @@ impl FakePerson {
             when_shown: Mutex::default(),
             when_it_is_their_turn: Mutex::default(),
             spends: Mutex::default(),
+            thinks_for: Mutex::default(),
+            listens_for: Mutex::default(),
             noticed: Notify::new(),
         }
     }
@@ -121,7 +128,13 @@ impl Person for FakePerson {
         }
     }
 
+    fn time_to_hear(&self, _step: &str, _reason: &'static str, _only_shows: bool) -> Duration {
+        *self.listens_for.lock().unwrap()
+    }
+
     async fn may_spend(&self) -> bool {
+        let thinks_for = *self.thinks_for.lock().unwrap();
+        tokio::time::sleep(thinks_for).await;
         match &mut *self.spends.lock().unwrap() {
             Some(0) => false,
             Some(times) => {
