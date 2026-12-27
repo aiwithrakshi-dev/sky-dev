@@ -66,6 +66,8 @@ pub struct Choices {
     /// Private mode: Sky-Dev sees nothing but this app.
     pub only_app: Option<KnownApp>,
     pub keeps_history: bool,
+    /// Learns from talks and tasks, and uses what it has learned.
+    pub learns: bool,
     /// Keeps the pictures of each task, for finding mistakes.
     pub keeps_pictures: bool,
     /// For a day.
@@ -86,6 +88,7 @@ impl Default for Choices {
             hidden_apps: Vec::new(),
             only_app: None,
             keeps_history: true,
+            learns: true,
             keeps_pictures: false,
             budget_cents: None,
             looks_for_updates: true,

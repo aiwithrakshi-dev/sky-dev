@@ -88,7 +88,7 @@ pub enum ModelsError {
 pub type Result<T> = std::result::Result<T, ModelsError>;
 
 impl ModelsError {
-    fn provider(provider: ProviderId) -> impl Fn(ProviderError) -> Self {
+    pub fn provider(provider: ProviderId) -> impl Fn(ProviderError) -> Self {
         move |error| {
             // The reason inside may quote the request, so it stays out.
             tracing::warn!(provider = provider.name(), %error, "provider error");

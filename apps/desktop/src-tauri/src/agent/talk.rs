@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_core::{Exchange, Manner, Talk, Talked, is_a_bare_secret};
+use sky_core::{Exchange, Manner, Talk, Talked, is_a_bare_secret, may_teach};
 use sky_providers::{CancellationToken, ProviderError};
 use tauri::{AppHandle, Manager};
 use tokio::time::sleep;
@@ -21,7 +21,7 @@ use super::{
     hears_esc, is_at_work, name, prepare, start, view,
 };
 use crate::{
-    history,
+    history, memory,
     models::{Models, ModelsError, blocking},
     voice::{self, Line},
 };
@@ -175,12 +175,14 @@ pub fn remember(app: &AppHandle, said: &str, answered: &str) {
     with(app, |inner| inner.remember(Instant::now(), exchange));
 }
 
-/// In which language Sky-Dev talks, what it is called, and what was said before.
-pub fn manner(app: &AppHandle) -> Manner {
+/// In which language Sky-Dev talks, what it is called, what was said before, and what it has
+/// learned earlier that may help with this wish.
+pub async fn manner(app: &AppHandle, wish: &str) -> Manner {
     Manner {
         language: voice::language(app),
         name: voice::short_name(app),
         before: with(app, |inner| inner.lately(Instant::now())),
+        known: memory::for_a_wish(app, wish).await,
     }
 }
 
@@ -270,7 +272,7 @@ async fn answer(
     .await?;
     let choices = prepared.preferences.choices;
     let planner = prepared.ready.planner;
-    let manner = manner(app);
+    let manner = manner(app, &told.text).await;
     // It begins with the first sentence, so that nothing is hushed for a task.
     let line: Mutex<Option<Line>> = Mutex::new(None);
     let on_sentence = |sentence: String| {
@@ -320,6 +322,7 @@ async fn answer(
     } else {
         String::new()
     };
+    let name_in_usage = title.clone();
     let own = app.clone();
     let provider = planner.provider;
     tauri::async_runtime::spawn_blocking(move || {
@@ -329,7 +332,22 @@ async fn answer(
         }
     });
     match talked {
-        Talked::Answer(_) => Ok(()),
+        Talked::Answer(answered) => {
+            if may_teach(&told.text) {
+                memory::learn(
+                    app,
+                    memory::Happened {
+                        said: told.text,
+                        steps: Vec::new(),
+                        answered,
+                        worked: true,
+                        title: name_in_usage,
+                        kept,
+                    },
+                );
+            }
+            Ok(())
+        }
         // It has said what it is about to do, and goes on saying that.
         Talked::Work => work(told, HAS_BEGUN.load(Ordering::Relaxed)).await,
         Talked::Nothing => {

@@ -184,12 +184,24 @@ export interface Choices {
   /** Private mode: Sky-Dev sees nothing but this app. */
   onlyApp: KnownApp | null;
   keepsHistory: boolean;
+  /** Learns from talks and tasks, and uses what it has learned. */
+  learns: boolean;
   /** Keeps the pictures of each task on this computer, for finding mistakes. */
   keepsPictures: boolean;
   /** For a day. `null` without a limit. */
   budgetCents: number | null;
   /** Asks GitHub once a day whether there is a newer version. */
   looksForUpdates: boolean;
+}
+
+/** Something that Sky-Dev has learned for good, mirroring crates/store. */
+export interface Lesson {
+  id: number;
+  /** When it was learned, in seconds since 1970. */
+  at: number;
+  /** How something is done. Otherwise it is about the user. */
+  isWay: boolean;
+  text: string;
 }
 
 /** One finished task, mirroring crates/store. */
@@ -510,6 +522,9 @@ export const getHistory = () => invoke<PastTask[]>("history");
 export const wipeHistory = () => invoke("wipe_history");
 /** Opens the folder with the pictures that were kept. */
 export const openPictures = () => invoke("open_pictures");
+export const getLessons = () => invoke<Lesson[]>("lessons");
+export const forgetLesson = (id: number) => invoke("forget_lesson", { id });
+export const forgetEverything = () => invoke("forget_everything");
 export const startsAtLogin = () => invoke<boolean>("starts_at_login");
 export const setStartsAtLogin = (starts: boolean) => invoke("set_starts_at_login", { starts });
 

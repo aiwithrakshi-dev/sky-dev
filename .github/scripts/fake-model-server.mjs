@@ -16,6 +16,7 @@
 //   gets asked for the password, as a model does that has not been told better. A
 //   guide gets steps that the user does. It finds the controls for them in the list
 //   that the app sends, as a model does.
+// - What to remember of something that has happened. Only if somebody said "remember".
 // - Whether a step is harmless. It always is.
 // - Speech as text. It does not understand speech. It checks that it was sent sound
 //   the way the app says it sends it, and answers with what the file said.txt says
@@ -241,12 +242,28 @@ async function chat(response, text) {
   const wish = said.toLowerCase();
   const size = `${pictures} pictures, ${text.length} bytes`;
 
+  if (tools.some((tool) => tool.function.name === "update_memory")) {
+    const happened = textsOf(messages).join("\n");
+    const fact = /They said “.*remember that (.+?)[.?]?”/i.exec(happened)?.[1];
+    note(`learn, ${fact ?? "nothing"}, ${size}`, { kind: "learn", fact: fact ?? null, pictures });
+    const add = fact ? [{ kind: "person", text: `They say that ${fact}.` }] : [];
+    const calls = [["update_memory", { add, forget: [] }]];
+    await stream(response, [toCalls(calls, 0)], "tool_calls");
+    return;
+  }
   if (tools.some((tool) => tool.function.name === "use_computer")) {
     const before = talkedBefore(messages);
     const works = !wish.endsWith("?");
     note(
       `talk for ${model}, "${said}", which is ${works ? "work" : "a question"}, after ${before} others, ${size}`,
-      { kind: "talk", said, works, before, pictures },
+      {
+        kind: "talk",
+        said,
+        works,
+        before,
+        pictures,
+        ...(text.includes("You have learned") && { knows: true }),
+      },
     );
     if (wish.includes("think forever")) {
       keepWaiting(response, said);
