@@ -297,6 +297,10 @@ pub fn tell(app: &AppHandle, told: &Told) -> Result<(), ModelsError> {
     task.person.set_spoken(told.spoken);
     // Whatever was being read out is about how it was before.
     voice::hush(app);
+    if let Words::No(question) = words {
+        commands::press(app, question, commands::Button::No);
+        return Ok(());
+    }
     if let Words::Answer(question) = words {
         view::update(app, |view| view.add_answer(&text));
         task.resume(app);

@@ -8,7 +8,12 @@ use sky_core::{Deed, Language, StepReport, answered, is_a_bare_secret};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Current, drawing};
-use crate::{history::Spent, orb, panel, preferences::ModeName, voice};
+use crate::{
+    history::Spent,
+    orb, panel,
+    preferences::ModeName,
+    voice::{self, allow::is_refused},
+};
 
 const EVENT: &str = "task";
 /// Why words are not passed on, and what to do instead.
@@ -125,6 +130,8 @@ pub enum Words {
     Change,
     /// They answer the question with this number.
     Answer(u64),
+    /// They say no to it.
+    No(u64),
     /// Nobody gets them, for this reason: they may be a password or a code, or
     /// Sky-Dev waits for a yes, which nobody can say or type.
     Refused(&'static str),
@@ -205,7 +212,9 @@ impl View {
         match &self.question {
             Some(question) if question.theirs.is_some() => Words::Refused(NOT_HERE),
             Some(question) if question.is_for_words() => Words::Answer(question.id),
-            Some(_) if is_a_yes(words) && !is_a_correction(words) => Words::Refused(NOT_IN_WORDS),
+            Some(question) if is_refused(words, true) => Words::No(question.id),
+            // "No, Bob!" is as short as a yes, but says what they want instead.
+            Some(_) if is_a_yes(words) && !is_refused(words, false) => Words::Refused(NOT_IN_WORDS),
             None if self.is_at_a_secret() => Words::Refused(NOT_AT_THIS_STEP),
             _ if is_a_bare_secret(words) => Words::Refused(NOT_ALONE),
             _ => Words::Change,
@@ -458,12 +467,6 @@ impl View {
             }
         }
     }
-}
-
-/// Whether words say no to a step, and also what to do instead. "No, Bob!" is as short as a
-/// yes in a language that is not listed below.
-fn is_a_correction(words: &str) -> bool {
-    voice::allow::is_refused(words, false) && !voice::allow::is_refused(words, true)
 }
 
 /// Whether words are a yes, also with something behind it. "Yes, but send it to
@@ -754,15 +757,22 @@ mod tests {
             "हाँ, भेज दो अभी",
             "はい",
             "Yes, Bob",
-            "No.",
+            "Yes 4 7",
+            "No problem",
         ] {
             let refused = Words::Refused(NOT_IN_WORDS);
             assert_eq!(view.takes_words_as(yes), refused, "{yes}");
         }
+        // But a no needs no button.
+        for no in ["No.", "Don't send it", "नहीं", "ಬೇಡ"] {
+            assert_eq!(view.takes_words_as(no), Words::No(7), "{no}");
+        }
         // They want something else now, and the question goes away.
         for wish in [
             "No, Bob!",
-            "Not today.",
+            "No, seven.",
+            "Not yet.",
+            "Never mind.",
             "नहीं, बॉब।",
             "ಅನಾ ಬೇಡ.",
             "No, send it to Bob",

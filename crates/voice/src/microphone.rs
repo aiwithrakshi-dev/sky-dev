@@ -13,7 +13,8 @@ use cpal::{
 };
 
 use crate::{
-    Attention, Detector, Echo, Heard, Pace, Resampler, Spotters, VoiceError, echo::Canceller,
+    Attention, Detector, Earlier, Echo, Heard, Pace, Resampler, Spotters, VoiceError,
+    echo::Canceller,
 };
 
 /// How long the system gets to hand over the microphone.
@@ -36,9 +37,7 @@ pub struct Microphone {
 enum Message {
     /// One channel, at the rate of the device.
     Sound(Vec<f32>),
-    Hold {
-        anew: bool,
-    },
+    Hold(Earlier),
     Release {
         counts: bool,
     },
@@ -96,10 +95,10 @@ impl Microphone {
     }
 
     /// The talk key went down: what comes now is said to Sky-Dev, until
-    /// [`release`](Self::release). `anew` leaves out what was heard before
-    /// that, also if it goes on.
-    pub fn hold(&self, anew: bool) {
-        self.send(Message::Hold { anew });
+    /// [`release`](Self::release). `earlier` says what becomes of what someone is saying
+    /// already.
+    pub fn hold(&self, earlier: Earlier) {
+        self.send(Message::Hold(earlier));
     }
 
     /// The talk key came up. `counts` says whether what was heard meanwhile does.
@@ -180,7 +179,7 @@ fn run(
                 canceller.push(&sound, &mut cleaned);
                 detector.hear(&cleaned, &mut tell);
             }
-            Message::Hold { anew } => detector.hold(anew, &mut tell),
+            Message::Hold(earlier) => detector.hold(earlier, &mut tell),
             Message::Release { counts } => detector.release(counts, &mut tell),
             Message::Pace(pace) => detector.set_pace(pace),
             Message::Attend { attention, anew } => detector.attend(attention, anew, &mut tell),

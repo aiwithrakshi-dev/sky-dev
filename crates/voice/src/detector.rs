@@ -59,6 +59,18 @@ pub enum Pace {
     Word,
 }
 
+/// What becomes of something that someone is saying when the talk key goes down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Earlier {
+    /// It belongs to what is said with the key.
+    Counts,
+    /// It was said to somebody else, so it is heard as it would be without the key. There may
+    /// be a "stop" in it.
+    IsApart,
+    /// It was Sky-Dev itself, or nobody was to listen then.
+    IsLeftOut,
+}
+
 /// What the microphone cares about. The talk key works with each of them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Attention {
@@ -201,6 +213,8 @@ struct Speech {
     quiet: usize,
     /// The talk key is down, so only letting go ends it.
     held: bool,
+    /// It had begun before the talk key went down.
+    is_older: bool,
     /// Whether [`Heard::Started`] was told. If not, only a spotter listens.
     told: bool,
 }
@@ -334,34 +348,44 @@ impl Detector {
         }
     }
 
-    /// The talk key went down: whatever comes now was said to Sky-Dev. So was
-    /// what someone is saying already, unless it is to begin `anew`: then
-    /// nothing from before the key counts.
-    pub fn hold(&mut self, anew: bool, tell: &mut dyn FnMut(Heard)) {
-        if anew {
-            self.partial.clear();
-            self.lead.clear();
-        } else if let State::Speaking(speech) = &mut self.state {
+    /// The talk key went down: whatever comes now was said to Sky-Dev. `earlier` says what
+    /// becomes of what someone is saying already.
+    pub fn hold(&mut self, earlier: Earlier, tell: &mut dyn FnMut(Heard)) {
+        if let (Earlier::Counts, State::Speaking(speech)) = (earlier, &mut self.state) {
             speech.held = true;
+            speech.is_older = true;
             if !speech.told {
                 speech.begins(tell);
             }
             return;
         }
+        if earlier == Earlier::IsApart {
+            self.finish(tell);
+        }
+        if earlier != Earlier::Counts {
+            self.partial.clear();
+            self.lead.clear();
+        }
         self.begin(true, tell);
     }
 
     /// The talk key came up. `counts` is false if it was down for so short a time that
-    /// nobody can have said anything with it. What was heard then is about something else.
+    /// nobody can have said anything with it. What had begun before goes on then, as if
+    /// nobody had touched the key.
     pub fn release(&mut self, counts: bool, tell: &mut dyn FnMut(Heard)) {
-        if !self.is_held() {
-            return;
-        }
-        if counts {
-            self.finish(tell);
-        } else {
-            self.state = State::Waiting(0);
-            tell(Heard::Dropped);
+        match &mut self.state {
+            State::Speaking(speech) if !counts && speech.held && speech.is_older => {
+                speech.held = false;
+            }
+            State::Speaking(speech) if speech.held => {
+                if counts {
+                    self.finish(tell);
+                } else {
+                    self.state = State::Waiting(0);
+                    tell(Heard::Dropped);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -451,6 +475,7 @@ impl Detector {
             pieces,
             quiet: 0,
             held,
+            is_older: false,
             told: false,
         };
         if held || self.attention == Attention::All {
@@ -736,7 +761,7 @@ mod tests {
         let mut detector = any_voice();
         let mut heard = hear(&mut detector, &[quiet(500)]);
         assert!(heard.is_empty(), "{heard:?}");
-        detector.hold(false, &mut |event| heard.push(event));
+        detector.hold(Earlier::Counts, &mut |event| heard.push(event));
         // The pause would end a request that nobody holds the key for.
         heard.extend(hear(
             &mut detector,
@@ -765,7 +790,7 @@ mod tests {
     fn holding_the_key_without_a_word_is_dropped() {
         let mut detector = any_voice();
         let mut heard = Vec::new();
-        detector.hold(false, &mut |event| heard.push(event));
+        detector.hold(Earlier::Counts, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[quiet(1000)]));
         detector.release(true, &mut |event| heard.push(event));
         assert_eq!(heard, [Heard::Started, Heard::Dropped]);
@@ -775,7 +800,7 @@ mod tests {
     fn the_key_takes_over_speech_that_has_started() {
         let mut detector = any_voice();
         let mut heard = hear(&mut detector, &[quiet(500), tone(300, LOUD)]);
-        detector.hold(false, &mut |event| heard.push(event));
+        detector.hold(Earlier::Counts, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[quiet(1500)]));
         assert_eq!(heard, [Heard::Started]);
         detector.release(true, &mut |event| heard.push(event));
@@ -785,9 +810,8 @@ mod tests {
     #[test]
     fn nothing_counts_if_the_key_was_only_tapped() {
         let mut detector = any_voice();
-        // Somebody in the room is talking.
-        let mut heard = hear(&mut detector, &[quiet(500), tone(300, LOUD)]);
-        detector.hold(false, &mut |event| heard.push(event));
+        let mut heard = hear(&mut detector, &[quiet(1000)]);
+        detector.hold(Earlier::Counts, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[tone(150, LOUD)]));
         detector.release(false, &mut |event| heard.push(event));
         assert_eq!(heard, [Heard::Started, Heard::Dropped]);
@@ -804,11 +828,49 @@ mod tests {
     }
 
     #[test]
+    fn a_tap_takes_nothing_from_what_is_being_said() {
+        let mut detector = any_voice();
+        let mut heard = hear(&mut detector, &[quiet(500), tone(600, LOUD)]);
+        detector.hold(Earlier::Counts, &mut |event| heard.push(event));
+        heard.extend(hear(&mut detector, &[tone(150, LOUD)]));
+        detector.release(false, &mut |event| heard.push(event));
+        heard.extend(hear(&mut detector, &[tone(400, LOUD), quiet(1500)]));
+        let [Heard::Started, Heard::Spoke(said)] = heard.as_slice() else {
+            panic!("{heard:?}")
+        };
+        assert!(!said.was_held());
+        assert!(said.duration().as_millis() > 1100, "{heard:?}");
+    }
+
+    #[test]
+    fn a_stop_is_heard_although_the_key_went_down_after_it() {
+        // Cried out during a task, and then they reach for the key as well.
+        for after in [100, 300] {
+            let mut detector = any_voice();
+            detector.set_pace(Pace::Word);
+            let mut heard = hear(&mut detector, &[quiet(500), tone(450, LOUD), quiet(after)]);
+            detector.hold(Earlier::IsApart, &mut |event| heard.push(event));
+            heard.extend(hear(&mut detector, &[quiet(600)]));
+            detector.release(true, &mut |event| heard.push(event));
+            let [
+                Heard::Started,
+                Heard::Spoke(stop),
+                Heard::Started,
+                Heard::Dropped,
+            ] = heard.as_slice()
+            else {
+                panic!("{heard:?}")
+            };
+            assert!(!stop.was_held());
+        }
+    }
+
+    #[test]
     fn nothing_from_before_the_key_counts_if_it_begins_anew() {
         let mut detector = any_voice();
         // Sky-Dev reads something out for three seconds, and hears itself.
         let mut heard = hear(&mut detector, &[quiet(500), tone(3000, LOUD)]);
-        detector.hold(true, &mut |event| heard.push(event));
+        detector.hold(Earlier::IsLeftOut, &mut |event| heard.push(event));
         heard.extend(hear(
             &mut detector,
             &[quiet(300), tone(500, LOUD), quiet(100)],
@@ -893,7 +955,7 @@ mod tests {
 
         // With the talk key held, everything counts.
         let mut heard = Vec::new();
-        detector.hold(false, &mut |event| heard.push(event));
+        detector.hold(Earlier::Counts, &mut |event| heard.push(event));
         heard.extend(hear(&mut detector, &[tone(800, 0.6), quiet(100)]));
         detector.release(true, &mut |event| heard.push(event));
         assert!(
@@ -1098,7 +1160,7 @@ mod tests {
         let mut heard = hear(&mut detector, &[quiet(2000), tone(300, LOUD)]);
         assert!(heard.is_empty(), "{heard:?}");
         // Someone was speaking already. That is meant for it too.
-        detector.hold(false, &mut |event| heard.push(event));
+        detector.hold(Earlier::Counts, &mut |event| heard.push(event));
         assert_eq!(heard, [Heard::Started]);
         // What it is told to care about does not change that.
         assert!(attend(&mut detector, Attention::Over).is_empty());

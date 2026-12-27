@@ -866,6 +866,8 @@ pub struct Now {
     pub busy: bool,
     /// The last thing that Sky-Dev said was a question.
     pub asked: bool,
+    /// But the user has cut it short a moment ago, and may not have heard that.
+    pub cut_short: bool,
     /// The last command, if it was a moment ago.
     pub last: Option<Step>,
 }
@@ -1298,10 +1300,10 @@ pub(super) fn belongs_to_a_command(word: &Word<'_>) -> bool {
     belongs_to_a_stop(word) || command_in(&word.plain).is_some()
 }
 
-/// Whether a text is nothing but a "stop", a "wait" or a "bye".
-pub(super) fn is_an_end(text: &str) -> bool {
-    let ends = [Command::Stop, Command::Pause, Command::Close];
-    command_in(text).is_some_and(|command| ends.contains(&command))
+/// Whether a text is nothing but a command that acts by itself, such as "stop", "turn it off"
+/// or "continue".
+pub(super) fn is_a_command(text: &str) -> bool {
+    command_in(text).is_some()
 }
 
 /// Reads the text that speech-to-text made of an utterance.
@@ -1340,7 +1342,7 @@ pub fn understand(text: &str, now: &Now) -> Said {
     match command(&all, &plain).or_else(cried_out) {
         // Sky-Dev has just asked "Shall I cancel it?"
         Some(Command::Stop | Command::Pause)
-            if now.asked && !now.busy && may_be_an_answer(text) =>
+            if now.asked && !now.busy && !now.cut_short && may_be_an_answer(text) =>
         {
             return request(None);
         }
@@ -2246,6 +2248,13 @@ mod tests {
                 "{text}"
             );
             assert_eq!(understand(text, &still_speaks), said, "{text}");
+            // They have cut the answer short, and the question at its end was never said.
+            let has_cut_in = Now {
+                cut_short: true,
+                ..asked.clone()
+            };
+            assert_eq!(understand(text, &has_cut_in), said, "{text}");
+            assert_eq!(understand("Go ahead.", &has_cut_in), request("Go ahead."));
         }
         for text in ["Stop.", "Stop it!", "रुको", "ನಿಲ್ಲಿಸು"] {
             assert_eq!(understand(text, &asked), Said::Stop, "{text}");

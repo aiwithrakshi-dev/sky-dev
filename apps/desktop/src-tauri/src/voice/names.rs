@@ -10,7 +10,7 @@ use std::iter;
 
 use super::{
     allow::belongs_to_an_answer,
-    words::{BETWEEN_PIECES, Word, belongs_to_a_command, is_an_end, is_in, words},
+    words::{BETWEEN_PIECES, Word, belongs_to_a_command, is_a_command, is_in, words},
 };
 
 /// What people say before a name to be heard, in lower case and without marks.
@@ -170,14 +170,14 @@ impl<'a> Sentence<'a> {
     }
 
     /// Whether nothing else belongs to these words, at the beginning or at the end: there is a
-    /// mark beside them, or a command that needs no more words, as in "नेहा रुको".
+    /// mark beside them, or something that needs no more words, as in "नेहा रुको".
     fn stands_apart(&self, from: usize, to: usize) -> bool {
         if to < self.words.len() {
-            return self.has_a_mark(to - 1, to) || is_an_end(self.split_at(to).1);
+            return self.has_a_mark(to - 1, to) || needs_no_more(self.split_at(to).1);
         }
         self.words.iter().take(from).all(is_greeting)
             || self.has_a_mark(from - 1, from)
-            || is_an_end(self.split_at(from).0)
+            || needs_no_more(self.split_at(from).0)
     }
 
     /// Whether there is a mark somewhere between two words.
@@ -186,6 +186,13 @@ impl<'a> Sentence<'a> {
         let (first, _) = self.split_at(one);
         before[first.len()..].contains(BETWEEN_PIECES)
     }
+}
+
+/// Whether a text is a command that acts by itself, or an answer such as "yes, four seven".
+fn needs_no_more(text: &str) -> bool {
+    let all = words(text);
+    let is_an_answer = !all.is_empty() && all.iter().all(|word| belongs_to_an_answer(&word.plain));
+    is_an_answer || is_a_command(text)
 }
 
 /// The name without the "hey" that somebody has typed before it. `None` if there was
@@ -607,6 +614,11 @@ mod tests {
             ("नेहा, बॉब को भेजो।", "Neha", true, "बॉब को भेजो।"),
             ("मेल खोलो, नेहा।", "Neha", true, "मेल खोलो"),
             ("नेहा रुको", "Neha", true, "रुको"),
+            ("नेहा बंद करो।", "Neha", true, "बंद करो।"),
+            ("बंद करो नेहा।", "Neha", true, "बंद करो"),
+            ("नेहा जारी रखो", "Neha", true, "जारी रखो"),
+            ("नेहा हाँ चार सात", "Neha", true, "हाँ चार सात"),
+            ("ನೇಹಾ ಬಂದ್ ಮಾಡು.", "Neha", true, "ಬಂದ್ ಮಾಡು."),
             ("बाय नेहा।", "Neha", true, "बाय"),
             ("अरे नेहा।", "Neha", true, ""),
             ("नेक्सस, रुको।", "Nexus", true, "रुको।"),

@@ -214,9 +214,9 @@ function Cards({ setup, task, voice, busy, outcome, run, load, look }: Props) {
     }
   }
   // The first click of the task would take the keyboard away from them, before their next
-  // letter holds it.
+  // letter holds it. What is left of a line that they have put away does not matter.
   useEffect(() => {
-    if (cutsIn) void pauseTask();
+    if (cutsIn && document.activeElement instanceof HTMLTextAreaElement) void pauseTask();
   }, [cutsIn]);
   // Each try begins without a problem, also one that fails a moment later. So it is over
   // only when it hears them.

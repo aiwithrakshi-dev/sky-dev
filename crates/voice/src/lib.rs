@@ -26,7 +26,9 @@ mod resample;
 mod wav;
 
 pub use chime::{as_wav, chime};
-pub use detector::{Attention, Detector, Heard, Pace, Spotted, Spotter, Spotters, Utterance};
+pub use detector::{
+    Attention, Detector, Earlier, Heard, Pace, Spotted, Spotter, Spotters, Utterance,
+};
 pub use echo::Echo;
 pub use error::VoiceError;
 #[cfg(any(windows, target_os = "macos"))]

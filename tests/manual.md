@@ -49,6 +49,7 @@ column is for the usual setting, where Sky-Dev asks before dangerous steps only.
 | Press Esc twice while it still thinks about what you have said | No task begins |
 | Ask for something that Enter sends, such as a line in a chat. When it asks, click into another app, and then allow it | No key is pressed there. It looks again, and asks once more |
 | Let it ask before it clicks **Send**. Put another window over the button, and then allow it | Nothing is clicked. It looks again |
+| Let it ask about a button of a small window in the middle of the display | The agent and its card stay in the corner, and you can see the button with its frame |
 | Type the next thing into the line while it still thinks about the first one, and do not press Enter | The task waits with its first step. Every letter is in the line |
 | Ask it to delete a file | It asks first, and does nothing after **Do not allow** |
 | Click the agent, wait, then click it again | Nothing happens in between, then it goes on |
