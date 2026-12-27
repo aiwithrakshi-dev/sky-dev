@@ -174,6 +174,11 @@ aloud**.
 | It speaks | Its name, and words such as "stop". Otherwise it would hear itself |
 | You hold the talk shortcut, in any app | Everything you say |
 
+**If it takes a television or other people for you**, teach it your voice: open the settings,
+**Voice**, **Teach it my voice**, and read three sentences aloud in a quiet room. From then on
+it listens only to you. Hold the talk shortcut if it does not know you once, for example with a
+cold. A "stop" counts from everybody.
+
 You can change this under Voice:
 
 - **Open when I say its name**

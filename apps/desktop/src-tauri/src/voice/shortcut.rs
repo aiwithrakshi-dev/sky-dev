@@ -3,7 +3,7 @@
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-use super::{VoiceSettings, talk_keys, with};
+use super::{VoiceSettings, owner, talk_keys, with};
 use crate::{
     models::{self, Models},
     preferences::Preferences,
@@ -56,7 +56,9 @@ pub fn start(app: &AppHandle) {
         tracing::error!(%error, "could not take over that nobody is to be listened to");
     }
     let problem = register(app, &settings.shortcut).err();
+    let owner = owner::load(&models);
     with(app, |inner| {
+        inner.owner = owner;
         inner.settings = settings;
         inner.shortcut_problem = problem;
     });

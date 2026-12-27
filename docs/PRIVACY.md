@@ -170,7 +170,7 @@ When the name is found, what was said before it is dropped, and so is the name. 
 counts, also in the same breath. Your system shows all the time that the microphone is in use.
 
 **While it is open**, it takes everything for something that is said to it: also what people
-near you say, and what a video says. It cannot tell one voice from another. If a provider turns
+near you say, and what a video says. Unless you teach it your voice, it cannot tell one voice from another. If a provider turns
 your speech into text, it gets all of that. You see that Sky-Dev is open, because the agent is
 large and in the middle, unless that would cover something that it has marked for you. If
 answers are said aloud, two short notes tell you as well when it
@@ -283,6 +283,13 @@ once more what is worth keeping. That request has your words, the steps and the 
 and no picture. What may help goes to the same provider with what you ask later. Passwords,
 codes and card numbers are not kept. You see all of it in Settings, under Memory, can take away
 each sentence, and can turn it off. Then nothing is learned, and nothing of it is sent.
+
+**Your voice**, if you teach it to Sky-Dev under Voice, is kept as a list of 256 numbers in the
+same file. The sentences that you read are not kept. Nobody can turn the numbers back into
+speech, but they say how you sound. They never leave this computer, and **Forget my voice**
+deletes them. What another voice says is then compared here and goes to nobody. Only while
+Sky-Dev works or waits for your answer, something shorter than 2.5 seconds still becomes text,
+because it may be a "stop".
 
 **What you have just talked about** is also in memory, so that Sky-Dev knows what "and
 tomorrow?" means. That is so without a history, too. After ten minutes without a word it is

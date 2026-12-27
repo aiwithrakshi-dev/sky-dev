@@ -10,10 +10,12 @@ pub(crate) const ENCODER: &str = "encoder-epoch-13-avg-2-chunk-16-left-64.int8.o
 pub(crate) const DECODER: &str = "decoder-epoch-13-avg-2-chunk-16-left-64.onnx";
 pub(crate) const JOINER: &str = "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx";
 pub(crate) const TOKENS: &str = "tokens.txt";
+/// Tells voices apart.
+pub(crate) const SPEAKER: &str = "wespeaker_en_voxceleb_resnet34.onnx";
 pub(crate) const DICTIONARY: &str = "en.phone";
 
 /// The files with their SHA-256.
-const CHECKSUMS: [(&str, &str); 5] = [
+const CHECKSUMS: [(&str, &str); 6] = [
     (
         ENCODER,
         "408bbd740838c42d5bf6d1c5b80b3c88b616c7860b92d980328b5b068c76ae48",
@@ -33,6 +35,10 @@ const CHECKSUMS: [(&str, &str); 5] = [
     (
         DICTIONARY,
         "f7000ec3a90544c0c7c16090d8951779c2b322e14dad5006290f498567d439ea",
+    ),
+    (
+        SPEAKER,
+        "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8",
     ),
 ];
 

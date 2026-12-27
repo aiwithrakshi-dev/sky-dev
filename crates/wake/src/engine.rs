@@ -5,13 +5,13 @@
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64")),
     target_os = "macos"
 ))]
-pub(crate) use here::Engine;
+pub(crate) use here::{Engine, VoiceEngine};
 
 #[cfg(not(any(
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64")),
     target_os = "macos"
 )))]
-pub(crate) use elsewhere::Engine;
+pub(crate) use elsewhere::{Engine, VoiceEngine};
 
 #[cfg(any(
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64")),
@@ -22,14 +22,14 @@ mod here {
 
     use sherpa_onnx::{
         KeywordSpotter, KeywordSpotterConfig, OnlineModelConfig, OnlineStream,
-        OnlineTransducerModelConfig,
+        OnlineTransducerModelConfig, SpeakerEmbeddingExtractor, SpeakerEmbeddingExtractorConfig,
     };
     use sky_voice::{RATE, Spotted, Spotter};
 
     use crate::{
         WakeError,
         clock::Clock,
-        files::{DECODER, ENCODER, JOINER},
+        files::{DECODER, ENCODER, JOINER, SPEAKER},
     };
 
     /// How many guesses about what it hears are followed at the same time. With the 4
@@ -82,6 +82,33 @@ mod here {
                 keywords,
                 clock: Clock::default(),
             })
+        }
+    }
+
+    /// The model that tells voices apart. It keeps nothing about what it hears.
+    pub(crate) struct VoiceEngine(SpeakerEmbeddingExtractor);
+
+    impl VoiceEngine {
+        pub(crate) fn load(folder: &Path) -> Result<Self, WakeError> {
+            let model = folder.join(SPEAKER).to_str().map(str::to_owned);
+            let config = SpeakerEmbeddingExtractorConfig {
+                model: Some(model.ok_or(WakeError::Files)?),
+                ..SpeakerEmbeddingExtractorConfig::default()
+            };
+            SpeakerEmbeddingExtractor::create(&config)
+                .map(Self)
+                .ok_or(WakeError::Broken)
+        }
+
+        pub(crate) fn numbers(&self, sound: &[f32]) -> Option<Vec<f32>> {
+            let stream = self.0.create_stream()?;
+            stream.accept_waveform(RATE as i32, sound);
+            stream.input_finished();
+            if self.0.is_ready(&stream) {
+                self.0.compute(&stream)
+            } else {
+                None
+            }
         }
     }
 
@@ -141,6 +168,18 @@ mod elsewhere {
 
     /// There is none.
     pub(crate) enum Engine {}
+    /// Nor this one.
+    pub(crate) enum VoiceEngine {}
+
+    impl VoiceEngine {
+        pub(crate) fn load(_: &Path) -> Result<Self, WakeError> {
+            Err(WakeError::WrongSystem)
+        }
+
+        pub(crate) fn numbers(&self, _: &[f32]) -> Option<Vec<f32>> {
+            match *self {}
+        }
+    }
 
     impl Engine {
         pub(crate) fn load(_: &Path, _: Vec<u8>) -> Result<Self, WakeError> {

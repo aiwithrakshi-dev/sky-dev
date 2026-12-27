@@ -7,7 +7,7 @@ use sky_core::Language;
 use sky_providers::{
     CancellationToken, Client, ModelInfo, ProviderError, ProviderId, Transcriber, VoiceInfo,
 };
-use sky_voice::as_wav;
+use sky_voice::{Attention, as_wav};
 use tauri::AppHandle;
 use tokio::{sync::oneshot, time::timeout};
 
@@ -49,6 +49,8 @@ pub struct VoiceStatus {
     name_problem: Option<String>,
     /// Whether there is a key of ElevenLabs.
     has_key: bool,
+    /// Whether it has learned how the user sounds.
+    knows_me: bool,
     hearing: Hearing,
 }
 
@@ -100,12 +102,13 @@ pub async fn voice_status(app: AppHandle) -> Result<VoiceStatus> {
         shortcut_problem: inner.shortcut_problem.clone(),
         name_problem: inner.name_problem.clone(),
         has_key,
+        knows_me: inner.owner.is_some(),
         hearing,
     }))
 }
 
 /// Changes what the user has set, and saves it.
-async fn set(app: &AppHandle, set: impl FnOnce(&mut Inner)) -> Result<()> {
+pub(super) async fn set(app: &AppHandle, set: impl FnOnce(&mut Inner)) -> Result<()> {
     let settings = change(app, |inner| {
         set(inner);
         inner.settings.clone()
@@ -213,11 +216,16 @@ pub async fn try_name(app: AppHandle) -> Result<String> {
     result.map(|()| format!("It heard “{name}”."))
 }
 
-async fn wait_for_name(app: &AppHandle, called: oneshot::Receiver<()>) -> Result<()> {
+/// Waits for the microphone. The error says why it does not open.
+pub(super) async fn wait_until_it_listens(app: &AppHandle) -> Result<()> {
     let opened = timeout(TIME_TO_OPEN, async {
         loop {
             let (is_open, problem) = with(app, |inner| {
-                (inner.open.is_some(), inner.name_problem.clone())
+                let problem = inner.view.problem.as_ref().map(|it| it.text.clone());
+                let listens = inner.open.as_ref().is_some_and(|open| {
+                    inner.teacher.is_none() || open.attention == Attention::All
+                });
+                (listens, inner.name_problem.clone().or(problem))
             });
             if let Some(problem) = problem {
                 return Err(ModelsError::Told(problem));
@@ -232,7 +240,11 @@ async fn wait_for_name(app: &AppHandle, called: oneshot::Receiver<()>) -> Result
         Err(ModelsError::Told(
             "The microphone took too long to open. Try again.".to_owned(),
         ))
-    })?;
+    })
+}
+
+async fn wait_for_name(app: &AppHandle, called: oneshot::Receiver<()>) -> Result<()> {
+    wait_until_it_listens(app).await?;
     match timeout(TIME_TO_CALL, called).await {
         Ok(Ok(())) => Ok(()),
         // Somebody presses the button twice.

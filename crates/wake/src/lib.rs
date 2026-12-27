@@ -16,6 +16,7 @@ mod files;
 mod indic;
 mod latin;
 mod name;
+mod person;
 mod sounds;
 
 use std::{
@@ -28,6 +29,7 @@ use sky_voice::Spotter;
 
 use crate::{dictionary::Dictionary, engine::Engine, name::Phrase};
 pub use error::WakeError;
+pub use person::{People, Voiceprint};
 
 /// How easily a word counts as heard.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

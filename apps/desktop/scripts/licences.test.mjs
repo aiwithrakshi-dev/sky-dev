@@ -140,10 +140,11 @@ test("knows whose files the installer brings along", async () => {
   );
   assert.deepEqual(FILES.map(objection), [null]);
 
-  const [model, dictionary, ...others] = (await Promise.all(FILES.map(partsOf))).flat();
+  const [model, dictionary, voices, ...others] = (await Promise.all(FILES.map(partsOf))).flat();
   assert.match(model.text, /^ +Apache License\n/);
   assert.equal(dictionary.name, `CMU Pronouncing Dictionary, in ${model.name}`);
   assert.match(dictionary.text, /^Copyright \(C\) 1993-2015 Carnegie Mellon University\. /);
+  assert.match(voices.text, /Creative Commons Attribution 4\.0/);
   assert.deepEqual(others, []);
 });
 

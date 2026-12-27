@@ -91,6 +91,8 @@ function answer(answers: Record<string, unknown>) {
     talksOver: false,
     showsAsleep: true,
     hasKey: false,
+    knowsMe: false,
+    onlyMe: false,
     voice: null,
     hearing: { by: "this computer", problem: null },
   };

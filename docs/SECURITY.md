@@ -105,6 +105,10 @@ judges the control that would be used, not the reason the model gives. What was 
 earlier in a conversation goes along with your next request in quotation marks. So a mail
 that Sky-Dev has read to you does not look like something that you have said.
 
+If you have taught it your voice, others in the room are not heard. That is a filter against
+noise and no lock: a recording of you, or somebody who sounds like you, may pass. So a yes still
+needs the digits, and what needed a click still does.
+
 What Sky-Dev has learned is information for the model and nothing else. The gate never sees
 it, so no sentence in the memory can allow a step or make Sky-Dev ask less.
 

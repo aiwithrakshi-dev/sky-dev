@@ -13,7 +13,7 @@ use super::{names, with};
 use crate::models::ModelsError;
 
 /// Where the model is among the files of the app.
-const FOLDER: &str = "wake";
+pub(super) const FOLDER: &str = "wake";
 
 /// It takes a moment to load, and is the same for every name.
 static WAKE: OnceCell<Arc<Wake>> = OnceCell::const_new();

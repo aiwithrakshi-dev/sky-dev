@@ -20,7 +20,7 @@ use std::{
 };
 
 use sky_voice::{RATE, Spotted, Spotter};
-use sky_wake::{Ear, Wake, WakeError};
+use sky_wake::{Ear, People, Voiceprint, Wake, WakeError};
 
 const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/model");
 /// The microphone hands out this much at a time: 20 ms.
@@ -106,4 +106,54 @@ fn names_are_heard_in_real_speech() {
     // Not every voice speaks clearly.
     assert!(found * 4 >= said * 3, "found only {found} of {said}");
     assert!(load < 0.5, "it needs {load} processors");
+}
+
+/// The files are called after the voices: "Zira-1.wav" and "en_IN-7.wav".
+#[test]
+#[ignore = "needs recordings"]
+fn a_voice_is_known_again() {
+    let folder = PathBuf::from(env::var("SKY_WAKE_SPEECH").unwrap());
+    let people = People::load(Path::new(MODEL)).unwrap();
+    let mut voices: std::collections::BTreeMap<String, Vec<Voiceprint>> = Default::default();
+    let mut took = Duration::ZERO;
+    for file in fs::read_dir(&folder).unwrap() {
+        let path = file.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let Some((who, _)) = name
+            .strip_suffix(".wav")
+            .and_then(|name| name.rsplit_once('-'))
+        else {
+            continue;
+        };
+        let sound = samples(&path);
+        // Less says too little.
+        if sound.len() < 2 * RATE as usize {
+            continue;
+        }
+        let start = Instant::now();
+        let print = people.hear(&sound).unwrap();
+        took = took.max(start.elapsed());
+        voices.entry(who.to_owned()).or_default().push(print);
+    }
+    assert!(voices.len() > 1);
+    for (who, prints) in &voices {
+        let Some((first, others)) = prints
+            .split_first()
+            .filter(|(_, others)| !others.is_empty())
+        else {
+            continue;
+        };
+        let theirs = Voiceprint::of_all(others).unwrap();
+        let same = theirs.likeness(first);
+        println!("{who}: {same:.2} like themselves");
+        assert!(same > 0.5, "{who}");
+        for (other, prints) in voices.iter().filter(|(other, _)| *other != who) {
+            let likeness = theirs.likeness(&prints[0]);
+            println!("{who}: {likeness:.2} like {other}");
+            assert!(likeness < same, "{who} and {other}");
+        }
+    }
+    println!("at most {} ms", took.as_millis());
+    // Too short for anybody.
+    assert!(people.hear(&[0.0; 4000]).is_none());
 }

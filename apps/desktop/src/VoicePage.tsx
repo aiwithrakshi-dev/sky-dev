@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useId, useState } from "react";
 
 import {
+  forgetMyVoice,
   forgetVoice,
   getVoiceStatus,
   listVoices,
   saveName,
   saveVoice,
   setEar,
+  setOnlyMe,
   setVoiceOptions,
+  teachVoice,
   tryName,
   type Ear,
+  type Language,
   type VoiceInfo,
   type VoiceOptions,
   type VoiceStatus,
@@ -54,6 +58,7 @@ export function VoicePage({ onModels }: PageProps) {
       <OutcomeText outcome={outcome} />
       <div className="mt-6 space-y-6 text-sm">
         <LanguageCard status={status} load={load} onModels={onModels} />
+        <YourVoiceCard status={status} load={load} />
         <NameCard status={status} load={load} />
         <VoiceCard status={status} load={load} />
         <TalkingCard status={status} load={load} />
@@ -119,6 +124,152 @@ function LanguageCard({ status, load, onModels }: CardProps & PageProps) {
           {problem === null ? "Change that under Models" : "Open Models"}
         </button>
       </div>
+    </section>
+  );
+}
+
+/** What to read, so that Sky-Dev learns how somebody sounds. As many as in owner.rs. */
+const SENTENCES: Record<Language, readonly string[]> = {
+  english: [
+    "This is my voice, and I would like you to listen to me and to nobody else.",
+    "Please open my mail, read the last message, and tell me what it says.",
+    "On Sunday morning we walked to the market and bought fresh fruit and flowers.",
+  ],
+  hindi: [
+    "यह मेरी आवाज़ है, और मैं चाहता हूँ कि आप सिर्फ़ मेरी बात सुनें।",
+    "मेरा मेल खोलिए, आख़िरी संदेश पढ़िए, और बताइए कि उसमें क्या लिखा है।",
+    "रविवार की सुबह हम बाज़ार गए और ताज़े फल और फूल ख़रीदे।",
+  ],
+  kannada: [
+    "ಇದು ನನ್ನ ಧ್ವನಿ, ನೀವು ನನ್ನ ಮಾತನ್ನು ಮಾತ್ರ ಕೇಳಬೇಕು ಎಂದು ನನ್ನ ಆಸೆ.",
+    "ನನ್ನ ಮೇಲ್ ತೆರೆಯಿರಿ, ಕೊನೆಯ ಸಂದೇಶವನ್ನು ಓದಿ, ಅದರಲ್ಲಿ ಏನಿದೆ ಎಂದು ಹೇಳಿ.",
+    "ಭಾನುವಾರ ಬೆಳಿಗ್ಗೆ ನಾವು ಮಾರುಕಟ್ಟೆಗೆ ಹೋಗಿ ತಾಜಾ ಹಣ್ಣು ಮತ್ತು ಹೂವುಗಳನ್ನು ತಂದೆವು.",
+  ],
+};
+
+/** So that a television or somebody else in the room is not taken for the user. */
+function YourVoiceCard({ status, load }: CardProps) {
+  const heading = useId();
+  const about = useId();
+  const { choices } = useChoices();
+  /** Which sentence is next. `null` while nobody teaches it. */
+  const [next, setNext] = useState<number | null>(null);
+  const teaching = useAction();
+  const other = useAction();
+  const language = choices?.language ?? "english";
+  const sentences = SENTENCES[language];
+  const knowsMe = status?.knowsMe ?? false;
+
+  const read = (sentence: number) =>
+    void teaching.run(async () => {
+      const isDone = await teachVoice(sentence);
+      if (!isDone) {
+        setNext(sentence + 1);
+        return null;
+      }
+      setNext(null);
+      await load();
+      return "Sky-Dev knows your voice now, and listens only to you.";
+    });
+
+  return (
+    <section aria-labelledby={heading} className={card}>
+      <h2 id={heading} className="font-medium">
+        Your voice
+      </h2>
+      <p id={about} className={`mt-1 ${muted}`}>
+        {knowsMe
+          ? "Sky-Dev knows how you sound. What a television or somebody else in the room says is not sent anywhere."
+          : "Does Sky-Dev take a television or other people for you? Teach it your voice: read three sentences aloud, in a quiet room. That stays on this computer."}
+      </p>
+      {knowsMe && next === null && (
+        <label className="mt-3 flex items-center gap-3">
+          <input
+            type="checkbox"
+            className={tick}
+            checked={status?.onlyMe ?? false}
+            disabled={other.busy}
+            onChange={(event) => {
+              const onlyMe = event.target.checked;
+              void other.run(async () => {
+                await setOnlyMe(onlyMe);
+                return load();
+              });
+            }}
+          />
+          Listen only to me
+        </label>
+      )}
+      {next !== null && (
+        <div className="mt-3">
+          <p className={muted}>
+            Sentence {next + 1} of {sentences.length}. Press the button, then read this aloud:
+          </p>
+          <p
+            role="status"
+            lang={LANGUAGES.find(({ id }) => id === language)?.code}
+            className="mt-2 text-base font-medium"
+          >
+            {sentences[next]}
+          </p>
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        {next === null ? (
+          <button
+            type="button"
+            className={knowsMe ? quietButton : button}
+            disabled={status === null}
+            onClick={() => {
+              teaching.clear();
+              setNext(0);
+            }}
+          >
+            {knowsMe ? "Teach it again" : "Teach it my voice"}
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={button}
+              disabled={teaching.busy}
+              onClick={() => {
+                read(next);
+              }}
+            >
+              {teaching.busy ? "Listening… read now" : "Read it"}
+            </button>
+            <button
+              type="button"
+              className={quietButton}
+              disabled={teaching.busy}
+              onClick={() => {
+                teaching.clear();
+                setNext(null);
+              }}
+            >
+              Cancel
+            </button>
+          </>
+        )}
+        {knowsMe && next === null && (
+          <button
+            type="button"
+            className={quietButton}
+            disabled={other.busy}
+            onClick={() =>
+              void other.run(async () => {
+                await forgetMyVoice();
+                await load();
+                return "Your voice is forgotten. Sky-Dev listens to everybody again.";
+              })
+            }
+          >
+            Forget my voice
+          </button>
+        )}
+      </div>
+      <OutcomeText outcome={teaching.outcome ?? other.outcome} />
     </section>
   );
 }
