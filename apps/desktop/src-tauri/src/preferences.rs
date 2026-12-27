@@ -583,7 +583,7 @@ mod tests {
         assert_eq!(preferences.choices, Choices::default());
         let saved = serde_json::to_string(&preferences).unwrap();
         assert!(saved.starts_with(
-            r#"{"allowed":true,"hears":false,"mode":"control","caution":"dangerous","language":"english","instructions":"","appNotes":[],"pace":"normal","mostSteps":40"#
+            r#"{"allowed":true,"hears":false,"mode":"control","caution":"dangerous","asks":{"send":true,"delete":true,"close":false,"shell":true},"language":"english","instructions":"","followsInstructions":true,"appNotes":[],"pace":"normal","mostSteps":40"#
         ));
         assert_eq!(
             serde_json::from_str::<Preferences>(&saved).unwrap(),
