@@ -488,7 +488,9 @@ export const leaveLine = () => invoke("leave_line");
 /** Somebody uses the card, so the agent stays awake. */
 export const touchCard = () => invoke("touch_card");
 /** The card is this high. 0 puts it away. */
-export const fitPanel = (height: number) => invoke("fit_panel", { height });
+/** Later than every one before it, also after the page was loaded again. */
+let turn = Date.now();
+export const fitPanel = (height: number) => invoke("fit_panel", { height, turn: ++turn });
 export const getPanelStatus = () => invoke<PanelStatus>("panel_status");
 export const agree = () => invoke("agree");
 /** It works the way that is saved. */
