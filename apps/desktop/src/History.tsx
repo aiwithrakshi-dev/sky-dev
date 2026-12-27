@@ -334,7 +334,7 @@ function Past({ task }: { task: PastTask }) {
           </span>
         </span>
         <Chip hue={mode?.hue ?? "pink"}>{mode?.name ?? "Talk"}</Chip>
-        <span className="w-16 shrink-0 text-right font-mono text-xs text-soft tabular-nums">
+        <span className="w-18 shrink-0 text-right font-mono whitespace-nowrap text-xs text-soft tabular-nums">
           <span className="sr-only">Cost: </span>
           {cost(task.cost)}
         </span>

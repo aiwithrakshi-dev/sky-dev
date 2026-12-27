@@ -179,7 +179,7 @@ export function SettingsWindow() {
             </p>
           )}
         </nav>
-        <main ref={main} className="min-w-0 flex-1 overflow-y-auto">
+        <main ref={main} className="relative min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[890px] px-5 py-7 min-[720px]:px-8">
             {licences && (
               <Licences
