@@ -64,6 +64,8 @@ mod here {
     const STEPS_A_SECOND: usize = 50;
     const MORE_STEPS: usize = 128;
     const FEWEST_STEPS: usize = 512;
+    /// Only the file of the smallest model has fewer bytes.
+    const SMALL: usize = 100_000_000;
 
     /// Whether this computer can turn speech into text by itself.
     ///
@@ -114,13 +116,18 @@ mod here {
             WhisperContext::new_from_buffer_with_params(bytes, WhisperContextParameters::default())
                 .and_then(|context| context.create_state())
                 .map_err(broken)?;
-        Ok(Box::new(Whisper { state }))
+        Ok(Box::new(Whisper {
+            state,
+            is_small: bytes.len() < SMALL,
+        }))
     }
 
     /// The model, and the room it calculates in. The room is kept because
     /// making it takes time.
     struct Whisper {
         state: WhisperState,
+        /// It is the smallest model.
+        is_small: bool,
     }
 
     impl Engine for Whisper {
@@ -138,7 +145,7 @@ mod here {
             params.set_no_context(true);
             params.set_no_timestamps(true);
             let seconds = sound.len().div_ceil(RATE);
-            params.set_audio_ctx(steps(seconds) as c_int);
+            params.set_audio_ctx(steps(seconds, self.is_small) as c_int);
             // Otherwise it tries noise up to six times, each time with more fantasy.
             params.set_temperature_inc(0.0);
             // Nobody says more than this. In noise it may repeat itself without end.
@@ -172,24 +179,15 @@ mod here {
         (all / 2).clamp(all.min(4), MOST_THREADS) as c_int
     }
 
-    /// How much of its 30 seconds the model looks at.
-    fn steps(seconds: usize) -> usize {
+    /// How much of its 30 seconds the model looks at. The smallest one is fast enough with
+    /// all of it, and says everything several times if there is less.
+    fn steps(seconds: usize, is_small: bool) -> usize {
+        if is_small {
+            return STEPS;
+        }
         let needed = seconds * STEPS_A_SECOND + MORE_STEPS;
         // The calculation is laid out in blocks of 64.
         needed.next_multiple_of(64).clamp(FEWEST_STEPS, STEPS)
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn short_speech_is_little_work() {
-            for (seconds, needed) in [(0, 512), (2, 512), (10, 640), (20, 1152), (30, 1500)] {
-                assert_eq!(steps(seconds), needed, "{seconds}");
-            }
-            assert!((1..=MOST_THREADS as c_int).contains(&threads()));
-        }
     }
 
     /// Makes whisper.cpp look at `stop` between two steps of its calculation.
@@ -215,6 +213,20 @@ mod here {
     fn broken(error: whisper_rs::WhisperError) -> WhisperError {
         tracing::error!(%error, "the speech engine failed");
         WhisperError::Broken
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn short_speech_is_little_work() {
+            for (seconds, needed) in [(0, 512), (2, 512), (10, 640), (20, 1152), (30, 1500)] {
+                assert_eq!(steps(seconds, false), needed, "{seconds}");
+                assert_eq!(steps(seconds, true), STEPS);
+            }
+            assert!((1..=MOST_THREADS as c_int).contains(&threads()));
+        }
     }
 }
 
