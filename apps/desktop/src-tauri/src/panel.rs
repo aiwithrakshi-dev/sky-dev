@@ -169,7 +169,11 @@ async fn bring(app: &AppHandle) {
     loop {
         // By now the user may have asked for it, or it may have nothing to show any more.
         let is_wanted = ASKED_FOR.load(Ordering::Relaxed) != asked;
-        if is_wanted || size().is_none() || give_keyboard_back(app).await || start.elapsed() >= TIME_TO_GET_IT {
+        if is_wanted
+            || size().is_none()
+            || give_keyboard_back(app).await
+            || start.elapsed() >= TIME_TO_GET_IT
+        {
             return;
         }
         sleep(LOOK_AGAIN).await;
