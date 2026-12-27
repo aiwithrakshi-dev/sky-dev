@@ -1,4 +1,4 @@
-import { horizonAt, type Look, type Moment } from "./motion";
+import type { Look, Moment } from "./motion";
 
 /** The canvas, in the units of the page. It is as large as the window when the agent is big. */
 export const SIZE = 168;
@@ -6,26 +6,57 @@ export const SIZE = 168;
 type Context = CanvasRenderingContext2D;
 type Colour = readonly [number, number, number];
 
-const NIGHT = { top: [3, 26, 31], low: [15, 82, 80], ground: [4, 40, 43] } as const;
-const DAY = { top: [9, 78, 78], low: [30, 160, 146], ground: [6, 70, 68] } as const;
-const DEEP: Colour = [2, 22, 26];
-/** The light of the sun, and what it falls on. */
-const LIGHT: Colour = [178, 250, 236];
-const SUN: Colour = [255, 253, 240];
-/** The line outside. With the light rim inside, the edge is seen on every background. */
-const EDGE: Colour = [2, 20, 23];
+// As in the design: four lights that turn inside of a dark ball, and a thin rainbow
+// around it. Each one is a little stronger on a light screen.
+const NIGHT = {
+  ball: [14, 14, 19],
+  lights: [
+    [251, 146, 60],
+    [244, 114, 182],
+    [167, 139, 250],
+    [56, 189, 248],
+  ],
+  amber: [251, 191, 36],
+  red: [248, 113, 113],
+  green: [52, 211, 153],
+} as const satisfies Palette;
+const DAY = {
+  ball: [30, 27, 75],
+  lights: [
+    [249, 115, 22],
+    [236, 72, 153],
+    [139, 92, 246],
+    [14, 165, 233],
+  ],
+  amber: [245, 158, 11],
+  red: [239, 68, 68],
+  green: [16, 185, 129],
+} as const satisfies Palette;
+interface Palette {
+  ball: Colour;
+  lights: readonly Colour[];
+  amber: Colour;
+  red: Colour;
+  green: Colour;
+}
+const RAINBOW: Colour[] = [
+  [249, 115, 22],
+  [236, 72, 153],
+  [139, 92, 246],
+  [99, 102, 241],
+  [14, 165, 233],
+  [16, 185, 129],
+];
+const WHITE: Colour = [255, 255, 255];
+const SHADE: Colour = [11, 11, 16];
+const TURN = 2 * Math.PI;
 
 const colour = ([red, green, blue]: Colour, alpha = 1) =>
   `rgba(${red.toFixed()}, ${green.toFixed()}, ${blue.toFixed()}, ${alpha.toFixed(3)})`;
-const mix = (from: Colour, to: Colour, part: number): Colour => [
-  from[0] + (to[0] - from[0]) * part,
-  from[1] + (to[1] - from[1]) * part,
-  from[2] + (to[2] - from[2]) * part,
-];
 
 function circle(context: Context, x: number, y: number, radius: number) {
   context.beginPath();
-  context.arc(x, y, radius, 0, 2 * Math.PI);
+  context.arc(x, y, radius, 0, TURN);
 }
 
 /** Light that fades away from a point. */
@@ -39,30 +70,22 @@ function shine(
 ) {
   const light = context.createRadialGradient(x, y, 0, x, y, radius);
   light.addColorStop(0, colour(tone, alpha));
-  light.addColorStop(0.3, colour(tone, alpha * 0.48));
-  light.addColorStop(0.65, colour(tone, alpha * 0.12));
+  light.addColorStop(0.45, colour(tone, alpha * 0.72));
+  light.addColorStop(0.75, colour(tone, alpha * 0.25));
   light.addColorStop(1, colour(tone, 0));
   context.fillStyle = light;
   circle(context, x, y, radius);
   context.fill();
 }
 
-/** Goes along the horizon, from one x to another. */
-function follow(context: Context, moment: Moment, from: number, to: number) {
-  const steps = 28;
-  for (let step = 0; step <= steps; step++) {
-    const x = from + ((to - from) * step) / steps;
-    context.lineTo(x, horizonAt(moment.look, moment.phase, x));
-  }
-}
-
 /**
- * Draws one moment on a clean canvas: a small world with a horizon and a sun, as
- * in Sky-Dev's sign. `scale` is how many pixels of the canvas one unit has.
+ * Draws one moment on a clean canvas. `scale` is how many pixels of the canvas one unit
+ * has, and `isDay` whether the screen is a light one.
  */
-export function drawOrb(context: Context, moment: Moment, scale: number) {
-  const { look, place } = moment;
+export function drawOrb(context: Context, moment: Moment, scale: number, isDay = false) {
+  const { look, place, angle } = moment;
   const { middle, radius } = place;
+  const palette = isDay ? DAY : NIGHT;
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, context.canvas.width, context.canvas.height);
   const unit = radius * scale;
@@ -71,190 +94,199 @@ export function drawOrb(context: Context, moment: Moment, scale: number) {
   const px = 1 / radius;
   context.lineCap = "round";
   context.lineJoin = "round";
+  context.translate(look.shake, 0);
 
-  // A soft shadow. It ends before the window does.
-  const reach = 1 + 7.5 * px;
-  const shadow = context.createRadialGradient(0, 0, 0.94, 0, 0, reach);
-  shadow.addColorStop(0, colour(EDGE, 0.42));
-  shadow.addColorStop(0.45, colour(EDGE, 0.13));
-  shadow.addColorStop(1, colour(EDGE, 0));
-  context.fillStyle = shadow;
-  circle(context, 0, 0, reach);
-  context.fill();
-  context.fillStyle = colour(EDGE, 0.85);
-  circle(context, 0, 0, 1 + 1.1 * px);
+  drawGlow(context, look, middle * px);
+  context.save();
+  context.scale(look.scale, look.scale);
+  // A dark line outside, so that the edge is seen on every background.
+  context.fillStyle = colour(SHADE, 0.55);
+  circle(context, 0, 0, 1 + px);
   context.fill();
 
   context.save();
   circle(context, 0, 0, 1);
   context.clip();
-  drawSky(context, look);
+  context.fillStyle = colour(palette.ball);
+  context.fillRect(-1.1, -1.1, 2.2, 2.2);
+  palette.lights.forEach((tone, index) => {
+    // Orange is at the right, pink below, violet at the left and sky at the top.
+    const at = angle + (index * TURN) / 4;
+    // Two of them are bright while the other two rest.
+    const alpha = 0.86 + 0.14 * Math.cos(2 * angle + (index % 2) * Math.PI);
+    const [x, y] = [0.52 * Math.cos(at), 0.52 * Math.sin(at)];
+    shine(context, x, y, 1.12, tone, look.lights * alpha);
+  });
+  for (const [tone, part] of [
+    [palette.amber, look.amber],
+    [palette.red, look.red],
+    [palette.green, look.green],
+  ] as const) {
+    if (part < 0.005) continue;
+    context.fillStyle = colour(tone, part);
+    context.fillRect(-1.1, -1.1, 2.2, 2.2);
+  }
+  // A gleam where the light falls on it, and a little shade below.
+  const gleam = context.createLinearGradient(0, -1, 0, 1);
+  gleam.addColorStop(0, colour(WHITE, 0.22));
+  gleam.addColorStop(0.4, colour(WHITE, 0));
+  gleam.addColorStop(1, colour(SHADE, 0.16));
+  context.fillStyle = gleam;
+  context.fillRect(-1.1, -1.1, 2.2, 2.2);
   context.translate(0, -look.nudge);
-  // Along the rim it goes around in front of the ground.
-  if (look.trail < 0.5) drawSuns(context, moment);
-  drawGround(context, moment, px);
-  if (look.trail >= 0.5) drawSuns(context, moment);
-  drawSigns(context, look);
-  context.translate(0, look.nudge);
-  // Darker where the ball turns away, and a gleam where it faces the light.
-  const turn = context.createRadialGradient(-0.1, -0.16, 0.5, 0, 0, 1);
-  turn.addColorStop(0, colour(DEEP, 0));
-  turn.addColorStop(0.72, colour(DEEP, 0.08));
-  turn.addColorStop(1, colour(DEEP, 0.5));
-  context.fillStyle = turn;
-  context.fillRect(-1, -1, 2, 2);
+  drawSigns(context, moment);
   context.restore();
 
-  const rim = context.createLinearGradient(-0.4, -1, 0.35, 1);
-  rim.addColorStop(0, colour([255, 255, 255], 0.95));
-  rim.addColorStop(0.45, colour(LIGHT, 0.6));
-  rim.addColorStop(1, colour(LIGHT, 0.38));
-  context.strokeStyle = rim;
-  context.lineWidth = 1.3 * px;
-  circle(context, 0, 0, 1 - 0.65 * px);
+  context.strokeStyle = rainbow(context);
+  context.lineWidth = 1.6 * px;
+  circle(context, 0, 0, 1 - 0.8 * px);
   context.stroke();
+  context.restore();
+  drawAround(context, moment, px);
 }
 
-function drawSky(context: Context, { day, horizon }: Look) {
-  const sky = context.createLinearGradient(0, -1, 0, Math.min(0.9, horizon + 0.25));
-  const top = mix(NIGHT.top, DAY.top, day);
-  const low = mix(NIGHT.low, DAY.low, day);
-  sky.addColorStop(0, colour(top));
-  sky.addColorStop(0.55, colour(mix(top, low, 0.38)));
-  sky.addColorStop(1, colour(low));
-  context.fillStyle = sky;
-  context.fillRect(-1.1, -1.1, 2.2, 2.2);
+function rainbow(context: Context) {
+  const line = context.createLinearGradient(-1, 0, 1, 0);
+  RAINBOW.forEach((tone, index) => {
+    line.addColorStop(index / (RAINBOW.length - 1), colour(tone));
+  });
+  return line;
 }
 
-function drawSuns(context: Context, { look, phase }: Moment) {
-  const { sunX, sunY, sunR, glow, day, follow, trail } = look;
-  if (trail > 0.01) {
-    // The way that it has come, fading behind it.
-    const angle = Math.atan2(sunY, sunX);
-    const length = 2.2;
-    const way = context.createConicGradient(angle - length, 0, 0);
-    way.addColorStop(0, colour(LIGHT, 0));
-    way.addColorStop((0.6 * length) / (2 * Math.PI), colour(LIGHT, 0.28 * trail));
-    way.addColorStop(length / (2 * Math.PI), colour(LIGHT, 0.95 * trail));
-    way.addColorStop(1, colour(LIGHT, 0));
-    context.strokeStyle = way;
-    context.lineWidth = 0.075;
-    context.lineCap = "butt";
-    context.beginPath();
-    context.arc(0, 0, Math.hypot(sunX, sunY), angle - length, angle);
-    context.stroke();
-    context.lineCap = "round";
-  }
-  if (sunR < 0.01) {
-    shine(context, sunX, sunY, glow, LIGHT, 0.2);
-    return;
-  }
-  shine(context, sunX, sunY, glow, LIGHT, 0.5 + 0.32 * day);
-  if (follow > 0.01) {
-    for (const [x, size, alpha] of [
-      [look.farX, 0.5, 0.65],
-      [look.nearX, 0.72, 0.85],
-    ] as const) {
-      const radius = sunR * size;
-      context.fillStyle = colour(SUN, follow * alpha);
-      circle(context, x, horizonAt(look, phase, x) - radius - 0.07, radius);
-      context.fill();
-    }
-  }
-  shine(context, sunX, sunY, sunR * 2.1, SUN, 0.75);
-  context.fillStyle = colour(SUN);
-  circle(context, sunX, sunY, sunR);
+/** The light around it. It ends where the window does. */
+function drawGlow(context: Context, look: Look, reach: number) {
+  const tone: Colour = [look.glowRed, look.glowGreen, look.glowBlue];
+  const light = context.createRadialGradient(0, 0, 0.85, 0, 0, reach);
+  light.addColorStop(0, colour(tone, look.glow));
+  light.addColorStop(0.5, colour(tone, look.glow * 0.42));
+  light.addColorStop(1, colour(tone, 0));
+  context.fillStyle = light;
+  circle(context, 0, 0, reach);
   context.fill();
 }
 
-function drawGround(context: Context, moment: Moment, px: number) {
-  const { look } = moment;
-  const { day, gap, horizon, sunX, bulge, wave } = look;
-  // Broken, one half has sunk and the other one has risen.
-  const halves =
-    gap > 0.01
-      ? ([
-          [-1.05, -gap * 0.5, gap * 0.24],
-          [gap * 0.5, 1.05, -gap * 0.24],
-        ] as const)
-      : ([[-1.05, 1.05, 0]] as const);
-  const top = horizon - bulge - Math.abs(wave);
-  const ground = context.createLinearGradient(0, top, 0, 1);
-  ground.addColorStop(0, colour(mix(NIGHT.ground, DAY.ground, day)));
-  ground.addColorStop(0.75, colour(DEEP));
-  // What the sun does to the line below it.
-  const middle = Math.min(0.95, Math.max(0.05, (sunX + 1) / 2));
-  const line = context.createLinearGradient(-1, 0, 1, 0);
-  const bright = 0.72 + 0.28 * day;
-  line.addColorStop(0, colour(LIGHT, 0.3 * bright));
-  line.addColorStop(middle, colour([255, 255, 255], bright));
-  line.addColorStop(1, colour(LIGHT, 0.3 * bright));
-
-  if (halves.length > 1) {
-    // Nothing shines out of the crack.
-    context.save();
-    context.translate(0, gap * 0.42);
-    context.beginPath();
-    follow(context, moment, -1.05, 1.05);
-    context.lineTo(1.05, 1.6);
-    context.lineTo(-1.05, 1.6);
-    context.fillStyle = colour(DEEP);
-    context.fill();
-    context.restore();
-  }
-  for (const [from, to, sunk] of halves) {
-    context.save();
-    context.translate(0, sunk);
-    context.beginPath();
-    follow(context, moment, from, to);
-    context.lineTo(to, 1.6);
-    context.lineTo(from, 1.6);
-    context.closePath();
-    context.fillStyle = ground;
-    context.fill();
-    context.beginPath();
-    follow(context, moment, from, to);
-    context.strokeStyle = colour(LIGHT, 0.16);
-    context.lineWidth = 0.15;
-    context.stroke();
-    context.strokeStyle = line;
-    context.lineWidth = Math.max(0.05, 1.7 * px);
-    context.stroke();
-    context.restore();
-  }
-}
-
-/** A sign in light, with a dark edge so that it is seen on the brightest sky. */
+/** A sign in white, with a soft dark edge so that it is seen on every colour. */
 function sign(context: Context, alpha: number, width: number, path: () => void) {
   if (alpha < 0.01) return;
   context.beginPath();
   path();
-  context.strokeStyle = colour(DEEP, 0.55 * alpha);
-  context.lineWidth = width + 0.09;
+  context.strokeStyle = colour(SHADE, 0.22 * alpha);
+  context.lineWidth = width + 0.06;
   context.stroke();
-  context.strokeStyle = colour(SUN, alpha);
+  context.strokeStyle = colour(WHITE, alpha);
   context.lineWidth = width;
   context.stroke();
 }
 
-function drawSigns(context: Context, { question, exclamation, bars, strike }: Look) {
-  // The sun is the dot of both.
-  sign(context, question, 0.15, () => {
-    context.arc(0, -0.34, 0.25, Math.PI * 1.03, Math.PI * 0.28);
-    context.quadraticCurveTo(0, -0.06, 0, 0.1);
+/** Half of how high the five bars are while it is quiet. */
+const BARS = [0.09, 0.17, 0.26, 0.17, 0.09];
+
+function drawSigns(context: Context, { look, time }: Moment) {
+  BARS.forEach((half, index) => {
+    const x = (index - 2) * 0.2;
+    // Neighbours do not move together, as in a voice.
+    const own = 0.75 + 0.45 * Math.sin(time / (62 + 9 * index) + 1.7 * index);
+    const height = half * (0.7 + 1.1 * look.loud * own);
+    sign(context, look.bars, 0.105, () => {
+      context.moveTo(x, -height);
+      context.lineTo(x, height);
+    });
   });
-  sign(context, exclamation, 0.17, () => {
-    context.moveTo(0, -0.52);
-    context.lineTo(0, -0.06);
+  for (const index of [0, 1, 2]) {
+    const own = time === 0 ? 1 : 0.65 + 0.35 * Math.cos(time / 80 - 0.9 * index);
+    sign(context, look.dots * own, 0.125, () => {
+      context.moveTo((index - 1) * 0.24, 0);
+      context.lineTo((index - 1) * 0.24, 0.001);
+    });
+  }
+  // Its own arrow, and the hand of the user, which points up.
+  const bob = time === 0 ? 0 : 0.03 * Math.sin(time / 80);
+  filled(context, look.arrow, [
+    [-0.24, -0.28 + bob],
+    [0, 0.31 + bob],
+    [0.085, 0.06 + bob],
+    [0.33, -0.03 + bob],
+  ]);
+  filled(context, look.hand, [
+    [0, -0.34],
+    [0.3, -0.02],
+    [0.12, -0.02],
+    [0.12, 0.32],
+    [-0.12, 0.32],
+    [-0.12, -0.02],
+    [-0.3, -0.02],
+  ]);
+  sign(context, look.question, 0.13, () => {
+    context.arc(0, -0.17, 0.2, Math.PI * 1.03, Math.PI * 0.28);
+    context.quadraticCurveTo(0, 0.05, 0, 0.13);
+    context.moveTo(0, 0.38);
+    context.lineTo(0, 0.381);
   });
-  sign(context, bars, 0.17, () => {
-    context.moveTo(-0.19, -0.36);
-    context.lineTo(-0.19, 0.2);
-    context.moveTo(0.19, -0.36);
-    context.lineTo(0.19, 0.2);
+  sign(context, look.exclamation, 0.14, () => {
+    context.moveTo(0, -0.38);
+    context.lineTo(0, 0.08);
+    context.moveTo(0, 0.36);
+    context.lineTo(0, 0.361);
   });
-  sign(context, strike, 0.1, () => {
+  sign(context, look.pause, 0.16, () => {
+    context.moveTo(-0.17, -0.22);
+    context.lineTo(-0.17, 0.22);
+    context.moveTo(0.17, -0.22);
+    context.lineTo(0.17, 0.22);
+  });
+  sign(context, look.check, 0.12, () => {
+    context.moveTo(-0.3, 0.02);
+    context.lineTo(-0.09, 0.23);
+    context.lineTo(0.32, -0.21);
+  });
+  sign(context, look.strike, 0.1, () => {
     context.moveTo(-0.5, 0.52);
-    context.lineTo(0.5, -0.32);
+    context.lineTo(0.5, -0.52);
   });
+}
+
+function filled(context: Context, alpha: number, points: readonly (readonly [number, number])[]) {
+  if (alpha < 0.01) return;
+  context.beginPath();
+  for (const [x, y] of points) context.lineTo(x, y);
+  context.closePath();
+  context.fillStyle = colour(WHITE, alpha);
+  context.fill();
+  // Round corners.
+  context.strokeStyle = colour(WHITE, alpha);
+  context.lineWidth = 0.05;
+  context.stroke();
+}
+
+/** Rings for a voice, an arc while it thinks, and a spark while it works. */
+function drawAround(context: Context, { look, angle, time }: Moment, px: number) {
+  if (look.ring > 0.01 && time > 0) {
+    for (const later of [0, 0.5]) {
+      const part = (time / 1400 + later) % 1;
+      context.strokeStyle = colour(
+        [look.glowRed, look.glowGreen, look.glowBlue],
+        0.7 * look.ring * (1 - part),
+      );
+      context.lineWidth = 1.5 * px;
+      circle(context, 0, 0, 1 + 0.36 * part);
+      context.stroke();
+    }
+  }
+  const way = 1 + 6 * px;
+  if (look.arc > 0.01) {
+    context.strokeStyle = colour([129, 140, 248], 0.95 * look.arc);
+    context.lineWidth = 2.5 * px;
+    context.beginPath();
+    context.arc(0, 0, way, angle, angle + 1.7);
+    context.stroke();
+  }
+  if (look.spark > 0.01) {
+    // Twice as fast as the lights, from the top on.
+    const at = 2 * angle - TURN / 4;
+    const [x, y] = [way * Math.cos(at), way * Math.sin(at)];
+    shine(context, x, y, 9 * px, [56, 189, 248], 0.8 * look.spark);
+    context.fillStyle = colour(WHITE, look.spark);
+    circle(context, x, y, 3.2 * px);
+    context.fill();
+  }
 }

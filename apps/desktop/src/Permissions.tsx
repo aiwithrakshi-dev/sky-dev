@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -7,6 +8,7 @@ import {
   type Permission,
   type PermissionStatus,
 } from "./ipc";
+import { Chip } from "./kit";
 import { button, card } from "./ui";
 
 const CHECK_EVERY_MS = 2000;
@@ -63,12 +65,12 @@ export function Permissions() {
   };
 
   return (
-    <section aria-labelledby="permissions" className="mt-6">
+    <section aria-labelledby="permissions">
       <h2 id="permissions" className="font-medium">
         Permissions
       </h2>
       {problem && (
-        <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-400">
+        <p role="alert" className="mt-2 text-sm text-bad">
           {problem}
         </p>
       )}
@@ -107,14 +109,14 @@ function PermissionRow({
       <div>
         <p className="font-medium">
           {name}
-          {!item.required && (
-            <span className="font-normal text-neutral-600 dark:text-neutral-400"> (optional)</span>
-          )}
+          {!item.required && <span className="font-normal text-faint"> (optional)</span>}
         </p>
-        <p className="text-neutral-600 dark:text-neutral-400">{reason}</p>
+        <p className="text-xs text-faint">{reason}</p>
       </div>
       {item.access === "granted" ? (
-        <span className="shrink-0 text-green-800 dark:text-green-400">✓ Allowed</span>
+        <Chip hue="emerald" icon={Check}>
+          Allowed
+        </Chip>
       ) : (
         <button
           type="button"

@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { Language, Preferences, VoiceOptions, VoiceStatus } from "./ipc";
+import { General } from "./General";
+import { NamePage } from "./NamePage";
 import { VoicePage } from "./VoicePage";
 
 /** What the core has saved. */
@@ -34,25 +36,30 @@ function answer(answers: Record<string, unknown>) {
     hearing: { by: "this computer", problem: null },
   };
   const calls: [string, unknown][] = [];
-  mockIPC((command, payload) => {
-    calls.push([command, payload]);
-    if (command === "preferences") return { language };
-    if (command === "voice_status") return structuredClone(voice);
-    if (command === "save_choices") {
-      ({ language } = (payload as { choices: Preferences }).choices);
-      return (payload as { choices: Preferences }).choices;
-    }
-    if (!(command in answers)) throw new Error(`${command} is not answered`);
-    const given = answers[command];
-    const result: unknown =
-      typeof given === "function" ? (given as (payload: unknown) => unknown)(payload) : given;
-    if (command === "set_voice_options" || command === "set_ear") Object.assign(voice, payload);
-    if (command === "set_talk_shortcut") {
-      const { shortcut } = payload as { shortcut: string };
-      Object.assign(voice, { shortcut, shortcutName: shortcut });
-    }
-    return result;
-  });
+  mockIPC(
+    (command, payload) => {
+      calls.push([command, payload]);
+      if (command === "preferences") return { language };
+      if (command === "microphones") return ["Headset"];
+      if (command === "starts_at_login") return false;
+      if (command === "voice_status") return structuredClone(voice);
+      if (command === "save_choices") {
+        ({ language } = (payload as { choices: Preferences }).choices);
+        return (payload as { choices: Preferences }).choices;
+      }
+      if (!(command in answers)) throw new Error(`${command} is not answered`);
+      const given = answers[command];
+      const result: unknown =
+        typeof given === "function" ? (given as (payload: unknown) => unknown)(payload) : given;
+      if (command === "set_voice_options" || command === "set_ear") Object.assign(voice, payload);
+      if (command === "set_talk_shortcut") {
+        const { shortcut } = payload as { shortcut: string };
+        Object.assign(voice, { shortcut, shortcutName: shortcut });
+      }
+      return result;
+    },
+    { shouldMockEvents: true },
+  );
   return calls;
 }
 
@@ -78,6 +85,9 @@ async function changeShortcut() {
   return screen.findByLabelText("New talk shortcut");
 }
 
+/** The talk shortcut, as a screen reader reads it. */
+const keys = () => screen.getByText("Ctrl").parentElement?.parentElement?.textContent;
+
 afterEach(() => {
   cleanup();
   clearMocks();
@@ -100,7 +110,7 @@ test("speaks one language, and says who turns speech into text in it", async () 
   expect(await part.findByText(problem)).toBeTruthy();
   expect(kannada).toHaveProperty("checked", true);
   expect(calls).toContainEqual(["save_choices", { choices: { language: "kannada" } }]);
-  fireEvent.click(part.getByRole("button", { name: "Open Models" }));
+  fireEvent.click(part.getByRole("button", { name: "Open Providers & models" }));
   expect(onModels).toHaveBeenCalled();
 });
 
@@ -117,7 +127,7 @@ test("gets a name, opens by it, and tries it out", async () => {
         heard = resolve;
       }),
   });
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Its name");
   const field = part.getByLabelText("What you call it");
   await ready(field);
@@ -159,7 +169,7 @@ test.each([
 ])("says how to call $name", async (names, words) => {
   answer({});
   Object.assign(voice, names, { hearsName: true });
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Its name");
   expect(await part.findByText(words)).toBeTruthy();
 });
@@ -167,7 +177,7 @@ test.each([
 test("does not say that its name opens it while it does not listen for that", async () => {
   answer({ set_voice_options: null });
   Object.assign(voice, { name: "Nexus", shortName: "Nexus", call: "Hey Nexus" });
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Its name");
   const listens = part.getByRole("checkbox", { name: "Open when I say its name" });
   await ready(listens);
@@ -182,14 +192,14 @@ test("does not say that its name opens it while it does not listen for that", as
 test("hears its name more easily for somebody who says it in their own way", async () => {
   const calls = answer({ set_ear: null });
   Object.assign(voice, { name: "Hey Jarvis", hearsName: true });
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Its name");
-  const ear = part.getByLabelText("How it hears its name");
-  await ready(ear);
-  expect(ear).toHaveProperty("value", "normal");
-  fireEvent.change(ear, { target: { value: "keen" } });
+  const keen = part.getByRole("radio", { name: "Easily" });
+  await ready(keen);
+  expect(part.getByRole("radio", { name: "Normally" })).toHaveProperty("checked", true);
+  fireEvent.click(keen);
   await vi.waitFor(() => {
-    expect(ear).toHaveProperty("value", "keen");
+    expect(keen).toHaveProperty("checked", true);
   });
   expect(calls).toContainEqual(["set_ear", { ear: "keen" }]);
 });
@@ -202,7 +212,7 @@ test("says what is wrong with a name, and keeps what was typed", async () => {
     hearsName: true,
     nameProblem: "No microphone is allowed.",
   });
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Its name");
   expect((await part.findByRole("alert")).textContent).toBe("No microphone is allowed.");
   const field = part.getByLabelText("What you call it");
@@ -229,7 +239,7 @@ test("takes a key and a voice ID of ElevenLabs, and speaks to test them", async 
       return null;
     },
   });
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Its voice");
   expect(part.getByText(/speaks with the voice of your computer/)).toBeTruthy();
   // What goes to ElevenLabs is said before there is a key.
@@ -240,7 +250,7 @@ test("takes a key and a voice ID of ElevenLabs, and speaks to test them", async 
   expect(test).toHaveProperty("disabled", true);
 
   fireEvent.click(part.getByRole("button", { name: "Paste key for ElevenLabs" }));
-  expect(await part.findByText("✓ Key saved")).toBeTruthy();
+  expect(await part.findByText("Key saved")).toBeTruthy();
   expect(calls).toContainEqual(["paste_key", { provider: "elevenLabs" }]);
   fireEvent.change(field, { target: { value: " K9wMnqOxfnDmtKBIH8oT " } });
   fireEvent.click(test);
@@ -262,7 +272,7 @@ test("chooses from the voices in the account", async () => {
     save_voice: refuse("This voice needs a paid plan. Choose one that you have made yourself."),
   });
   voice.hasKey = true;
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Its voice");
   const choose = part.getByRole("button", { name: "Choose from my voices" });
   await ready(choose);
@@ -282,7 +292,7 @@ test("chooses from the voices in the account", async () => {
 
 test("has a switch for each way of talking, and saves them together", async () => {
   const calls = answer({ set_voice_options: null });
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Talking");
   let options: VoiceOptions = {
     ...{ hearsName: false, whileWorking: true, speaks: true },
@@ -291,7 +301,6 @@ test("has a switch for each way of talking, and saves them together", async () =
   for (const [name, option] of [
     ["Say answers aloud", "speaks"],
     ["Let me talk over it", "talksOver"],
-    ["Keep listening while Sky-Dev works", "whileWorking"],
     ["Show it in the corner while it sleeps", "showsAsleep"],
   ] as const) {
     const box = part.getByRole("checkbox", { name });
@@ -308,7 +317,7 @@ test("has a switch for each way of talking, and saves them together", async () =
 
 test("two switches one right after the other do not take each other back", async () => {
   answer({ set_voice_options: null });
-  render(<VoicePage onModels={() => {}} />);
+  render(<NamePage />);
   const part = await card("Talking");
   const speaks = part.getByRole("checkbox", { name: "Say answers aloud" });
   const over = part.getByRole("checkbox", { name: "Let me talk over it" });
@@ -325,7 +334,7 @@ test("two switches one right after the other do not take each other back", async
 
 test("reads a new talk shortcut by what is printed on the key", async () => {
   const calls = answer({ hold_talk_shortcut: null, set_talk_shortcut: null });
-  render(<VoicePage onModels={() => {}} />);
+  render(<General onModels={() => undefined} />);
   const field = await changeShortcut();
   // The old keys must not start listening while the new ones are pressed.
   expect(calls).toContainEqual(["hold_talk_shortcut", { held: true }]);
@@ -338,7 +347,9 @@ test("reads a new talk shortcut by what is printed on the key", async () => {
   expect(named(calls)).not.toContain("set_talk_shortcut");
   // On a German keyboard, the key in the place of Y is the Z.
   fireEvent.keyDown(field, { key: "z", code: "KeyY", keyCode: 90, ctrlKey: true, altKey: true });
-  expect(await screen.findByText("Ctrl+Alt+Z")).toBeTruthy();
+  await vi.waitFor(() => {
+    expect(keys()).toBe("Ctrl+Alt+Z");
+  });
   expect(calls).toContainEqual(["set_talk_shortcut", { shortcut: "Ctrl+Alt+Z" }]);
   expect(await screen.findByText(/Hold these keys while you speak/)).toBeTruthy();
   // The core takes its keys back only after the change, or it would take the old ones.
@@ -352,7 +363,7 @@ test("reads a new talk shortcut by what is printed on the key", async () => {
 test("on a Mac, reads a new talk shortcut by where the key is", async () => {
   const calls = answer({ hold_talk_shortcut: null, set_talk_shortcut: null });
   voice.keysByLabel = false;
-  render(<VoicePage onModels={() => {}} />);
+  render(<General onModels={() => undefined} />);
   const field = await changeShortcut();
   // Option changes what a key types, and a German keyboard what is printed on it.
   fireEvent.keyDown(field, { key: "Ω", code: "KeyY", keyCode: 90, altKey: true, metaKey: true });
@@ -384,10 +395,10 @@ test("keeps the old talk shortcut when the new keys cannot be used", async () =>
     calls.filter(
       ([name, payload]) => name === "hold_talk_shortcut" && !(payload as { held: boolean }).held,
     );
-  render(<VoicePage onModels={() => {}} />);
+  render(<General onModels={() => undefined} />);
   fireEvent.keyDown(await changeShortcut(), { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true });
   expect(await screen.findByText(refusal)).toBeTruthy();
-  expect(screen.getByText("Ctrl+Space")).toBeTruthy();
+  expect(keys()).toBe("Ctrl+Space");
   expect(released()).toHaveLength(1);
 
   // Esc gives up, and so does leaving the field. The core is not asked.
@@ -406,7 +417,7 @@ test("keeps the old talk shortcut when the new keys cannot be used", async () =>
 test("shows why the talk shortcut does not work", async () => {
   answer({});
   voice.shortcutProblem = "Another app or the system already uses Ctrl+Space.";
-  render(<VoicePage onModels={() => {}} />);
+  render(<General onModels={() => undefined} />);
   expect((await screen.findByRole("alert")).textContent).toContain("already uses Ctrl+Space");
 });
 

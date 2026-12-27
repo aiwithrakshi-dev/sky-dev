@@ -17,14 +17,6 @@ const LINE = {
   strokeLinecap: "round",
 } as const;
 
-/** Sky-Dev's own mark: a horizon with a sun above it. */
-export const MarkIcon = () => (
-  <Icon>
-    <path d="M3.5 16.5a6.5 6.5 0 0 1 13 0" {...LINE} strokeWidth={2.2} />
-    <circle cx="10" cy="4.8" r="2.1" />
-  </Icon>
-);
-
 export const CloseIcon = () => (
   <Icon>
     <path d="M5.5 5.5l9 9M14.5 5.5l-9 9" {...LINE} />
@@ -97,7 +89,7 @@ const DEEDS: Record<Deed, ReactNode> = {
 
 /** What there is to do, for everyone who does not read English. */
 export const DeedIcon = ({ deed }: { deed: Deed }) => (
-  <span className="inline-flex shrink-0 items-center gap-0.5 text-teal-700 dark:text-teal-400">
+  <span className="inline-flex shrink-0 items-center gap-0.5 text-violet-ink">
     <Icon size="size-4">{DEEDS[deed]}</Icon>
     {deed === "doubleClick" && (
       <span aria-hidden="true" className="text-xs font-semibold">

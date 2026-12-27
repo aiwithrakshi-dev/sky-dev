@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { bezier, BIG, followed, horizonAt, loudness, Motion, SMALL, type Moment } from "./motion";
+import { bezier, BIG, followed, loudness, Motion, SMALL, type Moment } from "./motion";
 import type { Pose } from "./pose";
 
 /** Plays a while at 60 pictures a second, and returns the last moment. */
@@ -62,71 +62,73 @@ test("goes from one size to the other, and stands still there", () => {
   expect(motion.at(550)).toMatchObject({ place: SMALL, rate: 0 });
 });
 
-test("the sun rises when it wakes", () => {
+test("asleep it stands still, and awake its lights turn", () => {
   const motion = new Motion();
   motion.show("sleeps", false, "", 0);
-  const asleep = motion.at(0).look;
-  // Half of the sun is below the horizon.
-  expect(asleep.sunY).toBe(asleep.horizon);
-  motion.show("listens", false, "", 0);
-  const rising = play(motion, 0, 100).look;
-  expect(rising.sunY).toBeLessThan(asleep.sunY);
-  const moment = play(motion, 100, 600);
-  expect(moment.look.sunY).toBeLessThan(rising.sunY);
-  expect(moment.rate).toBe(0);
+  expect(play(motion, 0, 1000)).toMatchObject({ rate: 0, angle: 0, look: { bars: 0 } });
+  motion.show("listens", false, "", 1000);
+  const waking = play(motion, 1000, 1100);
+  expect(waking.look.bars).toBeGreaterThan(0);
+  expect(waking.look.bars).toBeLessThan(1);
+  const moment = play(motion, 1100, 2000);
+  expect(moment).toMatchObject({ rate: 30, look: { bars: 1, loud: 0 } });
+  expect(moment.angle).toBeGreaterThan(waking.angle);
 });
 
-test("the horizon follows the loudness of the user, and rests in between", () => {
+test("the bars follow the loudness of the user, and rest in between", () => {
   const motion = awake();
   const quiet = motion.at(1000);
-  expect(quiet).toMatchObject({ rate: 0, look: { bulge: 0 } });
+  expect(quiet).toMatchObject({ rate: 30, look: { loud: 0, ring: 0 } });
   motion.hear(0.75);
   const loud = play(motion, 1000, 1300);
-  expect(loud.look.bulge).toBeGreaterThan(0.2);
-  expect(horizonAt(loud.look, 0, 0)).toBeLessThan(horizonAt(quiet.look, 0, 0));
-  // As long as it is just as loud, there is nothing new to draw.
-  expect(play(motion, 1300, 2000).rate).toBe(0);
+  expect(loud.rate).toBe(60);
+  expect(loud.look.loud).toBeGreaterThan(0.8);
+  expect(loud.look.glow).toBeGreaterThan(quiet.look.glow);
   motion.hear(0.1);
-  expect(motion.at(2010).rate).toBe(60);
-  expect(play(motion, 2010, 4000)).toMatchObject({ rate: 0, look: { bulge: 0 } });
+  expect(play(motion, 2010, 4000)).toMatchObject({ rate: 30, look: { loud: 0, ring: 0 } });
 });
 
-test("waves with its own voice, and only while it can be heard", () => {
+test("moves with its own voice, also with one that does not say how loud it is", () => {
   const motion = awake();
   motion.show("speaks", false, "", 1000);
   const loud = play(motion, 1000, 1500, (now) => {
     motion.say(0.7, now);
   });
-  expect(loud.look.wave).toBeGreaterThan(0.2);
   expect(loud.rate).toBe(60);
-  const later = motion.at(1600);
-  expect(later.phase).toBeGreaterThan(loud.phase);
+  expect(loud.look.scale).toBeGreaterThan(1.03);
   // A pause between two sentences.
   const pause = play(motion, 1600, 4000, (now) => {
     motion.say(0, now);
   });
-  expect(pause.rate).toBe(0);
-  expect(pause.look.wave).toBeLessThan(0.06);
-});
-
-test("a voice that does not say how loud it is makes waves as well", () => {
-  const motion = awake();
-  motion.show("speaks", false, "", 1000);
-  const heights = [1500, 1650, 1800, 1950].map((now) => play(motion, now - 150, now).look.wave);
+  expect(pause).toMatchObject({ rate: 30, look: { loud: 0, scale: 1 } });
+  const heights = [5000, 5150, 5300, 5450].map((now) => play(motion, now - 150, now).look.loud);
   expect(new Set(heights.map((height) => height.toFixed(3))).size).toBe(4);
-  expect(Math.max(...heights)).toBeLessThan(0.3);
 });
 
-test("thinks and works in slow motion, and starts where the sun was", () => {
+test("thinks and works in slow motion, and its lights go on from where they were", () => {
   for (const pose of ["thinks", "works"] as Pose[]) {
     const motion = awake();
-    const before = motion.at(1000).look;
+    const before = motion.at(1000).angle;
     motion.show(pose, false, "", 1000);
-    const first = motion.at(1001).look;
-    expect(first.sunX, pose).toBeCloseTo(before.sunX, 1);
-    expect(first.sunY, pose).toBeCloseTo(before.sunY, 1);
+    expect(motion.at(1001).angle, pose).toBeCloseTo(before, 1);
     expect(play(motion, 1001, 3000).rate, pose).toBe(30);
   }
+});
+
+test("shakes once when something is wrong, and jumps once when it is done", () => {
+  const motion = awake();
+  motion.show("wrong", false, "", 1000);
+  let shake = 0;
+  play(motion, 1000, 1600, (now) => {
+    shake = Math.max(shake, motion.at(now).look.shake);
+  });
+  expect(shake).toBeGreaterThan(0.02);
+  expect(motion.at(2000)).toMatchObject({ rate: 0, look: { shake: 0, red: 1, exclamation: 1 } });
+  motion.show("done", false, "", 2000);
+  expect(play(motion, 2000, 3000)).toMatchObject({
+    rate: 0,
+    look: { green: 1, check: 1, scale: 1 },
+  });
 });
 
 test("nudges once for each question", () => {
@@ -150,7 +152,7 @@ test("nudges once for each question", () => {
 test("with less motion, every pose stands still at once and looks different", () => {
   const poses: Pose[] = [
     ...(["sleeps", "listens", "deaf", "thinks", "speaks"] as const),
-    ...(["works", "asks", "yourTurn", "paused", "wrong"] as const),
+    ...(["works", "asks", "yourTurn", "paused", "wrong", "done"] as const),
   ];
   const looks = poses.map((pose) => {
     const motion = new Motion();
@@ -166,7 +168,12 @@ test("with less motion, every pose stands still at once and looks different", ()
     motion.say(0.9, 20);
     expect(motion.at(500).look, pose).toEqual(moment.look);
     // The same without what has to do with colour only.
-    return JSON.stringify({ ...moment.look, day: 0, glow: 0 });
+    const { bars, dots, arrow, hand, question, exclamation, pause, check, strike } = moment.look;
+    return JSON.stringify([
+      ...[bars, dots, arrow, hand, question, exclamation, pause, check, strike],
+      // The voice of the user makes rings, and its own makes it larger.
+      pose === "speaks",
+    ]);
   });
   expect(new Set(looks).size).toBe(poses.length);
 });

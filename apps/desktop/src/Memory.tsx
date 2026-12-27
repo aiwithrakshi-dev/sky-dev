@@ -1,7 +1,10 @@
+import { Layers } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { ChoiceSwitch } from "./General";
 import { forgetEverything, forgetLesson, getLessons, type Lesson } from "./ipc";
-import { card, link, muted, quietButton, tick } from "./ui";
+import { Chip, Page, Section, Tile } from "./kit";
+import { dangerButton, ghostButton, muted, quietButton, rows } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 import { useChoices } from "./useChoices";
 
@@ -45,41 +48,22 @@ export function Memory() {
   };
 
   return (
-    <>
-      <h1 className="text-xl font-semibold">Memory</h1>
+    <Page title="Memory" about="What Sky-Dev has learned from you. All of it is on this computer.">
       <OutcomeText outcome={loading} />
-      {choices && (
-        <section aria-label="Learning" className={`${card} mt-6 text-sm`}>
-          <label className="flex items-start gap-3">
-            <input
-              type="checkbox"
-              className={`mt-0.5 ${tick}`}
-              aria-describedby={id}
-              checked={choices.learns}
-              onChange={(event) => {
-                const learns = event.target.checked;
-                void run(async () => {
-                  await save({ learns });
-                  return null;
-                });
-              }}
-            />
-            <span className="font-medium">Learn from our talks and tasks</span>
-          </label>
-          <p id={id} className={`mt-1 pl-7 ${muted}`}>
-            Sky-Dev keeps what will help next time, such as names, how you like things done and what
-            worked on this computer. For that it asks your Planner model once more after a task,
-            which costs a little. The memory is only on this computer. What helps goes along with
-            what you ask. It never changes when Sky-Dev asks you first.
-          </p>
-        </section>
-      )}
-      <section aria-labelledby={`${id}-list`} className="mt-8 text-sm">
-        <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-          <h2 id={`${id}-list`} ref={heading} tabIndex={-1} className="text-base font-medium">
-            What Sky-Dev has learned
-          </h2>
-          {asking ? (
+      <Section label="Learning">
+        <ChoiceSwitch
+          option="learns"
+          label="Learn from our talks and tasks"
+          about="Sky-Dev keeps what will help next time, such as names, how you like things done and what worked on this computer. For that it asks your Planner model once more after a task, which costs a little. What helps goes along with what you ask. It never changes when Sky-Dev asks you first."
+          choices={choices}
+          save={save}
+        />
+      </Section>
+      <Section
+        title="What Sky-Dev has learned"
+        headingRef={heading}
+        action={
+          asking ? (
             <div
               role="group"
               aria-labelledby={`${id}-ask`}
@@ -90,7 +74,7 @@ export function Memory() {
               </p>
               <button
                 type="button"
-                className={quietButton}
+                className={dangerButton}
                 onClick={() => {
                   forget(forgetEverything, "Everything is forgotten.");
                 }}
@@ -121,30 +105,33 @@ export function Memory() {
                 Forget everything
               </button>
             )
-          )}
-        </div>
+          )
+        }
+      >
         <OutcomeText outcome={outcome} />
         {lessons?.length === 0 && (
-          <p className={`mt-3 ${muted}`}>
-            Nothing yet. You can also say it: “Remember that my sister is called Anu.”
-          </p>
+          <div className="flex flex-col items-center gap-3 py-10 text-center">
+            <Tile hue="violet" icon={Layers} />
+            <p className="text-lg font-medium">Nothing yet</p>
+            <p className="text-soft">
+              You can also say it: “Remember that my sister is called Anu.”
+            </p>
+          </div>
         )}
         {lessons !== null && lessons.length > 0 && (
-          <ul className="mt-3 divide-y divide-neutral-200 rounded-lg border border-neutral-200 dark:divide-neutral-700 dark:border-neutral-700">
+          <ul className={rows}>
             {lessons.map((lesson) => (
-              <li key={lesson.id} className="flex items-baseline gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <p id={`${id}-${lesson.id.toString()}`} className="wrap-break-word">
-                    {lesson.text}
-                  </p>
-                  <p className={`mt-0.5 ${muted}`}>
-                    {lesson.isWay ? "How it is done" : "About you"} ·{" "}
-                    {WHEN.format(new Date(lesson.at * 1000))}
-                  </p>
-                </div>
+              <li key={lesson.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p className="min-w-48 flex-1 wrap-break-word">{lesson.text}</p>
+                <Chip hue={lesson.isWay ? "sky" : "violet"}>
+                  {lesson.isWay ? "How it is done" : "About you"}
+                </Chip>
+                <span className={`font-mono text-[11px] ${muted}`}>
+                  {WHEN.format(new Date(lesson.at * 1000))}
+                </span>
                 <button
                   type="button"
-                  className={link}
+                  className={ghostButton}
                   aria-label={`Forget: ${lesson.text}`}
                   onClick={() => {
                     forget(() => forgetLesson(lesson.id), "Forgotten.");
@@ -156,7 +143,7 @@ export function Memory() {
             ))}
           </ul>
         )}
-      </section>
-    </>
+      </Section>
+    </Page>
   );
 }

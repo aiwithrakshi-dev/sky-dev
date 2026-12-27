@@ -7,7 +7,7 @@ export function ClearMarks() {
     <main className="grid h-screen place-items-center overflow-hidden text-sm">
       <button
         type="button"
-        className="flex h-10 items-center gap-1.5 rounded-full border border-neutral-300 bg-white pr-3 pl-4 font-medium shadow-md shadow-black/20 hover:bg-neutral-100 dark:border-neutral-600 dark:bg-neutral-900 dark:hover:bg-neutral-800"
+        className="flex h-10 items-center gap-1.5 rounded-full border border-edge bg-surface pr-3 pl-4 font-medium shadow-md shadow-black/25 hover:bg-hover"
         onClick={() => void clearMarks()}
       >
         Clear marks

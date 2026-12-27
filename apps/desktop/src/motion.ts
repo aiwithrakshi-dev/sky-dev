@@ -5,32 +5,38 @@ import type { Pose } from "./pose";
 
 /** One moment of the agent. Any two can be mixed, so every pose can become any other. */
 export interface Look {
-  /** How light it is, from night to day. */
-  day: number;
-  /** Where the middle of the horizon is. */
-  horizon: number;
-  /** How far the loudness of the user lifts it. */
-  bulge: number;
-  /** How high the waves are that Sky-Dev's own voice makes. */
-  wave: number;
-  /** How wide the horizon is broken. */
-  gap: number;
-  sunX: number;
-  sunY: number;
-  sunR: number;
-  /** How far the light of the sun reaches. */
+  /** How bright the four lights are that turn inside. */
+  lights: number;
+  /** How much of the disc is one plain colour instead. */
+  amber: number;
+  red: number;
+  green: number;
+  /** The light around the disc: its colour, and how much of it there is. */
+  glowRed: number;
+  glowGreen: number;
+  glowBlue: number;
   glow: number;
-  /** Two smaller suns that follow it along the horizon, and how much of them is seen. */
-  nearX: number;
-  farX: number;
-  follow: number;
-  /** The way behind it along the rim, and how much of that is seen. */
-  trail: number;
+  /** How large the disc is, compared to its place. */
+  scale: number;
+  /** How far it is moved to the side. */
+  shake: number;
   /** How much is seen of each sign. */
+  bars: number;
+  dots: number;
+  arrow: number;
+  hand: number;
   question: number;
   exclamation: number;
-  bars: number;
+  pause: number;
+  check: number;
   strike: number;
+  /** The arc and the spark that go around it. */
+  arc: number;
+  spark: number;
+  /** How far the bars follow a voice. */
+  loud: number;
+  /** How far the rings have gone out. */
+  ring: number;
   /** How far everything inside is moved up. */
   nudge: number;
 }
@@ -44,8 +50,10 @@ export interface Place {
 export interface Moment {
   look: Look;
   place: Place;
-  /** How far the waves have moved, in radians. */
-  phase: number;
+  /** How far the lights have turned, in radians. */
+  angle: number;
+  /** For what comes and goes in between, in milliseconds. */
+  time: number;
   /** Pictures a second that this needs from now on. 0: it stands still. */
   rate: 0 | 30 | 60;
 }
@@ -87,118 +95,101 @@ export function bezier(x1: number, y1: number, x2: number, y2: number) {
 const travels = bezier(0.55, 0.55, 0, 1);
 const settles = bezier(0.2, 0, 0, 1);
 
-/** The horizon of a small world falls off to both sides. */
-const CURVE = 0.3;
-export function horizonAt({ horizon, bulge, wave }: Look, phase: number, x: number) {
-  const inside = clamp(1 - x * x);
-  const waves = 0.62 * Math.sin(5.2 * x - phase) + 0.38 * Math.sin(8.6 * x + 1.7 * phase);
-  return horizon + CURVE * x * x - bulge * Math.exp(-((x / 0.42) ** 2)) + wave * inside * waves;
-}
+const TURN = 2 * Math.PI;
+const VIOLET = [167, 139, 250] as const;
+const PINK = [244, 114, 182] as const;
+const INDIGO = [129, 140, 248] as const;
+const SKY = [56, 189, 248] as const;
+const ORANGE = [251, 146, 60] as const;
+const AMBER = [251, 191, 36] as const;
+const RED = [248, 113, 113] as const;
+const GREEN = [52, 211, 153] as const;
 
-const SUN = 0.17;
+const glows = (
+  [glowRed, glowGreen, glowBlue]: readonly [number, number, number],
+  glow: number,
+) => ({
+  ...{ glowRed, glowGreen, glowBlue, glow },
+});
 const REST: Look = {
-  day: 0.75,
-  horizon: 0.14,
-  bulge: 0,
-  wave: 0,
-  gap: 0,
-  sunX: 0,
-  sunY: -0.3,
-  sunR: SUN,
-  glow: 0.95,
-  nearX: 0,
-  farX: 0,
-  follow: 0,
-  trail: 0,
-  question: 0,
-  exclamation: 0,
-  bars: 0,
-  strike: 0,
-  nudge: 0,
+  ...{ lights: 1, amber: 0, red: 0, green: 0 },
+  ...glows(VIOLET, 0.35),
+  ...{ scale: 1, shake: 0, loud: 0, ring: 0, nudge: 0 },
+  ...{ bars: 0, dots: 0, arrow: 0, hand: 0, question: 0 },
+  ...{ exclamation: 0, pause: 0, check: 0, strike: 0, arc: 0, spark: 0 },
 };
 
-/** Where a sun is that rolls along the horizon. */
-const rolling = (x: number, r: number) => REST.horizon + CURVE * x * x - r - 0.07;
-
-/** There and back takes twice this. */
-const THINKS_MS = 1400;
-const ROUND_MS = 2400;
 const NUDGE_MS = 250;
 /** The question mark is there first. */
 const NUDGE_AFTER_MS = 170;
-const TURN = 2 * Math.PI;
+const SHAKE_MS = 600;
+/** The tick jumps a little when it comes. */
+const TICK_MS = 600;
 
 /** What a pose looks like a while after it began. `still` is for reduced motion. */
 function lookOf(pose: Pose, ms: number, loud: number, still: boolean): Look {
   switch (pose) {
     case "sleeps":
-      return { ...REST, day: 0, horizon: 0.2, sunY: 0.2, sunR: 0.24, glow: 0.7 };
+      return { ...REST, ...glows(VIOLET, 0.22) };
     case "deaf":
-      return { ...REST, day: 0.3, glow: 0.6 };
+      return { ...REST, lights: 0.45, ...glows(VIOLET, 0.12) };
     case "listens":
       return {
         ...REST,
-        day: 0.75 + 0.25 * loud,
-        bulge: 0.3 * loud,
-        sunY: REST.sunY - 0.22 * loud,
-        glow: REST.glow + 0.35 * loud,
+        ...glows(PINK, 0.35 + 0.35 * loud),
+        ...{ bars: 1, loud, ring: loud },
       };
-    case "thinks": {
-      const x = (later: number) => 0.58 * Math.sin((Math.PI * (ms - later)) / THINKS_MS);
-      const [sunX, nearX, farX] = still ? [0.42, 0.02, -0.32] : [x(0), x(210), x(400)];
-      return { ...REST, sunX, sunY: rolling(sunX, SUN), nearX, farX, follow: 1 };
-    }
+    case "thinks":
+      return { ...REST, ...glows(INDIGO, 0.45), dots: 1, arc: 1 };
     case "speaks":
       return {
         ...REST,
-        day: 0.9,
-        horizon: 0.2,
-        wave: 0.05 + 0.27 * loud,
-        sunY: -0.38,
-        glow: REST.glow + 0.3 * loud,
+        ...glows(ORANGE, 0.35 + 0.35 * loud),
+        ...{ bars: 1, loud, scale: 1 + 0.05 * loud },
       };
-    case "works": {
-      // It starts at the top, where it was before.
-      const angle = (still ? 0.12 : ms / ROUND_MS) * TURN - Math.PI / 2;
-      return {
-        ...REST,
-        sunX: 0.7 * Math.cos(angle),
-        sunY: 0.7 * Math.sin(angle),
-        sunR: 0.13,
-        glow: 0.7,
-        trail: 1,
-      };
-    }
+    case "works":
+      return { ...REST, ...glows(SKY, 0.45), arrow: 1, spark: 1 };
     case "asks": {
       const part = still ? 0 : clamp((ms - NUDGE_AFTER_MS) / NUDGE_MS);
       return {
         ...REST,
-        day: 0.45,
-        horizon: 0.62,
-        sunY: 0.36,
-        sunR: 0.105,
-        glow: 0.5,
-        question: 1,
+        ...glows(AMBER, 0.5),
+        ...{ amber: 1, question: 1 },
         nudge: part < 1 ? 0.1 * Math.sin(Math.PI * part) : 0,
       };
     }
     case "yourTurn":
-      return { ...REST, sunX: 0.62, sunY: rolling(0.62, 0.15), sunR: 0.15 };
+      return { ...REST, ...glows(VIOLET, 0.5), hand: 1 };
     case "paused":
-      return { ...REST, day: 0.35, horizon: 0.52, sunY: -0.08, sunR: 0, glow: 0.7, bars: 1 };
-    case "wrong":
+      return { ...REST, ...glows(AMBER, 0.35), amber: 1, pause: 1 };
+    case "wrong": {
+      const part = still ? 1 : clamp(ms / SHAKE_MS);
       return {
         ...REST,
-        day: 0.25,
-        horizon: 0.54,
-        gap: 0.44,
-        sunY: 0.24,
-        sunR: 0.105,
-        glow: 0.5,
-        exclamation: 1,
+        ...glows(RED, 0.45),
+        ...{ red: 1, exclamation: 1 },
+        shake: part < 1 ? 0.06 * (1 - part) * Math.sin(3 * TURN * part) : 0,
       };
+    }
+    case "done": {
+      const part = still ? 1 : clamp(ms / TICK_MS);
+      return {
+        ...REST,
+        ...glows(GREEN, 0.5),
+        ...{ green: 1, check: 1 },
+        scale: part < 1 ? 1 + 0.06 * Math.sin(Math.PI * part) : 1,
+      };
+    }
   }
 }
+
+/** How long it takes the lights to go around once, in each pose. 0: they stand still. */
+const ROUND_MS: Partial<Record<Pose, number>> = {
+  listens: 8000,
+  speaks: 4000,
+  thinks: 2000,
+  works: 4000,
+};
 
 function mixed(from: Look, to: Look, part: number): Look {
   if (part >= 1) return to;
@@ -208,7 +199,7 @@ function mixed(from: Look, to: Look, part: number): Look {
   return look;
 }
 
-/** From one pose to another. Waking takes a little longer: the sun rises. */
+/** From one pose to another. Waking takes a little longer. */
 const CHANGE_MS = 260;
 const RISE_MS = 420;
 /** The voice of the system does not say how loud it is. */
@@ -234,7 +225,7 @@ export class Motion {
   private from: Look | null = null;
   private last: Look | null = null;
   private lastAt = 0;
-  private phase = 0;
+  private angle = 0;
   private level = 0;
   private loud = 0;
   /** When the loudness of its own voice came last. */
@@ -306,8 +297,9 @@ export class Motion {
     else this.loud = followed(this.loud, wanted, ms);
     if (Math.abs(this.loud - wanted) < LITTLE) this.loud = this.still ? this.loud : wanted;
     const isLoud = !this.still && (this.loud > 0 || wanted > 0);
-    // The waves run while it can be heard, and stop where they are.
-    if (this.pose === "speaks" && isLoud) this.phase += (ms / 1000) * between(3, 9, this.loud);
+    const round = this.still ? undefined : ROUND_MS[this.pose];
+    // They stop where they are, and go on from there.
+    if (round !== undefined) this.angle = (this.angle + (TURN * ms) / round) % TURN;
 
     const part = this.lasts === 0 ? 1 : clamp((now - this.changedAt) / this.lasts);
     const to = { ...lookOf(this.pose, shown, this.loud, this.still), strike: this.struck ? 1 : 0 };
@@ -316,12 +308,17 @@ export class Motion {
     this.last = look;
 
     const isMoving = now - this.movedAt < this.moveLasts;
-    const isNudged = this.pose === "asks" && !this.still && shown < NUDGE_AFTER_MS + NUDGE_MS;
-    let rate: Moment["rate"] = 0;
-    if (!this.still && (this.pose === "thinks" || this.pose === "works")) rate = 30;
-    if (isMoving || part < 1 || isNudged) rate = 60;
-    else if (isLoud && (this.pose === "speaks" || this.loud !== wanted)) rate = 60;
-    return { look, place: this.placeAt(now), phase: this.phase, rate };
+    const isShort =
+      !this.still &&
+      ((this.pose === "asks" && shown < NUDGE_AFTER_MS + NUDGE_MS) ||
+        (this.pose === "wrong" && shown < SHAKE_MS) ||
+        (this.pose === "done" && shown < TICK_MS));
+    let rate: Moment["rate"] = round === undefined ? 0 : 30;
+    if (isMoving || part < 1 || isShort || isLoud) rate = 60;
+    return {
+      ...{ look, place: this.placeAt(now), angle: this.angle, rate },
+      time: this.still ? 0 : shown,
+    };
   }
 }
 

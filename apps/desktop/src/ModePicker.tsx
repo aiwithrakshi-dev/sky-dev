@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { getPreferences, saveMode, type Mode } from "./ipc";
+import { Row, Segmented } from "./kit";
 import { MODES } from "./modes";
-import { muted, tick } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 /** What Sky-Dev does with every new task, typed or spoken. */
@@ -23,40 +23,28 @@ export function ModePicker() {
     };
   }, [run, look]);
 
+  const chosen = MODES.find(({ id }) => id === mode);
   return (
-    <fieldset className="mt-3">
-      <legend className="float-left font-medium">What Sky-Dev does with a task</legend>
-      <div className="clear-both space-y-2.5 pt-2">
-        {MODES.map(({ id, name, description }) => (
-          <div key={id}>
-            <label className="flex items-center gap-3">
-              <input
-                type="radio"
-                name="mode"
-                className={tick}
-                aria-describedby={`about-${id}`}
-                checked={mode === id}
-                disabled={mode === null}
-                onChange={() =>
-                  void run(async () => {
-                    await saveMode(id);
-                    return look();
-                  })
-                }
-              />
-              {name}
-            </label>
-            <p id={`about-${id}`} className={`pl-7 ${muted}`}>
-              {description}
-            </p>
-          </div>
-        ))}
-      </div>
-      <p className={`mt-3 ${muted}`}>
-        A task that runs already keeps the way it began with. A question that needs nothing done is
-        simply answered.
-      </p>
-      <OutcomeText outcome={outcome} />
-    </fieldset>
+    <Row
+      title="What it does with a task"
+      about={`${chosen?.description ?? ""} A task that runs already keeps the way it began with.`}
+      aboutId="about-mode"
+      below={<OutcomeText outcome={outcome} />}
+    >
+      <Segmented
+        label="What it does with a task"
+        describedBy="about-mode"
+        name="mode"
+        options={MODES}
+        value={mode}
+        disabled={mode === null}
+        onChange={(id) =>
+          void run(async () => {
+            await saveMode(id);
+            return look();
+          })
+        }
+      />
+    </Row>
   );
 }

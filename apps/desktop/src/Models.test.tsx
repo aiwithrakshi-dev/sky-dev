@@ -87,7 +87,7 @@ test("pastes a key without the page ever seeing it", async () => {
   fireEvent.click(card.getByRole("button", { name: "Paste key for Anthropic" }));
 
   expect(await card.findByText("Connected. 12 models are available.")).toBeTruthy();
-  expect(card.getByText("✓ Key saved")).toBeTruthy();
+  expect(card.getByText("Key saved")).toBeTruthy();
   expect(calls).toContainEqual(["paste_key", { provider: "anthropic" }]);
   // The only text field on the page is for the address of a server.
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
@@ -161,7 +161,7 @@ test("chooses and tests a planner, leaving out models that cannot see", async ()
   fireEvent.click(planner.getByRole("button", { name: "Use this model" }));
 
   fireEvent.click(await planner.findByRole("button", { name: "Test model for Planner" }));
-  expect(await planner.findByText("✓ Tested")).toBeTruthy();
+  expect(await planner.findByText("Tested")).toBeTruthy();
   expect(planner.getByText(/saw the test picture/)).toBeTruthy();
   expect(calls.filter(([command]) => command === "check_role")).toHaveLength(1);
   expect(calls).toContainEqual(["list_models", { provider: "openAi", role: "planner" }]);
@@ -198,13 +198,13 @@ test("chooses a transcriber from the models for speech", async () => {
   expect(transcriber.queryByText(/Pictures:/)).toBeNull();
 });
 
-test("the key of ElevenLabs is under Voice", async () => {
+test("the key of ElevenLabs is under Name & voice", async () => {
   core({});
   const onVoice = vi.fn();
   render(<Models onVoice={onVoice} />);
   await section("Anthropic");
   expect(screen.queryByRole("region", { name: "ElevenLabs" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Open Voice" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open Name & voice" }));
   expect(onVoice).toHaveBeenCalled();
 });
 
@@ -298,7 +298,7 @@ test("downloads a speech model, shows how far it is, and uses it", async () => {
 
   finish();
   expect(await card.findByText("Whisper base is ready.")).toBeTruthy();
-  expect(await card.findByText("✓ In use")).toBeTruthy();
+  expect(await card.findByText("In use")).toBeTruthy();
   expect(card.queryByRole("progressbar")).toBeNull();
   expect(await (await section("Transcriber")).findByText(/Not in use/)).toBeTruthy();
 
@@ -363,14 +363,14 @@ test("goes back to a provider, and deletes a speech model", async () => {
   speech.model = "tiny";
   render(<Models onVoice={() => {}} />);
   const card = await section("Speech on this computer");
-  expect(await card.findByText("✓ In use")).toBeTruthy();
+  expect(await card.findByText("In use")).toBeTruthy();
   fireEvent.click(card.getByRole("button", { name: "Stop using Whisper tiny" }));
   const use = await card.findByRole("button", { name: "Use Whisper tiny" });
   await vi.waitFor(() => {
     expect(use).toHaveProperty("disabled", false);
   });
   fireEvent.click(use);
-  expect(await card.findByText("✓ In use")).toBeTruthy();
+  expect(await card.findByText("In use")).toBeTruthy();
   expect(calls).toContainEqual(["use_speech_model", { model: null }]);
   expect(calls).toContainEqual(["use_speech_model", { model: "tiny" }]);
 
@@ -402,14 +402,24 @@ test("shows usage, and says which costs are missing", async () => {
       { task: "Model test", ...totals, nanodollars: 250_000_000 },
       { task: "Local", ...totals, requests: 1, nanodollars: 0 },
     ],
+    week: { ...totals, nanodollars: 2_100_000_000 },
+    tasksThisWeek: 37,
+    byProvider: [{ provider: "Anthropic", tasks: 21, ...totals, nanodollars: 1_480_000_000 }],
+    days: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, nanodollars: weekday * 1e8 })),
     pricesFrom: "24 December 2026",
   };
-  mockIPC(() => usage);
+  mockIPC((command) => (command === "export_usage" ? "Sky-Dev usage.csv" : usage));
   render(<Usage />);
   const today = await section("Today");
   expect(today.getByText("$0.0012")).toBeTruthy();
-  expect(today.getByText(/12,345 tokens read/)).toBeTruthy();
-  expect(today.getByText(/leaves out 1 requests/)).toBeTruthy();
+  expect(screen.getByText(/12,345 tokens read/)).toBeTruthy();
+  expect(screen.getByText(/leaves out 1 requests/)).toBeTruthy();
+  expect((await section("This week")).getByText("$2.10")).toBeTruthy();
+  expect((await section("Tasks")).getByText("37")).toBeTruthy();
+  expect((await section("This week by provider")).getByText(/21 tasks/)).toBeTruthy();
+  expect((await section("Last 7 days")).getByText("Saturday: $0.60")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export as a table" }));
+  expect(await screen.findByText("Saved as Sky-Dev usage.csv")).toBeTruthy();
   expect(screen.getByRole("row", { name: /Model test.*\$0.25/ })).toBeTruthy();
   expect(screen.getByRole("row", { name: /Local.*Not known/ })).toBeTruthy();
 });

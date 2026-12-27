@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { useId, useState } from "react";
 
 import {
@@ -10,7 +11,8 @@ import {
   type ProviderId,
   type Role,
 } from "./ipc";
-import { button, card, field, good, muted, quietButton } from "./ui";
+import { Chip } from "./kit";
+import { button, card, field, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 interface Props {
@@ -39,7 +41,7 @@ export function RolePicker({ job, title, description, note, choice, providers, r
           <h3 id={heading} className="text-sm font-medium">
             {title}
           </h3>
-          <p className={`mt-1 text-sm ${muted}`}>{description}</p>
+          <p className={`mt-0.5 text-xs ${muted}`}>{description}</p>
         </div>
         <button
           type="button"
@@ -59,7 +61,13 @@ export function RolePicker({ job, title, description, note, choice, providers, r
           <div>
             <p className="font-medium">
               {choice.model.name}
-              {choice.tested && <span className={`ml-2 font-normal ${good}`}>✓ Tested</span>}
+              {choice.tested && (
+                <span className="ml-2">
+                  <Chip hue="emerald" icon={Check}>
+                    Tested
+                  </Chip>
+                </span>
+              )}
             </p>
             <p className={muted}>
               {providerName ?? "This provider is no longer connected"}
@@ -138,7 +146,7 @@ function ModelList({ job, providers, onChoose }: ListProps) {
   };
 
   return (
-    <div className="mt-4 space-y-3 border-t border-neutral-200 pt-4 text-sm dark:border-neutral-700">
+    <div className="mt-4 space-y-3 border-t border-line pt-4 text-sm">
       <label className="block">
         Provider
         <select
@@ -184,7 +192,7 @@ function ModelList({ job, providers, onChoose }: ListProps) {
             Model
             <select
               size={8}
-              className={`${field} mt-1 block w-full`}
+              className={`${field} mt-1 block h-auto w-full py-2`}
               value={selected}
               onChange={(event) => {
                 setSelected(event.target.value);

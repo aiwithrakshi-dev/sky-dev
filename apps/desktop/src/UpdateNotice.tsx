@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useState } from "react";
 
 import { checkForUpdate, getUpdate, installUpdate, putOffUpdate, type Update } from "./ipc";
-import { button, muted, quietButton, sheet } from "./ui";
+import { Sheet } from "./Sheet";
+import { button, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 /** How often it looks how far something is. */
@@ -88,7 +89,7 @@ export function Downloaded({ label, percent }: DownloadedProps) {
   return (
     <>
       <progress
-        className="h-2 min-w-24 flex-1 appearance-none overflow-hidden rounded-full indeterminate:motion-safe:animate-pulse [&::-webkit-progress-bar]:bg-neutral-200 [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-bar]:bg-neutral-700 dark:[&::-webkit-progress-value]:bg-teal-500"
+        className="h-2 min-w-24 flex-1 appearance-none overflow-hidden rounded-full indeterminate:motion-safe:animate-pulse [&::-webkit-progress-bar]:bg-hover [&::-webkit-progress-value]:bg-violet-solid "
         aria-labelledby={label}
         max={100}
         value={percent ?? undefined}
@@ -125,7 +126,7 @@ export function UpdateNotice({ version, onPress, onChange }: Props) {
     // Always there, so that screen readers say when it offers something.
     <div role="status">
       {(version !== null || isDropped) && (
-        <section aria-label="Update" className={isDropped ? `${sheet} pt-1` : sheet}>
+        <Sheet state={{ hue: "sky", label: "Update" }} aria-label="Update">
           {version !== null && !isDropped && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <p id={sentence} className="mr-auto min-w-0">
@@ -179,7 +180,7 @@ export function UpdateNotice({ version, onPress, onChange }: Props) {
               OK
             </button>
           )}
-        </section>
+        </Sheet>
       )}
     </div>
   );

@@ -59,6 +59,7 @@ export function useChoices() {
 const choicesOf = (preferences: Preferences): Choices => ({
   language: preferences.language,
   instructions: preferences.instructions,
+  appNotes: preferences.appNotes,
   pace: preferences.pace,
   mostSteps: preferences.mostSteps,
   mostMinutes: preferences.mostMinutes,
@@ -66,8 +67,14 @@ const choicesOf = (preferences: Preferences): Choices => ({
   hiddenApps: preferences.hiddenApps,
   onlyApp: preferences.onlyApp,
   keepsHistory: preferences.keepsHistory,
+  historyDays: preferences.historyDays,
   learns: preferences.learns,
   keepsPictures: preferences.keepsPictures,
   budgetCents: preferences.budgetCents,
   looksForUpdates: preferences.looksForUpdates,
+  appearance: preferences.appearance,
+  showsBird: preferences.showsBird,
+  keepsCard: preferences.keepsCard,
+  speechSpeed: preferences.speechSpeed,
+  microphone: preferences.microphone,
 });

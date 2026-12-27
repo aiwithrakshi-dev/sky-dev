@@ -1,3 +1,4 @@
+import { Zap } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { pauseTask, type Task } from "./ipc";
@@ -78,19 +79,20 @@ export function TypeLine({ task, text, onText, onUse, busy, asked, onSend }: Pro
 
   return (
     <form
-      className="sticky bottom-0 z-10 my-1 flex rounded-2xl border border-neutral-300 bg-white shadow-lg shadow-black/20 focus-within:border-teal-600 dark:border-neutral-600 dark:bg-neutral-900 dark:focus-within:border-teal-500"
+      className="sticky bottom-0 z-10 my-1 flex items-center rounded-[20px] border border-edge bg-surface shadow-lg shadow-black/25 focus-within:border-focus"
       onSubmit={(event) => {
         event.preventDefault();
         send();
       }}
     >
+      <Zap aria-hidden="true" className="ml-4 size-5 shrink-0 text-soft" strokeWidth={1.75} />
       <textarea
         ref={box}
         aria-label={label}
         placeholder={label}
         rows={1}
         disabled={isTheirs}
-        className="field-sizing-content max-h-24 min-w-0 flex-1 resize-none rounded-2xl bg-transparent px-4 py-3 text-[15px] leading-5 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
+        className="field-sizing-content max-h-24 min-w-0 flex-1 resize-none rounded-[20px] bg-transparent py-3.5 pr-4 pl-3 text-base leading-5 outline-none placeholder:text-faint"
         value={text}
         onFocus={() => {
           onUse(false);

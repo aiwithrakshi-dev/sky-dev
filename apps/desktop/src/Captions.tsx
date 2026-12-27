@@ -1,10 +1,17 @@
 import { useState } from "react";
 
+import { Kingfisher } from "./Kingfisher";
+import { Key } from "./kit";
+import { Sheet, type State } from "./Sheet";
 import type { Caption } from "./useCaptions";
-import { bad, inFull, link, muted, sheet } from "./ui";
+import { bad, inFull, link, muted } from "./ui";
 
 interface Props {
   captions: Caption[];
+  state: State;
+  /** It works by itself, and somebody should see that. */
+  isWorking: boolean;
+  showsBird: boolean;
   /** The language that both speak, such as "kn". */
   lang: string | undefined;
   /** The pointer or the keyboard has come, or has left. */
@@ -13,7 +20,7 @@ interface Props {
 }
 
 const LOOKS: Record<Caption["kind"], string> = {
-  warning: "text-amber-800 dark:text-amber-300",
+  warning: "text-amber-ink",
   heard: `text-[15px] ${muted}`,
   said: "text-base leading-normal",
   done: "text-base leading-normal",
@@ -25,16 +32,35 @@ const LOOKS: Record<Caption["kind"], string> = {
 const SPOKEN: Caption["kind"][] = ["heard", "said", "done", "failed"];
 
 /** What the user says and what Sky-Dev answers, in full. */
-export function Captions({ captions, lang, onTouch, onTryAgain }: Props) {
+export function Captions({
+  captions,
+  state,
+  isWorking,
+  showsBird,
+  lang,
+  onTouch,
+  onTryAgain,
+}: Props) {
+  const step = isWorking ? captions.find(({ kind }) => kind === "step") : undefined;
+  const others = captions.filter((caption) => caption !== step);
   return (
     // Always there, so that screen readers say the changes. A status counts as one piece
     // otherwise, and they would say all of it with each change.
     <div role="status" aria-atomic="false">
       {captions.length > 0 && (
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- it only waits while somebody is there
-        <section
+        <Sheet
+          state={state}
           aria-label="Captions"
-          className={sheet}
+          footer={
+            step && (
+              <>
+                <span className="min-w-0 flex-1">Say “stop” or “pause”, or move your mouse</span>
+                <Key>Esc</Key>
+                <Key>Esc</Key>
+                <span>Stop</span>
+              </>
+            )
+          }
           onPointerEnter={() => {
             onTouch(true);
           }}
@@ -49,7 +75,7 @@ export function Captions({ captions, lang, onTouch, onTryAgain }: Props) {
           }}
         >
           <div className="space-y-2">
-            {captions.map(({ kind, text }) => (
+            {others.map(({ kind, text }) => (
               <p
                 key={kind === "said" ? kind : `${kind} ${text}`}
                 lang={SPOKEN.includes(kind) ? lang : undefined}
@@ -59,13 +85,24 @@ export function Captions({ captions, lang, onTouch, onTryAgain }: Props) {
                 {kind === "said" ? <Answer text={text} /> : text}
               </p>
             ))}
+            {step && (
+              <div className="flex items-center gap-4">
+                {showsBird && <Kingfisher className="w-22 shrink-0" />}
+                <div className="min-w-0 flex-1">
+                  <p aria-hidden="true" className="text-lg/7 font-semibold">
+                    <span className="rainbow-word">Working</span> on it
+                  </p>
+                  <p className={`max-h-20 ${inFull} text-soft`}>{step.text}</p>
+                </div>
+              </div>
+            )}
           </div>
           {captions.some(({ kind }) => kind === "failed") && (
             <button type="button" className={`${link} mt-2`} onClick={onTryAgain}>
               Try again
             </button>
           )}
-        </section>
+        </Sheet>
       )}
     </div>
   );

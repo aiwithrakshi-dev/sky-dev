@@ -57,7 +57,12 @@ export function Licences({ onBack, load = read }: Props) {
       <button type="button" className={quietButton} onClick={onBack}>
         Back
       </button>
-      <h1 ref={heading} id={id} tabIndex={-1} className="mt-4 text-xl font-semibold outline-none">
+      <h1
+        ref={heading}
+        id={id}
+        tabIndex={-1}
+        className="mt-4 text-2xl/8 font-semibold outline-none"
+      >
         Open-source licences
       </h1>
       <p className={`mt-2 text-sm ${muted}`}>

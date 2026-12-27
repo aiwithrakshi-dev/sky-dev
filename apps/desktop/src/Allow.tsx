@@ -1,5 +1,8 @@
-import { CheckIcon } from "./icons";
+import { AudioLines, Mic, Monitor, MousePointer2, Send, type LucideIcon } from "lucide-react";
+
 import { closeAgent, type Caution } from "./ipc";
+import { Tile, type Hue } from "./kit";
+import { Sheet } from "./Sheet";
 import { LISTENS_FOR_NAME, whereSoundGoes } from "./speech";
 import { button, muted, quietButton } from "./ui";
 
@@ -42,39 +45,40 @@ export function Allow({
   onAllow,
 }: Props) {
   return (
-    <section aria-labelledby="allow">
-      {/* On a display that is too low for the card, the question stays in sight, and the
-          list fades out under it. */}
-      <h2
-        id="allow"
-        className="sticky -top-1 -mt-4 bg-white pt-4 text-base font-semibold after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-linear-to-b after:from-white dark:bg-neutral-900 dark:after:from-neutral-900"
-      >
+    <Sheet state={{ hue: "amber", label: "Needs your OK" }} aria-labelledby="allow">
+      <h2 id="allow" className="text-base font-medium">
         {/* The card comes up without the keyboard, and a screen reader has to say so. */}
         <span role="alert">Allow Sky-Dev to use this computer?</span>
       </h2>
-      <ul className="mt-3 space-y-2">
-        <Line title="See your screen while it works on a task" />
-        <Line title="Use your mouse and keyboard" />
+      <ul className="mt-3 space-y-2.5">
+        <Line hue="sky" icon={Monitor} title="See your screen while it works on a task" />
+        <Line hue="orange" icon={MousePointer2} title="Use your mouse and keyboard" />
         <Line
+          hue="pink"
+          icon={Mic}
           title="Hear you while it is open or works on a task"
           text={`Also while you hold the talk shortcut. ${whereSoundGoes(speech, speechHere)}`}
         />
         {voiceBy !== null && (
           <Line
+            hue="violet"
+            icon={AudioLines}
             title={`Speak with a voice of ${voiceBy}`}
             text={`${voiceBy} gets the text of everything that it says aloud.`}
           />
         )}
         <Line
+          hue="indigo"
+          icon={Send}
           title={`Send what it sees to ${receivers.join(" and ")}`}
           text="Pictures of your screen, and what you ask. Nothing goes to us."
         />
       </ul>
-      <p className={`mt-3 ${muted}`}>
+      <p className={`mt-3 text-xs ${muted}`}>
         You only allow this once. {AFTERWARDS[caution]} It never types passwords, and pressing Esc
         twice stops it.
       </p>
-      <details className={`mt-2 ${muted}`}>
+      <details className={`mt-2 text-xs ${muted}`}>
         <summary className="cursor-pointer underline">What exactly is sent?</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>
@@ -104,7 +108,7 @@ export function Allow({
           Then Sky-Dev starts: <span className="font-medium">{pending}</span>
         </p>
       )}
-      <div className="mt-4 flex gap-2">
+      <div className="sticky bottom-0 mt-3 flex flex-row-reverse gap-2 bg-surface pt-1">
         <button type="button" className={button} disabled={busy} onClick={onAllow}>
           Allow
         </button>
@@ -112,20 +116,23 @@ export function Allow({
           Not now
         </button>
       </div>
-    </section>
+    </Sheet>
   );
 }
 
-function Line({ title, text }: { title: string; text?: string }) {
-  return (
-    <li className="flex gap-3">
-      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-teal-700 text-white [&>svg]:size-3.5">
-        <CheckIcon />
-      </span>
-      <span>
-        <span className="block font-medium">{title}</span>
-        {text && <span className={muted}>{text}</span>}
-      </span>
-    </li>
-  );
+interface LineProps {
+  hue: Hue;
+  icon: LucideIcon;
+  title: string;
+  text?: string;
 }
+
+const Line = ({ hue, icon, title, text }: LineProps) => (
+  <li className="flex items-center gap-3">
+    <Tile small hue={hue} icon={icon} />
+    <span className="min-w-0 flex-1">
+      <span className="block font-medium">{title}</span>
+      {text && <span className={`block text-xs ${muted}`}>{text}</span>}
+    </span>
+  </li>
+);

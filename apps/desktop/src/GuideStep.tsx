@@ -78,7 +78,7 @@ export function GuideTurn({ task }: { task: Task }) {
         type="button"
         title={isAway ? "Go on where you are now" : undefined}
         disabled={!isTheirTurn && !isAway}
-        className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-teal-700 pr-3.5 pl-2.5 font-medium text-white hover:bg-teal-800 disabled:bg-neutral-200 disabled:text-neutral-500 dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
+        className="flex h-9 shrink-0 items-center gap-1 rounded-[10px] bg-primary pr-3.5 pl-2.5 font-medium text-on-primary hover:enabled:opacity-90 disabled:bg-active disabled:text-faint"
         onClick={() => void didIt()}
       >
         <CheckIcon />
@@ -89,7 +89,7 @@ export function GuideTurn({ task }: { task: Task }) {
 }
 
 const Caution = ({ step: { caution } }: { step: Step }) =>
-  caution && <p className="text-amber-800 dark:text-amber-300">{caution}</p>;
+  caution && <p className="text-amber-ink">{caution}</p>;
 
 /** The same for someone who hears the screen instead of seeing it. */
 export function StepAloud({ task }: { task: Task }) {

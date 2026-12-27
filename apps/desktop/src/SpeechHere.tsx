@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 
 import {
@@ -12,7 +13,8 @@ import {
   type SpeechHere as Status,
   type SpeechModel,
 } from "./ipc";
-import { button, card, good, muted, quietButton } from "./ui";
+import { Chip } from "./kit";
+import { button, card, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 /** How often it looks how far a download is. */
@@ -68,13 +70,13 @@ export function SpeechHere({ onChange }: { onChange: () => Promise<unknown> }) {
       <h3 id={heading} className="text-sm font-medium">
         Speech on this computer
       </h3>
-      <p className={`mt-1 text-sm ${muted}`}>
+      <p className={`mt-0.5 text-xs ${muted}`}>
         Turns what you say into text without sending it anywhere, and costs nothing. You download a
         model once, from huggingface.co. After that it also works without internet.
       </p>
       {status?.problem != null && <p className="mt-3 text-sm">{status.problem}</p>}
       {status?.problem === null && (
-        <ul className="mt-3 divide-y divide-neutral-200 dark:divide-neutral-700">
+        <ul className="mt-3 divide-y divide-line">
           {status.models.map((model) => (
             <Row
               key={model.id}
@@ -104,14 +106,14 @@ export function SpeechHere({ onChange }: { onChange: () => Promise<unknown> }) {
       {status?.problem === null && language === "kannada" && (
         <p className="mt-3 text-sm">
           You talk to Sky-Dev in Kannada, and these models do not know it well enough. Use
-          ElevenLabs under Voice, or a Transcriber below.
+          ElevenLabs under Name & voice, or a Transcriber below.
         </p>
       )}
       {status?.problem === null && language === "hindi" && status.model !== KNOWS_SOME_HINDI && (
         <p className="mt-3 text-sm">
           You talk to Sky-Dev in Hindi, and only the largest of these models knows some of it. With
-          the other two, nearly every word is wrong. Use the largest one, ElevenLabs under Voice, or
-          a Transcriber below.
+          the other two, nearly every word is wrong. Use the largest one, ElevenLabs under Name &
+          voice, or a Transcriber below.
         </p>
       )}
       <OutcomeText outcome={download.outcome} />
@@ -145,7 +147,13 @@ function Row({ model, used, busy, waiting, ...on }: RowProps) {
           <p className="font-medium">
             {name}
             <span className={`ml-2 font-normal ${muted}`}>{megabytes(bytes)} MB</span>
-            {used && <span className={`ml-2 font-normal ${good}`}>✓ In use</span>}
+            {used && (
+              <span className="ml-2">
+                <Chip hue="emerald" icon={Check}>
+                  In use
+                </Chip>
+              </span>
+            )}
           </p>
           <p className={muted}>{about}</p>
           {partly && (
@@ -212,7 +220,7 @@ function Row({ model, used, busy, waiting, ...on }: RowProps) {
       {received !== null && (
         <div className="mt-2 flex items-center gap-3 text-sm">
           <progress
-            className="h-2 min-w-0 flex-1 appearance-none overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-neutral-200 [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-bar]:bg-neutral-700 dark:[&::-webkit-progress-value]:bg-teal-500"
+            className="h-2 min-w-0 flex-1 appearance-none overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-hover [&::-webkit-progress-value]:bg-violet-solid "
             aria-label={`Download of ${name}`}
             max={bytes}
             value={received}

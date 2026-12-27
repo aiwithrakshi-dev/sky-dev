@@ -1,7 +1,7 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { DeedIcon, MarkIcon } from "./icons";
+import { DeedIcon } from "./icons";
 import { overlayPainted, type Drawing, type Mark, type Note, type Point, type Rect } from "./ipc";
 import {
   along,
@@ -110,7 +110,7 @@ export function Overlay() {
   return (
     <main
       aria-label="Drawn by Sky-Dev"
-      className="relative h-screen overflow-hidden text-sm text-neutral-900 antialiased dark:text-neutral-100"
+      className="relative h-screen overflow-hidden text-sm text-ink antialiased"
     >
       {marks.map((mark) => (
         <Shape key={mark.id} mark={mark} note={places.get(mark.id)} />
@@ -141,22 +141,25 @@ export function Overlay() {
           style={{ left: pointer.x, top: pointer.y }}
         >
           <path
-            d="M2 2 L2 23 L8 18 L12.5 27.5 L16.5 25.5 L12 16.5 L20 16 Z"
-            className="fill-teal-600 stroke-white"
+            d="M2 2 V23 L7.8 18 L12 27 L16.5 25 L12.3 16.3 H20.5 Z"
+            className="fill-surface"
+            stroke="url(#rainbow)"
             strokeWidth="2"
             strokeLinejoin="round"
           />
+          <Rainbow />
         </svg>
       )}
       {caption && (
         <div
           ref={captionCard}
-          className={`${sheet} absolute flex w-max gap-3 rounded-2xl px-4 py-3 text-base ${captionAt ? "" : "invisible"}`}
+          className={`${sheet} absolute flex w-max gap-3 rounded-[20px] px-4 py-3 text-base ${captionAt ? "" : "invisible"}`}
           style={{ left: captionAt?.x ?? 0, top: captionAt?.y ?? 0, maxWidth: captionWidth }}
         >
-          <span className="mt-0.5 text-teal-700 dark:text-teal-400">
-            <MarkIcon />
-          </span>
+          <span
+            aria-hidden="true"
+            className="rainbow-dot mt-[7px] size-2.5 shrink-0 rounded-full"
+          />
           <div className="min-w-0">
             <Words note={caption} />
           </div>
@@ -166,8 +169,7 @@ export function Overlay() {
   );
 }
 
-const sheet =
-  "border border-neutral-200 bg-white shadow-lg shadow-black/25 dark:border-neutral-700 dark:bg-neutral-900";
+const sheet = "border border-edge bg-surface shadow-lg shadow-black/25";
 
 /**
  * What the model says comes first, because it is in the user's language. What
@@ -186,7 +188,7 @@ function Words({ note: { number, deed, text, exact, caution } }: { note: Note })
           className={`whitespace-pre-wrap ${text === null ? lines : "line-clamp-12"} ${exact === null ? "" : "font-medium"}`}
         >
           {number !== null && (
-            <span className="mr-2 inline-grid min-w-5 place-items-center rounded-full bg-teal-700 px-1.5 text-xs leading-5 text-white tabular-nums">
+            <span className="mr-2 inline-grid min-w-5 place-items-center rounded-full border border-violet-line bg-violet-bg px-1.5 text-xs leading-5 text-violet-ink tabular-nums">
               {number}
             </span>
           )}
@@ -194,12 +196,12 @@ function Words({ note: { number, deed, text, exact, caution } }: { note: Note })
         </p>
       )}
       {text !== null && exact !== null && (
-        <p className="flex gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+        <p className="flex gap-1.5 text-xs text-faint">
           {deed && <DeedIcon deed={deed} />}
           <span className="line-clamp-4 min-w-0">{exact}</span>
         </p>
       )}
-      {caution !== null && <p className="text-amber-800 dark:text-amber-300">{caution}</p>}
+      {caution !== null && <p className="text-amber-ink">{caution}</p>}
     </div>
   );
 }
@@ -217,7 +219,7 @@ function Shape({ mark, note }: { mark: Mark; note: Rect | undefined }) {
     <>
       {shape === "highlight" && (
         <div
-          className="absolute rounded-md ring-3 ring-teal-500 outline-2 outline-offset-3 outline-white/90 motion-safe:animate-notice"
+          className="rainbow-frame absolute rounded-xl outline-2 outline-offset-1 outline-white/90 motion-safe:animate-notice"
           style={{ left: target.x, top: target.y, width: target.width, height: target.height }}
         />
       )}
@@ -225,6 +227,7 @@ function Shape({ mark, note }: { mark: Mark; note: Rect | undefined }) {
         <svg aria-hidden="true" className="absolute inset-0 size-full fill-none">
           {shape === "circle" && <Line path={ellipse(target)} />}
           {way && <Arrow way={way} />}
+          <Rainbow />
         </svg>
       )}
     </>
@@ -245,7 +248,24 @@ function ellipse({ x, y, width, height }: Rect) {
   return `M ${left.toFixed(1)} ${middle.toFixed(1)} ${half} ${(2 * wide).toFixed(1)} 0 ${half} ${(-2 * wide).toFixed(1)} 0`;
 }
 
-/** Teal on white, so that it shows on every background. */
+/** The colours that everything has that Sky-Dev draws. */
+const Rainbow = () => (
+  <defs>
+    <linearGradient
+      id="rainbow"
+      gradientUnits="userSpaceOnUse"
+      x1="0"
+      x2="320"
+      spreadMethod="reflect"
+    >
+      {["#f97316", "#ec4899", "#8b5cf6", "#6366f1", "#0ea5e9", "#10b981"].map((colour, index) => (
+        <stop key={colour} offset={index / 5} stopColor={colour} />
+      ))}
+    </linearGradient>
+  </defs>
+);
+
+/** On white, so that it shows on every background. */
 function Line({ path }: { path: string }) {
   return (
     <>
@@ -259,7 +279,8 @@ function Line({ path }: { path: string }) {
       <path
         d={path}
         pathLength={1}
-        className="stroke-teal-500 motion-safe:animate-draw"
+        stroke="url(#rainbow)"
+        className="motion-safe:animate-draw"
         strokeWidth="4"
         strokeLinecap="round"
       />

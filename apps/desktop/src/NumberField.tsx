@@ -51,7 +51,7 @@ export function NumberField({
       <input
         type="number"
         aria-label={name}
-        className={`${field} w-24 text-right tabular-nums disabled:text-neutral-500 dark:disabled:text-neutral-400`}
+        className={`${field} w-24 text-right tabular-nums disabled:text-faint`}
         min={least}
         max={most}
         // With "any", the arrow keys change it by one, and not by a cent.

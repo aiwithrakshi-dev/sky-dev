@@ -65,6 +65,13 @@ const CHOICES: Choices = {
   keepsPictures: false,
   budgetCents: null,
   looksForUpdates: true,
+  appNotes: [],
+  historyDays: null,
+  appearance: "system",
+  showsBird: true,
+  keepsCard: false,
+  speechSpeed: "normal",
+  microphone: null,
 };
 
 /** Stands in for the core, and returns the commands that were called. */
@@ -132,6 +139,12 @@ const enter = async () => {
 };
 const escape = () => fireEvent.keyDown(document.body, { key: "Escape" });
 const captions = () => screen.queryByRole("region", { name: "Captions" });
+/** What a screen reader finds in something. */
+function textIn(node: Node | null | undefined): string {
+  if (node instanceof Element && node.getAttribute("aria-hidden") === "true") return "";
+  if (!node?.hasChildNodes()) return node?.textContent ?? "";
+  return [...node.childNodes].map(textIn).join("");
+}
 /** The card with a question. */
 const asks = (question: string) => screen.queryByRole("region", { name: question });
 const langOf = (text: string) => screen.getByText(text).closest("[lang]")?.getAttribute("lang");
@@ -191,7 +204,7 @@ test("points to the settings while no model is chosen, and takes nothing until t
   await askForLine();
   expect(line()).toBeNull();
   press("Open Settings");
-  expect(calls).toContainEqual(["open_settings", { page: "Models" }]);
+  expect(calls).toContainEqual(["open_settings", { page: "Providers & models" }]);
 });
 
 test("notices by itself what is set up in the settings", async () => {
@@ -603,10 +616,12 @@ function screenReader() {
         if (node instanceof Element)
           for (const alert of node.querySelectorAll("[role=alert]")) news.add(alert);
         const region = node.parentElement?.closest("[role=alert], [role=status]");
-        if (region) news.add(region.getAttribute("aria-atomic") === "false" ? node : region);
+        const isHidden = node.parentElement?.closest("[aria-hidden=true]") != null;
+        if (region && !isHidden)
+          news.add(region.getAttribute("aria-atomic") === "false" ? node : region);
       }
     }
-    for (const { textContent } of news) if (textContent) said.push(textContent.trim());
+    for (const node of news) if (textIn(node).trim()) said.push(textIn(node).trim());
   });
   watch.observe(document.body, { childList: true, characterData: true, subtree: true });
   return said;
@@ -799,9 +814,9 @@ test("what a task has left goes when they talk about something else", async () =
   await show({ ...right, isPast: true });
   const heard = "And what is 408 plus 1?";
   await hear({ heard, thinking: true });
-  expect(captions()?.textContent).toBe(`You: ${heard}`);
+  expect(textIn(captions())).toBe(`You: ${heard}`);
   await hear({ heard, said: "408 plus 1 is 409." });
-  expect(captions()?.textContent).toBe(`You: ${heard}408 plus 1 is 409.`);
+  expect(textIn(captions())).toBe(`You: ${heard}408 plus 1 is 409.`);
 
   // Nor does it look as if the new question had failed.
   const failed: Task = { ...ended, result: { worked: false, text: "The model got stuck." } };
@@ -809,7 +824,7 @@ test("what a task has left goes when they talk about something else", async () =
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   await show({ ...failed, isPast: true });
   await hear({ heard: "How are you?", said: "Fine, thank you." });
-  expect(captions()?.textContent).toBe("You: How are you?Fine, thank you.");
+  expect(textIn(captions())).toBe("You: How are you?Fine, thank you.");
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
@@ -956,10 +971,10 @@ test("says why it cannot listen, and offers what helps", async () => {
 
   await hear({ problem: { text: "Choose a Transcriber model first.", help: "settings" } });
   press("Open Settings");
-  expect(calls).toContainEqual(["open_settings", { page: "Models" }]);
+  expect(calls).toContainEqual(["open_settings", { page: "Providers & models" }]);
   await hear({ problem: { text: "ElevenLabs does not accept the key.", help: "voice" } });
   press("Open Settings");
-  expect(calls).toContainEqual(["open_settings", { page: "Voice" }]);
+  expect(calls).toContainEqual(["open_settings", { page: "Name & voice" }]);
 
   const text = "The system keeps the microphone from Sky-Dev.";
   await hear({ problem: { text, help: "microphone" } });

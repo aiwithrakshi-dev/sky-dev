@@ -1,3 +1,4 @@
+import { MicOff } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -8,7 +9,9 @@ import {
   type Voice,
 } from "./ipc";
 import { LISTENS_FOR_NAME, whereSoundGoes } from "./speech";
-import { bad, button, muted, quietButton, sheet } from "./ui";
+import { Tile } from "./kit";
+import { Sheet } from "./Sheet";
+import { bad, button, muted, quietButton } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
 type Trouble = NonNullable<Voice["problem"]>;
@@ -50,8 +53,8 @@ function Problem({ text, help, onPutAway }: ProblemProps) {
     setFailed(null);
     try {
       if (help === "retry") await startListening();
-      else if (help === "settings") await openSettings("Models");
-      else if (help === "voice") await openSettings("Voice");
+      else if (help === "settings") await openSettings("Providers & models");
+      else if (help === "voice") await openSettings("Name & voice");
       // Resolves to a message if the system's settings did not open.
       else setFailed(await requestPermission("microphone"));
     } catch {
@@ -62,11 +65,14 @@ function Problem({ text, help, onPutAway }: ProblemProps) {
   };
 
   return (
-    <section aria-label="Sky-Dev is not listening" className={sheet}>
-      <p role="alert" className="wrap-break-word">
-        {text}
-      </p>
-      <div className="mt-3 flex gap-2">
+    <Sheet state={{ hue: "red", label: "Not listening" }} aria-label="Sky-Dev is not listening">
+      <div className="flex gap-3.5">
+        <Tile hue="red" icon={MicOff} />
+        <p role="alert" className="min-w-0 flex-1 self-center wrap-break-word">
+          {text}
+        </p>
+      </div>
+      <div className="mt-3 flex flex-row-reverse flex-wrap gap-2">
         <button type="button" className={button} onClick={() => void act()}>
           {HELP[help]}
         </button>
@@ -79,7 +85,7 @@ function Problem({ text, help, onPutAway }: ProblemProps) {
           {failed}
         </p>
       )}
-    </section>
+    </Sheet>
   );
 }
 
@@ -90,8 +96,8 @@ function Problem({ text, help, onPutAway }: ProblemProps) {
 function AllowListening({ soundGoes, onPutAway }: { soundGoes: string; onPutAway: () => void }) {
   const { busy, outcome, run } = useAction();
   return (
-    <section aria-labelledby="listen" className={sheet}>
-      <h2 id="listen" className="font-medium">
+    <Sheet state={{ hue: "amber", label: "Needs your OK" }} aria-labelledby="listen">
+      <h2 id="listen" className="text-base font-medium">
         <span role="alert">Let Sky-Dev listen?</span>
       </h2>
       <p className={`mt-1 ${muted}`}>
@@ -99,7 +105,7 @@ function AllowListening({ soundGoes, onPutAway }: { soundGoes: string; onPutAway
         talk shortcut. {soundGoes} {LISTENS_FOR_NAME} Sky-Dev does not keep the sound. You only
         allow this once.
       </p>
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3 flex flex-row-reverse flex-wrap gap-2">
         <button
           type="button"
           className={button}
@@ -119,6 +125,6 @@ function AllowListening({ soundGoes, onPutAway }: { soundGoes: string; onPutAway
         </button>
       </div>
       <OutcomeText outcome={outcome} />
-    </section>
+    </Sheet>
   );
 }

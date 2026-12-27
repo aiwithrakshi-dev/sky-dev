@@ -14,6 +14,7 @@ export class OrbPainter {
   private readonly motion = new Motion();
   private readonly context: CanvasRenderingContext2D | null;
   private readonly calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  private readonly night = window.matchMedia("(prefers-color-scheme: dark)");
   private request = 0;
   private drawnAt = -Infinity;
   private rate = 0;
@@ -24,6 +25,7 @@ export class OrbPainter {
     this.context = canvas.getContext("2d");
     this.motion.still = this.calm.matches;
     this.calm.addEventListener("change", this.settingChanged);
+    this.night.addEventListener("change", this.settingChanged);
     // The window has moved to a display with another scale.
     window.addEventListener("resize", this.draw);
     document.addEventListener("visibilitychange", this.draw);
@@ -34,6 +36,7 @@ export class OrbPainter {
     this.request = 0;
     this.isReady = false;
     this.calm.removeEventListener("change", this.settingChanged);
+    this.night.removeEventListener("change", this.settingChanged);
     window.removeEventListener("resize", this.draw);
     document.removeEventListener("visibilitychange", this.draw);
   }
@@ -97,6 +100,6 @@ export class OrbPainter {
       this.canvas.width = pixels;
       this.canvas.height = pixels;
     }
-    drawOrb(this.context, moment, scale);
+    drawOrb(this.context, moment, scale, !this.night.matches);
   }
 }

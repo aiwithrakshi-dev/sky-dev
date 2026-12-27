@@ -12,7 +12,8 @@ export type Pose =
   | "asks"
   | "yourTurn"
   | "paused"
-  | "wrong";
+  | "wrong"
+  | "done";
 
 type VoiceNow = Pick<
   Voice,
@@ -64,6 +65,7 @@ const WORDS: Record<Pose, [string, string]> = {
   yourTurn: ["waits for you", "Click when you have done it."],
   paused: ["is paused", "Click to go on."],
   wrong: ["cannot listen", "Click to try again."],
+  done: ["is done", "Click to close it."],
 };
 
 type Clicked = Pick<Task, "phase" | "questionWaits" | "continuesAlone">;

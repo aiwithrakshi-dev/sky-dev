@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { answer, type Question } from "./ipc";
-import { muted, quietButton } from "./ui";
+import { Sheet } from "./Sheet";
+import { button as mainButton, ghostButton, muted, quietButton } from "./ui";
 
 interface Props {
   question: Question;
@@ -13,7 +14,7 @@ interface Props {
 
 export function QuestionCard({ question, held, hasLine }: Props) {
   // In sight as well if the display is too low for the whole card.
-  const buttons = `sticky mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900 ${hasLine ? "bottom-15" : "bottom-0"}`;
+  const buttons = `sticky mt-2 flex flex-wrap justify-end gap-2 bg-surface pt-2 ${hasLine ? "bottom-15" : "bottom-0"}`;
   const reply = (button: Parameters<typeof answer>[1]) => () => void answer(question.id, button);
 
   // The card comes up without the keyboard. Screen readers say an alert all the same, but an
@@ -21,7 +22,7 @@ export function QuestionCard({ question, held, hasLine }: Props) {
   if (question.permission) {
     const { reason, seconds, onlyShows, number } = question.permission;
     return (
-      <section aria-labelledby="question">
+      <Sheet state={{ hue: "amber", label: "Needs your OK" }} aria-labelledby="question">
         <div role="alert">
           <h2 id="question" className={title}>
             {onlyShows && "The next step is: "}
@@ -31,7 +32,7 @@ export function QuestionCard({ question, held, hasLine }: Props) {
             <>
               <p className="mt-1">Do you want to see how? Sky-Dev asks because {reason}.</p>
               {/* Also said aloud, in agent/person.rs. */}
-              <p className="mt-1 text-amber-800 dark:text-amber-300">
+              <p className="mt-1 text-amber-ink">
                 Web pages and callers who want this are often trying to trick you.
               </p>
             </>
@@ -44,7 +45,7 @@ export function QuestionCard({ question, held, hasLine }: Props) {
           // outside of the alert, or a screen reader would tell it to the microphone.
           <p className="mt-2">
             To allow it with your voice, say yes and{" "}
-            <strong className="rounded-md bg-neutral-200 px-2 py-0.5 text-base tracking-wide tabular-nums dark:bg-neutral-700">
+            <strong className="rounded-md bg-hover px-2 py-0.5 text-base tracking-wide tabular-nums">
               {number}
             </strong>
           </p>
@@ -54,17 +55,17 @@ export function QuestionCard({ question, held, hasLine }: Props) {
           <button type="button" className={quietButton} onClick={reply("no")}>
             {onlyShows ? "Do not show it" : "Do not allow"}
           </button>
-          <button type="button" className={quietButton} onClick={reply("yes")}>
+          <button type="button" className={mainButton} onClick={reply("yes")}>
             {onlyShows ? "Show me" : "Allow once"}
           </button>
         </div>
-      </section>
+      </Sheet>
     );
   }
   if (question.budget) {
     const { limit, spent } = question.budget;
     return (
-      <section aria-labelledby="question">
+      <Sheet state={{ hue: "amber", label: "Needs your OK" }} aria-labelledby="question">
         <div role="alert">
           <h2 id="question" className={title}>
             {question.text}
@@ -77,11 +78,11 @@ export function QuestionCard({ question, held, hasLine }: Props) {
           <button type="button" className={quietButton} onClick={reply("no")}>
             Stop here
           </button>
-          <button type="button" className={quietButton} onClick={reply("yes")}>
+          <button type="button" className={mainButton} onClick={reply("yes")}>
             Go on
           </button>
         </div>
-      </section>
+      </Sheet>
     );
   }
   const { theirs } = question;
@@ -91,7 +92,10 @@ export function QuestionCard({ question, held, hasLine }: Props) {
   else if (theirs)
     how = "Enter passwords and codes only in the app itself. Sky-Dev does not take them.";
   return (
-    <section aria-labelledby="question">
+    <Sheet
+      state={{ hue: "amber", label: theirs === null ? "Asks you" : "Your turn" }}
+      aria-labelledby="question"
+    >
       <div role="alert">
         <h2 id="question" className={title}>
           {question.text}
@@ -99,7 +103,7 @@ export function QuestionCard({ question, held, hasLine }: Props) {
         <p className="mt-1">{how}</p>
       </div>
       <div className={buttons}>
-        <button type="button" className={quietButton} onClick={reply("no")}>
+        <button type="button" className={ghostButton} onClick={reply("no")}>
           {theirs === "perhaps" ? "No" : "Skip"}
         </button>
         {theirs === "perhaps" && (
@@ -108,7 +112,7 @@ export function QuestionCard({ question, held, hasLine }: Props) {
           </button>
         )}
         {theirs && (
-          <button type="button" className={quietButton} onClick={reply("done")}>
+          <button type="button" className={mainButton} onClick={reply("done")}>
             I have done it
           </button>
         )}
@@ -118,12 +122,12 @@ export function QuestionCard({ question, held, hasLine }: Props) {
           </button>
         )}
       </div>
-    </section>
+    </Sheet>
   );
 }
 
 /** It may name a whole letter, and the buttons have to stay in sight. */
-const title = "max-h-40 overflow-y-auto font-medium wrap-break-word whitespace-pre-wrap";
+const title = "max-h-40 overflow-y-auto text-base font-medium wrap-break-word whitespace-pre-wrap";
 
 /** Only shows the time. Rust decides when it is over. */
 function Countdown({ seconds, held }: { seconds: number; held: boolean }) {
