@@ -108,7 +108,7 @@ pub async fn voice_status(app: AppHandle) -> Result<VoiceStatus> {
 }
 
 /// Changes what the user has set, and saves it.
-async fn set(app: &AppHandle, set: impl FnOnce(&mut Inner)) -> Result<()> {
+pub(super) async fn set(app: &AppHandle, set: impl FnOnce(&mut Inner)) -> Result<()> {
     let settings = change(app, |inner| {
         set(inner);
         inner.settings.clone()
