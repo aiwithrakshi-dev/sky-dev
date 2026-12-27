@@ -47,6 +47,27 @@ export function QuestionCard({ question, held, below }: Props) {
       </section>
     );
   }
+  if (question.budget) {
+    const { limit, spent } = question.budget;
+    return (
+      <section role="alertdialog" aria-labelledby="question">
+        <h2 id="question" className={title}>
+          {question.text}
+        </h2>
+        <p className="mt-1">
+          Today you have spent {spent} of {limit}. The task waits for you.
+        </p>
+        <div className={buttons}>
+          <button type="button" className={quietButton} onClick={reply("no")}>
+            Stop here
+          </button>
+          <button type="button" className={quietButton} onClick={reply("yes")}>
+            Go on
+          </button>
+        </div>
+      </section>
+    );
+  }
   // An answer is typed in the bar, where the cursor is anyway.
   const { theirs } = question;
   let how = "Type your answer in the bar, or hold the talk shortcut and say it.";

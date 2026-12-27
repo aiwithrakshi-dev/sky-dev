@@ -2,7 +2,17 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { DoctorStatus, Preferences, Report, VoiceStatus } from "./ipc";
+import type {
+  Choices,
+  DoctorStatus,
+  KnownApp,
+  PastTask,
+  Preferences,
+  Report,
+  Totals,
+  UsageSummary,
+  VoiceStatus,
+} from "./ipc";
 import { SettingsWindow } from "./SettingsWindow";
 
 const INFO = { name: "Sky-Dev", version: "1.2.3", os: "windows", arch: "x86_64" };
@@ -14,16 +24,37 @@ const STATUS: DoctorStatus = {
   blockedWindows: ["Registry Editor"],
 };
 
+const CHOICES: Choices = {
+  instructions: "",
+  pace: "normal",
+  mostSteps: 40,
+  mostMinutes: 10,
+  pictureSize: 1280,
+  hiddenApps: [],
+  onlyApp: null,
+  keepsHistory: true,
+  keepsPictures: false,
+  budgetCents: null,
+};
+
 /** What the core has saved. */
 let preferences: Preferences;
 let voice: VoiceStatus;
+let startsAtLogin: boolean;
 
 /**
  * Answers each command, and returns the commands that were called. An answer
  * that is a function is called, so that it can refuse as the core does.
  */
 function answer(answers: Record<string, unknown>) {
-  preferences = { allowed: false, hears: false, mode: "preview", caution: "dangerous" };
+  preferences = {
+    allowed: false,
+    hears: false,
+    mode: "preview",
+    caution: "dangerous",
+    ...structuredClone(CHOICES),
+  };
+  startsAtLogin = false;
   voice = {
     shortcut: "Ctrl+Space",
     shortcutName: "Ctrl+Space",
@@ -38,6 +69,12 @@ function answer(answers: Record<string, unknown>) {
     calls.push([command, payload]);
     if (command === "preferences") return { ...preferences };
     if (command === "voice_status") return { ...voice };
+    if (command === "starts_at_login") return startsAtLogin;
+    if (command === "save_choices" && !(command in answers)) {
+      const { choices } = payload as { choices: Choices };
+      Object.assign(preferences, choices);
+      return { ...choices };
+    }
     if (!(command in answers)) throw new Error(`${command} is not answered`);
     const given = answers[command];
     const result: unknown = typeof given === "function" ? (given as () => unknown)() : given;
@@ -45,6 +82,7 @@ function answer(answers: Record<string, unknown>) {
     if (["allow_control", "set_caution"].includes(command)) Object.assign(preferences, payload);
     if (command === "allow_microphone")
       preferences.hears = (payload as { allowed: boolean }).allowed;
+    if (command === "set_starts_at_login") startsAtLogin = (payload as { starts: boolean }).starts;
     if (command === "set_voice_options") Object.assign(voice, payload);
     if (command === "set_talk_shortcut") {
       const { shortcut } = payload as { shortcut: string };
@@ -67,10 +105,24 @@ async function changeShortcut() {
   return screen.findByLabelText("New talk shortcut");
 }
 
-const openDoctor = () => {
+const openPage = (name: string) => {
   render(<SettingsWindow />);
-  fireEvent.click(screen.getByRole("button", { name: "Doctor" }));
+  fireEvent.click(screen.getByRole("button", { name }));
 };
+const openDoctor = () => {
+  openPage("Doctor");
+};
+const card = async (name: string) => within(await screen.findByRole("region", { name }));
+/** Every change is sent together with everything else that is saved. */
+const saved = (calls: [string, unknown][]) =>
+  calls
+    .filter(([name]) => name === "save_choices")
+    .map(([, payload]) => (payload as { choices: Choices }).choices);
+/** Waits until it can be used, which is when the core has said what is saved. */
+const ready = (control: HTMLElement) =>
+  vi.waitFor(() => {
+    expect(control).toHaveProperty("disabled", false);
+  });
 
 afterEach(() => {
   cleanup();
@@ -372,4 +424,473 @@ test("listens to the microphone for a moment", async () => {
   fireEvent.click(section.getByRole("button", { name: /^Test / }));
   expect(await section.findByText(/Loudest: 62%/)).toBeTruthy();
   expect(named(calls)).toContain("check_microphone");
+});
+
+test("has a page for each part of the settings", () => {
+  answer({ app_info: INFO });
+  render(<SettingsWindow />);
+  const pages = within(screen.getByRole("navigation", { name: "Settings" }));
+  expect(pages.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
+    "General",
+    "Privacy",
+    "Models",
+    "Usage",
+    "History",
+    "Doctor",
+  ]);
+});
+
+test("starts with the computer if the user wants that", async () => {
+  const calls = answer({ app_info: INFO, set_starts_at_login: null });
+  render(<SettingsWindow />);
+  const box = await screen.findByRole("checkbox", { name: /^Start Sky-Dev when I sign in/ });
+  await ready(box);
+  expect(box).toHaveProperty("checked", false);
+  fireEvent.click(box);
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("checked", true);
+  });
+  expect(calls).toContainEqual(["set_starts_at_login", { starts: true }]);
+
+  // Someone turned it off in the settings of the system.
+  startsAtLogin = false;
+  fireEvent.focus(window);
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("checked", false);
+  });
+});
+
+test("changes the pace, and leaves everything else as it is", async () => {
+  const calls = answer({ app_info: INFO });
+  render(<SettingsWindow />);
+  const working = await card("How Sky-Dev works");
+  const fast = working.getByRole("radio", { name: "Fast" });
+  await ready(fast);
+  expect(working.getByRole("radio", { name: "Normal" })).toHaveProperty("checked", true);
+  expect(working.getByText(/with a pause before each one/)).toBeTruthy();
+  fireEvent.click(fast);
+  await vi.waitFor(() => {
+    expect(fast).toHaveProperty("checked", true);
+  });
+  // And nothing of the preferences that have a command of their own.
+  expect(saved(calls)).toEqual([{ ...CHOICES, pace: "fast" }]);
+});
+
+test("says why something could not be saved, and shows what is saved", async () => {
+  const refusal = "Sky-Dev could not save this. Free some space on your disk, then try again.";
+  answer({
+    app_info: INFO,
+    save_choices: () => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core does
+      throw refusal;
+    },
+  });
+  render(<SettingsWindow />);
+  const working = await card("How Sky-Dev works");
+  const steps = working.getByRole("spinbutton", { name: "steps" });
+  await ready(steps);
+  fireEvent.click(working.getByRole("radio", { name: "Careful" }));
+  expect(await working.findByText(refusal)).toBeTruthy();
+  expect(working.getByRole("radio", { name: "Normal" })).toHaveProperty("checked", true);
+
+  // What was typed is still there, to be tried again.
+  fireEvent.change(steps, { target: { value: "90" } });
+  fireEvent.blur(steps);
+  await vi.waitFor(() => {
+    expect(working.getAllByText(refusal)).toHaveLength(2);
+  });
+  expect(steps).toHaveProperty("value", "90");
+});
+
+test("keeps the instructions of the user, and never loses what they are typing", async () => {
+  const calls = answer({ app_info: INFO });
+  preferences.instructions = "Be brief.";
+  render(<SettingsWindow />);
+  const working = await card("How Sky-Dev works");
+  const text = working.getByRole("textbox", { name: "Your instructions" });
+  const save = working.getByRole("button", { name: "Save" });
+  await vi.waitFor(() => {
+    expect(text).toHaveProperty("value", "Be brief.");
+  });
+  expect(working.getByText(/do not write a password here/)).toBeTruthy();
+  expect(save).toHaveProperty("disabled", true);
+
+  fireEvent.change(text, { target: { value: "Write in British English." } });
+  expect(save).toHaveProperty("disabled", false);
+  // They look something up in another window, and come back. The page has loaded
+  // again when it shows what has changed there.
+  preferences.pace = "careful";
+  fireEvent.focus(window);
+  await vi.waitFor(() => {
+    expect(working.getByRole("radio", { name: "Careful" })).toHaveProperty("checked", true);
+  });
+  expect(text).toHaveProperty("value", "Write in British English.");
+
+  fireEvent.click(save);
+  expect(await working.findByText("Saved.")).toBeTruthy();
+  expect(saved(calls)).toEqual([
+    { ...CHOICES, pace: "careful", instructions: "Write in British English." },
+  ]);
+  expect(save).toHaveProperty("disabled", true);
+
+  // Only a long text says how much is used, and what is typed now is not saved.
+  expect(working.queryByText(/of 2000 characters/)).toBeNull();
+  fireEvent.change(text, { target: { value: "x".repeat(1501) } });
+  expect(working.getByText(/You have used 1501 of 2000 characters/)).toBeTruthy();
+  expect(working.queryByText("Saved.")).toBeNull();
+});
+
+test("limits how long a task may take, and shows what the core made of it", async () => {
+  const calls = answer({ app_info: INFO });
+  render(<SettingsWindow />);
+  const working = await card("How Sky-Dev works");
+  const steps = working.getByRole("spinbutton", { name: "steps" });
+  const minutes = working.getByRole("spinbutton", { name: "minutes" });
+  await ready(steps);
+  expect(steps).toHaveProperty("value", "40");
+  expect(minutes).toHaveProperty("value", "10");
+
+  // Leaving the field without a change, or without a number, saves nothing.
+  fireEvent.blur(steps);
+  fireEvent.change(steps, { target: { value: "" } });
+  fireEvent.blur(steps);
+  await vi.waitFor(() => {
+    expect(steps).toHaveProperty("value", "40");
+  });
+  expect(saved(calls)).toEqual([]);
+
+  fireEvent.change(minutes, { target: { value: "25" } });
+  expect(saved(calls)).toEqual([]);
+  fireEvent.keyDown(minutes, { key: "Enter" });
+  expect(await working.findByText("Saved.")).toBeTruthy();
+  expect(saved(calls)).toEqual([{ ...CHOICES, mostMinutes: 25 }]);
+  expect(minutes).toHaveProperty("value", "25");
+
+  // Far too many, and fewer than none.
+  for (const [typed, moved] of [
+    ["900", 200],
+    ["-3", 5],
+  ] as const) {
+    fireEvent.change(steps, { target: { value: typed } });
+    fireEvent.blur(steps);
+    await vi.waitFor(() => {
+      expect(steps).toHaveProperty("value", moved.toString());
+    });
+    expect(saved(calls).at(-1)).toEqual({ ...CHOICES, mostMinutes: 25, mostSteps: moved });
+  }
+});
+
+test("shows a number as the core has saved it", async () => {
+  const calls = answer({
+    app_info: INFO,
+    save_choices: () => ({ ...CHOICES, mostSteps: 120 }),
+  });
+  render(<SettingsWindow />);
+  const working = await card("How Sky-Dev works");
+  const steps = working.getByRole("spinbutton", { name: "steps" });
+  await ready(steps);
+  fireEvent.change(steps, { target: { value: "150" } });
+  fireEvent.blur(steps);
+  await vi.waitFor(() => {
+    expect(steps).toHaveProperty("value", "120");
+  });
+  expect(saved(calls)).toEqual([{ ...CHOICES, mostSteps: 150 }]);
+});
+
+test("a number is saved when the window is left, and can be typed on afterwards", async () => {
+  const calls = answer({ app_info: INFO });
+  render(<SettingsWindow />);
+  const working = await card("How Sky-Dev works");
+  const steps = working.getByRole("spinbutton", { name: "steps" });
+  await ready(steps);
+  act(() => {
+    steps.focus();
+  });
+  fireEvent.change(steps, { target: { value: "15" } });
+  // The field still has the keyboard, but the window does not.
+  fireEvent.blur(steps);
+  await vi.waitFor(() => {
+    expect(saved(calls)).toEqual([{ ...CHOICES, mostSteps: 15 }]);
+  });
+  fireEvent.focus(window);
+  await working.findByText("Saved.");
+  expect(steps).toHaveProperty("value", "15");
+  fireEvent.change(steps, { target: { value: "150" } });
+  act(() => {
+    steps.blur();
+  });
+  await vi.waitFor(() => {
+    expect(saved(calls).at(-1)).toEqual({ ...CHOICES, mostSteps: 150 });
+  });
+});
+
+const WORD: KnownApp = { id: "winword.exe", name: "Word" };
+const CHAT: KnownApp = { id: "whatsapp.exe", name: "WhatsApp" };
+const names = (list: HTMLElement) =>
+  within(list)
+    .getAllByRole("option")
+    .map(({ textContent }) => textContent);
+
+test("sees only one app, once the user has said which", async () => {
+  const calls = answer({ app_info: INFO, open_apps: [CHAT, WORD] });
+  openPage("Privacy");
+  const sight = await card("What Sky-Dev may see");
+  const all = sight.getByRole("radio", { name: "Everything except the apps below" });
+  const one = sight.getByRole("radio", { name: "Only one app" });
+  expect(all).toHaveProperty("checked", true);
+  expect(sight.getByText(/everything else is black, and Sky-Dev is not told/)).toBeTruthy();
+  expect(sight.queryByRole("combobox")).toBeNull();
+
+  fireEvent.click(one);
+  const list = sight.getByRole("combobox", { name: "The app that Sky-Dev may see" });
+  await vi.waitFor(() => {
+    expect(names(list)).toEqual(["Choose an app", "WhatsApp", "Word"]);
+  });
+  expect(sight.getByText("Nothing changes until you choose an app.")).toBeTruthy();
+  expect(saved(calls)).toEqual([]);
+
+  fireEvent.change(list, { target: { value: WORD.id } });
+  await vi.waitFor(() => {
+    expect(list).toHaveProperty("value", WORD.id);
+  });
+  expect(saved(calls)).toEqual([{ ...CHOICES, onlyApp: WORD }]);
+  expect(sight.queryByText(/Nothing changes/)).toBeNull();
+
+  fireEvent.click(all);
+  await vi.waitFor(() => {
+    expect(all).toHaveProperty("checked", true);
+  });
+  expect(saved(calls).at(-1)).toEqual(CHOICES);
+  expect(sight.queryByRole("combobox")).toBeNull();
+});
+
+test("shows the one app also when it is not open", async () => {
+  answer({ app_info: INFO, open_apps: [CHAT] });
+  Object.assign(preferences, { onlyApp: WORD, hiddenApps: [CHAT] });
+  openPage("Privacy");
+  const sight = await card("What Sky-Dev may see");
+  const list = sight.getByRole("combobox");
+  await vi.waitFor(() => {
+    expect(names(list)).toEqual(["Choose an app", "Word", "WhatsApp"]);
+  });
+  expect(list).toHaveProperty("value", WORD.id);
+
+  // An app that is never seen is not seen here either.
+  expect(sight.queryByText(/sees nothing at all/)).toBeNull();
+  fireEvent.change(list, { target: { value: CHAT.id } });
+  expect(await sight.findByText(/WhatsApp is also on the list below/)).toBeTruthy();
+});
+
+test("never sees the apps on the list of the user", async () => {
+  const calls = answer({ app_info: INFO, open_apps: [CHAT, WORD] });
+  openPage("Privacy");
+  const never = await card("Apps that are never seen");
+  expect(never.getByText("You have not added any app.")).toBeTruthy();
+  expect(never.getByText(/Password managers are always left out as well\./)).toBeTruthy();
+
+  // One that is open. Only the button adds it: with the keyboard, the list goes
+  // through each of the apps before the right one.
+  const list = never.getByRole("combobox", { name: "Add an app" });
+  await vi.waitFor(() => {
+    expect(names(list)).toEqual(["Choose an app", "WhatsApp", "Word"]);
+  });
+  fireEvent.change(list, { target: { value: CHAT.id } });
+  expect(saved(calls)).toEqual([]);
+  fireEvent.click(never.getByRole("button", { name: "Add the app that you have chosen" }));
+  expect(await never.findByText("WhatsApp is on the list now.")).toBeTruthy();
+  expect(saved(calls)).toEqual([{ ...CHOICES, hiddenApps: [CHAT] }]);
+  expect(names(list)).toEqual(["Choose an app", "Word"]);
+  expect(list).toHaveProperty("value", "");
+
+  // One that is not open, by its name. Nobody can tell whether it is right.
+  const field = never.getByRole("textbox", { name: "An app that is not open" });
+  const add = never.getByRole("button", { name: "Add the app that you have typed" });
+  expect(add).toHaveProperty("disabled", true);
+  fireEvent.change(field, { target: { value: " My Bank " } });
+  fireEvent.click(add);
+  expect(
+    await never.findByText(/^My Bank is on the list now, but no app with this name is open\./),
+  ).toBeTruthy();
+  const bank = { id: "My Bank", name: "My Bank" };
+  expect(saved(calls).at(-1)).toEqual({ ...CHOICES, hiddenApps: [CHAT, bank] });
+  await vi.waitFor(() => {
+    expect(field).toHaveProperty("value", "");
+  });
+
+  // The same one twice would only be confusing.
+  fireEvent.change(field, { target: { value: "whatsapp" } });
+  fireEvent.click(add);
+  expect(await never.findByText("whatsapp is already on the list.")).toBeTruthy();
+  expect(saved(calls)).toHaveLength(2);
+
+  fireEvent.click(never.getByRole("button", { name: "Remove WhatsApp" }));
+  expect(await never.findByText("WhatsApp is no longer on the list.")).toBeTruthy();
+  expect(saved(calls).at(-1)).toEqual({ ...CHOICES, hiddenApps: [bank] });
+  expect(never.queryByRole("button", { name: "Remove WhatsApp" })).toBeNull();
+  expect(never.getByRole("button", { name: "Remove My Bank" })).toBeTruthy();
+});
+
+test("chooses how sharp the pictures are", async () => {
+  const calls = answer({ app_info: INFO, open_apps: [] });
+  openPage("Privacy");
+  const pictures = await card("Pictures");
+  const size = pictures.getByRole("combobox");
+  expect(size).toHaveProperty("value", "1280");
+  expect(names(size)).toHaveLength(4);
+  expect(pictures.getByText(/cost more tokens/)).toBeTruthy();
+  fireEvent.change(size, { target: { value: "1920" } });
+  await vi.waitFor(() => {
+    expect(size).toHaveProperty("value", "1920");
+  });
+  expect(saved(calls)).toEqual([{ ...CHOICES, pictureSize: 1920 }]);
+});
+
+const COST: Totals = {
+  requests: 3,
+  inputTokens: 12_000,
+  outputTokens: 300,
+  nanodollars: 12_300_000,
+  unpricedRequests: 0,
+};
+const REPLIED: PastTask = {
+  id: 3,
+  at: 1_798_300_000,
+  request: "Reply to Ana",
+  mode: "control",
+  steps: ["Open Mail", "Click the button “Send”"],
+  worked: true,
+  outcome: "The mail to Ana is sent.",
+  cost: COST,
+};
+const PAST: PastTask[] = [
+  REPLIED,
+  { ...REPLIED, id: 2, request: "Pay the bill", mode: "guide", worked: false, outcome: "Stopped." },
+  { ...REPLIED, id: 1, request: "Sort my files", steps: [], worked: null, outcome: "" },
+];
+
+test("shows the tasks of before, with their steps", async () => {
+  answer({ app_info: INFO, history: PAST });
+  openPage("History");
+  await screen.findByText("Reply to Ana");
+  const [replied, paid, sorted] = screen.getAllByRole("listitem");
+  const date = { dateStyle: "medium", timeStyle: "short" } as const;
+  const when = new Date(REPLIED.at * 1000).toLocaleString(undefined, date);
+  expect(replied?.textContent).toContain(`${when} · Control · Cost: $0.0123`);
+  expect(replied?.textContent).toContain("✓ Finished – The mail to Ana is sent.");
+  expect(paid?.textContent).toContain("Guide");
+  expect(paid?.textContent).toContain("Not finished – Stopped.");
+  // Nobody knows how this one would have ended.
+  expect(sorted?.textContent).toContain("Sky-Dev was closed before it ended.");
+  expect(sorted?.textContent).not.toMatch(/finished/i);
+  expect(screen.getAllByRole("button", { name: /^Show steps/ })).toHaveLength(2);
+
+  const toggle = screen.getByRole("button", { name: "Show steps (2) Reply to Ana" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Open Mail")).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  const steps = within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem");
+  expect(steps.map(({ textContent }) => textContent)).toEqual(REPLIED.steps);
+  fireEvent.click(screen.getByRole("button", { name: "Hide steps Reply to Ana" }));
+  expect(screen.queryByText("Open Mail")).toBeNull();
+});
+
+test("says so when there are no tasks, and what is kept", async () => {
+  const calls = answer({ app_info: INFO, history: [], open_pictures: null });
+  openPage("History");
+  expect(await screen.findByText(/There are no tasks yet/)).toBeTruthy();
+  expect(screen.getByText(/only on this computer: what you asked, the steps/)).toBeTruthy();
+  const tasks = screen.getByRole("checkbox", { name: "Keep a history of my tasks" });
+  const pictures = screen.getByRole("checkbox", { name: /^Keep the pictures of each task/ });
+  expect(tasks).toHaveProperty("checked", true);
+  expect(pictures).toHaveProperty("checked", false);
+  expect(screen.getByText(/They show what was on your screen/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open the folder" })).toBeNull();
+
+  // Two at once, and neither takes the other back.
+  fireEvent.click(tasks);
+  fireEvent.click(pictures);
+  fireEvent.click(await screen.findByRole("button", { name: "Open the folder" }));
+  expect(tasks).toHaveProperty("checked", false);
+  expect(saved(calls)).toEqual([
+    { ...CHOICES, keepsHistory: false },
+    { ...CHOICES, keepsHistory: false, keepsPictures: true },
+  ]);
+  await vi.waitFor(() => {
+    expect(named(calls)).toContain("open_pictures");
+  });
+  expect(screen.getByText(/Sky-Dev does not keep a history now/)).toBeTruthy();
+});
+
+test("deletes the history only after asking once more", async () => {
+  let past = PAST;
+  const calls = answer({
+    app_info: INFO,
+    history: () => past,
+    wipe_history: () => {
+      past = [];
+      return null;
+    },
+  });
+  openPage("History");
+  await screen.findByText("Reply to Ana");
+  const question = "Delete all of it? This cannot be undone.";
+  const ask = () => fireEvent.click(screen.getByRole("button", { name: "Delete the history" }));
+  ask();
+  // Whoever presses Enter once too often keeps everything.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByRole("group", { name: question })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.queryByText(question)).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete the history" }));
+  expect(named(calls)).not.toContain("wipe_history");
+
+  ask();
+  expect(named(calls)).not.toContain("wipe_history");
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(await screen.findByText("The history is gone.")).toBeTruthy();
+  expect(named(calls).filter((name) => name === "wipe_history")).toHaveLength(1);
+  expect(screen.queryByText("Reply to Ana")).toBeNull();
+  expect(screen.getByText(/There are no tasks yet/)).toBeTruthy();
+});
+
+test("asks before more is spent than the user wants on a day", async () => {
+  const usage: UsageSummary = { today: COST, tasks: [], pricesFrom: "24 December 2026" };
+  const calls = answer({ app_info: INFO, usage });
+  openPage("Usage");
+  const budget = await card("Daily budget");
+  const box = budget.getByRole("checkbox", { name: "Ask me before I spend more than" });
+  const amount = budget.getByRole("spinbutton", { name: "Dollars a day" });
+  await ready(box);
+  expect(box).toHaveProperty("checked", false);
+  expect(amount).toHaveProperty("disabled", true);
+  expect(budget.getByText(/Requests whose price is not known do not count/)).toBeTruthy();
+
+  // What the field shows is what is saved.
+  expect(amount).toHaveProperty("value", "5.00");
+  fireEvent.click(box);
+  await ready(amount);
+  expect(saved(calls)).toEqual([{ ...CHOICES, budgetCents: 500 }]);
+
+  for (const [typed, cents, shown] of [
+    ["2.5", 250, "2.50"],
+    ["0", 10, "0.10"],
+    ["1.119", 112, "1.12"],
+  ] as const) {
+    fireEvent.change(amount, { target: { value: typed } });
+    fireEvent.blur(amount);
+    await vi.waitFor(() => {
+      expect(amount).toHaveProperty("value", shown);
+    });
+    expect(saved(calls).at(-1)).toEqual({ ...CHOICES, budgetCents: cents });
+  }
+  expect(budget.getByText("Saved.")).toBeTruthy();
+
+  // Without a limit, the amount stays there for another time.
+  fireEvent.click(box);
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("checked", false);
+  });
+  expect(saved(calls).at(-1)).toEqual(CHOICES);
+  expect(amount).toHaveProperty("value", "1.12");
 });

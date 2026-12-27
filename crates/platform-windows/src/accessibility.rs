@@ -8,7 +8,7 @@ use std::{
 
 use sky_platform::{
     Accessibility, Element, ElementIds, Found, Gesture, Hit, PlatformError, Point, Rect, Result,
-    Which, WindowContents, is_password_manager, meant_by_a_click, place_to_click,
+    Which, WindowContents, meant_by_a_click, place_to_click,
 };
 use windows::{
     Win32::{
@@ -244,7 +244,7 @@ impl Reader {
         }
         let process = process::id_of(window);
         let app = open_windows::app(window);
-        if is_password_manager(&app) {
+        if open_windows::is_hidden(window) {
             return Ok(WindowContents::withheld(open_windows::id(window), app));
         }
         // Windows' modern apps, and pages inside other apps, run in a process
@@ -295,7 +295,7 @@ impl Reader {
             return Err(PlatformError::NoWindow);
         }
         let app = open_windows::app(window);
-        if is_password_manager(&app) {
+        if open_windows::is_hidden(window) {
             return Ok(Ok(WindowContents::withheld(open_windows::id(window), app)));
         }
         let automation = self.automation()?;

@@ -10,7 +10,7 @@ use crate::tasks::{EDITOR, expect};
 pub const NAME: &str = "Follow a control while the user works";
 
 /// Windows need a moment to come to the front.
-const SETTLE: Duration = Duration::from_millis(700);
+pub const SETTLE: Duration = Duration::from_millis(700);
 
 /// Expects the editor to be open, and something else as well.
 pub fn check(platform: &Platform) -> Result<(), String> {

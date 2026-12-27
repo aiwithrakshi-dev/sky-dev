@@ -1,6 +1,7 @@
 //! Starts apps, and lists and raises their windows.
 
 use std::{
+    collections::{HashMap, HashSet},
     process::Command,
     sync::Arc,
     thread,
@@ -20,12 +21,12 @@ use objc2_core_foundation::{
 };
 use objc2_core_graphics::{
     CGDisplayBounds, CGMainDisplayID, CGWindowID, CGWindowListCopyWindowInfo, CGWindowListOption,
-    kCGNullWindowID, kCGWindowLayer, kCGWindowOwnerPID,
+    kCGNullWindowID, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSPoint, NSString};
 use sky_platform::{
     Apps, MARKS_TITLE, OVERLAY_TITLE, OpenWindow, PlatformError, Point, Result, WindowId,
-    is_password_manager,
+    is_hidden_by_names, is_password_manager,
 };
 
 use crate::ax::{self, KnownWindows, attribute, text};
@@ -70,7 +71,7 @@ impl Apps for SystemApps {
         apps.retain(|app| {
             app.activationPolicy() == NSApplicationActivationPolicy::Regular
                 && !is_ours(app)
-                && !is_password_manager(&name(app))
+                && !is_hidden(app)
         });
 
         let mut windows: Vec<OpenWindow> = Vec::new();
@@ -134,6 +135,21 @@ impl Apps for SystemApps {
             }
         });
         Ok(())
+    }
+
+    fn open_apps(&self) -> Result<Vec<String>> {
+        let running = NSWorkspace::sharedWorkspace().runningApplications();
+        let mut apps: Vec<_> = running
+            .iter()
+            .filter(|app| {
+                app.activationPolicy() == NSApplicationActivationPolicy::Regular && !is_ours(app)
+            })
+            .map(|app| name(&app))
+            .filter(|app| !app.is_empty() && !is_password_manager(app))
+            .collect();
+        apps.sort_unstable();
+        apps.dedup();
+        Ok(apps)
     }
 
     fn is_on_another_desktop(&self, window: WindowId) -> Result<bool> {
@@ -340,6 +356,62 @@ pub fn name(app: &NSRunningApplication) -> String {
         .or_else(|| app.localizedName())
         .map(|name| name.to_string())
         .unwrap_or_default()
+}
+
+/// Whether an app must not be seen. The user may have written the name that they
+/// see, which depends on their language.
+pub fn is_hidden(app: &NSRunningApplication) -> bool {
+    let shown = app.localizedName().map(|name| name.to_string());
+    is_hidden_by_names(&[&name(app), &shown.unwrap_or_default()])
+}
+
+/// The same for a process.
+pub fn is_hidden_process(process: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(process)
+        .is_some_and(|app| is_hidden(&app))
+}
+
+/// The processes that have a window on the screen.
+pub fn on_screen() -> HashSet<i32> {
+    // SAFETY: a text that is always there.
+    let owner = unsafe { kCGWindowOwnerPID };
+    list(CGWindowListOption::OptionOnScreenOnly, kCGNullWindowID)
+        .map(|windows| {
+            let owners = windows.iter().filter_map(|window| number(&window, owner));
+            owners.collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The windows of ordinary apps from back to front, and whether people work in
+/// them. The others are menus, and what some apps draw over all the others. What
+/// the system itself draws, such as the Dock, is not among them.
+pub fn back_to_front() -> Vec<(CGWindowID, bool)> {
+    let shown = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+    // SAFETY: texts that are always there.
+    let (layer, owner, id) = unsafe { (kCGWindowLayer, kCGWindowOwnerPID, kCGWindowNumber) };
+    // Many windows are of one app.
+    let mut ordinary: HashMap<i32, bool> = HashMap::new();
+    let Some(windows) = list(shown, kCGNullWindowID) else {
+        return Vec::new();
+    };
+    let mut found: Vec<_> = windows
+        .iter()
+        .filter_map(|window| {
+            let process = number(&window, owner)?;
+            let is_ordinary = *ordinary.entry(process).or_insert_with(|| {
+                NSRunningApplication::runningApplicationWithProcessIdentifier(process).is_some_and(
+                    |app| app.activationPolicy() == NSApplicationActivationPolicy::Regular,
+                )
+            });
+            // The desktop is below zero.
+            let layer = number(&window, layer)?;
+            let id = CGWindowID::try_from(number(&window, id)?).ok()?;
+            (is_ordinary && layer >= 0).then_some((id, layer == 0))
+        })
+        .collect();
+    found.reverse();
+    found
 }
 
 /// The same for a process.

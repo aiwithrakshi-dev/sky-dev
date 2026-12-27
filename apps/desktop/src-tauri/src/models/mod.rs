@@ -149,9 +149,17 @@ impl Models {
         Client::new(provider, key, address.as_deref()).map_err(ModelsError::provider(provider))
     }
 
-    pub fn record(&self, task: &str, choice: &Choice, usage: Usage) -> Result<()> {
+    /// `kept` is the number of the task in the history, if it is there.
+    pub fn record(
+        &self,
+        task: &str,
+        kept: Option<i64>,
+        choice: &Choice,
+        usage: Usage,
+    ) -> Result<()> {
         Ok(self.database.add_usage(&UsageRecord {
             task: task.to_owned(),
+            task_id: kept,
             provider: choice.provider.name().to_owned(),
             model: choice.model.id.clone(),
             input_tokens: usage.total_input(),

@@ -13,6 +13,8 @@ use super::{
 use crate::voice;
 
 const TASKS_SHOWN: u32 = 10;
+/// Those that the user keeps no history of, or has deleted from it.
+const OTHER_TASKS: &str = "Tasks that are not in the history";
 
 /// Sent to the page as its message.
 impl Serialize for ModelsError {
@@ -222,9 +224,13 @@ pub async fn check_role(app: AppHandle, role: Role) -> Result<String> {
 #[tauri::command]
 pub async fn usage(app: AppHandle) -> Result<UsageSummary> {
     blocking(&app, |models| {
+        let mut tasks = models.database.usage_by_task(TASKS_SHOWN)?;
+        for task in tasks.iter_mut().filter(|task| task.task.is_empty()) {
+            OTHER_TASKS.clone_into(&mut task.task);
+        }
         Ok(UsageSummary {
             today: models.database.usage_today()?,
-            tasks: models.database.usage_by_task(TASKS_SHOWN)?,
+            tasks,
             prices_from: PRICES_FROM,
         })
     })

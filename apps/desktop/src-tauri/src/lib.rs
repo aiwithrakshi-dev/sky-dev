@@ -4,6 +4,7 @@ mod agent;
 mod bar_place;
 mod commands;
 mod doctor;
+mod history;
 mod logging;
 mod models;
 mod overlay;
@@ -37,6 +38,11 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(preferences::AT_LOGIN)
+                .build(),
+        )
         .manage(platform::System::start())
         .manage(doctor::Turn::default())
         .manage(doctor::TestPageState::default())
@@ -76,6 +82,9 @@ pub fn run() -> tauri::Result<()> {
             doctor::doctor_status,
             doctor::request_permission,
             doctor::controls::test_page_changed,
+            history::history,
+            history::open_pictures,
+            history::wipe_history,
             models::commands::check_role,
             models::commands::list_models,
             models::commands::models_status,
@@ -98,9 +107,13 @@ pub fn run() -> tauri::Result<()> {
             panel::hide_panel,
             preferences::allow_control,
             preferences::allow_microphone,
+            preferences::open_apps,
             preferences::preferences,
+            preferences::save_choices,
             preferences::set_caution,
             preferences::set_mode,
+            preferences::set_starts_at_login,
+            preferences::starts_at_login,
             voice::commands::hold_talk_shortcut,
             voice::commands::listen,
             voice::commands::set_talk_shortcut,
@@ -135,6 +148,7 @@ fn start(app: &mut App) {
     match Models::open(app.handle()) {
         Ok(models) => {
             app.manage(models);
+            preferences::apply(app.handle());
         }
         Err(error) => {
             tracing::error!(%error, "could not open the user's data");
@@ -176,7 +190,10 @@ fn start(app: &mut App) {
             // Before the bar shows, so that it knows how the user wants to
             // talk.
             voice::start(app.handle());
-            panel::show_main(app.handle());
+            // Whoever has just signed in has not asked for anything yet.
+            if !std::env::args().any(|argument| argument == preferences::AT_LOGIN) {
+                panel::show_main(app.handle());
+            }
         }
     }
 }

@@ -10,7 +10,8 @@ use std::{
 
 use serde::Serialize;
 use sky_platform::{
-    Element, Key, MouseButton, OpenWindow, PlatformError, Point, WindowContents, WindowId,
+    Element, HIDDEN, Key, MouseButton, OpenWindow, PlatformError, Point, WindowContents, WindowId,
+    app_in_words,
 };
 use sky_providers::{
     Decider, Input, Planner, ProviderError, Question, Reply, Request, Stop, Timing, ToolCall,
@@ -19,27 +20,26 @@ use sky_providers::{
 use tokio::time::{self, sleep, timeout};
 
 use crate::{
-    Caution, Glance, Observation, Risk, Session, Target, Verdict,
+    Caution, Glance, Observation, Pace, Risk, Session, Target, Verdict,
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
     gate::{
         START_MENUS, asks_for_a_secret, is_any, judge, may_start_things, starts_things, trick_at,
     },
     here::Here,
-    names, prompt, screen,
+    prompt, screen,
     session::now,
 };
 
 /// Room for the model to think as well as answer.
 const REPLY_TOKENS: u32 = 16_000;
+const TOO_MANY_AT_ONCE: &str =
+    "Not done: that was too much for one reply. Look at what the steps before it did first.";
 /// A model that keeps making invalid calls will not get better.
 const MOST_MISTAKES: u32 = 5;
 /// The same step again and again gets nowhere.
 const MOST_REPEATS: u32 = 3;
 const MOST_REPEATS_IN_A_PREVIEW: u32 = 10;
-/// Steps from one reply. More would be a model that does not look where it
-/// is going.
-const MOST_AT_ONCE: usize = 5;
 /// Replies for each step that a task may have. A model that needs more only
 /// costs money.
 const MOST_REPLIES: u32 = 2;
@@ -124,6 +124,12 @@ pub trait Person: Send + Sync {
     /// `perhaps` says that it may be no such thing, only a question about a
     /// password.
     async fn hand_over(&self, request: &str, perhaps: bool) -> HandedBack;
+
+    /// Whether the task may go on spending money. Asked before each request to
+    /// the Planner. Waits as long as the user takes to decide.
+    async fn may_spend(&self) -> bool {
+        true
+    }
 
     fn tell(&self, event: Event);
 }
@@ -273,6 +279,8 @@ pub enum Outcome {
     Stuck,
     /// The user was away for this long in the middle of a guide.
     NobodyThere(Duration),
+    /// The money for today is spent, and the user does not want to spend more.
+    BudgetSpent,
     PlannerFailed(ProviderError),
     ScreenFailed(PlatformError),
 }
@@ -368,6 +376,11 @@ pub struct Settings {
     pub patience: Duration,
     /// When to ask the user first.
     pub caution: Caution,
+    pub pace: Pace,
+    /// What the user always wants, in their own words. May be empty.
+    pub instructions: String,
+    /// Private mode: the only app that can be seen.
+    pub only_app: Option<String>,
 }
 
 pub struct Agent {
@@ -565,6 +578,14 @@ impl Aim {
         }
     }
 
+    /// Whether a step would be in an app that the user keeps to themselves, or in
+    /// a password manager, whose name is no secret. Going from there to another
+    /// one is possible.
+    fn is_out_of_sight(&self, action: &Action) -> bool {
+        (self.app == HIDDEN || self.window == HIDDEN)
+            && !matches!(action, Action::OpenApp(_) | Action::FocusWindow(_))
+    }
+
     fn target(&self) -> Target<'_> {
         Target {
             app: &self.app,
@@ -702,9 +723,16 @@ impl Agent {
 
     async fn work(&self, task: &str, session: &Session) -> Outcome {
         let guides = matches!(self.mode, Mode::Guide);
+        // In a guide the user sets the pace.
+        let pace = if guides {
+            Pace::Normal
+        } else {
+            self.settings.pace
+        };
+        let most_at_once = pace.most_at_once();
         let mut request = Request {
             model: self.settings.planner_model.clone(),
-            system: prompt::system(&self.mode),
+            system: prompt::system(&self.mode, &self.settings),
             turns: Vec::new(),
             tools: tools(guides),
             answer_schema: None,
@@ -761,6 +789,14 @@ impl Agent {
                 return Outcome::TooManySteps(steps);
             }
             replies += 1;
+            let may_spend = tokio::select! {
+                biased;
+                () = session.until_instructed() => continue,
+                may_spend = self.person.may_spend() => may_spend,
+            };
+            if !may_spend {
+                return Outcome::BudgetSpent;
+            }
             self.person.tell(Event::Planning);
             let reply = tokio::select! {
                 biased;
@@ -805,8 +841,8 @@ impl Agent {
             reach.used.clear();
             reach.typed = false;
             for (index, call) in calls.iter().enumerate() {
-                if index == MOST_AT_ONCE {
-                    skip = Some("Not done: at most five tools in one reply.");
+                if index == most_at_once {
+                    skip = Some(TOO_MANY_AT_ONCE);
                 }
                 if let Some(reason) = skip {
                     results.push(result(call, reason.to_owned(), true));
@@ -1404,9 +1440,12 @@ impl Agent {
             Ok(aim) => aim,
             Err(problem) => return Taken::NotDone(Refusal::NoPlace(problem)),
         };
+        if aim.is_out_of_sight(&step.action) {
+            return Taken::NotDone(Refusal::Failed(PlatformError::HiddenApp));
+        }
         let target = aim.target();
         let number = reach.number_of(&step.action);
-        let app = names::of_app(target.app, target.window);
+        let app = app_in_words(target.app, target.window);
         let description = describe(&step.action, &aim, app);
         let mut report = aim.report(number, step, description.clone());
 
@@ -1538,6 +1577,9 @@ impl Agent {
             Ok(aim) => aim,
             Err(problem) => return After::failed(Refusal::NoPlace(problem).for_model()),
         };
+        if aim.is_out_of_sight(&step.action) {
+            return After::failed(PlatformError::HiddenApp.to_string());
+        }
         // Which app it is can be seen: that is where the step is drawn.
         let number = reach.number_of(&step.action);
         let mut report = aim.report(number, step, describe(&step.action, &aim, ""));

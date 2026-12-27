@@ -126,6 +126,10 @@ impl Apps for SystemApps {
         Ok(())
     }
 
+    fn open_apps(&self) -> Result<Vec<String>> {
+        open_windows::apps()
+    }
+
     fn is_on_another_desktop(&self, window: WindowId) -> Result<bool> {
         self.worker.run(FINDING_THE_DESKTOP, move |()| {
             // SAFETY: COM is running on this thread.

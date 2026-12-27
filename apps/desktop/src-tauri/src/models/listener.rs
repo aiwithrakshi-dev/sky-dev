@@ -120,6 +120,7 @@ impl Listener {
         };
         UsageRecord {
             task: task.to_owned(),
+            task_id: None,
             provider: self.name().to_owned(),
             model,
             input_tokens: usage.total_input(),

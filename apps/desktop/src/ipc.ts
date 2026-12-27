@@ -137,7 +137,7 @@ export type Mode = "preview" | "guide" | "background" | "control";
 /** When Sky-Dev asks before a step. */
 export type Caution = "always" | "dangerous" | "never";
 
-export interface Preferences {
+export interface Preferences extends Choices {
   /** The user's one permission: see the screen, send it, use mouse and keyboard. */
   allowed: boolean;
   /** Sky-Dev may listen, and send what is said to the chosen provider. */
@@ -145,6 +145,49 @@ export interface Preferences {
   /** The one used last. */
   mode: Mode;
   caution: Caution;
+}
+
+export type Pace = "careful" | "normal" | "fast";
+
+/** An app as the system knows it, and as people do. */
+export interface KnownApp {
+  id: string;
+  name: string;
+}
+
+/** What the user can set, mirroring preferences.rs. */
+export interface Choices {
+  /** What the user always wants, in their own words. Every task gets it. */
+  instructions: string;
+  pace: Pace;
+  /** A task ends after this many steps, or this many minutes. */
+  mostSteps: number;
+  mostMinutes: number;
+  /** The longer side of the pictures that a model gets, in pixels. */
+  pictureSize: number;
+  /** Sky-Dev never sees these. Password managers are always left out as well. */
+  hiddenApps: KnownApp[];
+  /** Private mode: Sky-Dev sees nothing but this app. */
+  onlyApp: KnownApp | null;
+  keepsHistory: boolean;
+  /** Keeps the pictures of each task on this computer, for finding mistakes. */
+  keepsPictures: boolean;
+  /** For a day. `null` without a limit. */
+  budgetCents: number | null;
+}
+
+/** One finished task, mirroring crates/store. */
+export interface PastTask {
+  id: number;
+  /** When it began, in seconds since 1970. */
+  at: number;
+  request: string;
+  mode: Mode;
+  steps: string[];
+  /** `null` if Sky-Dev was closed in the middle of it. */
+  worked: boolean | null;
+  outcome: string;
+  cost: Totals;
 }
 
 /** Whether Sky-Dev listens, mirroring voice/mod.rs. */
@@ -240,6 +283,11 @@ export interface Question {
    * or a no is an answer.
    */
   theirs: "surely" | "perhaps" | null;
+  /**
+   * Set if the money for today is used up, in words such as "$2.00". The task
+   * waits until the user says whether it goes on.
+   */
+  budget: { limit: string; spent: string } | null;
 }
 
 export interface PanelStatus extends Preferences {
@@ -342,6 +390,19 @@ export const needHelp = () => invoke("need_help");
 export const doItForMe = () => invoke("do_it_for_me");
 /** Takes everything off the screen that Sky-Dev has drawn. */
 export const clearMarks = () => invoke("clear_marks");
+
+/** Resolves to what was saved: a number out of range is moved into it. */
+export const saveChoices = (choices: Choices) => invoke<Choices>("save_choices", { choices });
+/** The apps that have a window open right now, by name. */
+export const getOpenApps = () => invoke<KnownApp[]>("open_apps");
+/** The newest first. */
+export const getHistory = () => invoke<PastTask[]>("history");
+/** Takes every task, and every picture that was kept, off this computer. */
+export const wipeHistory = () => invoke("wipe_history");
+/** Opens the folder with the pictures that were kept. */
+export const openPictures = () => invoke("open_pictures");
+export const startsAtLogin = () => invoke<boolean>("starts_at_login");
+export const setStartsAtLogin = (starts: boolean) => invoke("set_starts_at_login", { starts });
 
 export const startListening = () => invoke("listen");
 /** Also puts away what the bar said about listening. */

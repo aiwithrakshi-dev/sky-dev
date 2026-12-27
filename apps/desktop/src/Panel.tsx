@@ -14,6 +14,7 @@ import {
   startTask,
   tellTask,
   type Caution,
+  type KnownApp,
   type Mode,
   type Task,
   type Voice,
@@ -38,6 +39,8 @@ interface Setup {
   shortcut: string;
   allowed: boolean;
   caution: Caution;
+  /** Private mode: Sky-Dev sees nothing else. */
+  onlyApp: KnownApp | null;
 }
 
 /** Whether the keyboard is in this window. */
@@ -230,6 +233,7 @@ export function Panel() {
             )}
             <div className="mt-3 flex items-center justify-between gap-3 first:mt-0">
               <div className={muted}>
+                {setup.onlyApp && <p>Private mode: Sky-Dev only sees {setup.onlyApp.name}.</p>}
                 <p>Pressing Esc twice stops Sky-Dev, in any app.</p>
                 {(setup.speechHere || setup.speech !== null) && (
                   <p>Hold {setup.shortcut} while you speak to talk to it, in any app.</p>

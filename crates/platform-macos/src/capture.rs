@@ -4,6 +4,7 @@
 //! it after the first picture, which also works on macOS 13.
 
 use std::{
+    collections::HashMap,
     ptr::NonNull,
     sync::{
         Arc,
@@ -19,7 +20,7 @@ use objc2::{
 };
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGError,
-    CGGetActiveDisplayList, CGMainDisplayID, CGPreflightScreenCaptureAccess,
+    CGGetActiveDisplayList, CGMainDisplayID, CGPreflightScreenCaptureAccess, CGWindowID,
 };
 use objc2_core_media::CMSampleBuffer;
 use objc2_core_video::{
@@ -33,8 +34,8 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType, SCWindow,
 };
 use sky_platform::{
-    Capture, Display, Frame, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, PlatformError, Rect, Result,
-    WindowId, is_password_manager,
+    Capture, Display, Frame, Layer, MARKS_TITLE, OVERLAY_TITLE, PANEL_TITLE, Part, PlatformError,
+    Rect, Result, Scene, WindowId, is_hidden_by_names, sees_one_app,
 };
 
 use crate::{
@@ -73,10 +74,28 @@ impl Capture for ScreenCapture {
     }
 
     fn capture(&self, display: &Display) -> Result<Frame> {
+        const TRIES: usize = 3;
         require_permission()?;
-        let content = shareable_content()?;
-        let filter = filter(&content, display)?;
-        frame(first_picture(&filter, display)?, display)
+        for _ in 0..TRIES {
+            let before = apps::on_screen();
+            let content = shareable_content()?;
+            let Some(filter) = filter(&content, display)? else {
+                break;
+            };
+            let mut frame = frame(first_picture(&filter, display)?, display)?;
+            // An app that was started a moment ago could not be left out by name.
+            let after = apps::on_screen();
+            let mut new = after.difference(&before);
+            if !sees_one_app() && new.any(|process| apps::is_hidden_process(*process)) {
+                continue;
+            }
+            // Nothing of a window that was left out is in the picture. Without
+            // this, it would show what is behind, as if nothing were in the way.
+            let scene = Scene::new(display.bounds, Part::Screen, &layers(&content));
+            frame.show_only(&scene.parts, &HashMap::new());
+            return Ok(frame);
+        }
+        black(display)
     }
 
     fn capture_window(&self, window: WindowId) -> Result<Frame> {
@@ -124,6 +143,23 @@ fn frame(picture: Picture, display: &Display) -> Result<Frame> {
     )
 }
 
+fn black(display: &Display) -> Result<Frame> {
+    let (width, height) = pixels(display);
+    let bytes = vec![0; width * height * 4];
+    Frame::from_bgra(
+        display.clone(),
+        width as u32,
+        height as u32,
+        width * 4,
+        &bytes,
+    )
+}
+
+fn pixels(display: &Display) -> (usize, usize) {
+    let size = |points: f64| (points * display.scale).round() as usize;
+    (size(display.bounds.width), size(display.bounds.height))
+}
+
 /// Screen capture and accessibility number windows differently, so the same
 /// window is found by its app and its place.
 fn find(content: &SCShareableContent, known: &KnownWindow) -> Option<(Retained<SCWindow>, Rect)> {
@@ -140,7 +176,7 @@ fn find(content: &SCShareableContent, known: &KnownWindow) -> Option<(Retained<S
             let close = |a: f64, b: f64| (a - b).abs() < 2.0;
             app.is_some_and(|app| {
                 // SAFETY: as above.
-                unsafe { app.processID() == known.process && !keeps_passwords(&app) }
+                unsafe { app.processID() == known.process && !is_hidden(&app) }
             }) && close(frame.origin.x, bounds.x)
                 && close(frame.origin.y, bounds.y)
                 && close(frame.size.width, bounds.width)
@@ -149,19 +185,63 @@ fn find(content: &SCShareableContent, known: &KnownWindow) -> Option<(Retained<S
         .map(|window| (window, bounds))
 }
 
-/// Whether an app shows passwords. The name that macOS gives here depends on the
+/// Whether an app must not be seen. The name that macOS gives here depends on the
 /// user's language, so the one on the disk counts as well.
 ///
 /// # Safety
 ///
 /// `app` has to be an object that macOS gave us.
-unsafe fn keeps_passwords(app: &SCRunningApplication) -> bool {
+unsafe fn is_hidden(app: &SCRunningApplication) -> bool {
     // SAFETY: plain reads.
     let (shown, process) = unsafe { (app.applicationName().to_string(), app.processID()) };
     let on_disk = apps::name_of(process).unwrap_or_default();
-    [shown, on_disk]
-        .iter()
-        .any(|name| is_password_manager(name))
+    is_hidden_by_names(&[shown.as_str(), on_disk.as_str()])
+}
+
+/// The windows of ordinary apps, from back to front.
+fn layers(content: &SCShareableContent) -> Vec<Layer> {
+    // SAFETY: plain reads of objects macOS just gave us.
+    let windows = unsafe { content.windows() };
+    let layer = |(number, is_for_people): (CGWindowID, bool)| {
+        // SAFETY: as above.
+        let (area, app) = unsafe {
+            let window = windows.iter().find(|window| window.windowID() == number)?;
+            (area(&window), window.owningApplication()?)
+        };
+        // SAFETY: macOS gave us this object.
+        let may_be_seen = !unsafe { is_hidden(&app) };
+        // The picture shows what is behind it, and that is how it should be:
+        // often there is nothing in it.
+        if !may_be_seen && !is_for_people {
+            return None;
+        }
+        Some(Layer {
+            window: u64::from(number),
+            area,
+            may_be_seen,
+            is_for_people,
+            is_solid: true,
+            fades_for: Duration::ZERO,
+        })
+    };
+    apps::back_to_front()
+        .into_iter()
+        .filter_map(layer)
+        .collect()
+}
+
+/// # Safety
+///
+/// `window` has to be an object that macOS gave us.
+unsafe fn area(window: &SCWindow) -> Rect {
+    // SAFETY: a plain read.
+    let frame = unsafe { window.frame() };
+    Rect::new(
+        frame.origin.x,
+        frame.origin.y,
+        frame.size.width,
+        frame.size.height,
+    )
 }
 
 fn describe(id: CGDirectDisplayID, number: usize) -> Display {
@@ -204,35 +284,70 @@ fn shareable_content() -> Result<Retained<SCShareableContent>> {
 }
 
 /// The whole display, without Sky-Dev's overlay, panel and the button that
-/// clears the overlay, and without password managers.
-fn filter(content: &SCShareableContent, display: &Display) -> Result<Retained<SCContentFilter>> {
+/// clears the overlay, and without the apps that must not be seen. `None` if
+/// there is nothing that may be seen.
+///
+/// It names apps and not windows, because one of them may open another window
+/// right before the picture is taken, and a message may come in.
+fn filter(
+    content: &SCShareableContent,
+    display: &Display,
+) -> Result<Option<Retained<SCContentFilter>>> {
     let own_id = std::process::id();
     // SAFETY: plain reads of objects macOS just gave us.
     unsafe {
-        let display = content
+        let shown = content
             .displays()
             .iter()
             .find(|candidate| u64::from(candidate.displayID()) == display.id)
             .ok_or(PlatformError::DisplayGone)?;
-        let hidden: Vec<Retained<SCWindow>> = content
-            .windows()
+        let (hidden, seen): (Vec<_>, Vec<_>) = content
+            .applications()
+            .iter()
+            .partition(|app| is_hidden(app));
+        let windows = content.windows();
+        if sees_one_app() {
+            let seen_ids: Vec<_> = seen.iter().map(|app| app.processID()).collect();
+            let is_here = windows.iter().any(|window| {
+                window.isOnScreen()
+                    && area(&window).within(&display.bounds).has_size()
+                    && window
+                        .owningApplication()
+                        .is_some_and(|app| seen_ids.contains(&app.processID()))
+            });
+            // macOS may send no picture at all if there is nothing in it.
+            if !is_here {
+                return Ok(None);
+            }
+            let exceptions: Vec<Retained<SCWindow>> = Vec::new();
+            return Ok(Some(
+                SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
+                    SCContentFilter::alloc(),
+                    &shown,
+                    &NSArray::from_retained_slice(&seen),
+                    &NSArray::from_retained_slice(&exceptions),
+                ),
+            ));
+        }
+        let drawings: Vec<Retained<SCWindow>> = windows
             .iter()
             .filter(|window| {
-                let Some(app) = window.owningApplication() else {
-                    return false;
-                };
-                let ours = u32::try_from(app.processID()) == Ok(own_id)
+                let app = window.owningApplication();
+                app.is_some_and(|app| u32::try_from(app.processID()) == Ok(own_id))
                     && window.title().is_some_and(|title| {
                         [OVERLAY_TITLE, PANEL_TITLE, MARKS_TITLE]
                             .contains(&title.to_string().as_str())
-                    });
-                ours || keeps_passwords(&app)
+                    })
             })
             .collect();
-        Ok(SCContentFilter::initWithDisplay_excludingWindows(
-            SCContentFilter::alloc(),
-            &display,
-            &NSArray::from_retained_slice(&hidden),
+        // An exception is left out if its app is not.
+        Ok(Some(
+            SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
+                SCContentFilter::alloc(),
+                &shown,
+                &NSArray::from_retained_slice(&hidden),
+                &NSArray::from_retained_slice(&drawings),
+            ),
         ))
     }
 }
@@ -256,8 +371,9 @@ fn first_picture(filter: &SCContentFilter, display: &Display) -> Result<Picture>
     // queue alive while it runs.
     let stream = unsafe {
         let settings = SCStreamConfiguration::new();
-        settings.setWidth((display.bounds.width * display.scale).round() as usize);
-        settings.setHeight((display.bounds.height * display.scale).round() as usize);
+        let (width, height) = pixels(display);
+        settings.setWidth(width);
+        settings.setHeight(height);
         settings.setPixelFormat(kCVPixelFormatType_32BGRA);
         settings.setShowsCursor(false);
         let stream = SCStream::initWithFilter_configuration_delegate(

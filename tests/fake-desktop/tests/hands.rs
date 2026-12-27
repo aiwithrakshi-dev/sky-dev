@@ -348,7 +348,7 @@ async fn the_background_never_looks_at_another_window_instead() {
     let platform = test.computer.platform();
     let hands = BackgroundHands::new(test.access.clone());
     let secrets = Secrets::default();
-    let look = || look_at_window(&platform, &hands, &secrets).unwrap();
+    let look = || look_at_window(&platform, &hands, &secrets, 1280).unwrap();
     hands.work_in(WindowId(2));
     let title = |seen: &sky_core::Observation| Some(seen.window.as_ref()?.title.clone());
     assert_eq!(title(&look()).as_deref(), Some("Shopping"));

@@ -19,7 +19,7 @@ use std::{
 
 use sky_core::{
     Access, Action, Agent, BackgroundHands, Caution, ControlHands, HandedOver, Hands, Mode,
-    Outcome, Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
+    Outcome, Pace, Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
 };
 use sky_platform::{PlatformError, Point, UserEvent, UserInput, Watching};
 use sky_providers::{Client, ProviderId};
@@ -28,9 +28,10 @@ use tokio::time::sleep;
 
 use crate::{
     doctor::Turn,
+    history,
     models::{Choice, Models, ModelsError, Role, blocking},
     platform::System,
-    preferences::{ModeName, Preferences},
+    preferences::{Choices, ModeName, Preferences},
     settings_window, voice,
 };
 use aside::KeepsAside;
@@ -40,9 +41,8 @@ use view::{View, Words};
 
 pub use desktop::give_keyboard_back;
 
-const MOST_STEPS: u32 = 40;
-const MOST_TIME: Duration = Duration::from_secs(10 * 60);
 /// In a guide, the user sets the pace.
+const MOST_STEPS_OF_A_GUIDE: u32 = 40;
 const MOST_TIME_TO_GUIDE: Duration = Duration::from_secs(60 * 60);
 /// How long a guide waits for someone who has gone away.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
@@ -511,21 +511,27 @@ async fn start(app: &AppHandle, told: Told, mode: ModeName) -> Result<(), Models
         decider,
         preferences,
     } = blocking(app, prepare).await?;
+    let choices = preferences.choices;
+    let (most_steps, most_time) = if mode == ModeName::Guide {
+        (MOST_STEPS_OF_A_GUIDE, MOST_TIME_TO_GUIDE)
+    } else {
+        let minutes = u64::from(choices.most_minutes);
+        (choices.most_steps, Duration::from_secs(minutes * 60))
+    };
 
     let settings = Settings {
         planner_model: ready.planner.model.id.clone(),
         decider_model: ready.decider.model.id.clone(),
-        most_steps: MOST_STEPS,
-        most_time: if mode == ModeName::Guide {
-            MOST_TIME_TO_GUIDE
-        } else {
-            MOST_TIME
-        },
+        most_steps,
+        most_time,
         time_to_confirm: TIME_TO_CONFIRM,
         patience: PATIENCE,
         caution: preferences.caution,
+        pace: choices.pace,
+        instructions: choices.instructions.clone(),
+        only_app: choices.only_app.as_ref().map(|app| app.name.clone()),
     };
-    let person = PanelPerson::new(app.clone(), shorten(&text), ready, false, spoken);
+    let person = PanelPerson::new(app.clone(), name(&text, &choices), ready, false, spoken);
     let task = Task::new(app, person, mode, false);
     task.used_panel();
     task.session.pointed_at(pointer);
@@ -535,16 +541,24 @@ async fn start(app: &AppHandle, told: Told, mode: ModeName) -> Result<(), Models
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        if let Some(id) = history::begin(&app, &choices, &text, mode).await {
+            task.person.is_kept_as(id);
+        }
         let ending = run(
             &app,
             &task,
             settings,
+            &choices,
             Arc::new(planner),
             Arc::new(decider),
             &text,
         )
         .await;
         view::update(&app, |view| view.end(ending.worked, ending.text.clone()));
+        if let Some(id) = task.person.kept() {
+            let steps = view::read(&app, View::told);
+            history::end(&app, id, steps, ending.worked, ending.text.clone()).await;
+        }
         app.state::<Current>().end();
         voice::task_ended(&app);
         // From here on, Stop finds no task and clears the screen by itself.
@@ -592,6 +606,7 @@ async fn run(
     app: &AppHandle,
     task: &Task,
     settings: Settings,
+    choices: &Choices,
     planner: Arc<sky_providers::Client>,
     decider: Arc<sky_providers::Client>,
     text: &str,
@@ -620,12 +635,13 @@ async fn run(
     marks::begin(app, task.mode);
 
     let provider = task.person.planner();
+    let folder = history::folder_for_pictures(app, choices).await;
     let agent = Agent {
         planner,
         decider,
-        desktop: Arc::new(ScreenDesktop::new(app.clone(), task)),
+        desktop: Arc::new(ScreenDesktop::new(app.clone(), task, choices, folder)),
         person: task.person.clone(),
-        mode: mode(app, task, watching.is_some()),
+        mode: mode(app, task, choices.pace, watching.is_some()),
         settings,
     };
     let outcome = agent.run(text, &task.session).await;
@@ -707,8 +723,13 @@ pub async fn take_spoken(app: &AppHandle, spoken: Spoken) -> Result<(), ModelsEr
         time_to_confirm: TIME_TO_CONFIRM,
         patience: PATIENCE,
         caution: preferences.caution,
+        pace: preferences.choices.pace,
+        // No model plans it.
+        instructions: String::new(),
+        only_app: None,
     };
-    let person = PanelPerson::new(app.clone(), shorten(&said), ready, true, true);
+    let name = name(&said, &preferences.choices);
+    let person = PanelPerson::new(app.clone(), name, ready, true, true);
     let task = Task::new(app, person, mode, true);
     // Whoever says "scroll down" may still be moving the pointer to where it
     // should happen. That is not taking over. A click or a key is.
@@ -793,7 +814,7 @@ async fn take(
         decider,
         desktop: Arc::new(SpokenDesktop::new(app.clone(), acts, by)),
         person: task.person.clone(),
-        mode: mode(app, task, watching.is_some()),
+        mode: mode(app, task, Pace::default(), watching.is_some()),
         settings,
     };
     let taken = agent
@@ -866,7 +887,7 @@ fn explain(taken: Taken, chosen: ModeName) -> (String, bool) {
 
 /// `can_stop` says whether Esc is heard. Without that, nothing here uses the
 /// mouse.
-fn mode(app: &AppHandle, task: &Task, can_stop: bool) -> Mode {
+fn mode(app: &AppHandle, task: &Task, pace: Pace, can_stop: bool) -> Mode {
     // Whatever uses the mouse has to stay clear of our own windows.
     let with_mouse = |hands: Arc<dyn Hands>| -> Arc<dyn Hands> {
         Arc::new(KeepsAside {
@@ -878,14 +899,15 @@ fn mode(app: &AppHandle, task: &Task, can_stop: bool) -> Mode {
         ModeName::Preview => Mode::Preview,
         ModeName::Guide => Mode::Guide,
         ModeName::Control => {
-            let hands = ControlHands::new(Arc::clone(&task.access));
+            let hands = ControlHands::new(Arc::clone(&task.access)).at(pace);
             // Nothing looks at the screen after a step that was said.
             let hands = if task.single { hands.at_once() } else { hands };
             Mode::Control(with_mouse(Arc::new(hands)))
         }
         ModeName::Background => {
             let control = || -> Arc<dyn Hands> {
-                let hands = with_mouse(Arc::new(ControlHands::new(Arc::clone(&task.access))));
+                let hands = ControlHands::new(Arc::clone(&task.access)).at(pace);
+                let hands = with_mouse(Arc::new(hands));
                 Arc::new(HandedOver::new(Arc::clone(&task.background), hands))
             };
             Mode::Background {
@@ -914,6 +936,9 @@ fn describe(outcome: &Outcome, planner: ProviderId) -> (bool, String) {
             "Nothing happened for {} minutes, so Sky-Dev ended the guide. Ask again to go on.",
             time.as_secs() / 60
         ),
+        Outcome::BudgetSpent => {
+            "Stopped, because your budget for today is used up. You can change it in Settings, under Usage.".to_owned()
+        }
         Outcome::PlannerFailed(error) => error.explain(planner),
         Outcome::ScreenFailed(error) => error.to_string(),
     };
@@ -1008,6 +1033,16 @@ async fn paused(app: AppHandle, task: Task) {
     // The user may have started again in this very moment.
     if !task.session.is_paused() {
         view::update(&app, view::View::resume);
+    }
+}
+
+/// How the user sees a task in the list of usage. Whoever keeps no history finds
+/// nothing there that says what it was.
+fn name(text: &str, choices: &Choices) -> String {
+    if choices.keeps_history {
+        shorten(text)
+    } else {
+        String::new()
     }
 }
 

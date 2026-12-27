@@ -11,7 +11,6 @@ use sky_platform::{Frame, Platform, PlatformError, Rect, Result, Which, WindowCo
 use crate::{BackgroundHands, Observation, Shot};
 
 /// The size and quality of the pictures that models get.
-const LONGEST_EDGE: u32 = 1280;
 const QUALITY: u8 = 80;
 
 /// Where fields for passwords and codes were at the last look.
@@ -39,12 +38,18 @@ impl Secrets {
 
 /// Every display, and the controls of the window in front. Blocks for a
 /// moment.
-pub fn look_at_screen(platform: &Platform, secrets: &Secrets) -> Result<Observation> {
+///
+/// `longest_edge` is how large a picture may be, in pixels.
+pub fn look_at_screen(
+    platform: &Platform,
+    secrets: &Secrets,
+    longest_edge: u32,
+) -> Result<Observation> {
     let start = Instant::now();
     // At the same time, because both mostly wait for the system.
     let (pictures, window) = thread::scope(|scope| {
         let window = scope.spawn(|| platform.accessibility.read(Which::BehindOurs));
-        let pictures = pictures(platform);
+        let pictures = pictures(platform, longest_edge);
         let window = window
             .join()
             .unwrap_or_else(|_| Err(PlatformError::system("Reading the window", "it crashed")));
@@ -59,7 +64,7 @@ pub fn look_at_screen(platform: &Platform, secrets: &Secrets) -> Result<Observat
     let secrets = secrets.areas(window.as_ref());
     let shots = (1..)
         .zip(pictures)
-        .map(|(number, picture)| shot(number, picture, &secrets))
+        .map(|(number, picture)| shot(number, picture, &secrets, longest_edge))
         .collect::<Result<_>>()?;
     tracing::info!(
         capture_ms = captured.as_millis() as u64,
@@ -81,7 +86,7 @@ pub fn look_at_screen(platform: &Platform, secrets: &Secrets) -> Result<Observat
 
 /// Every display, already as small as a model gets it, with the time for
 /// taking the pictures and for making them small.
-fn pictures(platform: &Platform) -> Result<(Vec<Frame>, Duration, Duration)> {
+fn pictures(platform: &Platform, longest_edge: u32) -> Result<(Vec<Frame>, Duration, Duration)> {
     let start = Instant::now();
     let mut shrunk = Duration::ZERO;
     let mut pictures = Vec::new();
@@ -89,7 +94,7 @@ fn pictures(platform: &Platform) -> Result<(Vec<Frame>, Duration, Duration)> {
         match platform.capture.capture(&display) {
             Ok(frame) => {
                 let start = Instant::now();
-                pictures.push(frame.downscaled(LONGEST_EDGE));
+                pictures.push(frame.downscaled(longest_edge));
                 shrunk += start.elapsed();
             }
             // It was unplugged a moment ago.
@@ -102,11 +107,11 @@ fn pictures(platform: &Platform) -> Result<(Vec<Frame>, Duration, Duration)> {
 
 /// No model gets to see what is in a field for a password or a code. Dots
 /// would hide it, but some pages show it.
-fn shot(number: u32, mut picture: Frame, secrets: &[Rect]) -> Result<Shot> {
+fn shot(number: u32, mut picture: Frame, secrets: &[Rect], longest_edge: u32) -> Result<Shot> {
     for secret in secrets {
         picture.black_out(*secret);
     }
-    Shot::new(number, &picture, LONGEST_EDGE, QUALITY)
+    Shot::new(number, &picture, longest_edge, QUALITY)
 }
 
 /// What a key press is judged by: the window that gets it, and the control
@@ -161,6 +166,7 @@ pub fn look_at_window(
     platform: &Platform,
     background: &BackgroundHands,
     secrets: &Secrets,
+    longest_edge: u32,
 ) -> Result<Observation> {
     let read = |which| platform.accessibility.read(which);
     let mut contents = match background.window() {
@@ -184,7 +190,7 @@ pub fn look_at_window(
     let shots = platform
         .capture
         .capture_window(contents.window)
-        .and_then(|frame| shot(1, frame.downscaled(LONGEST_EDGE), &secrets))
+        .and_then(|frame| shot(1, frame.downscaled(longest_edge), &secrets, longest_edge))
         .inspect_err(|error| tracing::warn!(%error, "could not see the window"))
         .into_iter()
         .collect();

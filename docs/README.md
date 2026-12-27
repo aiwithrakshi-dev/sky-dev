@@ -4,7 +4,7 @@ A desktop voice-and-screen agent for macOS and Windows, by MyDesignNexus. You
 say or type what you want. Sky-Dev looks at the screen, plans with a model you
 choose and pay for directly, and clicks and types for you.
 
-**Status: Phase 6.** Give Sky-Dev a task, typed or spoken, and it looks at your
+**Status: Phase 7.** Give Sky-Dev a task, typed or spoken, and it looks at your
 screen, plans each step with your own model, and works in one of four modes:
 
 | Mode | What it does |
@@ -64,6 +64,20 @@ line in the tray menu, and something you can say.
 
 Sky-Dev does not notice everything. Scrolling with two fingers on a touchpad, for
 example, is not told to other programs in every app. **I did it** always works.
+
+## Making it yours
+
+All of this is in the settings.
+
+| Page | What you can set |
+|---|---|
+| **General** | Start at login. The pace: one step at a time, normal, or as quick as the apps allow. After how many steps or minutes a task ends. **Your instructions**: what you always want, such as "Write in British English". Your AI provider gets them with every task |
+| **Privacy** | **Private mode**: Sky-Dev sees one app, and everything else is black. Or a list of **apps that are never seen**. How sharp the pictures are: sharper ones cost more |
+| **Usage** | A **budget** for the day. When it is used up, a task waits and asks whether it goes on |
+| **History** | What you asked, the steps, how it ended and what it cost, only on this computer. One button deletes all of it |
+
+A guide has limits of its own: 40 steps and an hour. Requests whose price is not known,
+such as those to your own server, do not count for the budget.
 
 ## Talking to it
 

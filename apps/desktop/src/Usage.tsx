@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
-import { getUsage, type Totals, type UsageSummary } from "./ipc";
+import { Budget } from "./Budget";
+import { cost } from "./cost";
+import { getUsage, type UsageSummary } from "./ipc";
 import { card, muted } from "./ui";
 import { OutcomeText, useAction } from "./useAction";
 
@@ -26,7 +28,8 @@ export function Usage() {
             OpenAI it is an estimate, using their prices from {usage.pricesFrom}. Your provider’s
             bill is what counts.
           </p>
-          <section aria-labelledby="today" className={`${card} mt-6`}>
+          <Budget />
+          <section aria-labelledby="today" className={`${card} mt-3`}>
             <h2 id="today" className="text-sm font-medium">
               Today
             </h2>
@@ -75,10 +78,3 @@ export function Usage() {
 }
 
 const number = (value: number) => value.toLocaleString("en-US");
-
-function cost(totals: Totals) {
-  if (totals.requests > 0 && totals.requests === totals.unpricedRequests) return "Not known";
-  const dollars = totals.nanodollars / 1e9;
-  if (dollars > 0 && dollars < 0.0001) return "Under $0.0001";
-  return `$${dollars.toFixed(dollars === 0 || dollars >= 0.1 ? 2 : 4)}`;
-}
