@@ -508,9 +508,10 @@ function Wait-ForLog($message, $before, $limit = 20) {
   }
 }
 
+# Looking back at a task comes some time after it, so it is only told if it is asked for.
 function Read-Requests([string[]] $kinds) {
   if (-not (Test-Path requests.jsonl)) { return }
-  Read-Lines "$PWD\requests.jsonl" | ConvertFrom-Lines | Where-Object { -not $kinds -or $_.kind -in $kinds }
+  Read-Lines "$PWD\requests.jsonl" | ConvertFrom-Lines | Where-Object { if ($kinds) { $_.kind -in $kinds } else { $_.kind -ne 'learn' } }
 }
 
 # --- Speaking

@@ -13,7 +13,7 @@ use sky_providers::{
     CancellationToken, Input, Planner, Request, Result, Stop, Timing, Tool, Turn, Usage,
 };
 
-use crate::{Language, prompt};
+use crate::{Language, Lesson, prompt};
 
 /// Room for the model to think a little, and to answer in a few sentences.
 const REPLY_TOKENS: u32 = 4000;
@@ -29,6 +29,8 @@ pub struct Manner {
     pub name: String,
     /// What was said in this conversation so far, the latest last.
     pub before: Vec<Exchange>,
+    /// What it has learned earlier and may need now.
+    pub known: Vec<Lesson>,
 }
 
 /// Something that the user has said, and what they were told.

@@ -5,12 +5,22 @@ import { Doctor } from "./Doctor";
 import { General } from "./General";
 import { History } from "./History";
 import { Licences } from "./Licences";
+import { Memory } from "./Memory";
 import { Models } from "./Models";
 import { Privacy } from "./Privacy";
 import { Usage } from "./Usage";
 import { VoicePage } from "./VoicePage";
 
-const PAGES = ["General", "Voice", "Privacy", "Models", "Usage", "History", "Doctor"] as const;
+const PAGES = [
+  "General",
+  "Voice",
+  "Memory",
+  "Privacy",
+  "Models",
+  "Usage",
+  "History",
+  "Doctor",
+] as const;
 type PageName = (typeof PAGES)[number];
 
 export function SettingsWindow() {
@@ -62,6 +72,7 @@ export function SettingsWindow() {
         }}
       />
     ),
+    Memory: <Memory />,
     Privacy: <Privacy />,
     Models: (
       <Models

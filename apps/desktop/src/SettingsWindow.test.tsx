@@ -48,6 +48,7 @@ const CHOICES: Choices = {
   hiddenApps: [],
   onlyApp: null,
   keepsHistory: true,
+  learns: true,
   keepsPictures: false,
   budgetCents: null,
   looksForUpdates: true,
@@ -378,6 +379,7 @@ test("has a page for each part of the settings", () => {
   expect(pages.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
     "General",
     "Voice",
+    "Memory",
     "Privacy",
     "Models",
     "Usage",
@@ -714,6 +716,44 @@ const PAST: PastTask[] = [
   { ...REPLIED, id: 1, request: "Sort my files", steps: [], worked: null, outcome: "" },
   { ...REPLIED, id: 0, request: "What time is it?", mode: "talk", steps: [], outcome: "Ten." },
 ];
+
+test("shows what was learned, and forgets it one by one or all at once", async () => {
+  let known = [
+    { id: 2, at: 1_766_700_000, isWay: true, text: "Bills are in the folder Office." },
+    { id: 1, at: 1_766_600_000, isWay: false, text: "Their sister is called Anu." },
+  ];
+  const calls = answer({
+    app_info: INFO,
+    lessons: () => known,
+    forget_lesson: () => {
+      known = known.slice(1);
+      return null;
+    },
+    forget_everything: () => {
+      known = [];
+      return null;
+    },
+  });
+  openPage("Memory");
+  const [bills, sister] = await screen.findAllByRole("listitem");
+  expect(bills?.textContent).toContain("How it is done");
+  expect(sister?.textContent).toContain("About you");
+  fireEvent.click(screen.getByRole("button", { name: "Forget: Bills are in the folder Office." }));
+  expect(await screen.findByText("Forgotten.")).toBeTruthy();
+  expect(calls).toContainEqual(["forget_lesson", { id: 2 }]);
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Forget everything" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep" }));
+  expect(named(calls)).not.toContain("forget_everything");
+  fireEvent.click(screen.getByRole("button", { name: "Forget" }));
+  expect(await screen.findByText(/^Nothing yet/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Learn from our talks and tasks" }));
+  await vi.waitFor(() => {
+    expect(saved(calls)).toEqual([{ ...CHOICES, learns: false }]);
+  });
+});
 
 test("shows the tasks of before, with their steps", async () => {
   answer({ app_info: INFO, history: PAST });

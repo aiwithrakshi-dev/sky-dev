@@ -1,0 +1,50 @@
+name: Try
+on:
+  push:
+    branches: [try-11]
+permissions:
+  contents: read
+concurrency:
+  group: try
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: try
+      - run: mkdir -p apps/desktop/dist && touch apps/desktop/dist/index.html
+      - run: node .github/scripts/speech-parts.mjs speech-parts x86_64-pc-windows-msvc >> "$GITHUB_ENV"
+      - run: cargo clippy --workspace --all-targets --keep-going --locked
+      - if: always()
+        run: cargo test --workspace --locked --no-fail-fast
+  mac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: never
+      CC_aarch64_apple_darwin: "true"
+      AR_aarch64_apple_darwin: "true"
+      DOCS_RS: "1"
+      WHISPER_DONT_GENERATE_BINDINGS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup target add aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: try
+      - run: mkdir -p apps/desktop/dist && touch apps/desktop/dist/index.html
+      - run: cargo clippy --workspace --all-targets --keep-going --locked --target aarch64-apple-darwin

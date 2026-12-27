@@ -229,6 +229,46 @@ const BESIDE_A_NO: &[&str] = &[
     "ಕಣೇ",
     "ಕಣೋ",
 ];
+/// What somebody may want instead, in one breath with a no: "no, save it".
+const DEEDS: &[&str] = &[
+    "change",
+    "close",
+    "replace",
+    "save",
+    "send",
+    "बंद",
+    "बदल",
+    "बदलो",
+    "भेज",
+    "भेजना",
+    "भेजिए",
+    "भेजो",
+    "सेव",
+    "ಕಳಿಸಿ",
+    "ಕಳಿಸು",
+    "ಕಳುಹಿಸಿ",
+    "ಕಳುಹಿಸು",
+    "ಬದಲಾಯಿಸಿ",
+    "ಬದಲಾಯಿಸು",
+    "ಮುಚ್ಚಿ",
+    "ಮುಚ್ಚು",
+    "ಸೇವ್",
+];
+/// Right before one of them, these say to leave it: "don't send", "मत भेजो". A plain "no" in
+/// English does not.
+const NOT_TO: &[&str] = &[
+    "cannot",
+    "cant",
+    "dont",
+    "never",
+    "not",
+    "wont",
+    "न",
+    "नहीं",
+    "नही",
+    "ना",
+    "मत",
+];
 /// Behind one of these, "ना" makes a wish of it in Hindi: "भेज दो ना" is "do send it".
 /// Elsewhere it is a no.
 const BEFORE_A_WISH: &[&str] = &["करिए", "करो", "कीजिए", "दीजिए", "दो", "भेजिए", "भेजो", "है"];
@@ -404,7 +444,7 @@ pub fn is_refused(text: &str, called: bool) -> bool {
     }
     if called {
         let mut pieces = text.split(BETWEEN_PIECES);
-        return pieces.all(|piece| is_a_no(piece) || says_nothing(piece));
+        return pieces.all(|piece| is_a_no(piece) && !says_what_else(piece) || says_nothing(piece));
     }
     let begins_with_a_no = || {
         let mut said = said.iter().filter(|word| !is_in(BEFORE_A_NO, word));
@@ -438,6 +478,23 @@ fn is_a_no(text: &str) -> bool {
     };
     let said = without_no_problem(text);
     has_a_no(&said) && said.iter().all(is_known)
+}
+
+/// Whether a no also says what to do instead. Speech-to-text does not always put a mark in
+/// between: "don't send it but save it", "no change it to nine".
+fn says_what_else(text: &str) -> bool {
+    let said = without_no_problem(text);
+    let is_left = |at: usize| {
+        let before = at.checked_sub(1).and_then(|before| said.get(before));
+        // "भेजना नहीं है", "ಸೇವ್ ಮಾಡಬೇಡ"
+        let behind = said.get(at + 1).filter(|behind| !behind.is_ascii());
+        before.is_some_and(|before| is_in(NOT_TO, before))
+            || behind.is_some_and(|behind| is_plain_no(behind))
+    };
+    let says_no = |word: &String| is_plain_no(word) || is_in(NOT, word);
+    let mut from_the_no = said.iter().skip_while(|word| !says_no(word));
+    from_the_no.any(|word| word == "but")
+        || (0..said.len()).any(|at| is_in(DEEDS, &said[at]) && !is_left(at))
 }
 
 /// Whether a text beside a no is only "please", "that's okay" or the like. "Save it" says what
@@ -668,6 +725,11 @@ mod tests {
             "No, no, no, no, no!",
             "Don't do that!",
             "Oh no, please don't.",
+            // Beside what they do not want.
+            "Please don't close this.",
+            "भेजना नहीं है।",
+            "सेव मत करो।",
+            "ಸೇವ್ ಮಾಡಬೇಡ.",
             // What the buttons are called.
             "Do not allow.",
             "Do not show it.",
@@ -794,6 +856,16 @@ mod tests {
             "ಇವತ್ತು ಬೇಡ, ನಾಳೆ.",
             "ಬೇಡ, ಬಾಬ್‌ಗೆ ಕಳುಹಿಸು.",
             "ಕಳುಹಿಸಬೇಡ, ಸೇವ್ ಮಾಡು.",
+            // Without a mark in between.
+            "Don't send it but save it.",
+            "Don't close it but save it.",
+            "Not this one but that one.",
+            "No I'd rather save it.",
+            "No I want to change it.",
+            "No change it to nine.",
+            "भेजना नहीं है सेव करना है।",
+            "नहीं मुझे सेव करना है।",
+            "ನನಗೆ ಅದು ಬೇಡ ಸೇವ್ ಮಾಡು.",
         ] {
             assert!(is_refused(text, false), "{text}");
             assert!(!is_refused(text, true), "{text}");

@@ -1300,10 +1300,15 @@ pub(super) fn belongs_to_a_command(word: &Word<'_>) -> bool {
     belongs_to_a_stop(word) || command_in(&word.plain).is_some()
 }
 
-/// Whether a text is nothing but a command that acts by itself, such as "stop", "turn it off"
-/// or "continue".
-pub(super) fn is_a_command(text: &str) -> bool {
-    command_in(text).is_some()
+/// Whether a text is nothing but a "stop", a "turn it off", a "wait" or a "bye".
+pub(super) fn is_an_end(text: &str) -> bool {
+    let ends = [
+        Command::Stop,
+        Command::TurnOff,
+        Command::Pause,
+        Command::Close,
+    ];
+    command_in(text).is_some_and(|command| ends.contains(&command))
 }
 
 /// Reads the text that speech-to-text made of an utterance.

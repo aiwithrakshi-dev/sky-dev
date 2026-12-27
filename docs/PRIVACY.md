@@ -276,6 +276,14 @@ Then the Usage page has only numbers. **Delete the history** takes all of it awa
 overwrites it in the file. What was spent stays, without a name, because the budget needs
 it.
 
+**The memory** holds short sentences that Sky-Dev has learned: about you, if you have said
+them yourself, and about how something is done on this computer. They are in the same file.
+After a task, and after you have told it something, it asks the provider of your Planner model
+once more what is worth keeping. That request has your words, the steps and the answer in it,
+and no picture. What may help goes to the same provider with what you ask later. Passwords,
+codes and card numbers are not kept. You see all of it in Settings, under Memory, can take away
+each sentence, and can turn it off. Then nothing is learned, and nothing of it is sent.
+
 **What you have just talked about** is also in memory, so that Sky-Dev knows what "and
 tomorrow?" means. That is so without a history, too. After ten minutes without a word it is
 not used any more, and it is gone when you quit Sky-Dev.

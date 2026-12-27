@@ -6,6 +6,7 @@ mod doctor;
 mod history;
 mod keyboard;
 mod logging;
+mod memory;
 mod models;
 mod orb;
 mod overlay;
@@ -93,6 +94,9 @@ pub fn run() -> tauri::Result<()> {
             history::history,
             history::open_pictures,
             history::wipe_history,
+            memory::forget_everything,
+            memory::forget_lesson,
+            memory::lessons,
             models::commands::check_role,
             models::commands::list_models,
             models::commands::models_status,

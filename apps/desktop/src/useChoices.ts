@@ -66,6 +66,7 @@ const choicesOf = (preferences: Preferences): Choices => ({
   hiddenApps: preferences.hiddenApps,
   onlyApp: preferences.onlyApp,
   keepsHistory: preferences.keepsHistory,
+  learns: preferences.learns,
   keepsPictures: preferences.keepsPictures,
   budgetCents: preferences.budgetCents,
   looksForUpdates: preferences.looksForUpdates,

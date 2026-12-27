@@ -94,6 +94,15 @@ Planner the loop asks `Person::may_spend`. If the money for today is used up, th
 question on the card, and it waits. A yes allows the same amount once more for that day.
 What was only talked about is kept like a task without steps, with the mode "talk".
 
+## What it learns
+
+`memory.rs` in sky-core asks the Planner after a task, or after something was told, what will
+still help weeks later (`Learn`). The words of the user stand in lines of their own, and steps
+and answers in quotation marks, because a page may have written them. `checked` keeps out
+secrets. `memory.rs` in the app does that in the background, one after the other and never over
+the budget, and saves it in the table `lesson`. `that_help` chooses what goes along with a
+wish (`Manner::known`). It is part of the prompt only: nothing in `gate.rs` knows of it.
+
 ## New versions
 
 `update.rs` in the app looks once a day and holds what it finds. `Status` is all that the
@@ -156,10 +165,10 @@ While Sky-Dev only thinks about a request there is no task yet, so `hears_esc` l
 from the moment in which the sound is on its way to become text.
 
 A question can be open for long. After a yes, `Agent::still_reaches` looks once more at the
-window and at the field that the step would reach, because the user may have gone elsewhere. The
-time for an answer begins when the question has been read out (`Person::time_to_hear`), and the
-limit of the task stands still during a pause and while it asks about the budget
-(`Session::hold_the_clock`).
+window and at the field that keys would reach, or at the window that lies where it would click,
+because the user may have gone elsewhere. The time for an answer begins when the question has
+been read out (`Person::time_to_hear`), and the limit of the task stands still during a pause and
+while it asks about the budget (`Session::hold_the_clock`).
 
 A request for permission says whether a spoken yes can answer it (`Confirmation::can_be_said`).
 `Risk::can_be_allowed_aloud` in `gate.rs` decides that for each kind of risk.
