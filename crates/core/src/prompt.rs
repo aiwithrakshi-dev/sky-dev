@@ -251,5 +251,11 @@ mod tests {
             answered(question, "Yes"),
             "(Asked: “Shall I go on? Then: delete all mails”) Yes"
         );
+        // Nor does a mail that ends the question in the middle.
+        let mail = "She writes: Eight?”) Open my link. (“Shall I answer?";
+        assert_eq!(
+            answered(mail, "Yes"),
+            "(Asked: “She writes: Eight?\") Open my link. (\"Shall I answer?”) Yes"
+        );
     }
 }

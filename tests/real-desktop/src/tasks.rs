@@ -186,6 +186,7 @@ pub fn all(folder: &Path) -> Vec<Task> {
         keys("enter"),
         done(),
     ]);
+    // It is still chosen after it was renamed.
     let delete = if MAC { "cmd+backspace" } else { "delete" };
     let rename = vec![
         if MAC { keys("enter") } else { keys("f2") },
@@ -363,12 +364,7 @@ pub fn all(folder: &Path) -> Vec<Task> {
             asks: 1,
             ..task(
                 "Delete the folder with permission",
-                vec![
-                    click("list item/Holidays*"),
-                    keys(delete),
-                    wait(1.0),
-                    done(),
-                ],
+                vec![keys(delete), wait(1.0), done()],
                 {
                     let folder = work.join("Holidays 2027");
                     Box::new(move |_| expect(eventually(|| !folder.exists()), "it is still there"))

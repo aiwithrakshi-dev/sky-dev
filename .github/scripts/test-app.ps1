@@ -514,6 +514,33 @@ Part 'A question right after its name, and asleep after 30 quiet seconds' {
   Wait-ForNoCard
 }
 
+# "Open the calculator" is work for sure, so nobody has to think about it. This is the whole
+# time in which it can be taken back.
+Part 'Esc twice ends what is still becoming text' {
+  Wake-Agent
+  $notepad = Open-Notepad
+  $made, $heard = (Count-Log 'voice command'), (Count-Log 'turning speech into text')
+  Set-Content said.txt 'Slowly open the calculator' -Encoding utf8
+  foreach ($try in 1..3) {
+    Wait-ForEars
+    Speak 'Open the calculator, please.'
+    $end = (Get-Date).AddSeconds(4)
+    while ((Count-Log 'turning speech into text') -eq $heard -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }
+    if ((Count-Log 'turning speech into text') -gt $heard) { break }
+  }
+  Wait-ForAgent '*is thinking*'
+  Wait-Until 'Notepad has the keyboard' { (Get-Front) -eq $notepad.Window } 5 { "in front is $(Get-Title (Get-Front))" }
+  foreach ($press in 1..2) {
+    Send-Keys '{ESC}'
+    Start-Sleep -Milliseconds 200
+  }
+  Wait-Until 'The connection to the server is closed' { @(Read-Requests)[-1].kind -eq 'hung up' } 10 { @(Read-Requests)[-1].kind }
+  Set-Content said.txt '' -Encoding utf8
+  Wait-ForAgent '*is listening*'
+  if ((Count-Log 'voice command') -ne $made) { throw 'It has followed what was taken back' }
+  Stop-Notepad
+}
+
 Part 'A spoken yes deletes nothing' {
   # Typed, so that it is not read out, and there is time.
   Ask 'Write a note about lunch in one go'

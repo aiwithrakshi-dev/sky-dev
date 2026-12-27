@@ -19,7 +19,7 @@
 // - Whether a step is harmless. It always is.
 // - Speech as text. It does not understand speech. It checks that it was sent sound
 //   the way the app says it sends it, and answers with what the file said.txt says
-//   at that moment. Without that file it heard nothing.
+//   at that moment. Without that file it heard nothing. "Slowly …" gets no reply.
 //
 // It notes every request in requests.jsonl, one in a line, so that a test can tell
 // what has left the app. Both files are in the folder it was started from.
@@ -309,7 +309,9 @@ const server = createServer(async (request, response) => {
   const body = Buffer.concat(chunks);
   try {
     if (request.url.endsWith("/audio/transcriptions")) {
-      reply(200, await transcribe(request.headers["content-type"], body));
+      const heard = await transcribe(request.headers["content-type"], body);
+      if (heard.text.startsWith("Slowly")) keepWaiting(response, heard.text);
+      else reply(200, heard);
     } else {
       await chat(response, body.toString());
     }

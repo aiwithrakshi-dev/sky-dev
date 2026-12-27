@@ -175,12 +175,7 @@ async fn go(app: &AppHandle, turn: u64) -> tauri::Result<()> {
         // There is no display while they sleep.
         return Ok(());
     };
-    // Whoever has to allow something wants to see what it is.
-    let seat = if seat.is_large() {
-        seat.clear_of(&marks::areas(app), card(app), here)
-    } else {
-        seat
-    };
+    let seat = beside_what_is_asked_about(app, seat, here);
     let there = seat.agent(here);
     {
         let mut inner = lock(app);
@@ -287,28 +282,27 @@ fn distance(area: Rect, (x, y): (f64, f64)) -> f64 {
     off(x, area.x, area.width).hypot(off(y, area.y, area.height))
 }
 
-/// How large its card is, or will be in a moment.
-fn card(app: &AppHandle) -> Option<(f64, f64)> {
+/// Whoever has to allow something wants to see what it is. Nothing else that was marked matters
+/// to whoever it talks with: that step is over.
+fn beside_what_is_asked_about(app: &AppHandle, seat: Seat, room: Room) -> Seat {
     let asks = view::read(app, |view| {
         let question = view.question();
         question.is_some_and(|question| question.permission.is_some())
     });
-    if asks {
-        Some(panel::size_to_ask())
+    if asks && seat.is_large() {
+        seat.clear_of(&marks::areas(app), Some(panel::size_to_ask()), room)
     } else {
-        panel::size()
+        seat
     }
 }
 
-/// The card has another height now. In the middle, it may cover what is marked.
+/// The card has another height now, and may cover what it asks about.
 pub fn card_has_changed(app: &AppHandle) {
     let (seat, room) = {
         let inner = lock(app);
         (inner.seat, inner.room.filter(|_| inner.is_shown))
     };
-    let covers =
-        |room| seat.is_large() && seat.clear_of(&marks::areas(app), card(app), room) != seat;
-    if room.is_some_and(covers) {
+    if room.is_some_and(|room| beside_what_is_asked_about(app, seat, room) != seat) {
         settle(app);
     }
 }

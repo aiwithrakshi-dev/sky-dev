@@ -14,8 +14,8 @@ use sky_core::{
     Move, Outcome, Pace, Place, Refusal, Session, Settings, Step, Taken, Talk, Talked,
 };
 use sky_fake_desktop::{
-    Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
-    says, says_and_calls, together,
+    Answers, FakePerson, MailApp, SCREEN, Script, ScriptedDecider, ScriptedPlanner, call, fails,
+    hangs, says, says_and_calls, together,
 };
 use sky_platform::{HIDDEN, PlatformError, Rect, parse_keys};
 use sky_providers::{CancellationToken, Input, ProviderError, Turn};
@@ -1009,12 +1009,15 @@ async fn a_yes_counts_for_the_window_that_the_question_was_about() {
 
 #[tokio::test]
 async fn a_yes_for_one_chat_is_none_for_another_one() {
-    // The line is empty in both, and it is the same window.
-    for (now, is_typed) in [
-        ("Ana | Chat", true),
-        ("(2) Ana | Chat | new messages", true),
-        ("Bob | Chat", false),
-    ] {
+    // The line is empty in both, and it is the same window. It has another title then, or
+    // at least another line.
+    let cases: [(fn(&MailApp), bool); 4] = [
+        (|_| {}, true),
+        (|mail| mail.is_called("(2) Ana | Chat | new messages"), true),
+        (|mail| mail.is_called("Bob | Chat"), false),
+        (|mail| mail.is_loaded_again(), false),
+    ];
+    for (case, (happens, is_typed)) in cases.into_iter().enumerate() {
         let test = Test::new(
             Answers::Yes,
             [
@@ -1026,12 +1029,12 @@ async fn a_yes_for_one_chat_is_none_for_another_one() {
         );
         test.mail.is_called("Ana | Chat");
         let mail = Arc::clone(&test.mail);
-        test.person.when_asked(move || mail.is_called(now));
+        test.person.when_asked(move || happens(&mail));
         test.run().await;
-        assert_eq!(test.person.confirmations().len(), 1, "{now}");
+        assert_eq!(test.person.confirmations().len(), 1, "{case}");
         let mut moves = test.mail.moves().into_iter();
         let typed = moves.any(|step| matches!(step, Move::TypeText(_)));
-        assert_eq!(typed, is_typed, "{now}");
+        assert_eq!(typed, is_typed, "{case}");
     }
 }
 
@@ -1060,20 +1063,35 @@ async fn nothing_is_clicked_in_a_window_that_came_after_the_question() {
 
 #[tokio::test]
 async fn what_was_allowed_may_be_dragged_into_another_window() {
-    let drag = call(
-        "drag",
-        json!({ "from_element_id": "$New message", "to_x": 500, "to_y": 300, "purpose": "x" }),
-    );
-    let test = Test::new(
-        Answers::Yes,
-        [drag, call("done", json!({ "summary": "x" }))],
-    );
-    test.mail
-        .is_beside("Word", Rect::new(640.0, 0.0, 640.0, 720.0));
-    test.run().await;
-    assert_eq!(test.person.confirmations().len(), 1);
-    let moves = test.mail.moves();
-    assert!(matches!(moves[..], [Move::Drag { .. }]), "{moves:?}");
+    const BESIDE: Rect = Rect::new(640.0, 0.0, 640.0, 720.0);
+    let into_another = json!({ "from_element_id": "$New message", "to_x": 500, "to_y": 300 });
+    // Neither of them is a place in a picture.
+    let inside = json!({ "from_element_id": "$New message", "to_element_id": "$Delete all mail" });
+    let nothing: fn(&MailApp) = |_| {};
+    // Something else is there by now, at the end or at the beginning.
+    let comes: fn(&MailApp) = |mail| mail.is_beside("Chat", SCREEN);
+    for (places, happens, is_dragged) in [
+        (&into_another, nothing, true),
+        (&inside, nothing, true),
+        (&into_another, comes, false),
+        (&inside, comes, false),
+    ] {
+        let test = Test::new(
+            Answers::Yes,
+            [
+                call("drag", places.clone()),
+                call("done", json!({ "summary": "x" })),
+            ],
+        );
+        test.mail.is_beside("Word", BESIDE);
+        let mail = Arc::clone(&test.mail);
+        test.person.when_asked(move || happens(&mail));
+        test.run().await;
+        assert_eq!(test.person.confirmations().len(), 1, "{places}");
+        let moves = test.mail.moves();
+        let dragged = matches!(moves[..], [Move::Drag { .. }]);
+        assert_eq!(dragged, is_dragged, "{places}: {moves:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

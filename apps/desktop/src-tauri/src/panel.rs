@@ -34,7 +34,7 @@ const WIDTH: f64 = 480.0;
 const LOWEST: f64 = 40.0;
 const HIGHEST: f64 = 600.0;
 /// So high it is at least when it asks whether something is allowed.
-const WITH_A_QUESTION: f64 = 280.0;
+const WITH_A_QUESTION: f64 = 230.0;
 
 /// How long a system may take to give the card the keyboard that did not ask for
 /// it. Windows was seen not to do that at all.

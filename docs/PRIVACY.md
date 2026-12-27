@@ -100,8 +100,8 @@ shown as dots.
 While a task runs, Sky-Dev also notices that you use the mouse or keyboard, so
 that it can pause or stop. It does not know or record which keys. It only learns whether
 one was Esc, or one of those that lead to another app, such as Alt and Tab together. While it
-thinks about something that you have asked for, or reads the answer out, it only waits for Esc
-like this.
+turns what you have said into text, thinks about it, or reads the answer out, it only waits for
+Esc like this.
 
 ## In a guide
 
