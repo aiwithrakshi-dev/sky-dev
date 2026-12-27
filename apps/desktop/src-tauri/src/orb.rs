@@ -410,7 +410,7 @@ pub async fn click_orb(app: AppHandle) {
 pub async fn open_orb_menu(app: AppHandle, window: WebviewWindow) {
     let ours = keyboard::before_the_click();
     let wants_keyboard = || (panel::times_asked(), settings_window::times_asked());
-    let before = wants_keyboard();
+    let (before, chosen) = (wants_keyboard(), tray::times_chosen());
     // Returns when the menu is closed again.
     let opened = tray::agent_menu(&app).and_then(|menu| window.popup_menu(&menu));
     if let Err(error) = opened {
@@ -418,15 +418,14 @@ pub async fn open_orb_menu(app: AppHandle, window: WebviewWindow) {
     }
     // Windows gives the keyboard to whoever opens a menu. What was chosen may want it.
     sleep(TIME_TO_CHOOSE).await;
-    let ours_in_front = System::run(&app, |platform| platform.apps.ours_in_front()).await;
-    // Whoever has closed the menu with a click elsewhere has said where the keyboard belongs.
-    let has_moved_on = !ours_in_front.unwrap_or(false)
-        || [panel::LABEL, settings_window::LABEL]
-            .into_iter()
-            .any(keyboard::is_in);
-    if wants_keyboard() == before && !has_moved_on {
-        keyboard::goes_back(&app, ours).await;
+    if wants_keyboard() != before {
+        return;
     }
+    // On Windows, a click elsewhere closes the menu, and says where the keyboard belongs.
+    if cfg!(windows) && tray::times_chosen() == chosen && !keyboard::is_with_the_agent(&app).await {
+        return;
+    }
+    keyboard::goes_back(&app, ours).await;
 }
 
 #[cfg(test)]

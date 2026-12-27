@@ -51,13 +51,11 @@ export class OrbPainter {
   }
 
   hear(level: number) {
-    this.motion.hear(level);
-    this.draw();
+    if (this.motion.hear(level)) this.draw();
   }
 
   say(level: number) {
-    this.motion.say(level, performance.now());
-    this.draw();
+    if (this.motion.say(level, performance.now())) this.draw();
   }
 
   /** Whether the window can be seen. A hidden one may go on drawing. */

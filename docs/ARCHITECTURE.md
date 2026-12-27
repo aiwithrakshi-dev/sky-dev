@@ -152,6 +152,13 @@ than Esc, and `TakeoverWatch` decides whether that means stop or pause. A click 
 or the word "pause" holds the session until the user wants to go on, in every mode. So does
 typing into the line while Sky-Dev uses the computer. Whoever moves the mouse to the agent has
 paused the task on the way there, so `agent/takeover.rs` tells that click from one that goes on.
+While Sky-Dev only thinks about a request there is no task yet, so `hears_esc` listens for Esc.
+
+A question can be open for long. After a yes, `Agent::still_reaches` looks once more at the
+window and at the field that the step would reach, because the user may have gone elsewhere. The
+time for an answer begins when the question has been read out (`Person::time_to_hear`), and the
+limit of the task stands still during a pause and while it asks about the budget
+(`Session::hold_the_clock`).
 
 A request for permission says whether a spoken yes can answer it (`Confirmation::can_be_said`).
 `Risk::can_be_allowed_aloud` in `gate.rs` decides that for each kind of risk.
@@ -169,15 +176,20 @@ in it. Neither is in any picture of the screen.
   at the bottom, and the middle. Each seat says where the card goes. `orb::settle` brings the
   agent to where it belongs now: to a corner while a task runs by itself, to the middle while
   it is awake, and otherwise to a corner, or out of sight. That is the right one, unless it
-  has made way for something that is still marked (`Moment`). It can be called at any time.
+  has made way for something that is still marked (`Moment`). It does not come to the middle if
+  the user has to do something in their app, such as signing in, or if it would cover what is
+  marked there (`Seat::clear_of`). It can be called at any time.
   Each call counts a number up, and only the last one moves the window.
+- **Through them.** The clicks of a task go through the agent and its card (`aside.rs`). So
+  whoever asks what lies at a place looks through them as well (`Desktop::what_is_below_ours`).
 - **How it moves.** Rust moves the window, for a third of a second. When it changes its size,
   its upper left corner stays, and the page draws the same picture before and after. So
   nothing jumps. If the system is set to show less motion, the agent is there at once.
 - **What it shows.** `pose.ts` makes one of ten poses out of what the core tells. What matters
-  most comes first: something that is wrong, then a question. `motion.ts` is the arithmetic of
-  the poses and of the way from one to the next, and `drawOrb.ts` paints one moment of it.
-  `OrbPainter.ts` only draws while something changes, and never while nobody can see it.
+  most comes first: a question, then what a task does, then something that is wrong. `motion.ts`
+  is the arithmetic of the poses and of the way from one to the next, and `drawOrb.ts` paints
+  one moment of it. `OrbPainter.ts` only draws while something changes, and never while nobody
+  can see it.
 - **What a click does** is decided in `click_orb`. `WORDS` in `pose.ts` says it beforehand, so
   the two have to agree. A right click opens a menu of the system, from `tray.rs`.
 - **The card** says how high it wants to be (`fit_panel`), and 0 if it has nothing to show.
@@ -400,7 +412,8 @@ copied from the providers' price pages. Check them, and `PRICES_FROM`, with ever
 
 `sky-voice` knows nothing about the app. `Microphone` opens the input device that
 is chosen in the system's sound settings, on a thread of its own, and follows
-that choice when it changes. What the device delivers goes through these parts:
+that choice when it changes. A Mac does not tell about that, so it is asked every two seconds
+while sound arrives. What the device delivers goes through these parts:
 
 - **`Resampler`** makes one channel at 16 kHz of it.
 - **`Canceller`** takes out what Sky-Dev plays itself: see below.
@@ -451,8 +464,9 @@ the device.
   card open for longer (`panel::waits_for_them`). After the same 30 seconds the microphone goes
   back to the name (`rests`), so that nobody is listened to by accident.
 - **Nobody there.** While the computer is locked, the microphone is closed, and the agent with
-  it. While the displays are off, it does not listen for its name either, because an open
-  microphone keeps a computer from going to sleep.
+  it. Nothing is read out then, whatever a task still finds out. While the displays are off, it
+  does not listen for its name either, because an open microphone keeps a computer from going to
+  sleep.
 - **Turns.** Every opening and closing counts a turn up. Whatever arrives from an
   earlier turn is dropped, so a transcript that comes back late does nothing.
 - **In order.** Utterances are turned into text one after the other, so "pause"
@@ -527,6 +541,8 @@ a name sounds, and has sherpa-onnx listen for these sounds, on the processor.
 
 `speak.rs` says things aloud for whoever has asked aloud. A `Line` takes sentence after
 sentence, and takes the place of whatever was being said. It waits until the user has finished.
+Whoever plays something holds `TURN`: a line that is cut short empties the loudspeakers, and
+only after that the next one may use them.
 
 - **With a voice of ElevenLabs**, the sound is played while the rest of it still arrives, and
   the next sentence is fetched meanwhile. If ElevenLabs fails, the voice of the computer says
@@ -547,8 +563,8 @@ sentence, and takes the place of whatever was being said. It waits until the use
   word ends the sentence. With the talk key down, everything counts as well: pressing it makes
   Sky-Dev quiet.
 - **Its own words.** A little of its voice is always left in what the microphone hears. So `Inner`
-  also knows what it is saying: a "stop" or a name that is in there itself is not followed, and
-  its own sentence is not taken for a request.
+  also knows what it is saying: a "stop" or a name that is in there itself is not followed, as
+  often as it is in there, and its own sentence is not taken for a request.
 - **For the ear.** `aloud` in `speaker.rs` leaves out marks and web addresses. Of a long text it
   gives the first 400 letters, up to the end of a sentence.
 

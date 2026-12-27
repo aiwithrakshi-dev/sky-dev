@@ -708,11 +708,16 @@ impl Inner {
 
     /// Whether nothing counts that was heard before the talk key went down. What Sky-Dev
     /// was saying is not what the user says. Nor is what was said to somebody else while
-    /// it slept, or while it worked and had asked nothing.
+    /// it slept, or while it worked and had asked nothing. But whoever presses the key a
+    /// moment too late has only just begun.
     fn begins_anew(&self, now: Instant) -> bool {
         let slept = |open: &Open| open.attention == Attention::Name;
-        let works = self.at_work && self.asked.is_none() && self.called.is_none();
-        self.is_mixed_with_its_own(now) || works || self.open.as_ref().is_some_and(slept)
+        let has_gone_on = |since| now.saturating_duration_since(since) > TAP;
+        let is_for_others = self.at_work
+            && self.asked.is_none()
+            && self.called.is_none()
+            && self.hearing.is_some_and(has_gone_on);
+        is_for_others || self.is_mixed_with_its_own(now) || self.open.as_ref().is_some_and(slept)
     }
 
     /// Somebody said, heard or did something, so it stays awake.
@@ -753,19 +758,28 @@ impl Inner {
         self.view.problem = None;
         if !was_awake {
             self.forget();
-            // Nobody reads the last answer any more.
-            self.last_sign = None;
         }
         self.has_happened();
         was_awake
     }
 
-    /// Nothing of what was said before is shown any more.
+    /// Nothing of what was said before is shown any more, so nobody needs the time to read
+    /// it.
     fn forget(&mut self) {
         self.view.heard = None;
         self.view.said = None;
         self.view.note = None;
         self.view.problem = None;
+        self.last_sign = None;
+    }
+
+    /// Shows what they have said or typed. What was there to read makes room for it.
+    fn shows_request(&mut self, text: &str) {
+        self.view.heard = Some(text.to_owned());
+        self.view.said = None;
+        self.view.note = None;
+        self.last_sign = None;
+        self.has_happened();
     }
 
     /// Gives up listening until the user does something about it.
@@ -1670,11 +1684,7 @@ async fn understand(
         "voice command"
     );
     if !matches!(action, Action::Ignore(Why::Nothing)) {
-        change(app, |inner| {
-            inner.view.heard = Some(transcript.text.trim().to_owned());
-            inner.view.said = None;
-            inner.view.note = None;
-        });
+        change(app, |inner| inner.shows_request(transcript.text.trim()));
     }
     let heard = Words {
         text,
@@ -1851,12 +1861,7 @@ pub fn show_answer(app: &AppHandle, text: &str, goes_on: bool) {
 
 /// Shows what somebody has typed, or answered aloud, like everything else that they say.
 pub fn show_request(app: &AppHandle, text: &str) {
-    change(app, |inner| {
-        inner.has_happened();
-        inner.view.heard = Some(text.to_owned());
-        inner.view.said = None;
-        inner.view.note = None;
-    });
+    change(app, |inner| inner.shows_request(text));
 }
 
 /// Says in writing that something about talking did not work, or how it does.
@@ -2333,14 +2338,22 @@ mod tests {
 
     #[test]
     fn what_was_said_to_others_does_not_count_for_the_talk_key() {
-        let now = at(0);
-        assert!(!awake().begins_anew(now));
+        let now = at(2000);
         let works = || Inner {
             at_work: true,
+            hearing: Some(at(0)),
             ..awake()
         };
         // A task runs, and somebody in the room is talking.
         assert!(works().begins_anew(now));
+        // Without a task, that is for Sky-Dev.
+        let mut talks = works();
+        talks.at_work = false;
+        assert!(!talks.begins_anew(now));
+        // They have only just begun, before they had the key down.
+        let mut begins = works();
+        begins.hearing = Some(at(1800));
+        assert!(!begins.begins_anew(now));
         // It may be the answer, or what they want after its name.
         let mut asked = works();
         asked.asked = Some((1, now));
@@ -2361,10 +2374,12 @@ mod tests {
         inner.awake = false;
         assert!(!inner.opens());
         assert!(inner.is_quiet(Instant::now() + QUIET));
-        // While it stays open, there is still time for it.
+        // While it stays open, there is still time for it, until they ask something else.
         inner.has_shown(3000);
         assert!(inner.opens());
         assert!(!inner.is_quiet(Instant::now() + QUIET));
+        inner.shows_request("What time is it?");
+        assert!(inner.is_quiet(Instant::now() + QUIET));
     }
 
     #[test]

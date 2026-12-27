@@ -235,7 +235,7 @@ export interface Voice {
 
 /** What the agent shows, mirroring orb.rs. */
 export interface OrbStatus {
-  /** The name that it wakes to. Empty if there is none yet. */
+  /** What it is called: "Jarvis" for "Hey Jarvis", and "Sky-Dev" without a name. */
   name: string;
   big: boolean;
   voice: Voice;
@@ -272,8 +272,12 @@ export interface VoiceStatus extends VoiceOptions {
   keysByLabel: boolean;
   /** Why the talk shortcut does not work, if it does not. */
   shortcutProblem: string | null;
-  /** Empty if there is none yet. */
+  /** The name that it wakes to, as it was typed. Empty if there is none yet. */
   name: string;
+  /** What it is called: "Jarvis" for "Hey Jarvis", and "Sky-Dev" without a name. */
+  shortName: string;
+  /** What to say to open it: "Hey Jarvis" for "Jarvis". Empty without a name. */
+  call: string;
   /** Why it cannot hear its name although it should. */
   nameProblem: string | null;
   /** There is a key of ElevenLabs. */
@@ -320,6 +324,8 @@ export interface Task {
    */
   questionWaits: boolean;
   result: { worked: boolean; text: string } | null;
+  /** They have talked about something else since it ended. */
+  isPast: boolean;
   /** There is something on the screen that the user can clear. */
   marks: boolean;
 }
@@ -370,7 +376,7 @@ export interface Question {
 }
 
 export interface PanelStatus extends Preferences {
-  /** The name that it wakes to. Empty if there is none yet. */
+  /** What it is called: "Jarvis" for "Hey Jarvis", and "Sky-Dev" without a name. */
   name: string;
   task: Task;
   /** What to set up first, in words for the user. */

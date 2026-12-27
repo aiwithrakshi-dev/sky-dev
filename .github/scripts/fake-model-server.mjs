@@ -7,7 +7,7 @@
 // - What to do about something that was said. It may call only one tool,
 //   use_computer. What ends with a question mark is a question, and gets a short
 //   answer in two sentences, in pieces, the way models write. Everything else is
-//   work, so it calls that tool.
+//   work, so it calls that tool. "Think forever" gets no reply at all.
 // - The next steps of a task. They are the same every time. A task that contains
 //   "never answer" gets no reply at all, so that stopping it can be tested. One
 //   that contains "take your time" gets slow replies, so that the user can take
@@ -228,6 +228,11 @@ const toCalls = (calls, before) => ({
   })),
 });
 
+/** Says nothing until the app does not want to hear it any more. */
+function keepWaiting(response, said) {
+  response.on("close", () => note("the app hung up", { kind: "hung up", said }));
+}
+
 async function chat(response, text) {
   const { messages, model, tools = [] } = JSON.parse(text);
   const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []));
@@ -243,7 +248,9 @@ async function chat(response, text) {
       `talk for ${model}, "${said}", which is ${works ? "work" : "a question"}, after ${before} others, ${size}`,
       { kind: "talk", said, works, before, pictures },
     );
-    if (works) {
+    if (wish.includes("think forever")) {
+      keepWaiting(response, said);
+    } else if (works) {
       await stream(response, [toCalls([["use_computer", {}]], 0)], "tool_calls");
     } else {
       const answer = wish.includes("capital of india") ? CAPITAL : NO_IDEA;
@@ -276,7 +283,7 @@ async function chat(response, text) {
     pictures,
   });
   if (wish.includes("never answer")) {
-    response.on("close", () => note("the app hung up", { kind: "hung up", said }));
+    keepWaiting(response, said);
     return;
   }
   if (wish.includes("take your time") && steps > 0) await sleep(3000);

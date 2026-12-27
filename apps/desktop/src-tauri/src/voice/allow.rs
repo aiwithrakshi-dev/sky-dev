@@ -399,6 +399,13 @@ fn is_plain_no(word: &str) -> bool {
     is_in(NO, word) || word.contains(NO_IN_KANNADA)
 }
 
+/// Whether a word is a yes, a no or a digit.
+pub(super) fn belongs_to_an_answer(word: &str) -> bool {
+    [YES, OKAY, NOT].iter().any(|list| is_in(list, word))
+        || is_plain_no(word)
+        || digit_named(word).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

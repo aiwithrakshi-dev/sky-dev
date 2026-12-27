@@ -20,7 +20,7 @@ use sky_providers::{
 use tokio::time::{self, sleep, timeout};
 
 use crate::{
-    Caution, Glance, Manner, Observation, Pace, Risk, Session, Target, Verdict,
+    Caution, Exchange, Glance, Manner, Observation, Pace, Risk, Session, Target, Verdict,
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
     gate::{
@@ -762,14 +762,8 @@ impl Agent {
             max_tokens: REPLY_TOKENS,
         };
         let mut reach = self.reach();
-        // What the user wants, including later changes. "Yes, please" says nothing to
-        // somebody who does not know the question.
-        let last = self.settings.manner.before.last();
-        let asked = last.filter(|last| last.answered.trim_end().ends_with('?'));
-        let mut wishes = vec![asked.map_or_else(
-            || task.to_owned(),
-            |last| prompt::answered(last.answered.trim(), task),
-        )];
+        // What the user wants, including later changes.
+        let mut wishes = vec![wish(&self.settings.manner.before, task)];
         let before = prompt::before(&self.settings.manner.before);
         let mut news: Vec<_> = before
             .into_iter()
@@ -1454,7 +1448,9 @@ impl Agent {
         let there = match there {
             Ok(there) => there,
             // Nobody has seen what is there, so nobody may click it.
-            Err(PlatformError::OwnWindow) => return Err(PlatformError::OwnWindow.to_string()),
+            Err(PlatformError::OwnWindow) if matches!(self.mode, Mode::Control(_)) => {
+                return Err(PlatformError::OwnWindow.to_string());
+            }
             Err(_) => {
                 return Ok(Spot {
                     element: listed.element.filter(tells),
@@ -2157,6 +2153,21 @@ fn is_the_same_field(then: &Element, now: &Element) -> bool {
     // Where Sky-Dev has cut it.
     let (then, now) = (then.trim_end_matches('…'), now.trim_end_matches('…'));
     is_same && (then.starts_with(now) || now.starts_with(then))
+}
+
+/// What the user wants, for whoever does not know what was said before. "Yes, please" says
+/// nothing by itself.
+fn wish(before: &[Exchange], task: &str) -> String {
+    let asked = before
+        .last()
+        .filter(|last| last.answered.trim_end().ends_with('?'));
+    asked.map_or_else(
+        || task.to_owned(),
+        |last| {
+            let answer = prompt::answered(last.answered.trim(), task);
+            format!("{}\n{answer}", last.said)
+        },
+    )
 }
 
 /// How many times in a row this step was planned, counting this one.

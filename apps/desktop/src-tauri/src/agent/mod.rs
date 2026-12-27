@@ -50,8 +50,8 @@ const MOST_TIME_TO_GUIDE: Duration = Duration::from_secs(60 * 60);
 /// How long a guide waits for someone who has gone away.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
 const TIME_TO_CONFIRM: Duration = Duration::from_secs(30);
-/// One step that was said, with the question it may come with.
-const MOST_TIME_FOR_A_STEP: Duration = Duration::from_secs(60);
+/// One step that was said, with the question it may come with, which is read out.
+const MOST_TIME_FOR_A_STEP: Duration = Duration::from_secs(90);
 /// A preview goes on by itself once the user has been still for this long.
 /// It changes nothing, so there is nothing to be careful about.
 const STILL: Duration = Duration::from_secs(2);
@@ -1075,7 +1075,10 @@ async fn hears_esc(app: &AppHandle, cancel: &CancellationToken) -> Option<Box<dy
             let mut watch = watch.lock().unwrap_or_else(PoisonError::into_inner);
             if watch.react(event) == Some(Reaction::Stop) {
                 cancel.cancel();
-                hush_soon(&handle);
+                // Also a task that has just begun. Not on the thread that the system waits
+                // for.
+                let app = handle.clone();
+                tauri::async_runtime::spawn(async move { stop(&app) });
             }
         }))
     });

@@ -215,6 +215,8 @@ const RISE_MS = 420;
 const SILENT_MS = 500;
 /** Nobody sees a smaller difference. */
 const LITTLE = 0.004;
+/** With more time between two pictures it has stood still, and must not jump now. */
+const LONGEST_STEP_MS = 40;
 
 /**
  * The agent over time. It is asked for one moment after the other, and says how
@@ -267,15 +269,21 @@ export class Motion {
     this.moveLasts = this.still ? 0 : ms;
   }
 
-  /** How loud the user is. */
+  /** How loud the user is. Returns whether that changes the picture. */
   hear(level: number) {
-    if (this.pose === "listens") this.level = loudness(level);
+    return this.pose === "listens" && this.keep(level);
   }
 
-  /** How loud Sky-Dev is. */
+  /** The same for how loud Sky-Dev is. */
   say(level: number, now: number) {
     this.toldAt = now;
-    if (this.pose === "speaks") this.level = loudness(level);
+    return this.pose === "speaks" && this.keep(level);
+  }
+
+  private keep(level: number) {
+    const before = this.level;
+    this.level = loudness(level);
+    return !this.still && this.level !== before;
   }
 
   private placeAt(now: number): Place {
@@ -287,7 +295,7 @@ export class Motion {
   }
 
   at(now: number): Moment {
-    const ms = Math.max(0, now - this.lastAt);
+    const ms = clamp(now - this.lastAt, 0, LONGEST_STEP_MS);
     this.lastAt = now;
     const shown = Math.max(0, now - this.began);
     const isMadeUp = this.pose === "speaks" && !this.still && now - this.toldAt > SILENT_MS;

@@ -60,8 +60,8 @@ impl Moment {
 
     /// Where the agent should be. `None` if it is not to be seen.
     pub fn seat(self, corner: Seat) -> Option<Seat> {
-        // In the middle it would lie over what they are to use, or have just asked about.
-        let stays_aside = self.works || self.is_up_to_them || self.explains && self.is_awake;
+        // In the middle it would lie over what they are to use.
+        let stays_aside = self.works || self.is_up_to_them;
         if self.is_awake && !stays_aside {
             return Some(Seat::Middle);
         }
@@ -444,7 +444,12 @@ mod tests {
         assert_eq!(waits.seat(Left), Some(Left));
         for (name, [works, explains, is_awake, shows_asleep], corner, seat) in [
             ("works", [true, false, true, true], Left, Some(Left)),
-            ("has explained", [false, true, true, true], Left, Some(Left)),
+            (
+                "has explained",
+                [false, true, true, true],
+                Left,
+                Some(Middle),
+            ),
             // The frame around that control stays for up to two minutes.
             (
                 "falls asleep then",

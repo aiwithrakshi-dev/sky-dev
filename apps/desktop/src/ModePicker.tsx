@@ -17,7 +17,6 @@ export function ModePicker() {
   useEffect(() => {
     const load = () => void run(look);
     load();
-    // The first permission changes it too.
     window.addEventListener("focus", load);
     return () => {
       window.removeEventListener("focus", load);

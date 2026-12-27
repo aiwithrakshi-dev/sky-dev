@@ -4,7 +4,7 @@ import type { Language, Task, Voice } from "./ipc";
 import { isRunning, wordsOf } from "./task";
 
 export interface Caption {
-  kind: "warning" | "heard" | "said" | "failed" | "step" | "note";
+  kind: "warning" | "heard" | "said" | "done" | "failed" | "step" | "note";
   text: string;
 }
 
@@ -37,7 +37,8 @@ export function captionsOf(task: Task, voice: Voice, language: Language): Captio
   };
   const running = isRunning(task);
   const isOwn = !hasSteps(task);
-  const result = task.phase === "ended" ? task.result : null;
+  // What it was about is over then, and what they talk about now has nothing to do with it.
+  const result = task.phase === "ended" && !task.isPast ? task.result : null;
   // What is read out stands in another card already, or in the line below.
   const elsewhere = [
     task.question?.text,
@@ -50,7 +51,7 @@ export function captionsOf(task: Task, voice: Voice, language: Language): Captio
   if (running && isOwn) add("warning", task.warning);
   add("heard", voice.heard);
   if (voice.said !== null && !isElsewhere(voice.said)) add("said", voice.said);
-  if (result && isOwn) add(result.worked ? "said" : "failed", result.text);
+  if (result && isOwn) add(result.worked ? "done" : "failed", result.text);
   if (running && isOwn) add("step", stepOf(task, voice, language));
   add("note", voice.note);
   return captions;

@@ -128,17 +128,20 @@ export function Progress({ task, folded, onTouch, onPutAway, onTryAgain }: Props
           ))}
         </ol>
       )}
-      {task.result && (
-        <div role="status" className="mt-2">
-          <p className={`max-h-40 ${inFull} ${task.result.worked ? "" : bad}`}>
-            {task.result.text}
-          </p>
-          {task.mode === "preview" && (
-            <p className={`mt-1 ${muted}`}>This was a preview. Nothing was changed.</p>
-          )}
-        </div>
-      )}
       {guides && <GuideTurn task={task} />}
+      {/* Always there, so that screen readers say how it ended. */}
+      <div role="status">
+        {task.result && (
+          <div className="mt-2">
+            <p className={`max-h-40 ${inFull} ${task.result.worked ? "" : bad}`}>
+              {task.result.text}
+            </p>
+            {task.mode === "preview" && (
+              <p className={`mt-1 ${muted}`}>This was a preview. Nothing was changed.</p>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

@@ -10,13 +10,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_core::{Exchange, Manner, Talk, Talked};
+use sky_core::{Exchange, Manner, Talk, Talked, is_a_bare_secret};
 use sky_providers::{CancellationToken, ProviderError};
 use tauri::{AppHandle, Manager};
+use tokio::time::sleep;
 
 use super::{
-    Told, after_step, commands::checked_request, hears_esc, is_at_work, name, prepare, start, stop,
-    view,
+    Current, Told, after_step,
+    commands::{NO_REQUEST, checked_request},
+    hears_esc, is_at_work, name, prepare, start, view,
 };
 use crate::{
     history,
@@ -31,6 +33,8 @@ const FORGOTTEN_AFTER: Duration = Duration::from_secs(10 * 60);
 /// Somebody who reads out a code takes a breath in the middle of it, and Sky-Dev may have
 /// answered by then.
 const A_BREATH: Duration = Duration::from_secs(15);
+/// A task that has begun hears Esc by itself after a moment.
+const TO_HEAR_BY_ITSELF: Duration = Duration::from_secs(1);
 const SPENT: &str = "Your budget for today is used up. You can change it in Settings, under Usage.";
 
 /// What was said lately, and what is being answered right now.
@@ -42,6 +46,8 @@ struct Inner {
     /// The latest last.
     before: VecDeque<(Instant, Exchange)>,
     now: Option<Now>,
+    /// The parts of a code that was not taken, and when the last one came.
+    refused: Option<(Instant, String)>,
 }
 
 struct Now {
@@ -85,17 +91,22 @@ impl Inner {
         exchanges.map(|(_, exchange)| exchange.clone()).collect()
     }
 
-    /// What they have said one after the other, with this at the end.
-    fn in_a_row(&self, said: &str, now: Instant) -> String {
-        let lately = self.before.back().filter(|(at, _)| {
-            // What is being answered came after it.
-            self.now.is_none() && now.saturating_duration_since(*at) < A_BREATH
-        });
-        let lately = lately.map(|(_, exchange)| &exchange.said);
-        match self.now.as_ref().map(|now| &now.said).or(lately) {
-            Some(before) => format!("{before} {said}"),
-            None => said.to_owned(),
-        }
+    /// Whether this is the rest of a code: "482", and after a breath "913". Each part by
+    /// itself looks like nothing.
+    fn completes_a_code(&mut self, said: &str, now: Instant) -> bool {
+        let is_fresh = |at: &Instant| now.saturating_duration_since(*at) < A_BREATH;
+        let refused = self.refused.take().filter(|(at, _)| is_fresh(at));
+        let answers = self.now.as_ref().map(|now| now.said.clone());
+        let answered = self.before.back().filter(|(at, _)| is_fresh(at));
+        let earlier = refused
+            .map(|(_, parts)| parts)
+            .or(answers)
+            .or_else(|| answered.map(|(_, exchange)| exchange.said.clone()));
+        let parts = earlier.map(|earlier| format!("{earlier} {said}"));
+        self.refused = parts
+            .filter(|parts| is_a_bare_secret(parts))
+            .map(|parts| (now, parts));
+        self.refused.is_some()
     }
 
     /// What is said now. As long as nothing was answered, it goes on from what came before:
@@ -170,8 +181,11 @@ pub fn manner(app: &AppHandle) -> Manner {
 /// Answers, or starts a task. Returns at once, unless the words themselves are no good.
 pub fn begin(app: &AppHandle, told: Told) -> Result<(), ModelsError> {
     let text = checked_request(&told.text)?;
-    // "482", and after a breath "913": only together do they look like a code.
-    checked_request(&with(app, |inner| inner.in_a_row(&text, Instant::now())))?;
+    if with(app, |inner| inner.completes_a_code(&text, Instant::now())) {
+        // Its first part is not answered either.
+        voice::stop_thinking(app);
+        return Err(ModelsError::Told(NO_REQUEST.to_owned()));
+    }
     let id = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
     let has_begun = HAS_BEGUN.swap(false, Ordering::Relaxed);
     let spoken = told.spoken;
@@ -200,8 +214,10 @@ pub fn begin(app: &AppHandle, told: Told) -> Result<(), ModelsError> {
                 voice::say(&app, &error);
             }
         }
-        // It also ends the answer.
-        if spoken && !is_at_work(&app) {
+        if is_at_work(&app) {
+            sleep(TO_HEAR_BY_ITSELF).await;
+        } else if spoken {
+            // Esc also ends the answer.
             voice::until_quiet(&app).await;
         }
     });
@@ -224,9 +240,11 @@ async fn answer(
             return Ok(());
         }
         start(app, told, mode, goes_on).await?;
-        // They may have pressed Esc in the very moment in which it began.
-        if cancel.is_cancelled() {
-            stop(app);
+        // They may have pressed Esc in the very moment in which it began, or have said more.
+        if cancel.is_cancelled()
+            && let Some(task) = app.state::<Current>().task()
+        {
+            task.session.stop();
         }
         Ok(())
     };
@@ -319,8 +337,6 @@ async fn answer(
 
 #[cfg(test)]
 mod tests {
-    use sky_core::is_a_bare_secret;
-
     use super::*;
 
     fn exchange(said: &str) -> Exchange {
@@ -398,12 +414,17 @@ mod tests {
     fn a_code_in_two_parts_is_one() {
         let mut inner = Inner::default();
         let start = Instant::now();
-        assert_eq!(inner.in_a_row("913", start), "913");
+        assert!(!inner.completes_a_code("482.", start));
         // The first part is still being answered.
         inner.begins("482.".to_owned(), true, 1, false);
-        assert_eq!(inner.in_a_row("913", start), "482. 913");
-        // Or it was a moment ago.
+        assert!(inner.completes_a_code("9", start));
+        // The rest is not taken either, although nothing is left of the first part.
         inner.ends(1);
+        assert!(inner.completes_a_code("13.", start + A_BREATH / 2));
+        assert!(!inner.completes_a_code("Open my mail.", start + A_BREATH / 2));
+        assert!(!inner.completes_a_code("13.", start + A_BREATH / 2));
+
+        // Or it was answered a moment ago.
         inner.remember(
             start,
             Exchange {
@@ -411,8 +432,8 @@ mod tests {
                 answered: "What about it?".to_owned(),
             },
         );
-        assert_eq!(inner.in_a_row("913", start), "482. 913");
-        assert_eq!(inner.in_a_row("913", start + A_BREATH), "913");
-        assert!(is_a_bare_secret(&inner.in_a_row("913", start)));
+        assert!(!inner.completes_a_code("Call that number.", start));
+        assert!(inner.completes_a_code("913.", start));
+        assert!(!inner.completes_a_code("913.", start + A_BREATH * 2));
     }
 }

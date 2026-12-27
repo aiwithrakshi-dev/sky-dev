@@ -68,7 +68,7 @@ function answer(answers: Record<string, unknown>) {
   preferences = {
     allowed: false,
     hears: false,
-    mode: "preview",
+    mode: "control",
     caution: "dangerous",
     ...structuredClone(CHOICES),
   };
@@ -80,6 +80,8 @@ function answer(answers: Record<string, unknown>) {
     keysByLabel: true,
     shortcutProblem: null,
     name: "Hey Jarvis",
+    shortName: "Jarvis",
+    call: "Hey Jarvis",
     nameProblem: null,
     hearsName: false,
     ear: "normal",
@@ -232,20 +234,28 @@ test("lets Sky-Dev listen only once it may work at all", async () => {
   expect(calls).toContainEqual(["allow_microphone", { allowed: true }]);
 });
 
-test("chooses what Sky-Dev does with a task", async () => {
-  const calls = answer({ app_info: INFO, set_mode: null });
+test("chooses what Sky-Dev does with a task, and the permission changes nothing about that", async () => {
+  const calls = answer({ app_info: INFO, set_mode: null, allow_control: null });
   render(<SettingsWindow />);
-  const preview = await screen.findByRole("radio", { name: "Preview" });
-  await vi.waitFor(() => {
-    expect(preview).toHaveProperty("checked", true);
-  });
-  const control = screen.getByRole("radio", { name: "Control" });
-  expect(screen.getByText(/Clicks and types by itself/)).toBeTruthy();
-  fireEvent.click(control);
+  const control = await screen.findByRole("radio", { name: "Control" });
   await vi.waitFor(() => {
     expect(control).toHaveProperty("checked", true);
   });
-  expect(calls).toContainEqual(["set_mode", { mode: "control" }]);
+  expect(screen.getByText(/Clicks and types by itself/)).toBeTruthy();
+  const guide = screen.getByRole("radio", { name: "Guide" });
+  fireEvent.click(guide);
+  await vi.waitFor(() => {
+    expect(guide).toHaveProperty("checked", true);
+  });
+  expect(calls).toContainEqual(["set_mode", { mode: "guide" }]);
+
+  const box = screen.getByRole("checkbox", { name: /see my screen and use my mouse/ });
+  fireEvent.click(box);
+  await vi.waitFor(() => {
+    expect(box).toHaveProperty("checked", true);
+  });
+  expect(guide).toHaveProperty("checked", true);
+  expect(preferences.mode).toBe("guide");
 });
 
 test("another window can open a page, and one that is not there changes nothing", async () => {

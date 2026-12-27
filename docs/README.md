@@ -55,7 +55,8 @@ The settings open by themselves. Do this once:
 
 The agent is a small round picture in the bottom right corner. There it sleeps. When you say
 its name, or click it, it comes to the middle, gets larger and listens. While it works on a
-task it is in the corner again, and it comes back when it has a question or is done.
+task it is in the corner again, and it comes back when it has a question or is done. It stays in
+the corner if you have to sign in yourself, or if it would cover what it has marked for you.
 
 Above it, a card shows what you said, what it answers and what it does right now. The card
 goes away by itself.
@@ -68,7 +69,7 @@ goes away by itself.
 | Make it quiet | Say "stop" or its name, click it, or press the talk shortcut |
 | Pause a task | Say "pause" or click it. In Control it also waits as soon as you use the mouse or keyboard |
 | Go on | Say "continue" or click it |
-| Stop a task | Press Esc twice. Or say "stop", or right-click the agent, then **Stop the task** |
+| Stop it | Press Esc twice. That ends a task, and also what it is thinking about or reading out. Or say "stop", or right-click the agent, then **Stop the task** |
 | Close it | Say "bye", "close" or "go to sleep", or click it. After 30 quiet seconds it closes by itself |
 | Open the settings | Right-click the agent, then **Settings…** |
 
@@ -215,7 +216,8 @@ to be said by themselves:
 ## Allowing a step
 
 Before a dangerous step, Sky-Dev asks. The card shows exactly what it is about to do, and two
-buttons. No answer in 30 seconds means no.
+buttons. No answer in 30 seconds means no. If the question is read out, you get the time for
+that on top.
 
 - **With a click.** That always works.
 - **With your voice**, if the card shows two digits. Say "yes" and these digits: "yes, four
@@ -289,7 +291,9 @@ All of this is in the settings.
 | **History** | What you asked, the steps, how it ended and what it cost, only on this computer. One button deletes all of it |
 
 A guide has limits of its own: 40 steps and an hour. Requests whose price is not known,
-such as those to your own server, do not count for the budget.
+such as those to your own server, do not count for the budget. Nor does a question that you go
+on with before it was answered: your provider may charge something for the first half, but does
+not say how much.
 
 ## Run it
 

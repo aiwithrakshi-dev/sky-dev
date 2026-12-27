@@ -21,7 +21,7 @@ use crate::{
 };
 
 const LONGEST_REQUEST: usize = 4000;
-const NO_REQUEST: &str = "That looks like a password or a code, so Sky-Dev does not take it. If it is something else, say what to do with it.";
+pub(super) const NO_REQUEST: &str = "That looks like a password or a code, so Sky-Dev does not take it. If it is something else, say what to do with it.";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

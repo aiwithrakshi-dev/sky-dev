@@ -31,6 +31,7 @@ const IDLE: Task = {
   question: null,
   questionWaits: false,
   result: null,
+  isPast: false,
   marks: false,
 };
 const WORKING: Task = { ...IDLE, phase: "working", request: "Reply to Ana", activity: "Planning…" };
@@ -68,7 +69,7 @@ const CHOICES: Choices = {
 function core(status: Partial<PanelStatus> = {}, commands: Record<string, () => unknown> = {}) {
   const calls: [string, unknown][] = [];
   const answer: PanelStatus = {
-    name: "Hey Jarvis",
+    name: "Jarvis",
     task: IDLE,
     missing: null,
     receivers: ["Anthropic"],
@@ -129,6 +130,9 @@ const enter = async () => {
 };
 const escape = () => fireEvent.keyDown(document.body, { key: "Escape" });
 const captions = () => screen.queryByRole("region", { name: "Captions" });
+/** The card with a question. */
+const asks = (question: string) => screen.queryByRole("region", { name: question });
+const langOf = (text: string) => screen.getByText(text).closest("[lang]")?.getAttribute("lang");
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 afterEach(async () => {
@@ -215,11 +219,10 @@ test("asks for nothing while it sleeps", async () => {
 
 test("asks for permission once, and then starts what was typed", async () => {
   const { answer, calls, called } = core(
-    { allowed: false, mode: "preview", receivers: ["Anthropic", "OpenAI"] },
+    { allowed: false, receivers: ["Anthropic", "OpenAI"] },
     {
       agree: () => {
         answer.allowed = true;
-        answer.mode = "control";
       },
     },
   );
@@ -248,15 +251,41 @@ test("asks for permission once, and then starts what was typed", async () => {
 test("says who gets the text of what it says aloud", async () => {
   const { answer } = core({ allowed: false });
   render(<Panel />);
-  expect(await screen.findByText("Hear you")).toBeTruthy();
+  expect(await screen.findByText(/^Hear you/)).toBeTruthy();
   expect(screen.queryByText(/says aloud/)).toBeNull();
   cleanup();
   answer.voiceBy = "ElevenLabs";
   render(<Panel />);
   expect(await screen.findByText("Speak with a voice of ElevenLabs")).toBeTruthy();
   expect(
-    screen.getByText(/^ElevenLabs gets the text of everything that it says aloud\./),
+    screen.getByText("ElevenLabs gets the text of everything that it says aloud."),
   ).toBeTruthy();
+});
+
+test("who gets what can be read before Allow is pressed, without opening anything", async () => {
+  core({ allowed: false, receivers: ["Anthropic", "OpenRouter"], voiceBy: "ElevenLabs" });
+  render(<Panel />);
+  await screen.findByRole("button", { name: "Allow" });
+  for (const text of [
+    "Send what it sees to Anthropic and OpenRouter",
+    "Pictures of your screen, and what you ask. Nothing goes to us.",
+    /What you say goes to OpenAI/,
+    /^ElevenLabs gets the text/,
+    /It never types passwords, and pressing Esc twice stops it\./,
+  ]) {
+    expect(screen.getByText(text).closest("details"), String(text)).toBeNull();
+  }
+  // The rest is one click away, such as which of them gets no pictures.
+  const more = screen.getByText("What exactly is sent?").closest("details");
+  expect(more?.textContent).toContain("The provider of your Decider model gets no pictures.");
+  expect(more?.textContent).toContain("it also listens for that name all the time");
+
+  // With only one provider there is nobody to tell apart.
+  cleanup();
+  core({ allowed: false });
+  render(<Panel />);
+  await screen.findByRole("button", { name: "Allow" });
+  expect(screen.queryByText(/gets no pictures/)).toBeNull();
 });
 
 test("whoever does not allow it closes the agent", async () => {
@@ -289,6 +318,30 @@ test("the line to type in comes when it is asked for, and has the keyboard", asy
   await enter();
   expect(calls).toContainEqual(["tell_task", { text: "Shorter" }]);
   expect(line()).toBeNull();
+});
+
+test("whoever is typing when a task begins keeps the line, and the task waits", async () => {
+  const { calls, called } = core();
+  render(<Panel />);
+  await ready();
+  await askForLine();
+  type("What should Sky-Dev do?", "Remind Ana of dinner");
+  await enter();
+  // They go on while Sky-Dev still thinks about that.
+  type("What should Sky-Dev do?", "Tell her that ei");
+  await show(WORKING);
+  const field = screen.getByLabelText("Change the task");
+  expect(field).toHaveProperty("value", "Tell her that ei");
+  expect(document.activeElement).toBe(field);
+  // Otherwise the rest would be typed into the app behind the card.
+  expect(called("leave_line")).toBe(false);
+  expect(called("pause_task")).toBe(false);
+  type("Change the task", "Tell her that eight is fine");
+  expect(called("pause_task")).toBe(true);
+  await enter();
+  expect(calls).toContainEqual(["tell_task", { text: "Tell her that eight is fine" }]);
+  expect(line()).toBeNull();
+  expect(called("leave_line")).toBe(true);
 });
 
 test("a conversation can be typed line after line", async () => {
@@ -495,10 +548,10 @@ test("shows what the user said and what Sky-Dev says, until there was time to re
   await hear({ heard, thinking: true, state: "understanding" });
   // As long as it thinks, the question stays.
   await pass(60_000);
-  expect(screen.getByText(heard).getAttribute("lang")).toBe("kn");
+  expect(langOf(heard)).toBe("kn");
   await hear({ heard, said, speaking: true });
   await pass(60_000);
-  expect(screen.getByText(said).getAttribute("lang")).toBe("kn");
+  expect(langOf(said)).toBe("kn");
   expect(captions()?.closest("[role=status]")).toBeTruthy();
 
   // It has stopped speaking: 4 seconds, and 60 ms for each letter.
@@ -513,6 +566,76 @@ test("shows what the user said and what Sky-Dev says, until there was time to re
   await hear({ state: "hearing" });
   await hear({ said });
   expect(screen.getByText(said)).toBeTruthy();
+});
+
+/**
+ * What a screen reader says of its own accord: an alert as soon as it is there, and what
+ * is new in a live region that was there before, or all of that if it counts as one piece.
+ */
+function screenReader() {
+  const said: string[] = [];
+  const watch = new MutationObserver((changes) => {
+    const news = new Set<Node>();
+    for (const { type, target, addedNodes } of changes) {
+      for (const node of type === "childList" ? addedNodes : [target]) {
+        if (node instanceof Element)
+          for (const alert of node.querySelectorAll("[role=alert]")) news.add(alert);
+        const region = node.parentElement?.closest("[role=alert], [role=status]");
+        if (region) news.add(region.getAttribute("aria-atomic") === "false" ? node : region);
+      }
+    }
+    for (const { textContent } of news) if (textContent) said.push(textContent.trim());
+  });
+  watch.observe(document.body, { childList: true, characterData: true, subtree: true });
+  return said;
+}
+
+test("a screen reader says each change, once", async () => {
+  core();
+  render(<Panel />);
+  await ready();
+  const said = screenReader();
+  const heard = "Tell me about Mysuru";
+  await hear({ heard, thinking: true });
+  await hear({ heard, said: "It is a city." });
+  await hear({ heard, said: "It is a city. It lies in Karnataka." });
+  await hear({ heard, said: "It is a city. It lies in Karnataka. Many people visit it." });
+  expect(said.splice(0)).toEqual([
+    `You: ${heard}`,
+    "It is a city.",
+    "It lies in Karnataka.",
+    "Many people visit it.",
+  ]);
+
+  await hear({ heard: "Write to Ana" });
+  await show(WORKING);
+  await show({ ...WORKING, steps: [OPEN_MAIL] });
+  expect(said.splice(0)).toEqual(["You: Write to Ana", "Planning…", "Open Mail"]);
+  // It comes up without the keyboard, so nobody would find it otherwise.
+  const which = { id: 1, text: "Which Ana?", permission: null, theirs: null, budget: null };
+  await show({ ...WORKING, question: which });
+  expect(said.splice(0)).toEqual(["Which Ana?Say your answer, or type it below."]);
+
+  vi.useFakeTimers();
+  const permission = { reason: "it may cost money", seconds: 30, onlyShows: false, number: "4 7" };
+  const buy = { id: 2, text: "Click “Buy now”", permission, theirs: null, budget: null };
+  await show({ ...WORKING, question: buy });
+  // Neither the seconds that go by nor the number, which is only for whoever sees it.
+  await pass(5000);
+  expect(screen.getByText("No answer in 25 seconds means no.")).toBeTruthy();
+  expect(said).toEqual(["Click “Buy now”Allow this? Sky-Dev asks because it may cost money."]);
+});
+
+test("a screen reader says the steps of a guide and how it ended", async () => {
+  core({ mode: "guide" });
+  render(<Panel />);
+  await ready();
+  await show({ ...GUIDING, phase: "working", steps: [], activity: "Planning…" });
+  const said = screenReader();
+  await show(GUIDING);
+  expect(said.splice(0)).toContain("Schicke die Nachricht ab. Click the button “Send”");
+  await show({ ...GUIDING, phase: "ended", result: { worked: true, text: "It is sent." } });
+  expect(said).toEqual(["It is sent."]);
 });
 
 test("nobody waits longer than 30 seconds for a long answer to go away", async () => {
@@ -635,6 +758,32 @@ test("says how a task has ended, once, and can try again", async () => {
   });
   await show({ ...ended, result: { worked: true, text: "The reply is sent." } });
   expect(screen.getByText("The reply is sent.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("what a task has left goes when they talk about something else", async () => {
+  core();
+  render(<Panel />);
+  await ready();
+  const ended: Task = { ...IDLE, phase: "ended", request: "Work out 12 times 34" };
+  const right: Task = { ...ended, result: { worked: true, text: "408" } };
+  await show(right);
+  expect(screen.getByText("408")).toBeTruthy();
+  // The core tells that before it answers. The answer may well have the same words in it.
+  await show({ ...right, isPast: true });
+  const heard = "And what is 408 plus 1?";
+  await hear({ heard, thinking: true });
+  expect(captions()?.textContent).toBe(`You: ${heard}`);
+  await hear({ heard, said: "408 plus 1 is 409." });
+  expect(captions()?.textContent).toBe(`You: ${heard}408 plus 1 is 409.`);
+
+  // Nor does it look as if the new question had failed.
+  const failed: Task = { ...ended, result: { worked: false, text: "The model got stuck." } };
+  await show(failed);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  await show({ ...failed, isPast: true });
+  await hear({ heard: "How are you?", said: "Fine, thank you." });
+  expect(captions()?.textContent).toBe("You: How are you?Fine, thank you.");
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
@@ -764,6 +913,41 @@ test("says why it cannot listen, and offers what helps", async () => {
   expect(screen.queryByText(text)).toBeNull();
 });
 
+test("“Not now” holds until it has listened again, or was closed", async () => {
+  core();
+  render(<Panel />);
+  await ready();
+  const problem = { text: "Sky-Dev found no microphone.", help: "retry" } as const;
+  const card = () => screen.queryByText(problem.text);
+  /** Each try begins without a problem, and ends with the same one. */
+  const tryInVain = async () => {
+    await hear({ state: "starting" });
+    await hear({ state: "off", problem });
+  };
+  await tryInVain();
+  expect(card()).toBeTruthy();
+  press("Not now");
+  expect(card()).toBeNull();
+  // It tries by itself when a task begins, and again when that has a question.
+  const question = { id: 6, text: "Which Ana?", permission: null, theirs: null, budget: null };
+  for (const task of [WORKING, { ...WORKING, question }, IDLE]) {
+    await show(task);
+    await tryInVain();
+    expect(card()).toBeNull();
+  }
+  // Something else that is wrong is news.
+  await hear({ state: "off", problem: { text: "The system keeps it.", help: "microphone" } });
+  expect(screen.getByText("The system keeps it.")).toBeTruthy();
+
+  await hear({});
+  await tryInVain();
+  expect(card()).toBeTruthy();
+  press("Not now");
+  await hear({ awake: false, state: "off" });
+  await tryInVain();
+  expect(card()).toBeTruthy();
+});
+
 test("asks once before it listens, if it was allowed before it could hear", async () => {
   const { calls } = core({ hears: false });
   const names = () => calls.map(([name]) => name);
@@ -793,12 +977,12 @@ test("says that the sound stays here when this computer turns speech into text",
 });
 
 test("without the first permission, the card for that one asks about listening too", async () => {
-  core({ allowed: false, hears: false, mode: "preview" });
+  core({ allowed: false, hears: false });
   render(<Panel />);
   await ready();
   await hear({ problem: { text: "Sky-Dev may not listen yet. Allow it first.", help: "agree" } });
   expect(screen.queryByText("Let Sky-Dev listen?")).toBeNull();
-  expect(screen.getByText("Hear you")).toBeTruthy();
+  expect(screen.getByText(/^Hear you/)).toBeTruthy();
   expect(screen.getAllByRole("button", { name: /^Allow/ })).toHaveLength(1);
 });
 
@@ -920,17 +1104,15 @@ test("asks about a single step that was said, while no task runs", async () => {
     ...IDLE,
     question: { id: 9, text: "Press alt+f4 in Notepad", permission, theirs: null, budget: null },
   });
-  const card = screen.getByRole("alertdialog").textContent;
-  expect(card).toContain("Press alt+f4 in Notepad");
   // A voice allows it as well, together with what only the card shows.
-  expect(card).toContain("say yes and 4 7");
+  expect(asks("Press alt+f4 in Notepad")?.textContent).toContain("say yes and 4 7");
   // There is nothing to type.
   expect(line()).toBeNull();
   press("Allow once");
   expect(calls).toContainEqual(["answer", { id: 9, button: "yes" }]);
 
   await show(IDLE);
-  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(asks("Press alt+f4 in Notepad")).toBeNull();
   await hear({
     heard: "close the window",
     note: "Done: Press alt+f4 in Notepad.",
@@ -949,9 +1131,10 @@ test("asks for permission with a time limit, and nothing is allowed by accident"
     ...WORKING,
     question: { id: 8, text: "Click “Buy now”", permission, theirs: null, budget: null },
   });
-  expect(screen.getByRole("alertdialog").textContent).toContain("because this may cost money");
+  const card = asks("Click “Buy now”")?.textContent;
+  expect(card).toContain("because this may cost money");
   // Nobody can do that with their voice.
-  expect(screen.getByRole("alertdialog").textContent).not.toContain("your voice");
+  expect(card).not.toContain("your voice");
   // The card must not take the keyboard: Enter would then answer it.
   expect(document.activeElement?.tagName).not.toBe("BUTTON");
   await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -983,7 +1166,7 @@ test("asks whether a task goes on when the money for today is used up", async ()
   const text = "Your budget for today is used up. Go on?";
   const budget = { limit: "$2.00", spent: "$2.03" };
   await show({ ...WORKING, question: { id: 11, text, permission: null, theirs: null, budget } });
-  const card = within(screen.getByRole("alertdialog", { name: text }));
+  const card = within(screen.getByRole("region", { name: text }));
   expect(
     card.getByText("Today you have spent $2.03 of $2.00. The task waits for you."),
   ).toBeTruthy();
@@ -1183,7 +1366,7 @@ test("the card is one line while the user works in their app", async () => {
     ...GUIDING,
     question: { id: 3, text: "Open Terminal", permission, theirs: null, budget: null },
   });
-  expect(screen.getByRole("alertdialog").textContent).toContain("trying to trick you");
+  expect(asks("The next step is: Open Terminal")?.textContent).toContain("trying to trick you");
   expect(screen.getByRole("button", { name: "Show me" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Do not show it" })).toBeTruthy();
 

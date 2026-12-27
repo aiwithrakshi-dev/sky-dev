@@ -1184,6 +1184,17 @@ fn belongs_to_a_stop(word: &Word<'_>) -> bool {
     is_one(STOPS) || is_one(CRIES) || is_one(AROUND_A_STOP) || is_filler(&word.plain)
 }
 
+/// Whether a word is a command by itself, or is said beside one.
+pub(super) fn belongs_to_a_command(word: &Word<'_>) -> bool {
+    belongs_to_a_stop(word) || command_in(&word.plain).is_some()
+}
+
+/// Whether a text is nothing but a "stop", a "wait" or a "bye".
+pub(super) fn is_an_end(text: &str) -> bool {
+    let ends = [Command::Stop, Command::Pause, Command::Close];
+    command_in(text).is_some_and(|command| ends.contains(&command))
+}
+
 /// Reads the text that speech-to-text made of an utterance.
 pub fn understand(text: &str, now: &Now) -> Said {
     let all = words(text);

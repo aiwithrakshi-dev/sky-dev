@@ -18,6 +18,8 @@ function answer(answers: Record<string, unknown>) {
     keysByLabel: true,
     shortcutProblem: null,
     name: "",
+    shortName: "Sky-Dev",
+    call: "",
     nameProblem: null,
     hearsName: false,
     ear: "normal",
@@ -103,11 +105,11 @@ test("speaks one language, and says who turns speech into text in it", async () 
 test("gets a name, opens by it, and tries it out", async () => {
   let heard: (message: string) => void = () => undefined;
   const calls = answer({
+    // The first name also turns on that it opens by it.
     save_name: ({ name }: { name: string }) => {
-      voice.name = name;
+      Object.assign(voice, { name, shortName: "Jarvis", call: name, hearsName: true });
       return "Saved.";
     },
-    set_voice_options: null,
     try_name: () =>
       new Promise((resolve) => {
         heard = resolve;
@@ -129,14 +131,7 @@ test("gets a name, opens by it, and tries it out", async () => {
   expect(await part.findByText("Saved.")).toBeTruthy();
   expect(calls).toContainEqual(["save_name", { name: "Hey Jarvis" }]);
   expect(field).toHaveProperty("value", "Hey Jarvis");
-  expect(
-    part.getByText(/Say “Hey Jarvis” to open it.*Say “Bye Jarvis” to close it\./),
-  ).toBeTruthy();
-
-  fireEvent.click(listens);
-  await vi.waitFor(() => {
-    expect(listens).toHaveProperty("checked", true);
-  });
+  expect(listens).toHaveProperty("checked", true);
 
   fireEvent.click(part.getByRole("button", { name: "Try the name" }));
   expect(await part.findByText("Say “Hey Jarvis” now.")).toBeTruthy();
@@ -145,12 +140,41 @@ test("gets a name, opens by it, and tries it out", async () => {
   expect(part.queryByText("Say “Hey Jarvis” now.")).toBeNull();
 });
 
-test("says how to call a name that was typed without a greeting", async () => {
+test.each([
+  [
+    { name: "Hey Jarvis", shortName: "Jarvis", call: "Hey Jarvis" },
+    "Say “Hey Jarvis” to open it, in any app. Say “Bye Jarvis” to close it.",
+  ],
+  [
+    { name: "Nexus", shortName: "Nexus", call: "Hey Nexus" },
+    "Say “Hey Nexus” to open it, in any app. Say “Bye Nexus” to close it. “Nexus” by itself works too, but not as surely.",
+  ],
+  // Only the core knows all greetings.
+  [
+    { name: "Yo Jarvis", shortName: "Jarvis", call: "Yo Jarvis" },
+    "Say “Yo Jarvis” to open it, in any app. Say “Bye Jarvis” to close it.",
+  ],
+])("says how to call $name", async (names, words) => {
   answer({});
-  voice.name = "Nexus";
+  Object.assign(voice, names, { hearsName: true });
   render(<VoicePage onModels={() => {}} />);
   const part = await card("Its name");
-  expect(await part.findByText(/Say “Hey Nexus” to open it.*“Nexus” by itself/)).toBeTruthy();
+  expect(await part.findByText(words)).toBeTruthy();
+});
+
+test("does not say that its name opens it while it does not listen for that", async () => {
+  answer({ set_voice_options: null });
+  Object.assign(voice, { name: "Nexus", shortName: "Nexus", call: "Hey Nexus" });
+  render(<VoicePage onModels={() => {}} />);
+  const part = await card("Its name");
+  const listens = part.getByRole("checkbox", { name: "Open when I say its name" });
+  await ready(listens);
+  expect(part.getByText("Say “Bye Nexus” to close it.")).toBeTruthy();
+  expect(screen.queryByText(/open it by its name/)).toBeNull();
+
+  fireEvent.click(listens);
+  expect(await part.findByText(/^Say “Hey Nexus” to open it/)).toBeTruthy();
+  expect(screen.getByText(/open it by its name/)).toBeTruthy();
 });
 
 test("hears its name more easily for somebody who says it in their own way", async () => {

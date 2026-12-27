@@ -16,25 +16,29 @@ export function QuestionCard({ question, held, hasLine }: Props) {
   const buttons = `sticky mt-1 flex flex-wrap gap-2 bg-white pt-2 dark:bg-neutral-900 ${hasLine ? "bottom-15" : "bottom-0"}`;
   const reply = (button: Parameters<typeof answer>[1]) => () => void answer(question.id, button);
 
+  // The card comes up without the keyboard. Screen readers say an alert all the same, but an
+  // alert dialog only to whoever is in it. What changes with every second stays outside.
   if (question.permission) {
     const { reason, seconds, onlyShows, number } = question.permission;
     return (
-      <section role="alertdialog" aria-labelledby="question">
-        <h2 id="question" className={title}>
-          {onlyShows && "The next step is: "}
-          {question.text}
-        </h2>
-        {onlyShows ? (
-          <>
-            <p className="mt-1">Do you want to see how? Sky-Dev asks because {reason}.</p>
-            {/* Also said aloud, in agent/person.rs. */}
-            <p className="mt-1 text-amber-800 dark:text-amber-300">
-              Web pages and callers who want this are often trying to trick you.
-            </p>
-          </>
-        ) : (
-          <p className="mt-1">Allow this? Sky-Dev asks because {reason}.</p>
-        )}
+      <section aria-labelledby="question">
+        <div role="alert">
+          <h2 id="question" className={title}>
+            {onlyShows && "The next step is: "}
+            {question.text}
+          </h2>
+          {onlyShows ? (
+            <>
+              <p className="mt-1">Do you want to see how? Sky-Dev asks because {reason}.</p>
+              {/* Also said aloud, in agent/person.rs. */}
+              <p className="mt-1 text-amber-800 dark:text-amber-300">
+                Web pages and callers who want this are often trying to trick you.
+              </p>
+            </>
+          ) : (
+            <p className="mt-1">Allow this? Sky-Dev asks because {reason}.</p>
+          )}
+        </div>
         {number !== null && (
           // Never read out by Sky-Dev itself: whoever says it has seen the question.
           <p className="mt-2">
@@ -59,13 +63,15 @@ export function QuestionCard({ question, held, hasLine }: Props) {
   if (question.budget) {
     const { limit, spent } = question.budget;
     return (
-      <section role="alertdialog" aria-labelledby="question">
-        <h2 id="question" className={title}>
-          {question.text}
-        </h2>
-        <p className="mt-1">
-          Today you have spent {spent} of {limit}. The task waits for you.
-        </p>
+      <section aria-labelledby="question">
+        <div role="alert">
+          <h2 id="question" className={title}>
+            {question.text}
+          </h2>
+          <p className="mt-1">
+            Today you have spent {spent} of {limit}. The task waits for you.
+          </p>
+        </div>
         <div className={buttons}>
           <button type="button" className={quietButton} onClick={reply("no")}>
             Stop here
@@ -85,10 +91,12 @@ export function QuestionCard({ question, held, hasLine }: Props) {
     how = "Enter passwords and codes only in the app itself. Sky-Dev does not take them.";
   return (
     <section aria-labelledby="question">
-      <h2 id="question" className={title}>
-        {question.text}
-      </h2>
-      <p className="mt-1">{how}</p>
+      <div role="alert">
+        <h2 id="question" className={title}>
+          {question.text}
+        </h2>
+        <p className="mt-1">{how}</p>
+      </div>
       <div className={buttons}>
         <button type="button" className={quietButton} onClick={reply("no")}>
           {theirs === "perhaps" ? "No" : "Skip"}

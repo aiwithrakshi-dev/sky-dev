@@ -75,6 +75,16 @@ pub fn is_in(label: &str) -> bool {
         .is_some_and(|stay| stay.window == label && stay.until.is_none())
 }
 
+/// Whether one of our windows is in front that nobody types into: the agent, whose menu was
+/// open.
+pub async fn is_with_the_agent(app: &AppHandle) -> bool {
+    let types = [panel::LABEL, settings_window::LABEL]
+        .into_iter()
+        .any(is_in);
+    let in_front = System::run(app, |platform| platform.apps.ours_in_front());
+    !types && in_front.await.unwrap_or(false)
+}
+
 /// Which one of our windows the user was in before the click that they have just made.
 /// `None` if they were in another app.
 pub fn before_the_click() -> Option<String> {

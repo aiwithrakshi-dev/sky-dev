@@ -2,7 +2,6 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { clickOrb, getOrbStatus, openOrbMenu, type OrbStatus, type Task, type Voice } from "./ipc";
-import { shortName } from "./name";
 import { OrbPainter } from "./OrbPainter";
 import { isStruck, poseOf, sentenceOf } from "./pose";
 
@@ -91,7 +90,7 @@ export function Orb() {
   }, [pose, struck, question]);
 
   const { state, click } = pose
-    ? sentenceOf(pose, shortName(status.name), status.task)
+    ? sentenceOf(pose, status.name, status.task)
     : { state: "", click: "" };
   return (
     <main className="fixed inset-0 overflow-hidden select-none">

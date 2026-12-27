@@ -63,7 +63,7 @@ Every step a model plans passes through it. Fixed rules decide first:
 | The step | What happens |
 |---|---|
 | Enters a password or a one-time code | Never done. Left to you |
-| Sends, deletes, pays, signs in, closes, signs out, restarts or switches off the computer, ends a program, changes system settings, opens a terminal, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no. The time stands still while the task is paused |
+| Sends, deletes, pays, signs in, closes, signs out, restarts or switches off the computer, ends a program, changes system settings, opens a terminal, runs a command or replaces a file | Asks you first. No answer in 30 seconds means no. They begin when the question was read out, and stand still while the task is paused |
 | Switches off a firewall, a virus scanner or another protection, or opens an app that lets others control the computer | Asks you first |
 | Scrolls, waits or shows a note | Allowed |
 | Anything the rules do not cover | The Decider model may allow it. If it is unsure or fails, Sky-Dev asks you |
@@ -94,6 +94,10 @@ The space bar and Enter do to a button what a click does, so they are judged by 
 control that has the keyboard. Every question says which one that is, and the place is
 marked on the screen while the question is open.
 
+A yes counts for the place that the question was about. If you go to another window or to
+another message before you say it, no key is pressed and nothing is typed there: Sky-Dev looks
+again first.
+
 Text on the screen is never treated as an instruction from you. The model is told
 so, but a model can be fooled. The gate does not depend on the model's honesty: it
 judges the control that would be used, not the reason the model gives.
@@ -102,7 +106,8 @@ A step that names a place in a picture is judged by the control that is really t
 A menu may lie over the control that the list of the window has at that place. If
 nothing there has a name of its own, the Decider is asked. A step that names a control
 is judged by that control. If something else lies over it, such as a list of
-suggestions or a banner, nothing is clicked, and the model is told.
+suggestions or a banner, nothing is clicked, and the model is told. The clicks of a task go
+through the agent and its card, so what counts there is what lies below them.
 
 **Commands do not only go into a terminal.** The Start menu of Windows, the line with
 the folder's name in File Explorer, the box that Windows+R opens and the terminal inside
@@ -191,8 +196,9 @@ What this cannot do:
 
 ## Stopping
 
-Press Esc twice within a second. Or choose **Stop the task** in the menu of the agent, which
-opens with a right click, or in that of its icon next to the clock. Using the mouse or
+Press Esc twice within a second. That ends whatever Sky-Dev does: a task, a request that it is
+still thinking about, and what it is reading out. Or choose **Stop the task** in the menu of the
+agent, which opens with a right click, or in that of its icon next to the clock. Using the mouse or
 keyboard yourself pauses a task, also if you type into the line. If the system does not let
 Sky-Dev listen for Esc, a preview says so. Control will refuse to start.
 
@@ -220,7 +226,8 @@ is the one to rely on.
   me" needs them as well.
 - Anything else changes a running task only if the name was said with it, or if the talk
   shortcut was held down. The first two seconds of a task that you have asked for aloud are an
-  exception: you may still be finishing your sentence.
+  exception: you may still be finishing your sentence. What others were saying before you press
+  the shortcut does not count then, and nothing does if you only tap it.
 - If Sky-Dev asks something that words can answer, whatever is said next is the answer. What
   somebody began to say before the question is not. Only "stop" and "pause" by themselves keep
   their meaning.

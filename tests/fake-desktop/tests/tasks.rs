@@ -1036,7 +1036,7 @@ async fn the_decider_knows_what_a_yes_was_about() {
         }];
         test.run().await;
         let facts = test.decider.questions()[0].facts.clone();
-        let asked = "(Asked: Shall I write to him?) Write to Sam";
+        let asked = "Does Sam know about dinner?\n(Asked: Shall I write to him?) Write to Sam";
         assert_eq!(facts.contains(asked), knows, "{facts}");
         assert!(facts.contains("Write to Sam"), "{facts}");
     }
