@@ -5,24 +5,21 @@ on:
 permissions:
   contents: read
 jobs:
-  voices:
-    runs-on: macos-26-intel
-    timeout-minutes: 30
+  speakers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: |
-          say -v '?' | grep -E '_IN|en_'
-          mkdir out; n=0
-          while IFS=$'\t' read -r voice rate text word name; do
-            n=$((n + 1))
-            say -v "$voice" -r "$rate" -o "out/$n.wav" --file-format=WAVE --data-format=LEI16@16000 "$text" </dev/null &
-            [ $((n % 4)) = 0 ] && wait
-            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n.wav" "$voice" "$rate" "$text" "$word" "$name" >> out/list.tsv
-          done < list.tsv
-          wait; ls out | wc -l; du -sh out
-      - uses: actions/upload-artifact@v7
-        with:
-          name: voices
-          path: out
+          pip install -q sherpa-onnx numpy soundfile soxr
+          mkdir -p data models && cd data
+          curl -sSfLO https://www.openslr.org/resources/79/kn_in_female.zip
+          curl -sSfLO https://www.openslr.org/resources/79/kn_in_male.zip
+          curl -sSfLO https://www.openslr.org/resources/12/test-clean.tar.gz
+          mkdir f m && unzip -q kn_in_female.zip -d f && unzip -q kn_in_male.zip -d m && tar xzf test-clean.tar.gz
+          rm -f *.zip *.gz; cd ../models
+          for m in wespeaker_en_voxceleb_resnet34 wespeaker_en_voxceleb_resnet34_LM wespeaker_en_voxceleb_CAM++ 3dspeaker_speech_eres2net_sv_en_voxceleb_16k 3dspeaker_speech_campplus_sv_en_voxceleb_16k nemo_en_titanet_small; do
+            curl -sSfLO "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/$m.onnx"; done
+          ls -l; cd ..; python -u measure.py
