@@ -6,7 +6,7 @@ use std::time::Duration;
 use sky_core::{Learn, Learned, Lesson, that_help};
 use sky_providers::{CancellationToken, Client};
 use sky_store::KeptLesson;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tokio::{sync::Mutex, time::timeout};
 
 use crate::{

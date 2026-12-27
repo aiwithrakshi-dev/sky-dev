@@ -1906,11 +1906,6 @@ pub fn show_answer(app: &AppHandle, text: &str, goes_on: bool) {
     });
 }
 
-/// Shows something that nobody has to answer, under what was said.
-pub fn show_note(app: &AppHandle, text: String) {
-    change(app, |inner| inner.view.note = Some(text));
-}
-
 /// Shows what somebody has typed, or answered aloud, like everything else that they say.
 pub fn show_request(app: &AppHandle, text: &str) {
     change(app, |inner| inner.shows_request(text));
