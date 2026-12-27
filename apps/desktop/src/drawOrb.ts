@@ -70,8 +70,8 @@ function shine(
 ) {
   const light = context.createRadialGradient(x, y, 0, x, y, radius);
   light.addColorStop(0, colour(tone, alpha));
-  light.addColorStop(0.45, colour(tone, alpha * 0.72));
-  light.addColorStop(0.75, colour(tone, alpha * 0.25));
+  light.addColorStop(0.4, colour(tone, alpha * 0.86));
+  light.addColorStop(0.7, colour(tone, alpha * 0.36));
   light.addColorStop(1, colour(tone, 0));
   context.fillStyle = light;
   circle(context, x, y, radius);
@@ -114,8 +114,8 @@ export function drawOrb(context: Context, moment: Moment, scale: number, isDay =
     const at = angle + (index * TURN) / 4;
     // Two of them are bright while the other two rest.
     const alpha = 0.86 + 0.14 * Math.cos(2 * angle + (index % 2) * Math.PI);
-    const [x, y] = [0.52 * Math.cos(at), 0.52 * Math.sin(at)];
-    shine(context, x, y, 1.12, tone, look.lights * alpha);
+    const [x, y] = [0.62 * Math.cos(at), 0.62 * Math.sin(at)];
+    shine(context, x, y, 1.05, tone, look.lights * alpha);
   });
   for (const [tone, part] of [
     [palette.amber, look.amber],
@@ -128,9 +128,9 @@ export function drawOrb(context: Context, moment: Moment, scale: number, isDay =
   }
   // A gleam where the light falls on it, and a little shade below.
   const gleam = context.createLinearGradient(0, -1, 0, 1);
-  gleam.addColorStop(0, colour(WHITE, 0.22));
+  gleam.addColorStop(0, colour(WHITE, 0.14));
   gleam.addColorStop(0.4, colour(WHITE, 0));
-  gleam.addColorStop(1, colour(SHADE, 0.16));
+  gleam.addColorStop(1, colour(SHADE, 0.08));
   context.fillStyle = gleam;
   context.fillRect(-1.1, -1.1, 2.2, 2.2);
   context.translate(0, -look.nudge);

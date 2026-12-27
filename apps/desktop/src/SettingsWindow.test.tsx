@@ -110,6 +110,7 @@ function answer(answers: Record<string, unknown>) {
       if (command === "preferences") return { ...preferences };
       if (command === "voice_status") return { ...voice };
       if (command === "starts_at_login") return startsAtLogin;
+      if (command === "is_welcomed" && !(command in answers)) return true;
       if (command === "microphones") return ["Headset", "Webcam"];
       if (command === "update_status" && !(command in answers)) return { ...update };
       if (command === "save_choices" && !(command in answers)) {

@@ -52,7 +52,8 @@ function aboutName(status: VoiceStatus | null) {
   return call === name ? opens : `${opens} “${name}” by itself works too, but not as surely.`;
 }
 
-function NameCard({ status, load }: CardProps) {
+/** What it is called, and how it hears that. */
+export function NameCard({ status, load }: CardProps) {
   const id = useId();
   const saving = useAction();
   const hearing = useAction();

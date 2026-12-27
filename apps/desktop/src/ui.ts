@@ -36,8 +36,8 @@ export const muted = "text-faint";
 export const good = "text-good";
 export const bad = "text-bad";
 
-/** Between two rows of a card. */
-export const rows = "divide-y divide-line [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0";
+/** Rows with a line between two of them. One that is empty takes no room. */
+export const rows = "rows";
 
 /** A text of somebody else that may be a whole letter. */
 export const inFull = "overflow-y-auto wrap-break-word whitespace-pre-wrap";

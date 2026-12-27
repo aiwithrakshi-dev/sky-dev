@@ -21,7 +21,7 @@ import { Doctor } from "./Doctor";
 import { General } from "./General";
 import { History } from "./History";
 import { Instructions } from "./Instructions";
-import { getAppInfo } from "./ipc";
+import { getAppInfo, isWelcomed, setWelcomed } from "./ipc";
 import { Licences } from "./Licences";
 import { Memory } from "./Memory";
 import { Models } from "./Models";
@@ -30,6 +30,7 @@ import { Privacy } from "./Privacy";
 import { Safety } from "./Safety";
 import { Usage } from "./Usage";
 import { VoicePage } from "./VoicePage";
+import { Welcome } from "./Welcome";
 
 const PAGES = [
   ["General", SlidersHorizontal],
@@ -52,6 +53,8 @@ export function SettingsWindow() {
   /** The licences belong to About, which stays the current page. */
   const [licences, setLicences] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
+  /** They are still at the first steps, or go through them once more. */
+  const [isNew, setIsNew] = useState(false);
   /** The keyboard goes back to where the user was. */
   const focusBack = useRef(false);
   const licencesButton = useRef<HTMLButtonElement>(null);
@@ -71,6 +74,13 @@ export function SettingsWindow() {
   };
   useEffect(() => {
     let current = true;
+    isWelcomed().then(
+      (isWelcomed) => {
+        if (current) setIsNew(!isWelcomed);
+      },
+      // Then the settings are there, and say what is wrong.
+      () => undefined,
+    );
     getAppInfo().then(
       ({ version }) => {
         if (current) setVersion(version);
@@ -81,7 +91,9 @@ export function SettingsWindow() {
     // The agent sends the user to the page with what is missing.
     const event = listen<string>("settings-page", ({ payload }) => {
       const page = PAGES.find(([page]) => page === payload);
-      if (page) open(page[0]);
+      if (!page) return;
+      setIsNew(false);
+      open(page[0]);
     });
     return () => {
       current = false;
@@ -95,7 +107,13 @@ export function SettingsWindow() {
     open(page);
   };
   const pages: Record<PageName, ReactNode> = {
-    General: <General onModels={go("Providers & models")} />,
+    General: (
+      <General
+        onWelcome={() => {
+          setIsNew(true);
+        }}
+      />
+    ),
     "Providers & models": <Models onVoice={go("Name & voice")} />,
     "Modes & safety": <Safety />,
     Voice: <VoicePage onModels={go("Providers & models")} />,
@@ -116,6 +134,17 @@ export function SettingsWindow() {
     ),
   };
 
+  if (isNew) {
+    return (
+      <Welcome
+        onDone={() => {
+          setIsNew(false);
+          // If it is not saved, they see them once more the next time.
+          setWelcomed().catch(() => undefined);
+        }}
+      />
+    );
+  }
   return (
     <div className="flex h-screen">
       <nav

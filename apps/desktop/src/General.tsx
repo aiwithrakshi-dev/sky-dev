@@ -22,7 +22,7 @@ const LOOKS: Option<Appearance>[] = [
 ];
 
 /** How Sky-Dev starts, looks and opens. */
-export function General({ onModels }: { onModels: () => void }) {
+export function General({ onWelcome }: { onWelcome: () => void }) {
   const { choices, outcome, save } = useChoices();
   return (
     <Page
@@ -61,8 +61,8 @@ export function General({ onModels }: { onModels: () => void }) {
           title="The first steps"
           about="Connect your AI provider, then give Sky-Dev its name and its voice"
         >
-          <button type="button" className={quietButton} onClick={onModels}>
-            Connect a model
+          <button type="button" className={quietButton} onClick={onWelcome}>
+            Go through them
           </button>
         </Row>
       </Section>
