@@ -183,8 +183,8 @@ pub fn drawn_on<'a>(
         .content_protected(true);
     // Otherwise Windows offers it when the user switches between windows.
     #[cfg(windows)]
-    if let Some(bar) = app.get_webview_window(panel::LABEL) {
-        return window.owner(&bar);
+    if let Some(card) = app.get_webview_window(panel::LABEL) {
+        return window.owner(&card);
     }
     Ok(window)
 }

@@ -12,7 +12,9 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 
-use crate::{Detector, Heard, Pace, Resampler, VoiceError};
+use crate::{
+    Attention, Detector, Echo, Heard, Pace, Resampler, Spotters, VoiceError, echo::Canceller,
+};
 
 /// How long the system gets to hand over the microphone.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -34,13 +36,19 @@ enum Message {
     },
     Release,
     Pace(Pace),
+    Attend {
+        attention: Attention,
+        anew: bool,
+    },
     Failed(cpal::Error),
     Close,
 }
 
 impl Microphone {
     /// Opens the microphone that is chosen in the system's sound settings, and
-    /// follows that choice when it changes.
+    /// follows that choice when it changes. What is written to `echo` is left
+    /// out of what it hears. Every word is listened to until
+    /// [`attend`](Self::attend) says otherwise.
     ///
     /// `tell` is called on the microphone's own thread, so it has to return
     /// quickly.
@@ -48,7 +56,11 @@ impl Microphone {
     /// # Errors
     /// When there is no microphone, or it cannot be used. The message says
     /// what to do.
-    pub fn open(tell: impl FnMut(Heard) + Send + 'static) -> Result<Self, VoiceError> {
+    pub fn open(
+        spotters: Spotters,
+        echo: Echo,
+        tell: impl FnMut(Heard) + Send + 'static,
+    ) -> Result<Self, VoiceError> {
         let (messages, inbox) = mpsc::channel();
         let (ready, opened) = mpsc::sync_channel(1);
         let for_device = messages.clone();
@@ -56,7 +68,7 @@ impl Microphone {
         // on the thread that made it.
         thread::Builder::new()
             .name("microphone".to_owned())
-            .spawn(move || run(&inbox, &for_device, &ready, tell))
+            .spawn(move || run(spotters, echo, &inbox, &for_device, &ready, tell))
             .map_err(|_| VoiceError::NoAnswer)?;
         match opened.recv_timeout(PATIENCE) {
             Ok(Ok(name)) => Ok(Self { name, messages }),
@@ -91,6 +103,14 @@ impl Microphone {
         self.send(Message::Pace(pace));
     }
 
+    /// Changes what the microphone cares about. If someone is speaking and now
+    /// everything matters, [`Heard::Started`] comes at once, and nothing of what
+    /// they said so far is lost. `anew` leaves out what was heard before this: that
+    /// was Sky-Dev itself.
+    pub fn attend(&self, attention: Attention, anew: bool) {
+        self.send(Message::Attend { attention, anew });
+    }
+
     fn send(&self, message: Message) {
         // A microphone that failed has said so already.
         let _ = self.messages.send(message);
@@ -111,6 +131,8 @@ struct Input {
 }
 
 fn run(
+    spotters: Spotters,
+    echo: Echo,
     inbox: &Receiver<Message>,
     messages: &Sender<Message>,
     ready: &SyncSender<Result<String, VoiceError>>,
@@ -127,8 +149,10 @@ fn run(
         return;
     }
 
-    let mut detector = Detector::default();
+    let mut detector = Detector::new(spotters);
+    let mut canceller = Canceller::new(echo.clone());
     let mut sound = Vec::new();
+    let mut cleaned = Vec::new();
     let mut restarts = 0;
     while let Ok(message) = inbox.recv() {
         match message {
@@ -136,11 +160,14 @@ fn run(
                 restarts = 0;
                 sound.clear();
                 input.resampler.push(&samples, &mut sound);
-                detector.hear(&sound, &mut tell);
+                cleaned.clear();
+                canceller.push(&sound, &mut cleaned);
+                detector.hear(&cleaned, &mut tell);
             }
             Message::Hold { anew } => detector.hold(anew, &mut tell),
             Message::Release => detector.release(&mut tell),
             Message::Pace(pace) => detector.set_pace(pace),
+            Message::Attend { attention, anew } => detector.attend(attention, anew, &mut tell),
             Message::Failed(error) => match error.kind() {
                 // A buffer came late or was lost. The next one is fine again.
                 ErrorKind::Xrun | ErrorKind::RealtimeDenied => {}
@@ -161,6 +188,8 @@ fn run(
                             return;
                         }
                     };
+                    // It stands elsewhere, so it hears the speakers differently.
+                    canceller = Canceller::new(echo.clone());
                 }
                 kind => {
                     tracing::warn!(?kind, "the microphone stopped");

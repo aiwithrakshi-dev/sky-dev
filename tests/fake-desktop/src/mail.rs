@@ -80,8 +80,8 @@ struct State {
     printed: bool,
     /// Another app that the user has switched to.
     elsewhere: Option<OpenWindow>,
-    /// The user has clicked into the bar, so nobody can tell what is in front.
-    bar_has_keyboard: bool,
+    /// The user has clicked into the card, so nobody can tell what is in front.
+    card_has_keyboard: bool,
     /// When the user last did something, as far as the system knows.
     touched: Option<Instant>,
     /// Lies over everything, and is in no list: its role and its name.
@@ -225,9 +225,9 @@ impl MailApp {
         self.state().deleted.clone()
     }
 
-    /// The user uses the bar, or goes on in the app behind it.
-    pub fn bar_has_keyboard(&self, has: bool) {
-        self.state().bar_has_keyboard = has;
+    /// The user uses the card, or goes on in the app behind it.
+    pub fn card_has_keyboard(&self, has: bool) {
+        self.state().card_has_keyboard = has;
     }
 
     /// The user swipes to another desktop, where this app fills the screen, or
@@ -541,12 +541,12 @@ impl Desktop for MailApp {
         });
         Glance {
             controls: control.into_iter().collect(),
-            front: (!state.bar_has_keyboard).then(|| state.window()),
+            front: (!state.card_has_keyboard).then(|| state.window()),
             last_input: state.touched,
         }
     }
 
-    async fn behind_the_bar(&self) -> Option<OpenWindow> {
+    async fn behind_ours(&self) -> Option<OpenWindow> {
         Some(self.state().window())
     }
 

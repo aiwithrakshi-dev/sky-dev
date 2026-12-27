@@ -75,8 +75,12 @@ function Wait-For($text, $seconds = 40) {
   }
   throw "The page does not say '$text', only: $((Read-Window) -join ' | ')"
 }
-function Find($name) {
+function Find($name, $type) {
   $wanted = [System.Windows.Automation.PropertyCondition]::new($tree::NameProperty, $name)
+  if ($type) {
+    $ofType = [System.Windows.Automation.PropertyCondition]::new($tree::ControlTypeProperty, $type)
+    $wanted = [System.Windows.Automation.AndCondition]::new($wanted, $ofType)
+  }
   foreach ($attempt in 1..40) {
     $found = $window.FindFirst('Descendants', $wanted)
     if ($found -and $found.Current.IsEnabled) { return $found }
@@ -89,7 +93,7 @@ function Press($name) {
   "Pressed: $name"
 }
 function Get-Switch($name) {
-  (Find $name).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  (Find $name ([System.Windows.Automation.ControlType]::CheckBox)).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
 }
 
 Open-Settings
@@ -97,9 +101,12 @@ Wait-For 'Sky-Dev has not looked for a newer version yet.'
 if ((Get-Switch 'Look for updates once a day').Current.ToggleState -ne 'On') {
   throw 'It does not look for updates by itself'
 }
-$setting = 'Listen as soon as the bar opens'
+# Every copy has this one, also a copy that cannot update itself.
+$setting = 'Say answers aloud'
+Press 'Voice'
 if ((Get-Switch $setting).Current.ToggleState -ne 'On') { throw 'There are old settings left' }
 (Get-Switch $setting).Toggle()
+Press 'General'
 
 $tools = "$PSScriptRoot\updates.mjs"
 $offered = Join-Path $Folder 'offered'
@@ -139,6 +146,7 @@ Wait-Until "Sky-Dev is $Version" { (Get-Version) -eq $Version } 120
 Wait-Until 'It has opened again' { Get-Process sky-dev -ErrorAction SilentlyContinue }
 Open-Settings
 Wait-For $Version
+Press 'Voice'
 if ((Get-Switch $setting).Current.ToggleState -ne 'Off') { throw 'The update has lost a setting' }
 'The settings have stayed'
 

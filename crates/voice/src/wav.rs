@@ -30,6 +30,11 @@ pub fn encode(samples: &[i16]) -> Vec<u8> {
     file
 }
 
+/// A sample from -1 to 1 the way files have it.
+pub fn to_i16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

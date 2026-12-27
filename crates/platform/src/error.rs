@@ -41,9 +41,8 @@ pub enum PlatformError {
     NeedsControl,
     #[error("The person started using the computer in the middle of this step.")]
     Interrupted,
-    #[error(
-        "Sky-Dev could not say that aloud: {0}. Check that a loudspeaker or headphones are connected and that the system has a voice, then try again."
-    )]
+    /// Says why, and what to do next, without the last full stop.
+    #[error("Sky-Dev could not say that aloud: {0}.")]
     NoVoice(String),
     #[error("{action} failed: {reason}. Try again, and restart your computer if it keeps failing.")]
     System {
@@ -66,18 +65,46 @@ impl PlatformError {
     }
 
     pub fn system(action: &'static str, reason: impl ToString) -> Self {
-        // System messages often end in a full stop and a line break.
-        let reason = reason.to_string();
         Self::System {
             action,
-            reason: reason.trim_end_matches(['.', '\r', '\n', ' ']).to_owned(),
+            reason: without_end(&reason.to_string()).to_owned(),
         }
     }
+
+    /// The system has a voice that did not work.
+    pub fn broken_voice(reason: impl ToString) -> Self {
+        let reason = reason.to_string();
+        Self::NoVoice(format!(
+            "{}. Try again, and restart your computer if it keeps failing",
+            without_end(&reason)
+        ))
+    }
+}
+
+/// System messages often end in a full stop and a line break.
+fn without_end(reason: &str) -> &str {
+    reason.trim_end_matches(['.', '\r', '\n', ' '])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_words_of_the_system_fit_into_a_sentence() {
+        for (error, text) in [
+            (
+                PlatformError::system("Copying", "Access is denied.\r\n"),
+                "Copying failed: Access is denied. Try again, and restart your computer if it keeps failing.",
+            ),
+            (
+                PlatformError::broken_voice("Access is denied.\r\n"),
+                "Sky-Dev could not say that aloud: Access is denied. Try again, and restart your computer if it keeps failing.",
+            ),
+        ] {
+            assert_eq!(error.to_string(), text);
+        }
+    }
 
     #[test]
     fn the_log_gets_no_names() {

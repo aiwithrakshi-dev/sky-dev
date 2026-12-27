@@ -5,7 +5,7 @@ use tauri::{AppHandle, WebviewWindow};
 use tokio::time::sleep;
 
 use super::{CheckError, Item, Report};
-use crate::{overlay, panel, platform::System};
+use crate::{overlay, platform::System, windows};
 
 /// The colour of the square the test page draws in the middle of a display.
 /// Keep in step with `OverlayTest.tsx`.
@@ -28,7 +28,7 @@ pub async fn check(app: &AppHandle) -> Result<Report, CheckError> {
     let items = compare(app, &windows).await;
     let covered = windows
         .iter()
-        .map(panel::area)
+        .map(windows::area)
         .collect::<tauri::Result<Vec<_>>>();
     let after = reached(app).await;
     sleep(SHOW).await;

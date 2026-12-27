@@ -4,21 +4,21 @@
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use std::{
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use serde_json::json;
 use sky_core::{
-    Action, Agent, Caution, ClickKind, Direction, Event, Hands, Mode, Move, Outcome, Pace, Place,
-    Refusal, Session, Settings, Step, Taken,
+    Action, Agent, Caution, ClickKind, Direction, Event, Exchange, Hands, Language, Manner, Mode,
+    Move, Outcome, Pace, Place, Refusal, Session, Settings, Step, Taken, Talk, Talked,
 };
 use sky_fake_desktop::{
     Answers, FakePerson, MailApp, Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs,
     says, together,
 };
 use sky_platform::{HIDDEN, PlatformError, parse_keys};
-use sky_providers::ProviderError;
+use sky_providers::{CancellationToken, Input, ProviderError, Turn};
 use tokio::time::{sleep, timeout};
 
 /// The limit in the acceptance test for stopping.
@@ -54,6 +54,7 @@ impl Test {
                 caution: Caution::Always,
                 pace: Pace::Normal,
                 instructions: String::new(),
+                manner: Manner::default(),
                 only_app: None,
             },
         }
@@ -114,11 +115,32 @@ async fn an_email_is_sent_with_permission() {
     assert_eq!(confirmations.len(), 1);
     assert_eq!(confirmations[0].step, "Click the button “Send” in Mail");
     assert!(confirmations[0].reason.contains("send"));
+    assert!(confirmations[0].can_be_said);
     // The rules knew every step, so no model had to be asked.
     assert!(test.decider.questions().is_empty());
     // The last one is marked twice: while the user is asked, and when it is
     // done.
     assert_eq!(test.mail.shown().len(), 7);
+}
+
+#[tokio::test]
+async fn a_spoken_yes_is_too_little_for_what_nobody_can_place() {
+    // The Decider has doubts, or does not answer. It may be the last button of a
+    // purchase.
+    for decider in [Some("ask"), None] {
+        let script = [
+            call("click", json!({ "element_id": "$Sync" })),
+            call("done", json!({ "summary": "x" })),
+        ];
+        let test = Test {
+            decider: Arc::new(ScriptedDecider::new(decider)),
+            ..Test::new(Answers::Yes, script)
+        };
+        test.run().await;
+        let confirmations = test.person.confirmations();
+        assert_eq!(confirmations.len(), 1, "{decider:?}");
+        assert!(!confirmations[0].can_be_said, "{decider:?}");
+    }
 }
 
 #[tokio::test]
@@ -925,7 +947,7 @@ async fn the_background_asks_once_before_it_uses_the_mouse() {
 
 #[tokio::test]
 async fn a_yes_still_counts_after_reaching_for_the_mouse_to_give_it() {
-    // Moving the mouse to the bar pauses the task for a moment. The yes comes
+    // Moving the mouse to the card pauses the task for a moment. The yes comes
     // after that, so it stands, and the person is not asked a second time.
     let test = Test {
         settings: Settings {
@@ -1298,6 +1320,27 @@ async fn a_spoken_step_has_a_time_limit() {
     assert!(test.mail.moves().is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_spoken_step_has_no_time_limit_while_it_is_paused() {
+    const A_PHONE_CALL: Duration = Duration::from_secs(10 * 60);
+    let mut test = Test::of_steps(Answers::Never);
+    test.settings.time_to_confirm = Duration::from_secs(30);
+    test.settings.most_time = Duration::from_secs(60);
+    let session = test.session.clone();
+    test.person.when_asked(move || {
+        session.pause();
+        tokio::spawn(async move {
+            sleep(A_PHONE_CALL).await;
+            session.resume();
+        });
+    });
+    let start = tokio::time::Instant::now();
+    // Then the usual time for an answer begins, and nobody answers.
+    let taken = test.take(press("alt+f4")).await;
+    assert_eq!(taken, Taken::NotDone(Refusal::NotAllowed));
+    assert_eq!(start.elapsed().as_secs(), 10 * 60 + 30);
+}
+
 #[tokio::test]
 async fn a_place_in_a_picture_is_judged_by_what_is_there() {
     // A menu lies over the button, and no list has it. The picture does.
@@ -1438,6 +1481,10 @@ async fn the_planner_gets_what_the_user_always_wants() {
     assert_eq!(test.run().await, finished("x"));
     let plain = test.planner.requests()[0].system.clone();
     assert!(!plain.contains("Private mode") && !plain.contains("for every task"));
+    assert!(!plain.contains("calls you"));
+    // The language always comes last.
+    let (plain, language) = plain.split_once("\n\nThe person has chosen ").unwrap();
+    assert!(language.starts_with("English."), "{language}");
 
     test = Test::new(Answers::Yes, [call("done", json!({ "summary": "x" }))]);
     test.settings.instructions = "Write in British English.".into();
@@ -1445,10 +1492,116 @@ async fn the_planner_gets_what_the_user_always_wants() {
     test.settings.pace = Pace::Careful;
     assert_eq!(test.run().await, finished("x"));
     let system = test.planner.requests()[0].system.clone();
-    assert!(system.starts_with(&plain));
+    assert!(system.starts_with(plain));
     assert!(system.contains("Private mode is on: you only see the app \"Mail\""));
     assert!(system.contains("call only one tool in each reply"));
-    assert!(system.ends_with("break:\nWrite in British English."));
+    assert!(system.contains("break:\nWrite in British English.\n\nThe person has chosen"));
+}
+
+#[tokio::test]
+async fn the_planner_knows_who_it_is_and_what_was_said_before() {
+    let mut test = Test::new(Answers::Yes, [call("done", json!({ "summary": "x" }))]);
+    test.settings.manner = Manner {
+        language: Language::Kannada,
+        name: "Nexus".into(),
+        before: vec![Exchange {
+            said: "Who is Sam?".into(),
+            answered: "Your brother.".into(),
+        }],
+    };
+    assert_eq!(test.run().await, finished("x"));
+    // What was said before is a message of its own. Only the one that begins with these
+    // words is an instruction.
+    let (news, _) = test.planner.news(0);
+    assert!(
+        news.contains("- They: Who is Sam?\n- You: Your brother."),
+        "{news}"
+    );
+    let request = &test.planner.requests()[0];
+    assert!(request.system.contains("The person calls you \"Nexus\"."));
+    let last = request.system.rsplit("\n\n").next().unwrap();
+    assert!(last.contains("chosen Kannada.") && last.contains("the Kannada script"));
+    let Turn::User(inputs) = &request.turns[0] else {
+        panic!("the user speaks first");
+    };
+    let instructions = inputs
+        .iter()
+        .filter(|input| matches!(input, Input::Text(text) if text.starts_with("The person says:")));
+    assert_eq!(instructions.count(), 1);
+}
+
+/// Has the scripted model answer something that was said. Returns what came of it, the
+/// sentences that were read out, and how often the model was asked.
+async fn talk(
+    language: Language,
+    script: Vec<Script>,
+) -> (Result<Talked, ProviderError>, Vec<String>, usize) {
+    let planner = ScriptedPlanner::new(script);
+    let manner = Manner {
+        language,
+        ..Manner::default()
+    };
+    let spoken = Mutex::new(Vec::new());
+    let talk = Talk {
+        planner: &planner,
+        model: "test",
+        said: "Hello",
+        manner: &manner,
+        instructions: "",
+        now: "Saturday",
+    };
+    let on_sentence = |sentence: String| spoken.lock().unwrap().push(sentence);
+    let talked = talk.go(&on_sentence, &CancellationToken::new()).await;
+    (
+        talked.map(|(talked, ..)| talked),
+        spoken.into_inner().unwrap(),
+        planner.requests().len(),
+    )
+}
+
+#[tokio::test]
+async fn talking_needs_no_look_at_the_screen() {
+    let (talked, spoken, requests) =
+        talk(Language::English, vec![says("I am fine. And you?")]).await;
+    assert_eq!(talked, Ok(Talked::Answer("I am fine. And you?".into())));
+    assert_eq!(spoken, ["I am fine.", "And you?"]);
+    assert_eq!(requests, 1);
+
+    // Something to do is a task.
+    let (talked, spoken, _) = talk(Language::English, vec![call("use_computer", json!({}))]).await;
+    assert_eq!(talked, Ok(Talked::Work));
+    assert!(spoken.is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_in_another_language_is_not_said() {
+    let (talked, spoken, requests) = talk(
+        Language::Hindi,
+        vec![says("I am fine. And you?"), says("मैं ठीक हूँ।")],
+    )
+    .await;
+    assert_eq!(talked, Ok(Talked::Answer("मैं ठीक हूँ।".into())));
+    assert_eq!(spoken, ["मैं ठीक हूँ।"]);
+    assert_eq!(requests, 2);
+}
+
+/// A task would send pictures of the screen, although nobody has said that there is
+/// something to see.
+#[tokio::test]
+async fn a_model_that_cannot_answer_gets_no_pictures_instead() {
+    for replies in [["Fine.", "Fine."], ["Fine.", ""], ["", "Fine."], ["", " "]] {
+        let script = replies.map(says).into();
+        let (talked, spoken, requests) = talk(Language::Hindi, script).await;
+        assert_eq!(talked, Ok(Talked::Nothing), "{replies:?}");
+        assert!(spoken.is_empty(), "{replies:?}");
+        assert_eq!(requests, 2, "{replies:?}");
+    }
+    // Once is forgiven, whatever the second reply is.
+    let (talked, ..) = talk(Language::English, vec![says(""), says("I am fine.")]).await;
+    assert_eq!(talked, Ok(Talked::Answer("I am fine.".into())));
+    let script = vec![says(""), call("use_computer", json!({}))];
+    let (talked, ..) = talk(Language::English, script).await;
+    assert_eq!(talked, Ok(Talked::Work));
 }
 
 #[tokio::test]

@@ -9,8 +9,8 @@ use std::{
 
 use sky_platform::{
     Accessibility, Apps, Capture, Display, Element, Frame, Gesture, Input, Key, MouseButton,
-    OpenWindow, Permission, PermissionStatus, Permissions, Platform, PlatformError, Point, Rect,
-    Result, Speech, UserEvent, Watch, Watching, Which, WindowContents, WindowId,
+    OpenWindow, Permission, PermissionStatus, Permissions, Platform, PlatformError, Point,
+    Presence, Rect, Result, Speech, UserEvent, Watch, Watching, Which, WindowContents, WindowId,
 };
 
 /// A computer that writes down everything that is done to it.
@@ -23,6 +23,8 @@ pub struct Computer {
     pub windows: Vec<OpenWindow>,
     /// Sky-Dev's own panel is in front of them.
     pub ours_in_front: bool,
+    /// Where a window of Sky-Dev lies over everything.
+    pub ours: Option<Rect>,
     pub controls: Vec<Element>,
     /// Where a click reaches a control whose middle is covered.
     pub in_sight: Option<Point>,
@@ -45,8 +47,12 @@ pub struct Computer {
     pub silent_app: bool,
     /// How long it takes to say something aloud.
     pub speech_takes: Duration,
-    /// There is no loudspeaker.
+    /// It has no voice.
     pub mute: bool,
+    /// Only somebody who knows the password can use it.
+    pub locked: bool,
+    /// The displays are off.
+    pub dark: bool,
     /// Only what reached the mouse and the keyboard.
     pub input: Vec<String>,
     /// Everything else.
@@ -84,6 +90,7 @@ impl FakeComputer {
             permissions: Box::new(self.clone()),
             watch: Box::new(self.clone()),
             speech: Box::new(self.clone()),
+            presence: Box::new(self.clone()),
         })
     }
 
@@ -231,6 +238,11 @@ impl Apps for FakeComputer {
         Ok(self.state().ours_in_front)
     }
 
+    fn ours_at(&self, point: Point) -> Result<Option<bool>> {
+        let ours = self.state().ours;
+        Ok(Some(ours.is_some_and(|place| place.contains(point))))
+    }
+
     fn front(&self) -> Result<Option<OpenWindow>> {
         let state = self.state();
         // The app itself is there first.
@@ -298,24 +310,41 @@ impl Watch for FakeComputer {
     }
 }
 
+impl Presence for FakeComputer {
+    fn is_locked(&self) -> bool {
+        self.state().locked
+    }
+
+    fn is_dark(&self) -> bool {
+        self.state().dark
+    }
+}
+
 impl Speech for FakeComputer {
-    fn say(&self, text: &str, stop: &AtomicBool) -> Result<()> {
+    fn voice(&self, text: &str, language: &str, stop: &AtomicBool) -> Result<Vec<i16>> {
         let takes = {
             let mut state = self.state();
             if state.mute {
-                return Err(PlatformError::NoVoice("no loudspeaker".to_owned()));
+                return Err(PlatformError::NoVoice(
+                    "there is no voice. Add one in the settings of your computer".to_owned(),
+                ));
             }
-            state.done.push(format!("say {text}"));
+            state.done.push(if language == "en" {
+                format!("say {text}")
+            } else {
+                format!("say in {language}: {text}")
+            });
             state.speech_takes
         };
         let started = Instant::now();
         while started.elapsed() < takes {
             if stop.load(Ordering::Relaxed) {
                 self.state().done.push("hush".to_owned());
-                return Ok(());
+                return Ok(Vec::new());
             }
             thread::sleep(Duration::from_millis(5));
         }
-        Ok(())
+        // As many samples as there are letters.
+        Ok(vec![1; text.chars().count()])
     }
 }

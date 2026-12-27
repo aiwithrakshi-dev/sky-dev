@@ -98,8 +98,8 @@ pub trait Apps: Send + Sync {
         Ok(false)
     }
 
-    /// Whether the next window behind the bar is another one of Sky-Dev's own,
-    /// such as the settings. Then that is where the user was before the bar.
+    /// Whether the next window behind the card is another one of Sky-Dev's own,
+    /// such as the settings. Then that is where the user was before.
     fn ours_is_next(&self) -> Result<bool> {
         Ok(false)
     }

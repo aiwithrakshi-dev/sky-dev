@@ -1,6 +1,6 @@
 import { CheckIcon } from "./icons";
-import { hidePanel, type Caution } from "./ipc";
-import { whereSoundGoes } from "./speech";
+import { closeAgent, type Caution } from "./ipc";
+import { LISTENS_FOR_NAME, whereSoundGoes } from "./speech";
 import { button, muted, quietButton } from "./ui";
 
 interface Props {
@@ -10,6 +10,8 @@ interface Props {
   speech: string | null;
   /** This computer turns speech into text by itself. */
   speechHere: boolean;
+  /** Which provider gets the text of what Sky-Dev says aloud, if it is one. */
+  voiceBy: string | null;
   caution: Caution;
   /** What the user typed before allowing. It starts once they do. */
   pending: string | null;
@@ -25,7 +27,16 @@ const AFTERWARDS: Record<Caution, string> = {
 };
 
 /** The one permission. Keep it in step with docs/PRIVACY.md. */
-export function Allow({ receivers, speech, speechHere, caution, pending, busy, onAllow }: Props) {
+export function Allow({
+  receivers,
+  speech,
+  speechHere,
+  voiceBy,
+  caution,
+  pending,
+  busy,
+  onAllow,
+}: Props) {
   return (
     <section aria-labelledby="allow">
       <h2 id="allow" className="text-base font-semibold">
@@ -39,8 +50,14 @@ export function Allow({ receivers, speech, speechHere, caution, pending, busy, o
         <Line title="Use your mouse and keyboard" text="It clicks and types for you." />
         <Line
           title="Hear you"
-          text={`It listens while this bar is open, while it works on a task and while you hold the talk shortcut. ${whereSoundGoes(speech, speechHere)}`}
+          text={`It listens while it is open, while it works on a task and while you hold the talk shortcut. ${whereSoundGoes(speech, speechHere)} ${LISTENS_FOR_NAME}`}
         />
+        {voiceBy !== null && (
+          <Line
+            title={`Speak with a voice of ${voiceBy}`}
+            text={`${voiceBy} gets the text of everything that it says aloud. That can be about what is on your screen.`}
+          />
+        )}
         <Line
           title={`Send what it sees to ${receivers.join(" and ")}`}
           text="Straight to the AI provider you chose. Nothing goes to us."
@@ -80,7 +97,7 @@ export function Allow({ receivers, speech, speechHere, caution, pending, busy, o
         <button type="button" className={button} disabled={busy} onClick={onAllow}>
           Allow
         </button>
-        <button type="button" className={quietButton} onClick={() => void hidePanel()}>
+        <button type="button" className={quietButton} onClick={() => void closeAgent()}>
           Not now
         </button>
       </div>

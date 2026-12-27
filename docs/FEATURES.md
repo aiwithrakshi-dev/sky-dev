@@ -28,31 +28,31 @@ This is the main difference between the three products.
 | OpenRouter | No | Yes | Yes |
 | Google Gemini, DeepSeek | No | Direct | Through OpenRouter |
 | Local models | No | Ollama, LM Studio, vLLM | Any OpenAI-compatible URL |
-| Different model per job | No | Planner, decider, speech | Planner, Decider, Transcriber, Speaker |
+| Different model per job | No | Planner, decider, speech | Planner, Decider, Transcriber, and a voice of ElevenLabs |
 
 ## Skydive features and where they land in Sky-Dev
 
 | Skydive feature | Source | Sky-Dev | Phase |
 |---|---|---|---|
 | Speak or type a request, and switch mid-session | S1, S2 | F1 | 3, 5 |
-| Global shortcut opens it from any app | S2, S3 | F1 | 1 |
+| Global shortcut opens it from any app | S2, S3 | F1. Also by a name that you give it | 1, 11 |
 | New instructions while it is working | S1, S2 | F1 | 3 |
 | Starts acting before you finish speaking | S1, S2 | Not in the spec. We send when you stop speaking or let go of the key | 9 |
 | Live video of the screen, not single screenshots | S1 | F2 sends changed frames only. Provider chat APIs take images, not video | 1, 3 |
 | Click, type, scroll and move between apps | S1, S2 | F3, F4 Control | 4 |
 | Guides you through an app instead of acting | S1, S3 | F4 Guide. Sky-Dev notices when you have done a step | 6 |
 | Text, drawings and annotations over the screen | S1, S2 | F5. Frames, circles, arrows and notes that follow what they point at | 1, 6 |
-| Clear a drawing by asking or with a close button | S3 | F5. Also in the bar and in the tray menu | 6 |
+| Clear a drawing by asking or with a close button | S3 | F5. Also in the menus of the agent and of its icon | 6 |
 | Restyle on-screen text by asking | S1 | Not in the spec | - |
-| Stop button, and Esc twice within one second | S1, S2 | F8 | 3 |
+| Stop button, and Esc twice within one second | S1, S2 | F8. Esc twice, "stop", or the menu of the agent. A click pauses | 3, 11 |
 | Moving the mouse or typing takes over | S1, S2 | F8 Takeover | 3 |
 | Pauses for review before sending or deleting | S1 | F8, with more action classes | 3 |
 | Custom instructions | S2, S3 | F9 | 7 |
 | Three action speeds | S3 | F9 Careful, Normal, Fast | 7 |
 | Model speed tier | S2 | Choose a faster model per role | 2 |
 | Usage notices, and a pause at 50% of allowance | S3 | F7 meter and daily budget | 2, 7 |
-| Mute the microphone and type | S3 | F6. The microphone button turns listening off, and typing always works | 5 |
-| Memory, with a reset | S2 | Not in the spec | - |
+| Mute the microphone and type | S3 | F6. A click closes the agent. Then it only listens for its name, or not at all. Typing always works | 5, 11 |
+| Memory, with a reset | S2 | Only the last things that were said, for ten minutes | 11 |
 | Guided permission setup | S3 | F10 | 1 |
 | macOS 26 or later, Windows 10 2004 or later | S2 | macOS 13 or later, Windows 10 22H2 or later | - |
 
@@ -62,14 +62,14 @@ This is the main difference between the three products.
 |---|---|
 | Works inside an app while your pointer stays still | F4 Background, on both systems |
 | Dry run that plans and sends nothing | F4 Preview |
-| Instant commands that skip the model | F6. "Stop", "pause" and "continue", and single steps such as "scroll down". They skip the Planner, and pass the safety gate |
+| Instant commands that skip the model | F6. "Stop", "pause" and "continue", and single steps such as "scroll down", also in Hindi and Kannada. They skip the Planner, and pass the safety gate |
 | Separate fast model for yes/no and risk questions | F7 Decider |
 | Acts on accessibility elements by ID, re-checked before use | F2, F3 |
 | Private mode for one app; password managers blacked out | F2 |
 | Local speech-to-text, checksum verified | F6, on both systems. Three sizes of Whisper, checked every time they are loaded |
 | Per-stage latency log | Quality bar |
 | Local MCP server with a bearer token | Phase 9, only on request |
-| Always-on realtime voice session | Phase 9, only on request |
+| Always-on realtime voice session | Phase 11. While it is open you talk with it as in a conversation. It uses no realtime model: speech becomes text, and the answer is read out |
 | Notes that apply to one app only | Not in the spec |
 | No-key demo model | Used in tests only (Phase 3 scripted planner) |
 

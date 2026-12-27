@@ -2,6 +2,26 @@ use std::time::Duration;
 
 use crate::ProviderId;
 
+/// What a key can be allowed to do, one by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    Speak,
+    Hear,
+    /// Knowing the voices in the account.
+    Voices,
+}
+
+impl Permission {
+    /// What ElevenLabs calls it on the page where it is given to a key.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Speak => "Text to Speech",
+            Self::Hear => "Speech to Text",
+            Self::Voices => "Voices",
+        }
+    }
+}
+
 /// Why there is no reply. For logs; [`explain`](Self::explain) is for people.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderError {
@@ -17,6 +37,15 @@ pub enum ProviderError {
     NoSuchModel,
     #[error("the key may not do this")]
     NotAllowed,
+    /// The key is good, and nothing else is wrong.
+    #[error("the key lacks the permission {0:?}")]
+    KeyMayNot(Permission),
+    #[error("the voice does not exist or is not available to this account")]
+    NoSuchVoice,
+    #[error("only for accounts that pay")]
+    NeedsPaidPlan,
+    #[error("blocked for unusual activity")]
+    Blocked,
     #[error("the request was too large")]
     TooLarge,
     #[error("the model declined to answer")]
@@ -51,6 +80,8 @@ impl ProviderError {
     pub fn explain(&self, provider: ProviderId) -> String {
         let name = provider.name();
         let local = provider == ProviderId::Compatible;
+        // It speaks with whatever model works, so there is none to choose.
+        let speaks = provider == ProviderId::ElevenLabs;
         match self {
             Self::BadKey => format!(
                 "{name} did not accept this key. Copy the key again from {name}, or create a new one."
@@ -65,6 +96,9 @@ impl ProviderError {
             Self::RateLimited { wait: None } => format!(
                 "{name} is receiving too many requests from your account. Wait a minute, then try again."
             ),
+            Self::Overloaded if speaks => {
+                format!("{name} is having problems right now. Try again in a few minutes.")
+            }
             Self::Overloaded => format!(
                 "{name} is having problems right now. Try again in a few minutes, or choose another model."
             ),
@@ -74,6 +108,22 @@ impl ProviderError {
             Self::NotAllowed => format!(
                 "{name} does not allow this key to do that. Check the key's permissions and your region on {name}'s website."
             ),
+            Self::KeyMayNot(permission) => format!(
+                "Your {name} key works, but it may not do this. Open the key on {name}'s website, allow “{}”, then try again.",
+                permission.name()
+            ),
+            Self::NoSuchVoice => format!(
+                "{name} has no voice with this ID that your account can use. Copy the voice ID again, or choose one of your voices in Settings, under Voice."
+            ),
+            Self::NeedsPaidPlan => format!(
+                "This voice needs a paid {name} plan. Choose a voice that you made yourself, or change your plan on {name}'s website."
+            ),
+            Self::Blocked => format!(
+                "{name} blocked your account's free use because of unusual activity. A VPN often causes this. Turn it off, then try again, or change to a paid plan on {name}'s website."
+            ),
+            Self::TooLarge if speaks => {
+                format!("That was too long for {name}. Try again with something shorter.")
+            }
             Self::TooLarge => {
                 "The request was too large for this model. Start a new task, or choose a model with a larger context."
                     .to_owned()
@@ -81,6 +131,12 @@ impl ProviderError {
             Self::Declined => {
                 "The model declined this request. Rephrase it, or choose another model.".to_owned()
             }
+            Self::Rejected(reason) if speaks && reason.is_empty() => format!(
+                "{name} rejected the request without giving a reason. Check the voice and your plan on {name}'s website, then try again."
+            ),
+            Self::Rejected(reason) if speaks => format!(
+                "{name} rejected the request: “{reason}”. Check the voice and your plan on {name}'s website, then try again."
+            ),
             Self::Rejected(reason) if reason.is_empty() => format!(
                 "{name} rejected the request without giving a reason. Choose another model, then try again."
             ),
@@ -101,6 +157,9 @@ impl ProviderError {
             Self::Unreadable if local => {
                 "That address answered, but not in OpenAI's format. Check that it ends in /v1."
                     .to_owned()
+            }
+            Self::Unreadable if speaks => {
+                format!("{name} sent a reply Sky-Dev does not understand. Try again in a moment.")
             }
             Self::Unreadable => format!(
                 "{name} sent a reply Sky-Dev does not understand. Try again, or choose another model."
@@ -160,5 +219,29 @@ mod tests {
         let error = ProviderError::Unreachable;
         assert!(error.explain(ProviderId::Compatible).contains("Ollama"));
         assert!(error.explain(ProviderId::OpenAi).contains("internet"));
+    }
+
+    /// Nobody chooses the model that speaks.
+    #[test]
+    fn a_voice_is_never_told_to_choose_another_model() {
+        for error in [
+            ProviderError::KeyMayNot(Permission::Speak),
+            ProviderError::NoSuchVoice,
+            ProviderError::NeedsPaidPlan,
+            ProviderError::Blocked,
+            ProviderError::NoCredit,
+            ProviderError::Overloaded,
+            ProviderError::TooLarge,
+            ProviderError::Rejected(String::new()),
+            ProviderError::Rejected("odd".to_owned()),
+            ProviderError::Unreadable,
+        ] {
+            let words = error.explain(ProviderId::ElevenLabs);
+            assert!(words.contains("ElevenLabs"), "{words}");
+            assert!(!words.contains("model"), "{words}");
+        }
+        let lacks = ProviderError::KeyMayNot(Permission::Hear);
+        let words = lacks.explain(ProviderId::ElevenLabs);
+        assert!(words.contains("“Speech to Text”"), "{words}");
     }
 }

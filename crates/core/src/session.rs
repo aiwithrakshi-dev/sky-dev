@@ -65,7 +65,7 @@ struct Guided {
     did_it: Option<Instant>,
     /// They hold the talk shortcut, so the keys are no step.
     talking: bool,
-    /// They typed into the bar since the last look.
+    /// They typed into the card since the last look.
     typed_to_us: bool,
     /// They are in another app than the one that the step is in.
     elsewhere: bool,

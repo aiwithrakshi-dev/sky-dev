@@ -177,7 +177,7 @@ const sheet =
 function Words({ note: { number, deed, text, exact, caution } }: { note: Note }) {
   const words = text ?? exact;
   // Nobody can scroll here, and a whole letter would cover what it is for. The
-  // bar has everything.
+  // card has everything.
   const lines = number === null ? "line-clamp-2" : "line-clamp-4";
   return (
     <div className="space-y-1 wrap-break-word">

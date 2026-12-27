@@ -11,24 +11,12 @@ use super::{Models, ModelsError, Result, blocking, never};
 use crate::voice;
 
 /// What the user chose for this computer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SpeechHere {
     /// The model that turns speech into text. `None` leaves that to the
     /// Transcriber of a provider.
     pub model: Option<String>,
-    /// What the user speaks, such as "en". `None` if the model has to find it
-    /// out each time.
-    pub language: Option<String>,
-}
-
-impl Default for SpeechHere {
-    fn default() -> Self {
-        Self {
-            model: None,
-            language: Some("en".to_owned()),
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -37,7 +25,6 @@ pub struct SpeechHereStatus {
     /// Why this computer cannot do it, if it cannot.
     problem: Option<String>,
     models: Vec<SpeechModel>,
-    languages: Vec<SpeechLanguage>,
     #[serde(flatten)]
     chosen: SpeechHere,
 }
@@ -54,12 +41,6 @@ struct SpeechModel {
     received: Option<u64>,
     /// How many are there of a download that was not completed.
     kept: u64,
-}
-
-#[derive(Debug, Serialize)]
-struct SpeechLanguage {
-    code: &'static str,
-    name: String,
 }
 
 impl From<WhisperError> for ModelsError {
@@ -89,13 +70,6 @@ pub async fn speech_here(app: AppHandle) -> Result<SpeechHereStatus> {
                         .filter(|progress| progress.model == model.id)
                         .map(|progress| progress.received),
                     kept: whisper.kept(model),
-                })
-                .collect(),
-            languages: sky_whisper::languages()
-                .into_iter()
-                .map(|language| SpeechLanguage {
-                    code: language.code,
-                    name: language.name,
                 })
                 .collect(),
             problem,
@@ -171,25 +145,6 @@ async fn choose(app: &AppHandle, model: Option<String>) -> Result<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub async fn set_speech_language(app: AppHandle, language: Option<String>) -> Result<()> {
-    blocking(&app, move |models| {
-        if let Some(code) = &language
-            && !sky_whisper::languages()
-                .iter()
-                .any(|known| known.code == code)
-        {
-            return Err(ModelsError::Told(
-                "Choose a language from the list.".to_owned(),
-            ));
-        }
-        models.change(|settings| settings.speech_here.language = language)
-    })
-    .await?;
-    voice::listener_changed(&app);
-    Ok(())
-}
-
 /// Lets the chosen model listen to a tone. That takes as long as a short
 /// sentence, so it also shows how fast this computer is.
 #[tauri::command]
@@ -200,7 +155,7 @@ pub async fn test_speech_model(app: AppHandle) -> Result<String> {
     // Loading it from the disk is not what the user wants to know about.
     listener.prepare().await;
     let transcript = listener
-        .listen(&sky_voice::test_sound(), &never())
+        .listen(&sky_voice::test_sound(), voice::language(&app), &never())
         .await
         .map_err(|error| ModelsError::Told(listener.explain(&error)))?;
     listener.log_speed("speech test", transcript.timing);
@@ -223,9 +178,8 @@ mod tests {
         let fresh: SpeechHere = serde_json::from_str("{}").unwrap();
         assert_eq!(fresh, SpeechHere::default());
         assert_eq!(fresh.model, None);
-        assert_eq!(fresh.language.as_deref(), Some("en"));
-        // Finding out the language is a choice, too.
-        let any: SpeechHere = serde_json::from_str(r#"{"language":null}"#).unwrap();
-        assert_eq!(any.language, None);
+        // The language is one for all now. A choice from before is no trouble.
+        let old: SpeechHere = serde_json::from_str(r#"{"model":"base","language":"en"}"#).unwrap();
+        assert_eq!(old.model.as_deref(), Some("base"));
     }
 }
