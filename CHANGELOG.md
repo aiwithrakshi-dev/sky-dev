@@ -3,6 +3,15 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.12.0
+
+Sky-Dev listens to you, and not to the room.
+
+- Teach it your voice: read three sentences under Voice in the settings. After that, a
+  television, music with singing or other people are not taken for you any more, and what they
+  say is not sent anywhere.
+- Your voice stays on your computer, and you can make Sky-Dev forget it.
+
 ## 0.11.0
 
 Sky-Dev learns, and does not forget it.

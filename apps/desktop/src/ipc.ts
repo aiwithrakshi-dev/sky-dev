@@ -296,6 +296,9 @@ export interface VoiceStatus extends VoiceOptions {
   nameProblem: string | null;
   /** There is a key of ElevenLabs. */
   hasKey: boolean;
+  /** It has learned how the user sounds, and whether only that voice counts. */
+  knowsMe: boolean;
+  onlyMe: boolean;
   /** The voice of ElevenLabs that speaks. `null` for the voice of the computer. */
   voice: { id: string; name: string } | null;
   /** Who turns speech into text, or what is missing for that. */
@@ -543,6 +546,10 @@ export const setVoiceOptions = (options: VoiceOptions) =>
   invoke("set_voice_options", { ...options });
 /** Resolves to a message. Rejects with what to change if the name is no good. */
 export const saveName = (name: string) => invoke<string>("save_name", { name });
+/** Listens to one of three sentences, from 0. Resolves to whether that was the last one. */
+export const teachVoice = (sentence: number) => invoke<boolean>("teach_voice", { sentence });
+export const setOnlyMe = (onlyMe: boolean) => invoke<null>("set_only_me", { onlyMe });
+export const forgetMyVoice = () => invoke<null>("forget_my_voice");
 export const setEar = (ear: Ear) => invoke<null>("set_ear", { ear });
 /** Waits up to 10 seconds for the name. Rejects with a sentence if it did not come. */
 export const tryName = () => invoke<string>("try_name");

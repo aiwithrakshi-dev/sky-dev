@@ -351,6 +351,14 @@ pub fn answer_aloud(app: &AppHandle, text: &str, is_done: bool, called: bool) ->
     true
 }
 
+/// Whether it waits for a yes or a no.
+pub fn is_asking_for_a_yes(app: &AppHandle) -> bool {
+    view::read(app, |view| {
+        view.question()
+            .is_some_and(|question| !question.is_for_words())
+    })
+}
+
 /// How the user answers a question that is not for words. `None` if there is none.
 pub fn how_to_answer(app: &AppHandle) -> Option<&'static str> {
     let question = view::read(app, |view| view.question().cloned());
