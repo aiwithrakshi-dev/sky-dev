@@ -6,6 +6,7 @@ pub mod controls;
 mod overlay;
 mod self_test;
 mod shortcut;
+mod stop;
 
 use serde::Serialize;
 use sky_platform::{Permission, PermissionStatus, PlatformError};
@@ -18,9 +19,10 @@ pub use self_test::run as run_self_test;
 
 use crate::platform::System;
 
-/// Only one check runs at a time: they share the mouse, keyboard and screen.
+/// Held by whatever is using the mouse, keyboard and screen: a check or a
+/// task.
 #[derive(Default)]
-pub struct Turn(Mutex<()>);
+pub struct Turn(pub Mutex<()>);
 
 /// What one check found, in words the user can act on.
 #[derive(Debug, Serialize)]
@@ -159,6 +161,11 @@ pub async fn check_overlay(app: AppHandle) -> Report {
 #[tauri::command]
 pub async fn check_shortcut(app: AppHandle, shortcut: String) -> Report {
     finish(&app, "shortcut", shortcut::check(&app, &shortcut, None)).await
+}
+
+#[tauri::command]
+pub async fn check_stop(app: AppHandle) -> Report {
+    finish(&app, "stop", stop::check(&app)).await
 }
 
 #[cfg(test)]

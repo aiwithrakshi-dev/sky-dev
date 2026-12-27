@@ -4,8 +4,10 @@
 mod accessibility;
 mod capture;
 mod input;
+mod open_windows;
 mod permissions;
 mod process;
+mod watch;
 mod worker;
 
 use sky_platform::{Platform, PlatformError};
@@ -18,6 +20,7 @@ pub fn platform() -> Platform {
         input: Box::new(input::SystemInput::default()),
         accessibility: Box::new(accessibility::WindowReader::start()),
         permissions: Box::new(permissions::SystemPermissions),
+        watch: Box::new(watch::InputWatch),
     }
 }
 

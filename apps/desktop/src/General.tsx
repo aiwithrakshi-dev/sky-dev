@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
-import { getAppInfo, type AppInfo } from "./ipc";
+import { getAppInfo, openPanel, type AppInfo } from "./ipc";
+import { button } from "./ui";
 
 const OS_NAMES: Record<string, string> = { macos: "macOS", windows: "Windows" };
 
@@ -29,10 +30,16 @@ export function General() {
     <>
       <h1 className="text-xl font-semibold">General</h1>
       <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-        Sky-Dev keeps running in the {place} when you close this window. It cannot do tasks for you
-        yet. Open Models to connect your AI provider, and Doctor to test whether Sky-Dev can see and
-        control this computer.
+        Sky-Dev keeps running in the {place} when you close this window. Give it a task, and it
+        shows you step by step what it would do. It does not click or type for you yet.
       </p>
+      <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
+        To begin, open Models and connect your AI provider. Doctor tests whether Sky-Dev works on
+        this computer.
+      </p>
+      <button type="button" className={`${button} mt-4`} onClick={() => void openPanel()}>
+        Ask Sky-Dev
+      </button>
       {state.status === "failed" && (
         <p role="alert" className="mt-6 text-sm text-red-700 dark:text-red-400">
           Sky-Dev could not read its version. Quit Sky-Dev from its tray icon, then open it again.

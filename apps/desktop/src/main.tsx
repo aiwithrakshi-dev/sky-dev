@@ -2,7 +2,9 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
+import { Overlay } from "./Overlay";
 import { OverlayTest } from "./OverlayTest";
+import { Panel } from "./Panel";
 import { SettingsWindow } from "./SettingsWindow";
 import "./styles.css";
 import { TestWindow } from "./TestWindow";
@@ -12,7 +14,9 @@ const isOverlay = label.startsWith("overlay-");
 if (!isOverlay) document.documentElement.classList.add("window");
 
 let page: ReactNode;
-if (isOverlay) page = <OverlayTest />;
+if (label.startsWith("overlay-test-")) page = <OverlayTest />;
+else if (isOverlay) page = <Overlay />;
+else if (label === "panel") page = <Panel />;
 else if (label === "test-window") page = <TestWindow />;
 else page = <SettingsWindow />;
 

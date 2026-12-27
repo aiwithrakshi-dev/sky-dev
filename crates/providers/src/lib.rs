@@ -19,7 +19,7 @@ pub use error::ProviderError;
 pub use price::{PRICES_FROM, Price};
 pub use tokio_util::sync::CancellationToken;
 pub use types::{
-    Decision, Input, ModelInfo, ProviderId, Question, Reply, Request, Stop, Tool, ToolCall,
+    Decision, Input, ModelInfo, ProviderId, Question, Reply, Request, Stop, Timing, Tool, ToolCall,
     ToolResult, Turn, Usage,
 };
 

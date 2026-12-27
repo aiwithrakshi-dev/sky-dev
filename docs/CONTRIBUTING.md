@@ -9,7 +9,7 @@ npm test
 npm run build
 cd ../..
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --keep-going
 cargo test --workspace
 ```
 

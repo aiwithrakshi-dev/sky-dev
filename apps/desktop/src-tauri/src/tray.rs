@@ -7,7 +7,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
 
-use crate::settings_window;
+use crate::{agent, panel, settings_window};
 
 const IS_MACOS: bool = cfg!(target_os = "macos");
 
@@ -19,15 +19,24 @@ const ICON: Image<'_> = tauri::include_image!("icons/32x32.png");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayCommand {
+    OpenPanel,
+    StopTask,
     OpenSettings,
     Quit,
 }
 
 impl TrayCommand {
-    const ALL: [Self; 2] = [Self::OpenSettings, Self::Quit];
+    const ALL: [Self; 4] = [
+        Self::OpenPanel,
+        Self::StopTask,
+        Self::OpenSettings,
+        Self::Quit,
+    ];
 
     const fn id(self) -> &'static str {
         match self {
+            Self::OpenPanel => "open-panel",
+            Self::StopTask => "stop-task",
             Self::OpenSettings => "open-settings",
             Self::Quit => "quit",
         }
@@ -35,6 +44,8 @@ impl TrayCommand {
 
     const fn label(self) -> &'static str {
         match self {
+            Self::OpenPanel => "Ask Sky-Dev…",
+            Self::StopTask => "Stop the task",
             Self::OpenSettings => "Settings…",
             Self::Quit => "Quit Sky-Dev",
         }
@@ -46,6 +57,8 @@ impl TrayCommand {
 
     fn run(self, app: &AppHandle) {
         match self {
+            Self::OpenPanel => panel::show(app),
+            Self::StopTask => agent::stop(app),
             Self::OpenSettings => settings_window::show(app),
             Self::Quit => app.exit(0),
         }
@@ -62,8 +75,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         MenuItem::with_id(app, command.id(), command.label(), true, None::<&str>)
     };
     let menu = MenuBuilder::new(app)
-        .item(&item(TrayCommand::OpenSettings)?)
+        .item(&item(TrayCommand::OpenPanel)?)
+        .item(&item(TrayCommand::StopTask)?)
         .separator()
+        .item(&item(TrayCommand::OpenSettings)?)
         .item(&item(TrayCommand::Quit)?)
         .build()?;
 
@@ -71,7 +86,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .icon_templated(ICON)
         .tooltip("Sky-Dev")
         .menu(&menu)
-        // A left click opens the menu on macOS and the window on Windows,
+        // A left click opens the menu on macOS and the panel on Windows,
         // which is what people expect on each.
         .show_menu_on_left_click(IS_MACOS)
         .on_menu_event(|app, event| {
@@ -94,7 +109,7 @@ fn on_click(tray: &TrayIcon, event: TrayIconEvent) {
         }
     );
     if left_button_released && !IS_MACOS {
-        settings_window::show(tray.app_handle());
+        panel::show(tray.app_handle());
     }
 }
 

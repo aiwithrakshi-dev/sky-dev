@@ -13,6 +13,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Fails on warnings, but still checks the crates that depend on the failed one.
+env:
+  CARGO_BUILD_WARNINGS: deny
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -52,19 +56,29 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all --check
       - name: clippy
-        run: cargo clippy --workspace --all-targets --keep-going --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --keep-going --locked
       - name: Rust tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked -- --show-output
       - name: Build app
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle
       # Runs every Doctor check for real: captures the screen, clicks, types and
-      # reads a window.
+      # reads a window. For the last one, this script plays the user and presses
+      # Esc twice.
       - name: Self-test
         shell: pwsh
         run: |
           $app = Start-Process target/release/sky-dev.exe -ArgumentList '--self-test', 'self-test.json' -PassThru
-          if (-not $app.WaitForExit(120000)) { $app.Kill(); Write-Host 'The self-test did not finish.' }
+          Add-Type -AssemblyName System.Windows.Forms
+          foreach ($second in 1..120) {
+            if ((Test-Path self-test.json.waiting) -or $app.WaitForExit(1000)) { break }
+          }
+          Start-Sleep 2
+          foreach ($press in 1..2) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Milliseconds 200
+          }
+          if (-not $app.WaitForExit(30000)) { $app.Kill(); Write-Host 'The self-test did not finish.' }
           if (Test-Path self-test.json) { Get-Content self-test.json }
           Get-Content "$env:LOCALAPPDATA\com.aiwithrakshi.Sky-Dev\logs\*.log"
           if ($app.ExitCode -ne 0) { throw "The self-test failed with exit code $($app.ExitCode)." }
@@ -91,7 +105,7 @@ jobs:
       # Tauri only needs the folder to exist here.
       - run: mkdir -p apps/desktop/dist && touch apps/desktop/dist/index.html
       - name: clippy
-        run: cargo clippy --workspace --all-targets --keep-going --locked --target aarch64-apple-darwin -- -D warnings
+        run: cargo clippy --workspace --all-targets --keep-going --locked --target aarch64-apple-darwin
 
   # Talks to a real model server, which needs no key.
   local-server:
@@ -110,7 +124,8 @@ jobs:
       - name: Start Ollama with a small model
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          ollama --version
+          # The installer returns before the server is ready.
+          timeout 60 sh -c 'until ollama --version && ollama list; do sleep 1; done'
           ollama pull qwen3:0.6b
       - name: Use it
         run: cargo test --locked -p sky-providers --test ollama -- --ignored --nocapture

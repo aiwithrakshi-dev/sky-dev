@@ -1,6 +1,10 @@
 //! Mouse and keyboard input through CGEvent.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
 
 use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
@@ -12,6 +16,8 @@ use sky_platform::{INPUT_TAG, Input, Key, MouseButton, PlatformError, Point, Res
 const ACTION: &str = "Mouse and keyboard input";
 /// macOS ignores the rest of a longer string.
 const LONGEST_STRING: usize = 20;
+/// Moving the pointer takes effect a moment later.
+const ARRIVAL: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub struct SystemInput {
@@ -68,7 +74,24 @@ impl Input for SystemInput {
             kind,
             CGPoint::new(to.x, to.y),
             cg_button(held.unwrap_or(MouseButton::Left)),
-        ))
+        ))?;
+
+        // Clicks happen where the pointer is, so nothing may follow before it
+        // is there.
+        let start = Instant::now();
+        loop {
+            let now = self.pointer()?;
+            if (now.x - to.x).abs() <= 1.0 && (now.y - to.y).abs() <= 1.0 {
+                return Ok(());
+            }
+            if start.elapsed() > ARRIVAL {
+                return Err(PlatformError::system(
+                    "Moving the pointer",
+                    "it did not get there",
+                ));
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn press_button(&self, button: MouseButton) -> Result<()> {
@@ -209,6 +232,8 @@ fn modifiers(keys: &[Key]) -> CGEventFlags {
             Key::Shift => CGEventFlags::MaskShift.0,
             Key::Alt => CGEventFlags::MaskAlternate.0,
             Key::Meta => CGEventFlags::MaskCommand.0,
+            // Real keyboards say so for these keys, and shortcuts look at it.
+            Key::F(_) => CGEventFlags::MaskSecondaryFn.0,
             _ => 0,
         };
     }

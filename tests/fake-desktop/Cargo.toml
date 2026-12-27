@@ -1,0 +1,19 @@
+[package]
+name = "sky-fake-desktop"
+description = "A pretend computer and scripted models, for testing the agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+serde_json = "1.0.157"
+sky-core = { path = "../../crates/core" }
+sky-platform = { path = "../../crates/platform" }
+sky-providers = { path = "../../crates/providers" }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }

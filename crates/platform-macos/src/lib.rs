@@ -5,6 +5,7 @@ mod accessibility;
 mod capture;
 mod input;
 mod permissions;
+mod watch;
 
 use sky_platform::Platform;
 
@@ -15,5 +16,6 @@ pub fn platform() -> Platform {
         input: Box::new(input::SystemInput::default()),
         accessibility: Box::new(accessibility::WindowReader::default()),
         permissions: Box::new(permissions::SystemPermissions),
+        watch: Box::new(watch::InputWatch),
     }
 }

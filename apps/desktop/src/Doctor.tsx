@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 
-import { checkCapture, checkControls, checkOverlay, checkShortcut, type Report } from "./ipc";
+import { checkCapture, checkControls, checkOverlay, checkShortcut, checkStop, type Report } from "./ipc";
 import { Permissions } from "./Permissions";
 import { button, card } from "./ui";
 
@@ -64,6 +64,12 @@ export function Doctor() {
             </select>
           </label>
         </Check>
+        <Check
+          {...check}
+          title="Stop with Esc"
+          description="Press Test, then press Esc twice within one second. It works in any app."
+          run={checkStop}
+        />
       </div>
     </>
   );

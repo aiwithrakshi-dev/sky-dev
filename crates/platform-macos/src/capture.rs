@@ -29,7 +29,10 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutput,
     SCStreamOutputType, SCWindow,
 };
-use sky_platform::{Capture, Display, Frame, OVERLAY_TITLE, PlatformError, Rect, Result};
+use sky_platform::{
+    Capture, Display, Frame, OVERLAY_TITLE, PANEL_TITLE, PlatformError, Rect, Result,
+    is_password_manager,
+};
 
 const ACTION: &str = "Screen capture";
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -117,7 +120,8 @@ fn shareable_content() -> Result<Retained<SCShareableContent>> {
     receive(&answer)?
 }
 
-/// The whole display, without Sky-Dev's overlay.
+/// The whole display, without Sky-Dev's overlay and panel, and without
+/// password managers.
 fn filter(content: &SCShareableContent, display: &Display) -> Result<Retained<SCContentFilter>> {
     let own_id = std::process::id();
     // SAFETY: plain reads of objects macOS just gave us.
@@ -127,22 +131,24 @@ fn filter(content: &SCShareableContent, display: &Display) -> Result<Retained<SC
             .iter()
             .find(|candidate| u64::from(candidate.displayID()) == display.id)
             .ok_or(PlatformError::DisplayGone)?;
-        let overlays: Vec<Retained<SCWindow>> = content
+        let hidden: Vec<Retained<SCWindow>> = content
             .windows()
             .iter()
             .filter(|window| {
-                let ours = window
-                    .owningApplication()
-                    .is_some_and(|app| u32::try_from(app.processID()) == Ok(own_id));
-                ours && window
-                    .title()
-                    .is_some_and(|title| title.to_string() == OVERLAY_TITLE)
+                let Some(app) = window.owningApplication() else {
+                    return false;
+                };
+                let ours = u32::try_from(app.processID()) == Ok(own_id)
+                    && window.title().is_some_and(|title| {
+                        [OVERLAY_TITLE, PANEL_TITLE].contains(&title.to_string().as_str())
+                    });
+                ours || is_password_manager(&app.applicationName().to_string())
             })
             .collect();
         Ok(SCContentFilter::initWithDisplay_excludingWindows(
             SCContentFilter::alloc(),
             &display,
-            &NSArray::from_retained_slice(&overlays),
+            &NSArray::from_retained_slice(&hidden),
         ))
     }
 }

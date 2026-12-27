@@ -53,6 +53,24 @@ impl Frame {
         self.image.get_pixel_checked(x, y).map(|pixel| pixel.0)
     }
 
+    /// Paints a part of the screen black.
+    pub fn black_out(&mut self, area: Rect) {
+        let map = self.map();
+        let edge = |position: f64, start: f64, screen: f64, picture: u32| {
+            ((position - start) * f64::from(picture) / screen).clamp(0.0, f64::from(picture))
+        };
+        let bounds = map.bounds;
+        let left = edge(area.x, bounds.x, bounds.width, map.width).floor() as u32;
+        let right = edge(area.x + area.width, bounds.x, bounds.width, map.width).ceil() as u32;
+        let top = edge(area.y, bounds.y, bounds.height, map.height).floor() as u32;
+        let bottom = edge(area.y + area.height, bounds.y, bounds.height, map.height).ceil() as u32;
+        for y in top..bottom {
+            for x in left..right {
+                self.image.put_pixel(x, y, image::Rgb([0; 3]));
+            }
+        }
+    }
+
     /// A copy whose longer edge is at most `longest_edge` pixels.
     #[must_use]
     pub fn downscaled(&self, longest_edge: u32) -> Self {
@@ -307,6 +325,24 @@ mod tests {
         assert_eq!(frame.pixel(1, 1), Some([12, 11, 10]));
         assert_eq!(frame.pixel(2, 0), None);
         assert!(frame.to_jpeg(80).unwrap().starts_with(&[0xFF, 0xD8]));
+    }
+
+    #[test]
+    fn hidden_areas_are_black_and_nothing_else_is() {
+        // A display left of the main one, at 200 percent on a Mac.
+        let screen = display(Rect::new(-10.0, 0.0, 10.0, 10.0), 2.0);
+        let mut frame = Frame::from_bgra(screen, 20, 20, 80, &[255; 1600]).unwrap();
+        frame.black_out(Rect::new(-8.0, 2.0, 3.0, 4.0));
+        // Partly and completely outside.
+        frame.black_out(Rect::new(-2.0, 8.0, 50.0, 50.0));
+        frame.black_out(Rect::new(5.0, 5.0, 5.0, 5.0));
+        for y in 0..20 {
+            for x in 0..20 {
+                let hidden = ((4..10).contains(&x) && (4..12).contains(&y)) || (x >= 16 && y >= 16);
+                let expected = if hidden { [0; 3] } else { [255; 3] };
+                assert_eq!(frame.pixel(x, y), Some(expected), "{x}, {y}");
+            }
+        }
     }
 
     #[test]

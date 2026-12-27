@@ -1,0 +1,14 @@
+//! A pretend computer with a mail app, and models that follow a script. The
+//! real agent runs against them, so whole tasks can be tested without a
+//! screen, a model or a network.
+
+// A crash is how a test fails.
+#![allow(clippy::unwrap_used)]
+
+mod mail;
+mod models;
+mod person;
+
+pub use mail::{MailApp, SCREEN};
+pub use models::{Script, ScriptedDecider, ScriptedPlanner, call, fails, hangs, says};
+pub use person::{Answers, FakePerson};

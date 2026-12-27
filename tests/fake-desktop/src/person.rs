@@ -1,0 +1,70 @@
+use std::{
+    future::pending,
+    sync::{Mutex, MutexGuard},
+};
+
+use sky_core::{Confirmation, Event, Person};
+use tokio::sync::Notify;
+
+/// How the pretend user reacts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answers {
+    Yes,
+    No,
+    /// Has left the room.
+    Never,
+}
+
+pub struct FakePerson {
+    answers: Answers,
+    confirmations: Mutex<Vec<Confirmation>>,
+    events: Mutex<Vec<Event>>,
+    /// Signals every event and question.
+    pub noticed: Notify,
+}
+
+impl FakePerson {
+    pub fn new(answers: Answers) -> Self {
+        Self {
+            answers,
+            confirmations: Mutex::default(),
+            events: Mutex::default(),
+            noticed: Notify::new(),
+        }
+    }
+
+    pub fn confirmations(&self) -> MutexGuard<'_, Vec<Confirmation>> {
+        self.confirmations.lock().unwrap()
+    }
+
+    pub fn events(&self) -> MutexGuard<'_, Vec<Event>> {
+        self.events.lock().unwrap()
+    }
+}
+
+#[async_trait::async_trait]
+impl Person for FakePerson {
+    async fn confirm(&self, confirmation: &Confirmation) -> bool {
+        self.confirmations().push(confirmation.clone());
+        self.noticed.notify_one();
+        match self.answers {
+            Answers::Yes => true,
+            Answers::No => false,
+            Answers::Never => pending().await,
+        }
+    }
+
+    async fn answer(&self, _question: &str) -> Option<String> {
+        self.noticed.notify_one();
+        match self.answers {
+            Answers::Yes => Some("To Sam".to_owned()),
+            Answers::No => None,
+            Answers::Never => pending().await,
+        }
+    }
+
+    fn tell(&self, event: Event) {
+        self.events().push(event);
+        self.noticed.notify_one();
+    }
+}
