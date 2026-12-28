@@ -292,7 +292,7 @@ All of this is in the settings.
 
 | Page | What you can set |
 |---|---|
-| **General** | Start at login, a dark or a light window, the talk shortcut, and whether the card stays after a task |
+| **General** | Start at login, which is on once you have set it up, a dark or a light window, the talk shortcut, and whether the card stays after a task |
 | **Providers & models** | Your AI providers, and which model does what |
 | **Modes & safety** | What Sky-Dev does with a task, what it may do, and when it asks first. The pace: one step at a time, normal, or as quick as the apps allow. After how many steps or minutes a task ends |
 | **Voice** | Its language, **your voice**, so that it does not listen to anybody else, and the microphone |

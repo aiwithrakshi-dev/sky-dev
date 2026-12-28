@@ -4268,7 +4268,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "sky-core"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "async-trait",
  "serde",
@@ -4281,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "sky-dev"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "arboard",
  "async-trait",
@@ -4316,7 +4316,7 @@ dependencies = [
 
 [[package]]
 name = "sky-fake-desktop"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -4328,7 +4328,7 @@ dependencies = [
 
 [[package]]
 name = "sky-platform"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "image",
  "serde",
@@ -4337,7 +4337,7 @@ dependencies = [
 
 [[package]]
 name = "sky-platform-macos"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "block2",
  "dispatch2",
@@ -4357,7 +4357,7 @@ dependencies = [
 
 [[package]]
 name = "sky-platform-windows"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "sky-platform",
  "tracing",
@@ -4366,7 +4366,7 @@ dependencies = [
 
 [[package]]
 name = "sky-providers"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4386,7 +4386,7 @@ dependencies = [
 
 [[package]]
 name = "sky-real-desktop"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "async-trait",
  "objc2",
@@ -4403,7 +4403,7 @@ dependencies = [
 
 [[package]]
 name = "sky-store"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "keyring",
  "rusqlite",
@@ -4415,7 +4415,7 @@ dependencies = [
 
 [[package]]
 name = "sky-voice"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "cpal",
  "earshot",
@@ -4426,7 +4426,7 @@ dependencies = [
 
 [[package]]
 name = "sky-wake"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "sha2",
  "sherpa-onnx",
@@ -4437,7 +4437,7 @@ dependencies = [
 
 [[package]]
 name = "sky-whisper"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "async-trait",
  "reqwest",

@@ -301,6 +301,8 @@ sentences of which it cannot say whose they are. If your speech becomes text on 
 anyway, it reads them. If it cannot tell voices apart at all, nobody is heard without the talk
 keys. Somebody who sounds much like you can still be taken for you.
 
+**When it starts**, it listens to nothing before it has read your settings and your voice.
+
 **What it leaves out** is counted for one day: how many sentences, and why. You see that in
 Settings, under Voice. What was said is not kept.
 

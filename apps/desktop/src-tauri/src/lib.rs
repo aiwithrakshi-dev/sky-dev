@@ -16,14 +16,20 @@ mod places;
 mod platform;
 mod preferences;
 mod settings_window;
+mod startup;
 mod tray;
 mod update;
 mod voice;
 mod windows;
 
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
 use models::Models;
 pub use models::{FORGET_KEYS, forget_keys};
-use tauri::{App, Manager};
+use tauri::{App, AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 /// Starts the app and blocks until the user quits.
@@ -178,6 +184,7 @@ pub fn run() -> tauri::Result<()> {
 
 /// Tauri panics if `setup` returns an error, so failures are handled here.
 fn start(app: &mut App) {
+    let began = Instant::now();
     // Sky-Dev is still usable without a log file.
     if let Err(error) = start_logging(app) {
         eprintln!("Sky-Dev is running without logs: {error}");
@@ -187,6 +194,7 @@ fn start(app: &mut App) {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+    tracing::info!("starting");
     match Models::open(app.handle()) {
         Ok(models) => {
             app.manage(models);
@@ -194,16 +202,42 @@ fn start(app: &mut App) {
         }
         Err(error) => {
             tracing::error!(%error, "could not open the user's data");
-            stop_with_message(app, &format!("Sky-Dev could not open its data. {error}"));
+            stop_with_message(
+                app.handle(),
+                &format!("Sky-Dev could not open its data. {error}"),
+            );
             return;
         }
     }
 
+    // Whoever has just signed in has not asked for anything yet.
+    let at_login = std::env::args().any(|argument| argument == preferences::AT_LOGIN);
+    let is_test = doctor::self_test_requested(std::env::args_os());
+
+    // Before anybody can wake it, so that it knows what they have set and how they sound.
+    if is_test.is_none() {
+        voice::start(app.handle());
+    }
+
+    // The icon is the first thing to see. After a restart, the windows take seconds.
+    if let Err(error) = tray::create(app.handle()) {
+        tracing::warn!(%error, "could not create the tray icon yet");
+        tray::keep_trying(app.handle(), |app| {
+            tracing::error!("there is no tray icon");
+            stop_with_message(
+                app,
+                "Sky-Dev could not add its tray icon, so it has to close. Restart your computer, then open Sky-Dev again.",
+            );
+        });
+    }
+
     // The agent belongs to its card, so that comes first.
-    if let Err(error) = panel::create(app.handle()).and_then(|()| orb::create(app.handle())) {
+    let made = patiently(app, panel::LABEL, panel::create)
+        .and_then(|()| patiently(app, orb::LABEL, orb::create));
+    if let Err(error) = made {
         tracing::error!(%error, "could not create the agent");
         stop_with_message(
-            app,
+            app.handle(),
             "Sky-Dev could not open its windows. Restart your computer, then open Sky-Dev again.",
         );
         return;
@@ -214,52 +248,64 @@ fn start(app: &mut App) {
         tracing::warn!(%error, "hiding the settings may hide the agent as well");
     }
 
-    // Without this window, the icon has a menu of the system.
-    if cfg!(windows)
-        && let Err(error) = menu::create(app.handle())
-    {
-        tracing::warn!(%error, "could not create the menu of the tray icon");
-    }
-
-    // Without a tray icon there would be no way to reopen or quit the app.
-    if let Err(error) = tray::create(app.handle()) {
-        tracing::error!(%error, "could not create the tray icon");
-        stop_with_message(
-            app,
-            "Sky-Dev could not add its tray icon, so it has to close. Restart your computer, then open Sky-Dev again.",
-        );
-        return;
-    }
-
     tracing::info!(
         version = %app.package_info().version,
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
+        at_login,
+        ms = began.elapsed().as_millis() as u64,
         "started"
     );
-    match doctor::self_test_requested(std::env::args_os()) {
+    let is_wanted = startup::is_ready();
+    startup::create_the_others(app.handle(), at_login);
+    match is_test {
         Some(report) => {
             tauri::async_runtime::spawn(doctor::run_self_test(app.handle().clone(), report));
         }
         None => {
-            // Before the agent shows, so that it knows how the user wants to talk.
-            voice::start(app.handle());
             voice::watch(app.handle());
             orb::settle(app.handle());
-            // Whoever has just signed in has not asked for anything yet. Whoever
-            // has just updated waits for the app to come back.
-            let at_login = std::env::args().any(|argument| argument == preferences::AT_LOGIN);
-            if update::has_just_updated(app.handle()) || !at_login {
+            // Whoever has just updated waits for the app to come back, and somebody may have
+            // opened it while it was coming up.
+            if update::has_just_updated(app.handle()) || !at_login || is_wanted {
                 panel::show_main(app.handle());
             }
             update::watch(app.handle());
+            startup::keep_the_entry(app.handle());
         }
     }
 }
 
+/// Creates a window. Right after a restart, the part of the system that shows pages may not be
+/// ready yet, so it is tried more than once.
+fn patiently(
+    app: &App,
+    label: &str,
+    create: impl Fn(&AppHandle) -> tauri::Result<()>,
+) -> tauri::Result<()> {
+    const TRIES: u32 = 5;
+    const TRY_AGAIN: Duration = Duration::from_secs(2);
+    for _ in 1..TRIES {
+        let start = Instant::now();
+        match create(app.handle()) {
+            Ok(()) => {
+                tracing::info!(
+                    label,
+                    ms = start.elapsed().as_millis() as u64,
+                    "a window is there"
+                );
+                return Ok(());
+            }
+            Err(error) => tracing::warn!(%error, label, "could not create a window yet"),
+        }
+        thread::sleep(TRY_AGAIN);
+    }
+    create(app.handle())
+}
+
 /// Shows why the app cannot run, then quits.
-fn stop_with_message(app: &App, message: &str) {
-    let handle = app.handle().clone();
+fn stop_with_message(app: &AppHandle, message: &str) {
+    let handle = app.clone();
     app.dialog()
         .message(message)
         .title("Sky-Dev could not start")

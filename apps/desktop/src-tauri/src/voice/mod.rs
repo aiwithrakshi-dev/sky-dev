@@ -44,7 +44,7 @@ use crate::{
     orb, panel,
     platform::System,
     preferences::Preferences,
-    settings_window,
+    settings_window, startup,
 };
 use ahead::Ahead;
 use left_out::LeftOut;
@@ -1094,6 +1094,10 @@ async fn look_whether_somebody_is_there(app: &AppHandle) {
 /// Opens the agent, which then listens to everything that is said. It may be open
 /// already.
 pub fn wake(app: &AppHandle, how: Woken) {
+    // Before that, it knows neither what the user has set nor how they sound.
+    if !startup::is_ready_to_open() {
+        return;
+    }
     if !change(app, Inner::opens) {
         has_woken(app, how);
     }

@@ -14,7 +14,7 @@ use crate::{
     orb,
     places::Place,
     platform::System,
-    tray, voice,
+    startup, tray, voice,
 };
 
 const SETTING: &str = "preferences";
@@ -568,6 +568,7 @@ pub async fn starts_at_login(app: AppHandle) -> Result<bool> {
 
 #[tauri::command]
 pub async fn set_starts_at_login(app: AppHandle, starts: bool) -> Result<()> {
+    blocking(&app, move |models| startup::remember(models, starts)).await?;
     let manager = app.autolaunch();
     let changed = if starts {
         manager.enable()

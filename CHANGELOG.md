@@ -3,6 +3,19 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.16.1
+
+Sky-Dev is there after a restart.
+
+- It starts by itself when you sign in, and waits for its name in the corner. You can turn that off
+  under General, or in the settings of Windows, and it stays off then.
+- Installing another version by hand had taken it out of the list of what Windows starts. Sky-Dev
+  puts itself back the next time it runs.
+- The icon next to the clock comes first now, and the windows that nobody needs yet come later. If
+  Windows is not ready for the icon or a window, it tries again instead of giving up.
+- Opening it a second time while it is still starting does not confuse it any more. It had begun to
+  listen before it knew your settings and your voice.
+
 ## 0.16.0
 
 Sky-Dev only asks about what matters.

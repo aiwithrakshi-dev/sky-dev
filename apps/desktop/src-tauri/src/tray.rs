@@ -1,6 +1,9 @@
 //! The tray icon (menu bar on macOS) and its menu, and the one of the agent.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::{
+    sync::atomic::{AtomicU32, Ordering},
+    time::Duration,
+};
 
 use tauri::{
     AppHandle, Manager, Wry,
@@ -8,6 +11,7 @@ use tauri::{
     menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
+use tokio::{sync::oneshot, time::sleep};
 
 use crate::{
     agent, keyboard, menu,
@@ -22,6 +26,8 @@ use crate::{
 static CHOSEN: AtomicU32 = AtomicU32::new(0);
 
 const ID: &str = "main";
+const TRIES: u32 = 30;
+const TRY_AGAIN: Duration = Duration::from_secs(2);
 /// In the menu of the system, the ways of working have these ids.
 const MODES: [(&str, &str, ModeName); 4] = [
     ("mode-preview", "Preview: only plans", ModeName::Preview),
@@ -155,7 +161,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .icon_templated(ICON)
         .tooltip("Sky-Dev");
     // Windows has its own window for it, see menu.rs.
-    if !has_own_menu(app) {
+    if !menu::is_our_own() {
         icon = icon.menu(&menu(app)?);
     }
     icon // A left click opens the menu on macOS and the agent on Windows,
@@ -174,9 +180,27 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Whether the menu is a window of our own.
-fn has_own_menu(app: &AppHandle) -> bool {
-    cfg!(windows) && app.get_webview_window(menu::LABEL).is_some()
+/// Right after a restart, the taskbar may not be there yet. Tries for a while to add the icon
+/// all the same. Without it there would be no way to reopen or quit the app, so `failed` is
+/// called if it never works.
+pub fn keep_trying(app: &AppHandle, failed: impl FnOnce(&AppHandle) + Send + 'static) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..TRIES {
+            sleep(TRY_AGAIN).await;
+            let (made, answer) = oneshot::channel();
+            let own = app.clone();
+            // Icons belong to the thread that has the windows.
+            let asked = app.run_on_main_thread(move || {
+                let _ = made.send(create(&own));
+            });
+            if asked.is_ok() && matches!(answer.await, Ok(Ok(()))) {
+                tracing::info!("the tray icon is there now");
+                return;
+            }
+        }
+        failed(&app);
+    });
 }
 
 /// Another way of working was chosen in the menu of the system, or the private mode.
@@ -205,7 +229,7 @@ fn switch(app: &AppHandle, id: &str) {
 /// Something is there now that the menu of the system shows: another way of working, or a
 /// newer version.
 pub fn renew(app: &AppHandle) {
-    if has_own_menu(app) {
+    if menu::is_our_own() {
         return;
     }
     let Some(tray) = app.tray_by_id(ID) else {
@@ -315,7 +339,7 @@ fn on_click(tray: &TrayIcon, event: TrayIconEvent) {
         return;
     };
     let app = tray.app_handle().clone();
-    if button == MouseButton::Right && has_own_menu(&app) {
+    if button == MouseButton::Right && menu::is_our_own() {
         menu::open(&app, position);
     } else if button == MouseButton::Left && !IS_MACOS {
         voice::wake(&app, Woken::ByHand);

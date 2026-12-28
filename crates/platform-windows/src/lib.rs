@@ -6,6 +6,7 @@ mod apps;
 mod capture;
 mod input;
 mod last_front;
+mod login;
 mod open_windows;
 mod permissions;
 mod presence;
@@ -13,6 +14,8 @@ mod process;
 mod speech;
 mod watch;
 mod worker;
+
+pub use login::{LoginEntry, login_entry};
 
 use sky_platform::{Platform, PlatformError};
 use windows::UI::ViewManagement::UISettings;

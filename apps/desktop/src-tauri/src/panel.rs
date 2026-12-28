@@ -21,7 +21,7 @@ use crate::{
     orb,
     platform::System,
     preferences::Preferences,
-    settings_window,
+    settings_window, startup,
     voice::{self, Woken},
     windows,
 };
@@ -122,6 +122,9 @@ pub fn times_asked() -> u32 {
 /// What opening the app shows: the agent, or the settings while something is still
 /// missing for the first task.
 pub fn show_main(app: &AppHandle) {
+    if !startup::is_ready_to_open() {
+        return;
+    }
     if agent::is_set_up(app) {
         voice::wake(app, Woken::ByHand);
     } else {

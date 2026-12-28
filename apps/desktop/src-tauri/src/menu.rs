@@ -2,6 +2,8 @@
 //! works, what it may see, and what today has cost. A Mac has menus like this one built
 //! in, so there it is a menu of the system, see tray.rs.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
 use sky_platform::Rect;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, Window, WindowEvent};
@@ -59,6 +61,18 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     Ok(())
+}
+
+/// There is no such window, so the icon has a menu of the system.
+static FAILED: AtomicBool = AtomicBool::new(false);
+
+pub fn has_failed() {
+    FAILED.store(true, Ordering::Relaxed);
+}
+
+/// Whether the menu is a window of our own, or will be in a moment.
+pub fn is_our_own() -> bool {
+    cfg!(windows) && !FAILED.load(Ordering::Relaxed)
 }
 
 /// Opens it at the icon.

@@ -1,22 +1,66 @@
 //! The settings window. Closing it hides it; the app stays in the tray.
 
-use std::sync::{
-    Mutex, PoisonError,
-    atomic::{AtomicU32, Ordering},
+use std::{
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
 };
 
 use sky_platform::Rect;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Window, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
+    webview::{PageLoadEvent, PageLoadPayload},
+};
+use tokio::{
+    sync::mpsc,
+    time::{sleep, timeout},
+};
 
-use crate::{menu, orb, panel, places::brought_back, platform::System, voice, windows};
+use crate::{menu, orb, panel, places::brought_back, platform::System, startup, voice, windows};
 
 pub const LABEL: &str = "settings";
 const PAGE_EVENT: &str = "settings-page";
+const TIME_TO_LOAD: Duration = Duration::from_secs(10);
+/// The page listens a moment after it was loaded.
+const TO_BEGIN: Duration = Duration::from_millis(300);
 
 /// The displays as they were when the settings were put away.
 static DISPLAYS_THEN: Mutex<Option<Vec<Rect>>> = Mutex::new(None);
 /// How often the user has asked for the settings.
 static ASKED_FOR: AtomicU32 = AtomicU32::new(0);
+
+/// Creates the window if there is none, and waits until its page can hear what it is told.
+pub async fn be_there(app: &AppHandle) {
+    static MAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = MAKING.lock().await;
+    if app.get_webview_window(LABEL).is_some() {
+        return;
+    }
+    let config = app.config().app.windows.iter().find(|it| it.label == LABEL);
+    let Some(config) = config else {
+        tracing::error!("nobody has described the settings");
+        return;
+    };
+    let (loaded, mut has_loaded) = mpsc::unbounded_channel();
+    let made = WebviewWindowBuilder::from_config(app, config).and_then(|window| {
+        let tells = move |_, payload: PageLoadPayload<'_>| {
+            if payload.event() == PageLoadEvent::Finished {
+                // Nobody may be waiting for it any more.
+                let _ = loaded.send(());
+            }
+        };
+        window.on_page_load(tells).build()
+    });
+    if let Err(error) = made {
+        tracing::error!(%error, "could not create the settings");
+        return;
+    }
+    if timeout(TIME_TO_LOAD, has_loaded.recv()).await.is_ok() {
+        sleep(TO_BEGIN).await;
+    }
+}
 
 pub fn show(app: &AppHandle) {
     show_page(app, None);
@@ -26,7 +70,18 @@ pub fn show(app: &AppHandle) {
 pub fn show_page(app: &AppHandle, page: Option<&str>) {
     ASKED_FOR.fetch_add(1, Ordering::Relaxed);
     panel::make_room(app);
+    if !startup::is_ready_to_open() {
+        return;
+    }
     let Some(window) = app.get_webview_window(LABEL) else {
+        // Nobody has needed it yet.
+        let (app, page) = (app.clone(), page.map(str::to_owned));
+        tauri::async_runtime::spawn(async move {
+            be_there(&app).await;
+            if app.get_webview_window(LABEL).is_some() {
+                show_page(&app, page.as_deref());
+            }
+        });
         return;
     };
     if let Err(error) = bring_back(&window) {
