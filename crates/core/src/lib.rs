@@ -35,7 +35,7 @@ pub use gate::{Asks, Caution, Risk, Target, Verdict, is_a_bare_secret, judge};
 pub use hands::{Access, BackgroundHands, ControlHands, HandedOver, leave_our_window};
 pub use language::Language;
 pub use look::{Secrets, look_at_focus, look_at_pointer, look_at_screen, look_at_window};
-pub use memory::{Learn, Learned, Lesson, may_teach, that_help};
+pub use memory::{Learn, Learned, Lesson, may_teach, may_teach_a_way, that_help};
 pub use pace::Pace;
 pub use prompt::answered;
 pub use screen::{Observation, Shot};

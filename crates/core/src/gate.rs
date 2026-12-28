@@ -565,6 +565,26 @@ fn click(kind: ClickKind, target: &Target) -> Verdict {
     }
 }
 
+/// Whether a click that the rules know nothing about can only open something: a link with
+/// words that they can read, or a button of the taskbar. For whoever is only asked about the
+/// essentials, so nobody else has to look at it.
+pub fn only_leads_somewhere(action: &Action, target: &Target) -> bool {
+    let (Action::Click { kind, .. }, Some(element)) = (action, target.element) else {
+        return false;
+    };
+    let can_be_read = element.label.is_ascii() && element.label.contains(char::is_alphabetic);
+    let is_a_link = element.role == "link"
+        && !contains_any(target.window, CHECKOUTS)
+        && !contains_any(target.app, WAYS_IN_APPS);
+    let is_in_the_taskbar = element.role == "button"
+        && is_any(target.app, FILE_MANAGERS)
+        && contains_any(
+            &element.label,
+            &["running window", "running windows", "pinned"],
+        );
+    *kind == ClickKind::Single && can_be_read && (is_a_link || is_in_the_taskbar)
+}
+
 fn is_harmless(element: &Element, name: &str) -> bool {
     element.role == "button" && HARMLESS_BUTTONS.contains(&name)
 }
@@ -2278,6 +2298,36 @@ mod tests {
             }
         }
         assert_eq!(serde_json::from_str::<Asks>("{}").unwrap(), off);
+    }
+
+    #[test]
+    fn a_link_and_the_taskbar_need_no_second_look() {
+        let leads = |app: &str, window: &str, role: &'static str, label: &str| {
+            let element = element(role, label);
+            let target = Target {
+                app,
+                window,
+                element: Some(&element),
+                ..Target::default()
+            };
+            let click = Action::Click {
+                kind: ClickKind::Single,
+                place: Place::Element(1),
+            };
+            only_leads_somewhere(&click, &target)
+        };
+        assert!(leads("Chrome", "News", "link", "Our story"));
+        assert!(leads(
+            "explorer",
+            "Taskbar",
+            "button",
+            "Notepad - 1 running window"
+        ));
+        // These may do anything, or nobody here can read them.
+        assert!(!leads("Chrome", "News", "button", "Frobnicate"));
+        assert!(!leads("Chrome", "News", "link", "ಪಾವತಿಸಿ"));
+        assert!(!leads("Chrome", "News", "link", "»"));
+        assert!(!leads("Chrome", "Checkout - Shop", "link", "Continue"));
     }
 
     #[test]

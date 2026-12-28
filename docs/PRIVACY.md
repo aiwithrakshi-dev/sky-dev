@@ -40,7 +40,8 @@ For each step of a task, Sky-Dev sends the provider of your Planner model:
   your instructions, the name of Sky-Dev and your language
 - a picture of every display that changed, made smaller
 - the name of the front window and its app, and the names and contents of its
-  controls, also of menus that are open
+  controls, also of menus that are open. In a crowded window these are the ones that matter
+  most for what you want
 - where your pointer is and what it is on, when you ask for something. So Sky-Dev
   knows what you mean by "this"
 
@@ -193,8 +194,13 @@ than a word. Each longer stretch, up to 30 seconds, is turned into text:
 - **On this computer**, if you downloaded a speech model and use it. The sound then
   never leaves this computer. That is so for every sound, also while a task runs.
 - **By the provider** of your Transcriber model, if you chose one instead. Sky-Dev
-  sends it the recording, and it sends back the words. If you use **Save and test** for a
+  sends it the recording, and it sends back the words. With ElevenLabs, that begins while you
+  are still speaking: Sky-Dev opens a connection when somebody begins to speak, and sends
+  sound through it only after this computer has looked whose voice it is. If you use **Save and test** for a
   voice and nothing else turns your speech into text yet, ElevenLabs becomes your Transcriber.
+  The same holds if there is a key of ElevenLabs and you have chosen nobody. If you have chosen
+  this computer, it stays that way. When it takes more than three seconds, Sky-Dev tells you
+  once that ElevenLabs is quicker, and that your voice would go there.
 
 If you change from one to the other, an open microphone closes first. What you were
 saying at that moment is dropped.
@@ -217,7 +223,8 @@ computer is locked, it says nothing: what a task has found out then is only on i
 - **With a voice of ElevenLabs**, ElevenLabs gets the text of everything that is said aloud:
   answers, questions, the steps of a guide, and how a task ended. That can hold what is on
   your screen, or the beginning of a letter that Sky-Dev asks you about. What is only shown is
-  not sent.
+  not sent. Of a long answer, only the beginning is said. Short sentences that were said lately
+  stay in memory as sound until Sky-Dev ends, so that they are not sent again.
 
 While Sky-Dev speaks, the microphone picks up its voice as well. So this computer only looks
 for its name and a few words such as "stop" meanwhile. Everything else is dropped here, and
@@ -278,7 +285,7 @@ it.
 
 **The memory** holds short sentences that Sky-Dev has learned: about you, if you have said
 them yourself, and about how something is done on this computer. They are in the same file.
-After a task, and after you have told it something, it asks the provider of your Planner model
+After a task with four steps or more that has worked, and after you have told it something, it asks the provider of your Planner model
 once more what is worth keeping. That request has your words, the steps and the answer in it,
 and no picture. What may help goes to the same provider with what you ask later. Passwords,
 codes and card numbers are not kept. You see all of it in Settings, under Memory, can take away

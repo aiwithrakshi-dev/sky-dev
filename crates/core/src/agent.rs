@@ -21,12 +21,13 @@ use sky_providers::{
 use tokio::time::{self, sleep, timeout};
 
 use crate::{
-    Asks, Caution, Exchange, Glance, Manner, Observation, Pace, Risk, Session, Target, Verdict,
+    Asks, Caution, Exchange, Glance, Manner, Observation, Pace, Risk, Session, Shot, Target,
+    Verdict,
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
     gate::{
         START_MENUS, asks_for_a_secret, is_a_confirmation, is_any, judge, may_start_things,
-        starts_things, trick_at,
+        only_leads_somewhere, starts_things, trick_at,
     },
     here::Here,
     prompt, screen,
@@ -851,6 +852,7 @@ impl Agent {
             .collect();
         let mut results: Vec<ToolResult> = Vec::new();
         let mut seen: Option<Observation> = None;
+        let mut shown = Shown::default();
         let mut steps = 0;
         let mut replies = 0;
         let mut mistakes = 0;
@@ -883,7 +885,7 @@ impl Agent {
                 let pointed_at = self.pointed_at(&now, when_said.is_some());
                 news.extend(pointed_at.await.map(Input::Text));
             }
-            news.extend(describe_changes(&now, seen.as_ref()));
+            let fresh = shown.missing(&now, &wishes);
             // The same step again is only hopeless if it changed nothing: some
             // pages have to be turned more than once.
             let moved = seen.as_ref().is_some_and(|before| now.differs_from(before));
@@ -891,7 +893,7 @@ impl Agent {
                 last_step = None;
                 last_explanation = None;
             }
-            add_turn(&mut request.turns, &mut results, &mut news);
+            shown.add(&mut request.turns, &mut results, &mut news, fresh);
             let current = seen.insert(now);
 
             if replies == self.settings.most_steps * MOST_REPLIES {
@@ -1610,7 +1612,12 @@ impl Agent {
             .approved
             .as_ref()
             .is_some_and(|it| it.covers(judged, &step.action, &target, &description));
+        let leads_on = caution == Caution::Essentials
+            && judged == Verdict::Unsure
+            && only_leads_somewhere(&step.action, &target);
         let by_rules = match caution.apply(asks, judged) {
+            // It takes nobody a second to see that.
+            Verdict::Unsure if leads_on => Verdict::Allow,
             Verdict::HandOver => Verdict::HandOver,
             Verdict::Ask(_) | Verdict::Unsure if starts_it && is_a_command(judged) => {
                 Verdict::Allow
@@ -1618,24 +1625,34 @@ impl Agent {
             Verdict::Ask(_) | Verdict::Unsure if is_covered => Verdict::Allow,
             verdict => verdict,
         };
+        let mut is_pointed_out = false;
         let verdict = match by_rules {
             Verdict::Unsure => {
                 let task = wishes.join("\nThen: ");
                 let place = aim.place();
-                let (step, purpose) = (&description, &step.purpose);
-                match caution {
-                    Caution::Essentials => {
-                        let question = prompt::kind_of(&task, step, purpose, &place);
-                        self.sort(question, judged).await
+                let (what, purpose) = (&description, &step.purpose);
+                let checked = async {
+                    match caution {
+                        Caution::Essentials => {
+                            let question = prompt::kind_of(&task, what, purpose, &place);
+                            self.sort(question, judged).await
+                        }
+                        Caution::Dangerous => {
+                            let question = prompt::is_not_sensitive(&task, what, purpose, &place);
+                            self.consult(question).await
+                        }
+                        Caution::Always | Caution::Never => {
+                            let question = prompt::is_harmless(&task, what, purpose, &place);
+                            self.consult(question).await
+                        }
                     }
-                    Caution::Dangerous => {
-                        let question = prompt::is_not_sensitive(&task, step, purpose, &place);
-                        self.consult(question).await
-                    }
-                    Caution::Always | Caution::Never => {
-                        let question = prompt::is_harmless(&task, step, purpose, &place);
-                        self.consult(question).await
-                    }
+                };
+                // Whatever the answer is, the place is shown. That takes a moment as well.
+                is_pointed_out = reach.hands.is_some();
+                if is_pointed_out {
+                    tokio::join!(checked, self.desktop.point_out(&report)).0
+                } else {
+                    checked.await
                 }
             }
             verdict => verdict,
@@ -1643,6 +1660,9 @@ impl Agent {
         tracing::info!(number, ?verdict, "step checked");
         // The Decider may have taken a few seconds.
         if session.has_instructions() {
+            if is_pointed_out {
+                self.desktop.wipe().await;
+            }
             return Taken::NotDone(Refusal::NewWish);
         }
 
@@ -1665,7 +1685,9 @@ impl Agent {
             Verdict::HandOver => return Taken::NotDone(Refusal::HandOver),
             Verdict::Ask(risk) => {
                 // They see which place it is about while they decide.
-                self.desktop.point_out(&report).await;
+                if !is_pointed_out {
+                    self.desktop.point_out(&report).await;
+                }
                 let refusal = match self
                     .may(
                         session,
@@ -1705,7 +1727,11 @@ impl Agent {
         }
 
         reach.deeds = number;
-        self.show(&report).await;
+        if is_pointed_out {
+            self.person.tell(Event::Step(report.clone()));
+        } else {
+            self.show(&report).await;
+        }
         // Showing takes time, and so does asking a model.
         if session.pauses() != looked {
             return Taken::NotDone(Refusal::TakenOver);
@@ -2402,42 +2428,142 @@ fn repeats(last: &mut Option<(Action, u32)>, action: &Action) -> u32 {
     }
 }
 
-fn describe_changes(now: &Observation, before: Option<&Observation>) -> Vec<Input> {
-    let mut news = Vec::new();
-    for shot in now.changed_since(before) {
-        news.push(Input::Text(format!(
-            "Display {} now, {} by {} pixels:",
-            shot.number, shot.map.width, shot.map.height
-        )));
-        news.push(Input::Jpeg(shot.jpeg.clone()));
+/// Where something stands in the conversation.
+#[derive(Debug, Clone, Copy)]
+struct Standing {
+    turn: usize,
+    item: usize,
+}
+
+/// What the model has been shown last: one picture of each display, and one list. Older
+/// ones are out of date, and every request would pay for them again.
+#[derive(Default)]
+struct Shown {
+    pictures: Vec<(Shot, Standing)>,
+    list: Option<(String, Standing)>,
+}
+
+/// What a model does not know yet about the screen.
+struct Fresh {
+    pictures: Vec<Shot>,
+    list: Option<String>,
+    /// Instead of a picture.
+    note: Option<&'static str>,
+}
+
+impl Shown {
+    const OLD_PICTURE: &str = "(An older picture, left out.)";
+    const OLD_LIST: &str = "(An older list of the controls, left out.)";
+
+    fn missing(&self, now: &Observation, wishes: &[String]) -> Fresh {
+        let list = now.list_for(wishes);
+        let is_told = self.list.as_ref().is_none_or(|(last, _)| *last != list);
+        let last = |number| {
+            let mut pictures = self.pictures.iter().map(|(shot, _)| shot);
+            pictures.find(|shot| shot.number == number)
+        };
+        let is_needed = |shot: &&Shot| {
+            last(shot.number).is_none_or(|last| shot.is_worth_showing(last, is_told))
+        };
+        let pictures: Vec<Shot> = now.shots.iter().filter(is_needed).cloned().collect();
+        // Without any picture, the list says why.
+        let is_quiet = pictures.is_empty() && !now.shots.is_empty();
+        Fresh {
+            note: is_quiet.then_some(if is_told {
+                "The displays look the same as before, or nearly so. The last picture is still right."
+            } else {
+                "The displays look the same as before."
+            }),
+            pictures,
+            list: is_told.then_some(list),
+        }
     }
-    // Without any picture, the list says why.
-    if news.is_empty() && !now.shots.is_empty() {
-        news.push(Input::Text(
-            "The displays look the same as before.".to_owned(),
-        ));
+
+    /// Adds what is new to the conversation, and takes out what it replaces.
+    fn add(
+        &mut self,
+        turns: &mut Vec<Turn>,
+        results: &mut Vec<ToolResult>,
+        news: &mut Vec<Input>,
+        fresh: Fresh,
+    ) {
+        let mut pictures = Vec::new();
+        for shot in fresh.pictures {
+            news.push(Input::Text(format!(
+                "Display {} now, {} by {} pixels:",
+                shot.number, shot.map.width, shot.map.height
+            )));
+            news.push(Input::Jpeg(shot.jpeg.clone()));
+            pictures.push((shot, news.len() - 1));
+        }
+        news.extend(fresh.note.map(|note| Input::Text(note.to_owned())));
+        let list = fresh.list.map(|list| {
+            news.push(Input::Text(list.clone()));
+            (list, news.len() - 1)
+        });
+        let first = add_turn(turns, results, news);
+        let standing = |item| Standing {
+            item: first.item + item,
+            ..first
+        };
+        // Some models only go on with a conversation that nobody has touched.
+        let may_change = !turns
+            .iter()
+            .any(|turn| matches!(turn, Turn::Model(reply) if reply.needs_its_history()));
+        let mut leave_out = |old: Standing, instead: &str| {
+            if may_change && let Some(input) = input_at(turns, old) {
+                *input = Input::Text(instead.to_owned());
+            }
+        };
+        for (shot, item) in pictures {
+            let is_same = |(old, _): &(Shot, Standing)| old.number == shot.number;
+            if let Some(index) = self.pictures.iter().position(is_same) {
+                leave_out(self.pictures.swap_remove(index).1, Self::OLD_PICTURE);
+            }
+            self.pictures.push((shot, standing(item)));
+        }
+        if let Some((list, item)) = list
+            && let Some((_, old)) = self.list.replace((list, standing(item)))
+        {
+            leave_out(old, Self::OLD_LIST);
+        }
     }
-    let list = now.list();
-    if before.is_none_or(|before| before.list() != list) {
-        news.push(Input::Text(list));
+}
+
+fn input_at(turns: &mut [Turn], at: Standing) -> Option<&mut Input> {
+    match turns.get_mut(at.turn)? {
+        Turn::User(content) => content.get_mut(at.item),
+        Turn::ToolResults(results) => results.first_mut()?.content.get_mut(at.item),
+        Turn::Model(_) => None,
     }
-    news
 }
 
 /// Models expect the result of a call right after it. Everything new goes with
-/// it, or in a message from the user if there was no call.
-fn add_turn(turns: &mut Vec<Turn>, results: &mut Vec<ToolResult>, news: &mut Vec<Input>) {
+/// it, or in a message from the user if there was no call. Returns where the first of the
+/// news stands.
+fn add_turn(
+    turns: &mut Vec<Turn>,
+    results: &mut Vec<ToolResult>,
+    news: &mut Vec<Input>,
+) -> Standing {
     let news = std::mem::take(news);
-    if let Some(first) = results.first_mut() {
+    let item = if let Some(first) = results.first_mut() {
+        let item = first.content.len();
         first.content.extend(news);
         turns.push(Turn::ToolResults(std::mem::take(results)));
-        return;
-    }
-    // After an interrupted plan there may be two messages in a row.
-    if let Some(Turn::User(content)) = turns.last_mut() {
+        item
+    } else if let Some(Turn::User(content)) = turns.last_mut() {
+        // After an interrupted plan there may be two messages in a row.
+        let item = content.len();
         content.extend(news);
+        item
     } else {
         turns.push(Turn::User(news));
+        0
+    };
+    Standing {
+        turn: turns.len() - 1,
+        item,
     }
 }
 

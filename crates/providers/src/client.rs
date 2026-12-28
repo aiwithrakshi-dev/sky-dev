@@ -20,6 +20,7 @@ use crate::{
     anthropic::{self, MessageDecoder},
     chat::{self, ChatDecoder},
     elevenlabs,
+    live::{self, Live},
     openai::{self, ResponseDecoder},
     speech,
     sse::EventSplitter,
@@ -217,6 +218,18 @@ impl Client {
             Err(ProviderError::KeyMayNot(_)) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Opens a connection that turns speech into text while it is spoken. Nothing of it is
+    /// sent yet. Only for ElevenLabs.
+    ///
+    /// # Errors
+    ///
+    /// If there is no connection within a few seconds. A proxy of the system is not used for
+    /// this. [`transcribe`](Transcriber::transcribe) works then all the same.
+    pub async fn listen_live(&self, language: &str) -> Result<Live> {
+        self.only_elevenlabs()?;
+        live::connect(&self.base, &self.headers, language).await
     }
 
     /// Says a text in `language`, which is "en", "hi" or "kn". The text has to

@@ -201,8 +201,8 @@ to be said by themselves:
 | "Scroll down", up, left or right. Also "a bit" or "a lot" | The wheel turns where the pointer is |
 | "Scroll to the top", "to the bottom", "page up", "page down" | The page moves |
 | "Copy", "paste", "cut", "undo", "redo", "select all", "save", "find" | The usual shortcut |
-| "New tab", "close tab", "next tab", "previous tab" | The same |
-| "Refresh", "go back", "go forward", "zoom in", "zoom out" | The same |
+| "New tab", "close tab", "next tab", "previous tab", "reopen tab", "new window" | The same |
+| "Refresh", "go back", "go forward", "zoom in", "zoom out", "full screen", "print" | The same |
 | "Close window" | It closes. Sky-Dev asks first if you chose to be asked before every risky step |
 | "Click here", "double-click", "right-click" | A click where the pointer is |
 | "Type see you at five" | Those words, where the keyboard is |
@@ -211,7 +211,7 @@ to be said by themselves:
 | "Open Notepad", "switch to Calculator" | The app opens, or its window comes to the front |
 
 - The most common ones also work in Hindi and Kannada, such as "नीचे स्क्रॉल करो" and
-  "ಕಾಪಿ ಮಾಡು".
+  "ಕಾಪಿ ಮಾಡು". So does opening an app: "क्रोम खोलो" and "ಕ್ರೋಮ್ ತೆರೆ".
 - They pass the same safety gate as every other step.
 - While a task runs they are not taken, because the task has the mouse.
 - They use the mouse and keyboard, also if you have chosen Background. With Preview or Guide,

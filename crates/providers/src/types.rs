@@ -116,6 +116,23 @@ pub struct Reply {
     pub timing: Timing,
 }
 
+impl Reply {
+    /// Whether the provider only takes this back with everything before it unchanged. Newer
+    /// models of Anthropic tie their thinking to the conversation that it came from.
+    /// <https://platform.claude.com/docs/en/build-with-claude/extended-thinking>
+    #[must_use]
+    pub fn needs_its_history(&self) -> bool {
+        self.provider == ProviderId::Anthropic
+            && self.original.as_array().is_some_and(|blocks| {
+                let kind = |block: &Value| block["type"].as_str().map(str::to_owned);
+                blocks
+                    .iter()
+                    .filter_map(kind)
+                    .any(|kind| kind.contains("thinking"))
+            })
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Timing {
     /// From sending the request to the first data.

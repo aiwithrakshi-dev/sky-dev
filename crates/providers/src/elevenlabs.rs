@@ -230,6 +230,13 @@ pub fn hearing_models() -> Vec<ModelInfo> {
     HEARING.iter().map(|(id, name)| info(id, name)).collect()
 }
 
+/// The best one of them.
+#[must_use]
+pub fn best_hearing_model() -> ModelInfo {
+    let (id, name) = HEARING[0];
+    info(id, name)
+}
+
 fn info(id: &str, name: &str) -> ModelInfo {
     ModelInfo {
         id: id.to_owned(),

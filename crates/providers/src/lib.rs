@@ -9,6 +9,7 @@ mod chat;
 mod client;
 mod elevenlabs;
 mod error;
+mod live;
 mod openai;
 mod price;
 mod speech;
@@ -17,7 +18,9 @@ mod types;
 mod wire;
 
 pub use client::Client;
+pub use elevenlabs::best_hearing_model;
 pub use error::{Permission, ProviderError};
+pub use live::Live;
 pub use price::{PRICES_FROM, Price};
 pub use tokio_util::sync::CancellationToken;
 pub use types::{

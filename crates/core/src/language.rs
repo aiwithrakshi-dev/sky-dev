@@ -4,6 +4,8 @@
 //! that somebody who speaks one of them can read all of it in one go. What models
 //! write is in the same language because of `prompt.rs`.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{agent::DOUBT, gate::Risk};
@@ -110,6 +112,23 @@ impl Language {
             "कृपया हिंदी में बोलिए। भाषा सेटिंग में Voice के नीचे बदली जा सकती है।",
             "ದಯವಿಟ್ಟು ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡಿ. ಭಾಷೆಯನ್ನು ಸೆಟ್ಟಿಂಗ್‌ನಲ್ಲಿ Voice ಅಡಿಯಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.",
         )
+    }
+
+    /// Said once to somebody whose own computer takes long for their words.
+    #[must_use]
+    pub fn speech_is_slow_here(self, took: Duration) -> String {
+        let seconds = took.as_secs_f64().round();
+        match self {
+            Self::English => format!(
+                "This computer took {seconds} seconds to turn that into text. ElevenLabs needs about one, but your voice is sent to them then. You can choose it in the settings, under Name & voice."
+            ),
+            Self::Hindi => format!(
+                "इस कंप्यूटर को इसे टेक्स्ट में बदलने में {seconds} सेकंड लगे। ElevenLabs को लगभग एक सेकंड लगता है, पर तब आपकी आवाज़ उन्हें भेजी जाती है। इसे सेटिंग में Name & voice के नीचे चुना जा सकता है।"
+            ),
+            Self::Kannada => format!(
+                "ಇದನ್ನು ಪಠ್ಯವಾಗಿಸಲು ಈ ಕಂಪ್ಯೂಟರ್‌ಗೆ {seconds} ಸೆಕೆಂಡ್ ಬೇಕಾಯಿತು. ElevenLabs ಗೆ ಸುಮಾರು ಒಂದು ಸೆಕೆಂಡ್ ಸಾಕು, ಆದರೆ ಆಗ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಅವರಿಗೆ ಕಳುಹಿಸಲಾಗುತ್ತದೆ. ಅದನ್ನು ಸೆಟ್ಟಿಂಗ್‌ನಲ್ಲಿ Name & voice ಅಡಿಯಲ್ಲಿ ಆರಿಸಬಹುದು."
+            ),
+        }
     }
 
     /// The first words with a new voice. No word in it tells a man from a woman.

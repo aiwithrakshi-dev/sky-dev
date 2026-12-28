@@ -18,6 +18,21 @@ Sky-Dev only asks about what matters.
 - Questions are short: at most twelve words.
 - Paying needs your OK at every level, and Sky-Dev never types a password or a code.
 
+It is faster, and costs less.
+
+- With ElevenLabs, your words become text while you are still speaking. If this computer does it
+  and takes longer than three seconds, Sky-Dev tells you once that there is a quicker way.
+- More commands work at once, without a model, in English, Hindi and Kannada: "ಕ್ರೋಮ್ ತೆರೆ",
+  "क्रोम खोलो", "refresh the page", "open a new window", "zoom in" and others.
+- A task only carries along the latest picture of your screen and the latest list of controls. In
+  our count over five tasks, the model reads 72 percent less.
+- It takes several steps at once where it is sure of them, and does not ask a second model about
+  steps that can only open something.
+- After short tasks, and after those that failed, it does not ask what there is to learn.
+- It says short results aloud. Long ones are on the card.
+- Fixed: while it learned your voice and nothing turned speech into text, it tried to open the
+  microphone thousands of times a second.
+
 ## 0.15.0
 
 Sky-Dev hears you at the first call, answers sooner, and asks less.

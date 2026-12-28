@@ -78,14 +78,31 @@ fn words(text: &str) -> HashSet<String> {
         .collect()
 }
 
+/// A task with fewer steps is done as quickly the next time.
+const STEPS_TO_LEARN_FROM: usize = 4;
+
 /// Whether something that was only talked about may hold anything to remember. Most
 /// questions do not, and asking a model costs money.
 #[must_use]
 pub fn may_teach(said: &str) -> bool {
-    const MEMORY: &[&str] = &["remember", "forget", "memory", "याद", "भूल", "ನೆನಪ", "ಮರೆ"];
-    let said = said.trim().to_lowercase();
     let is_long_enough = said.split_whitespace().count() > 2;
-    is_long_enough && !said.ends_with('?') || MEMORY.iter().any(|word| said.contains(word))
+    is_long_enough && !said.trim_end().ends_with('?') || is_about_memory(said)
+}
+
+/// The same for a task with so many steps. A short one shows nothing that would save steps
+/// the next time, and from one that has failed there is no way to learn. But whoever had to
+/// correct it, on a line of its own, has said something about how they like it.
+#[must_use]
+pub fn may_teach_a_way(said: &str, steps: usize, worked: bool) -> bool {
+    let is_corrected = said.lines().filter(|line| !line.trim().is_empty()).count() > 1;
+    worked && (steps >= STEPS_TO_LEARN_FROM || is_corrected && steps > 0) || is_about_memory(said)
+}
+
+/// Whether they want something remembered or forgotten.
+fn is_about_memory(said: &str) -> bool {
+    const MEMORY: &[&str] = &["remember", "forget", "memory", "याद", "भूल", "ನೆನಪ", "ಮರೆ"];
+    let said = said.to_lowercase();
+    MEMORY.iter().any(|word| said.contains(word))
 }
 
 /// Something that has just happened.
@@ -212,6 +229,25 @@ fn checked(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_and_failed_tasks_teach_nothing() {
+        for (said, steps, worked, teaches) in [
+            ("Open Notepad", 1, true, false),
+            ("Set the language to Kannada", 6, true, true),
+            ("Set the language to Kannada", 6, false, false),
+            // They had to correct it.
+            ("Write to Ana\nNo, to Bob", 2, true, true),
+            ("Remember that I like tea", 1, true, true),
+            ("ನೆನಪಿಡು", 0, false, true),
+        ] {
+            assert_eq!(
+                may_teach_a_way(said, steps, worked),
+                teaches,
+                "{said} {steps}"
+            );
+        }
+    }
 
     fn lesson(id: i64, is_way: bool, text: &str) -> Lesson {
         Lesson {

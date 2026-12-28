@@ -6,6 +6,7 @@
 //! the user chose. If that is this computer, it does not leave at all. While nobody can
 //! be in front of the screen, nothing is listened to. Nothing that was said is logged.
 
+mod ahead;
 pub mod allow;
 pub mod commands;
 mod names;
@@ -18,14 +19,14 @@ mod words;
 use std::{
     collections::VecDeque,
     fmt, mem,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
 use sky_core::Language;
 use sky_platform::{Access, Permission, Point};
-use sky_providers::{CancellationToken, ProviderError, ProviderId, Timing, Usage};
+use sky_providers::{CancellationToken, Client, ProviderError, ProviderId, Timing, Usage};
 use sky_voice::{
     Attention, Earlier, Echo, Heard, Microphone, Pace, Utterance, VoiceError, choose_microphone,
 };
@@ -44,6 +45,7 @@ use crate::{
     preferences::Preferences,
     settings_window,
 };
+use ahead::Ahead;
 use owner::Who;
 use wake::Ear;
 use words::{Action, Now, Why};
@@ -84,6 +86,14 @@ const TRY_AGAIN: Duration = Duration::from_secs(30);
 const CALLED_FOR: Duration = Duration::from_secs(8);
 /// The name ends what Sky-Dev is saying within this time.
 const TO_FALL_SILENT: Duration = Duration::from_millis(500);
+/// After listening could not begin, it is tried again after this long, and after twice as
+/// long every time.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+/// If this computer takes longer than this for a sentence, there is a quicker way.
+const SLOW: Duration = Duration::from_secs(3);
+/// The setting that says that the user has been told about it.
+const TOLD_IT_IS_SLOW: &str = "told-speech-is-slow";
 /// Whoever has only said the name to cut it short is not heard for longer than this after
 /// that. What the microphone took in was its own voice.
 const ONLY_THE_NAME: Duration = Duration::from_millis(300);
@@ -392,6 +402,9 @@ struct Inner {
 
     open: Option<Open>,
     opening: bool,
+    /// How often in a row it could not be opened, and when that was last.
+    failures: u32,
+    failed: Option<Instant>,
     /// Goes up whenever the microphone opens or closes. What belongs to an
     /// earlier turn is dropped.
     turn: u64,
@@ -437,6 +450,8 @@ struct Open {
     pace: Pace,
     /// The one who turns speech into text knows that there will be some.
     is_ready: bool,
+    /// Who can do that while somebody is still speaking, once it is known.
+    live: Option<Arc<Client>>,
 }
 
 struct Speaking {
@@ -487,6 +502,8 @@ struct Said {
     called: bool,
     /// Where the pointer was then, for someone who says "click here".
     pointer: Option<Point>,
+    /// It is on its way to whoever turns it into text already.
+    ahead: Option<Ahead>,
 }
 
 impl Said {
@@ -530,7 +547,8 @@ impl Inner {
             return None;
         }
         if self.teacher.is_some() {
-            return Some(Attention::All);
+            // If that has failed, the settings say why, and nobody tries once more.
+            return (!self.refused).then_some(Attention::All);
         }
         // Whoever is called, or has asked something, listens.
         let expects = self.asked.is_some() || self.called.is_some();
@@ -541,6 +559,29 @@ impl Inner {
         }
         let waits = !self.awake || self.rests || self.at_work;
         (waits && self.can_hear_name()).then_some(Attention::Name)
+    }
+
+    /// Whether listening may begin now. After a failure it waits, and longer every time, so
+    /// that no mistake can make it try without end.
+    fn may_open(&self, now: Instant) -> bool {
+        let pause = FIRST_PAUSE
+            .saturating_mul(2_u32.saturating_pow(self.failures.saturating_sub(1)))
+            .min(LONGEST_PAUSE);
+        self.failed
+            .is_none_or(|failed| now.saturating_duration_since(failed) >= pause)
+    }
+
+    fn has_not_opened(&mut self, now: Instant) {
+        self.failures = self.failures.saturating_add(1);
+        self.failed = Some(now);
+    }
+
+    /// Somebody wants it to listen, so it is tried at once.
+    fn may_try_again(&mut self) {
+        self.refused = false;
+        self.view.problem = None;
+        self.failures = 0;
+        self.failed = None;
     }
 
     fn can_hear_name(&self) -> bool {
@@ -572,7 +613,9 @@ impl Inner {
     fn settle(&mut self, app: &AppHandle) {
         let now = Instant::now();
         let attention = self.attention(now);
-        if attention.is_some() && self.open.is_none() && !self.opening {
+        // Otherwise it is looked at again with the next tick.
+        let may_open = self.open.is_none() && !self.opening && self.may_open(now);
+        if attention.is_some() && may_open {
             self.opening = true;
             self.turn += 1;
             tauri::async_runtime::spawn(open(app.clone(), self.turn));
@@ -802,8 +845,7 @@ impl Inner {
     /// The agent opens. Returns whether it was open already.
     fn opens(&mut self) -> bool {
         let was_awake = mem::replace(&mut self.awake, true);
-        self.refused = false;
-        self.view.problem = None;
+        self.may_try_again();
         if !was_awake {
             self.forget();
         }
@@ -1082,8 +1124,7 @@ pub fn task_started(app: &AppHandle, goes_on: bool) {
     change(app, |inner| {
         inner.awake = true;
         inner.at_work = true;
-        inner.refused = false;
-        inner.view.problem = None;
+        inner.may_try_again();
         inner.called = None;
         inner.has_happened();
         if !goes_on {
@@ -1118,9 +1159,9 @@ pub fn asks(app: &AppHandle, question: Option<u64>) {
 /// Someone else turns speech into text from now on, or in another language. Whoever did
 /// it before gets nothing more, not even what is being said at this moment.
 pub fn listener_changed(app: &AppHandle) {
+    ahead::try_again();
     change(app, |inner| {
-        inner.refused = false;
-        inner.view.problem = None;
+        inner.may_try_again();
         // It opens again if it is still wanted.
         if inner.open.is_some() || inner.opening {
             inner.close();
@@ -1164,9 +1205,8 @@ pub fn use_microphone(app: &AppHandle, name: Option<String>) {
 /// Tries to listen once more.
 pub fn listen_again(app: &AppHandle) {
     change(app, |inner| {
-        inner.refused = false;
+        inner.may_try_again();
         inner.name_failed = None;
-        inner.view.problem = None;
         inner.has_happened();
     });
 }
@@ -1230,8 +1270,7 @@ pub fn key(app: &AppHandle, down: bool) {
             let earlier = inner.earlier(now);
             // Whoever starts to talk does not want to be talked over.
             inner.hush();
-            inner.refused = false;
-            inner.view.problem = None;
+            inner.may_try_again();
             inner.key_speech = true;
             if let Some(open) = &inner.open {
                 open.microphone.hold(earlier);
@@ -1326,11 +1365,13 @@ async fn open(app: AppHandle, turn: u64) {
                     inner.name_failed = Some(Instant::now());
                 } else {
                     tracing::info!("listening");
+                    (inner.failures, inner.failed) = (0, None);
                     inner.open = Some(open);
                 }
             }
             Err(problem) => {
                 tracing::info!(reason = problem.kind(), "not listening");
+                inner.has_not_opened(Instant::now());
                 if inner.wants() == Some(Attention::Name) {
                     inner.name_failed = Some(Instant::now());
                     inner.name_problem = Some(problem.text);
@@ -1354,7 +1395,11 @@ async fn try_open(app: &AppHandle, turn: u64) -> Result<(Open, Option<String>), 
         Ok(false) => return Err(Problem::not_agreed()),
         Err(error) => return Err(Problem::new(error.to_string(), Help::Retry)),
     }
-    if with(app, |inner| inner.wants()) == Some(Attention::All) {
+    let needs_text = with(app, |inner| {
+        // Learning a voice is only about how somebody sounds.
+        inner.wants() == Some(Attention::All) && inner.teacher.is_none()
+    });
+    if needs_text {
         // Without anybody who understands speech, there is nothing to open it for.
         let language = language(app);
         let found = blocking(app, move |models| models.listener(language)).await;
@@ -1400,6 +1445,7 @@ async fn try_open(app: &AppHandle, turn: u64) -> Result<(Open, Option<String>), 
         attention: Attention::default(),
         pace: Pace::default(),
         is_ready: false,
+        live: None,
     };
     Ok((open, problem))
 }
@@ -1412,6 +1458,7 @@ async fn hear(
     queue: mpsc::UnboundedSender<Work>,
 ) {
     let mut began = Instant::now();
+    let mut ahead: Option<Ahead> = None;
     while let Some(event) = events.recv().await {
         let going = match event {
             Heard::Level(level) => {
@@ -1422,8 +1469,19 @@ async fn hear(
                 }
                 true
             }
+            Heard::Goes(piece) => {
+                if let Some(ahead) = &ahead {
+                    ahead.goes(piece);
+                }
+                true
+            }
             Heard::Started => {
                 began = Instant::now();
+                let live = with(&app, |inner| {
+                    let open = inner.open.as_ref().filter(|_| inner.teacher.is_none())?;
+                    open.live.clone()
+                });
+                ahead = live.and_then(|client| Ahead::begin(&app, client, began));
                 during(&app, turn, |inner| {
                     inner.hearing = Some(began);
                     inner.sign_before = inner.last_sign;
@@ -1438,12 +1496,15 @@ async fn hear(
                     }
                 })
             }
-            Heard::Dropped => during(&app, turn, |inner| {
-                inner.hearing = None;
-                if !inner.key_down {
-                    inner.key_speech = false;
-                }
-            }),
+            Heard::Dropped => {
+                ahead = None;
+                during(&app, turn, |inner| {
+                    inner.hearing = None;
+                    if !inner.key_down {
+                        inner.key_speech = false;
+                    }
+                })
+            }
             Heard::Called(word) => was_called(&app, turn, word),
             Heard::Spoke(utterance) if with(&app, |inner| inner.teacher.is_some()) => {
                 // It is only about how they sound.
@@ -1476,6 +1537,7 @@ async fn hear(
                     ended,
                     called,
                     pointer,
+                    ahead: ahead.take(),
                 };
                 // The other end is gone once listening has stopped.
                 going && queue.send(Work::Understand(said)).is_ok()
@@ -1583,6 +1645,12 @@ async fn understand_all(
                 match found {
                     Ok(found) => {
                         found.prepare().await;
+                        let live = found.live();
+                        during(&app, turn, |inner| {
+                            if let Some(open) = &mut inner.open {
+                                open.live = live;
+                            }
+                        });
                         &*listener.insert(found)
                     }
                     Err(error) => {
@@ -1594,7 +1662,7 @@ async fn understand_all(
                 }
             }
         };
-        let Work::Understand(said) = work else {
+        let Work::Understand(mut said) = work else {
             continue;
         };
         if !waiting.is_empty() && said.is_too_late() {
@@ -1641,12 +1709,14 @@ async fn understand_all(
         } else {
             let was_only_called = !held && with(&app, |inner| inner.was_only_called(last_sound));
             let cancel = cancel.child_token();
+            let ahead = said.ahead.take();
             let understood = understand(
                 &app,
                 listener,
                 &cancel,
                 &mut sent,
                 &said,
+                ahead,
                 was_only_called,
                 who,
             );
@@ -1707,6 +1777,7 @@ async fn understand(
     cancel: &CancellationToken,
     sent: &mut VecDeque<Instant>,
     said: &Said,
+    ahead: Option<Ahead>,
     was_only_called: bool,
     who: Who,
 ) -> Outcome {
@@ -1739,8 +1810,18 @@ async fn understand(
         listener = listener.name(),
         "turning speech into text"
     );
-    let wav = utterance.wav();
-    let request = listener.listen(&wav, language, cancel);
+    let is_live = ahead.is_some();
+    let request = async {
+        // Most of it is there already.
+        if let Some(ahead) = ahead {
+            match cancel.run_until_cancelled(ahead.finish(utterance)).await {
+                Some(Ok(transcript)) => return Ok(transcript),
+                Some(Err(_)) => {}
+                None => return Err(ProviderError::Cancelled),
+            }
+        }
+        listener.listen(&utterance.wav(), language, cancel).await
+    };
     let transcript = if agent::situation(app) == Situation::Idle {
         request.await
     } else {
@@ -1759,9 +1840,17 @@ async fn understand(
         }
     };
 
+    tracing::info!(
+        is_live,
+        ms = ended.elapsed().as_millis() as u64,
+        "speech is text"
+    );
     if cancel.is_cancelled() {
         record(app, listener, transcript.usage, transcript.timing);
         return Outcome::Done;
+    }
+    if listener.is_here() && transcript.timing.total > SLOW {
+        says_that_it_is_slow(app, transcript.timing.total);
     }
     let arrived = Instant::now();
     let is_own =
@@ -2046,6 +2135,22 @@ pub fn show_note(app: &AppHandle, note: String) {
     change(app, |inner| inner.view.note = Some(note));
 }
 
+/// Once, and it stays the user's choice: with ElevenLabs, their voice leaves the computer.
+fn says_that_it_is_slow(app: &AppHandle, took: Duration) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let is_new = blocking(&app, |models| {
+            let database = &models.database;
+            let was_told: Option<bool> = database.setting(TOLD_IT_IS_SLOW)?;
+            database.save_setting(TOLD_IT_IS_SLOW, &true)?;
+            Ok(was_told.is_none())
+        });
+        if is_new.await.unwrap_or(false) {
+            show_note(&app, language(&app).speech_is_slow_here(took));
+        }
+    });
+}
+
 fn record(app: &AppHandle, listener: &Listener, usage: Usage, timing: Timing) {
     listener.log_speed("speech", timing);
     let used = listener.used(TASK, usage);
@@ -2115,6 +2220,46 @@ mod tests {
         assert_eq!(old.listened_on_open, Some(false));
         let saved = serde_json::to_string(&old).unwrap();
         assert!(!saved.contains("onOpen"), "{saved}");
+    }
+
+    /// Once, it wrote 100,000 lines into the log in twenty seconds: a voice was to be learned,
+    /// nobody turned speech into text, and it tried again at once every time.
+    #[test]
+    fn whatever_fails_is_not_tried_without_end() {
+        for teaches in [true, false] {
+            let mut inner = Inner {
+                teacher: teaches.then(|| oneshot::channel().0),
+                ..awake()
+            };
+            let mut tries = Vec::new();
+            for ms in 0..20_000 {
+                if inner.wants().is_some() && inner.may_open(at(ms)) {
+                    tries.push(ms);
+                    inner.has_not_opened(at(ms));
+                    inner.refuse(problem());
+                    if !teaches {
+                        // Something else has put it aside.
+                        inner.refused = false;
+                    }
+                }
+            }
+            let expected: &[u64] = if teaches {
+                &[0]
+            } else {
+                &[0, 1000, 3000, 7000, 15_000]
+            };
+            assert_eq!(tries, expected, "{teaches}");
+        }
+        // Whoever presses the key does not have to wait.
+        let mut inner = awake();
+        inner.has_not_opened(at(0));
+        assert!(!inner.may_open(at(1)));
+        inner.may_try_again();
+        assert!(inner.may_open(at(1)) && !inner.refused);
+        // However long it goes on, the pause stays short enough for somebody who has fixed it.
+        inner.failures = u32::MAX;
+        inner.failed = Some(at(0));
+        assert!(inner.may_open(at(30_000)));
     }
 
     #[test]

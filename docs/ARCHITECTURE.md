@@ -128,15 +128,25 @@ one: `Desktop` (sees and draws), `Hands` (acts), `Person` (asks and tells) and t
 providers' `Planner` and `Decider`.
 
 - **Look.** One picture of each display, 1280 pixels long at most, and the
-  controls of the front window, up to about 2,000 tokens. Sky-Dev itself knows all of
-  them, so it also finds the item of a menu that a web page has put at its end. A
-  picture that looks the same as last time is not sent again. The conversation only
-  grows at its end, so that providers can reuse what they have already read.
+  controls of the front window, up to about 1,000 tokens. In a crowded window
+  `Observation::list_for` keeps what has the keyboard, what the user's words are about and
+  what can be used. Sky-Dev itself knows all of them, so it also finds the item of a menu
+  that a web page has put at its end. A picture is only sent again if enough of it has
+  changed, or if nothing else tells the change.
+- **Remember little.** Only the latest picture of each display and the latest list stay in
+  the conversation (`Shown` in `agent.rs`). Older ones become a line of text. Changing old
+  turns would spoil the provider's cache, so with Anthropic the cached part ends at the last
+  reply, before the picture and the list that will be left out next. What is cached is then
+  the same in the next request. Newer models tie their thinking to the conversation it came
+  from: as soon as a reply holds a thought, nothing is left out any more, and all of it is
+  cached. `tests/fake-desktop/tests/cost.rs` counts what five tasks cost.
 - **Plan.** The model calls up to five tools in one reply, which saves most of the
   waiting. `action::parse` turns each call into an `Action`, or a message that
   tells the model what was wrong.
 - **Check.** `gate::judge` applies fixed rules first. Only steps they do not cover
-  go to the Decider. If it fails or is unsure, the answer is to ask the user.
+  go to the Decider, while the place is already being shown. At "Only essentials" it says
+  which kind of step it is, and a link or a button of the taskbar does not need it. At the
+  other levels, the answer is to ask the user if it fails or is unsure.
 - **Act.** `Mode::Preview` and `Mode::Guide` hold no `Hands`, so there is nothing in
   them that could act. A preview shows what the gate decided, without waiting for an
   answer. The other modes are described below.

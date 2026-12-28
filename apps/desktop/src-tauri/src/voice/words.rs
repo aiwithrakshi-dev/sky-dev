@@ -717,8 +717,134 @@ const INDIAN_STEPS: &[(&str, &[&str])] = &[
             "ಟ್ಯಾಬ್ ಕ್ಲೋಸ್ ಮಾಡು",
         ],
     ),
-    ("next tab", &["अगला टैब", "ಮುಂದಿನ ಟ್ಯಾಬ್"]),
+    (
+        "next tab",
+        &["अगला टैब", "अगले टैब पर जाओ", "ಮುಂದಿನ ಟ್ಯಾಬ್", "ಮುಂದಿನ ಟ್ಯಾಬ್‌ಗೆ ಹೋಗು"],
+    ),
+    (
+        "scroll to top",
+        &["सबसे ऊपर जाओ", "सबसे ऊपर", "ಎಲ್ಲಕ್ಕಿಂತ ಮೇಲೆ ಹೋಗು", "ಪೇಜ್ ಮೇಲೆ ಹೋಗು"],
+    ),
+    (
+        "scroll to bottom",
+        &["सबसे नीचे जाओ", "सबसे नीचे", "ಎಲ್ಲಕ್ಕಿಂತ ಕೆಳಗೆ ಹೋಗು", "ಪೇಜ್ ಕೆಳಗೆ ಹೋಗು"],
+    ),
+    (
+        "refresh",
+        &[
+            "रिफ्रेश करो",
+            "पेज रिफ्रेश करो",
+            "रीलोड करो",
+            "ರಿಫ್ರೆಶ್ ಮಾಡು",
+            "ಪೇಜ್ ರಿಫ್ರೆಶ್ ಮಾಡು",
+            "ರೀಲೋಡ್ ಮಾಡು",
+        ],
+    ),
+    (
+        "close window",
+        &[
+            "विंडो बंद करो",
+            "यह विंडो बंद करो",
+            "ವಿಂಡೋ ಮುಚ್ಚು",
+            "ವಿಂಡೋ ಕ್ಲೋಸ್ ಮಾಡು",
+            "ಈ ವಿಂಡೋ ಮುಚ್ಚು",
+        ],
+    ),
+    (
+        "new window",
+        &["नई विंडो", "नई विंडो खोलो", "ಹೊಸ ವಿಂಡೋ", "ಹೊಸ ವಿಂಡೋ ತೆರೆ"],
+    ),
+    ("reopen tab", &["बंद टैब फिर से खोलो", "ಮುಚ್ಚಿದ ಟ್ಯಾಬ್ ಮತ್ತೆ ತೆರೆ"]),
+    (
+        "select all",
+        &[
+            "सब चुनो",
+            "सब सेलेक्ट करो",
+            "सेलेक्ट ऑल",
+            "ಎಲ್ಲಾ ಆಯ್ಕೆ ಮಾಡು",
+            "ಎಲ್ಲಾ ಸೆಲೆಕ್ಟ್ ಮಾಡು",
+            "ಸೆಲೆಕ್ಟ್ ಆಲ್",
+        ],
+    ),
+    ("cut", &["कट करो", "ಕಟ್ ಮಾಡು"]),
+    ("redo", &["रीडू करो", "ರೀಡೂ ಮಾಡು"]),
+    (
+        "zoom in",
+        &[
+            "ज़ूम इन",
+            "ज़ूम इन करो",
+            "बड़ा करो",
+            "ಜೂಮ್ ಇನ್",
+            "ಜೂಮ್ ಇನ್ ಮಾಡು",
+            "ದೊಡ್ಡದು ಮಾಡು",
+        ],
+    ),
+    (
+        "zoom out",
+        &[
+            "ज़ूम आउट",
+            "ज़ूम आउट करो",
+            "छोटा करो",
+            "ಜೂಮ್ ಔಟ್",
+            "ಜೂಮ್ ಔಟ್ ಮಾಡು",
+            "ಚಿಕ್ಕದು ಮಾಡು",
+        ],
+    ),
+    (
+        "full screen",
+        &["फुल स्क्रीन", "फुल स्क्रीन करो", "ಫುಲ್ ಸ್ಕ್ರೀನ್", "ಫುಲ್ ಸ್ಕ್ರೀನ್ ಮಾಡು"],
+    ),
+    ("press space", &["स्पेस दबाओ", "ಸ್ಪೇಸ್ ಒತ್ತು"]),
+    ("press escape", &["एस्केप दबाओ", "ಎಸ್ಕೇಪ್ ಒತ್ತು"]),
+    ("double click", &["डबल क्लिक करो", "ಡಬಲ್ ಕ್ಲಿಕ್ ಮಾಡು"]),
+    ("right click", &["राइट क्लिक करो", "ರೈಟ್ ಕ್ಲಿಕ್ ಮಾಡು"]),
     ("previous tab", &["पिछला टैब", "ಹಿಂದಿನ ಟ್ಯಾಬ್"]),
+];
+/// What people say in Hindi and Kannada to have an app opened. It comes after its name.
+const INDIAN_OPENS: &[&str] = &[
+    "खोल",
+    "खोलिए",
+    "खोलें",
+    "खोलो",
+    "ओपन",
+    "ತೆರೆ",
+    "ತೆರೆಯಿರಿ",
+    "ತೆರಿ",
+    "ಓಪನ್",
+];
+/// Behind a name, these only say that something is done with it.
+const INDIAN_PARTICLES: &[&str] = &["को", "ऐप", "ಅನ್ನು", "ನ್ನು", "ಆಪ್", "ಆ್ಯಪ್"];
+/// What the apps that people open most are called in the letters of Hindi and Kannada.
+const INDIAN_APPS: &[(&str, &[&str])] = &[
+    ("Chrome", &["क्रोम", "गूगल क्रोम", "ಕ್ರೋಮ್", "ಕ್ರೋಮನ್ನು", "ಗೂಗಲ್ ಕ್ರೋಮ್"]),
+    ("Edge", &["एज", "एज ब्राउज़र", "ಎಡ್ಜ್"]),
+    ("Firefox", &["फायरफॉक्स", "फ़ायरफ़ॉक्स", "ಫೈರ್‌ಫಾಕ್ಸ್"]),
+    ("Notepad", &["नोटपैड", "नोट पैड", "ನೋಟ್‌ಪ್ಯಾಡ್", "ನೋಟ್ ಪ್ಯಾಡ್"]),
+    ("Calculator", &["कैलकुलेटर", "ಕ್ಯಾಲ್ಕುಲೇಟರ್", "ಕ್ಯಾಲ್ಕ್ಯುಲೇಟರ್"]),
+    (
+        "WhatsApp",
+        &[
+            "व्हाट्सएप",
+            "व्हाट्सऐप",
+            "व्हाट्सअप",
+            "ವಾಟ್ಸಾಪ್",
+            "ವಾಟ್ಸಪ್",
+            "ವಾಟ್ಸ್ಆ್ಯಪ್",
+            "ವಾಟ್ಸ್ಆಪ್",
+        ],
+    ),
+    ("Telegram", &["टेलीग्राम", "ಟೆಲಿಗ್ರಾಮ್"]),
+    ("Word", &["वर्ड", "ವರ್ಡ್"]),
+    ("Excel", &["एक्सेल", "ಎಕ್ಸೆಲ್"]),
+    ("PowerPoint", &["पावरपॉइंट", "ಪವರ್‌ಪಾಯಿಂಟ್", "ಪವರ್ ಪಾಯಿಂಟ್"]),
+    ("Outlook", &["आउटलुक", "ಔಟ್‌ಲುಕ್"]),
+    ("Spotify", &["स्पॉटिफाई", "ಸ್ಪಾಟಿಫೈ"]),
+    ("Paint", &["पेंट", "ಪೇಂಟ್"]),
+    (
+        "Settings",
+        &["सेटिंग", "सेटिंग्स", "ಸೆಟ್ಟಿಂಗ್", "ಸೆಟ್ಟಿಂಗ್ಸ್", "ಸೆಟ್ಟಿಂಗ್‌ಗಳು"],
+    ),
+    ("Camera", &["कैमरा", "ಕ್ಯಾಮೆರಾ"]),
 ];
 /// What speech models write when there was only noise, without the
 /// [`FILLERS`]. They learned to listen from films with subtitles.
@@ -1381,11 +1507,44 @@ pub fn understand(text: &str, now: &Now) -> Said {
 
 /// The step that a command in Hindi or Kannada stands for.
 fn indian_step(all: &[Word<'_>], plain: &[&str], mac: bool) -> Option<sky_core::Action> {
+    if let Some(name) = app_to_open(all) {
+        return Some(sky_core::Action::OpenApp(name));
+    }
     if plain.first()?.is_ascii() {
         return None;
     }
     let english = words(find(all, plain, INDIAN_STEPS)?);
     step(&english, &core(&english), mac)
+}
+
+/// The app in "Chrome खोलो" and "ಕ್ರೋಮ್ ತೆರೆ". A name in the letters of these languages has to
+/// be a known one: "दरवाज़ा खोलो" is about a door.
+fn app_to_open(all: &[Word<'_>]) -> Option<String> {
+    let verb = all
+        .iter()
+        .position(|word| is_in(INDIAN_OPENS, &word.plain))?;
+    // "Open Chrome and look for shoes" goes on.
+    if !all[verb + 1..].iter().all(|word| is_filler(&word.plain)) {
+        return None;
+    }
+    let is_no_name =
+        |word: &&Word<'_>| is_filler(&word.plain) || is_in(INDIAN_PARTICLES, &word.plain);
+    let name: Vec<&Word<'_>> = all[..verb]
+        .iter()
+        .filter(|word| !is_no_name(word))
+        .collect();
+    if name.is_empty() || name.len() > LONGEST_APP_NAME {
+        return None;
+    }
+    if name.iter().all(|word| word.plain.is_ascii()) {
+        let said: Vec<&str> = name.iter().map(|word| word.said).collect();
+        return (!POINTERS.contains(&name[0].plain.as_str())).then(|| said.join(" "));
+    }
+    let said: Vec<&str> = name.iter().map(|word| word.plain.as_str()).collect();
+    let said = said.join(" ");
+    let is_it = |names: &&[&str]| names.iter().any(|name| plain(name) == said);
+    let found = INDIAN_APPS.iter().find(|(_, names)| is_it(names));
+    found.map(|(app, _)| (*app).to_owned())
 }
 
 /// Whether somebody says that they have done what they were asked to do.
@@ -1474,6 +1633,7 @@ fn step(all: &[Word<'_>], core: &[(usize, &str)], mac: bool) -> Option<sky_core:
             shortcut("ctrl+end", "cmd+down")
         }
         ["scroll", direction, amount @ ..] => scroll(direction, amount),
+        ["go", direction @ ("up" | "down")] => scroll(direction, &[]),
         ["page", "up"] => keys("pageup"),
         ["page", "down"] => keys("pagedown"),
         ["copy"] => shortcut("ctrl+c", "cmd+c"),
@@ -1488,12 +1648,29 @@ fn step(all: &[Word<'_>], core: &[(usize, &str)], mac: bool) -> Option<sky_core:
             shortcut("ctrl+t", "cmd+t")
         }
         ["close", "tab"] => shortcut("ctrl+w", "cmd+w"),
-        ["next", "tab"] => keys("ctrl+tab"),
-        ["previous", "tab"] => keys("ctrl+shift+tab"),
-        ["refresh" | "reload"] | ["refresh" | "reload", "page"] => shortcut("f5", "cmd+r"),
+        ["reopen", "tab"] | ["reopen", "last" | "closed", "tab"] => {
+            shortcut("ctrl+shift+t", "cmd+shift+t")
+        }
+        ["next", "tab"] | ["go" | "switch", "to", "next", "tab"] => keys("ctrl+tab"),
+        ["previous" | "last", "tab"] | ["go" | "switch", "to", "previous" | "last", "tab"] => {
+            keys("ctrl+shift+tab")
+        }
+        ["new", "window"] | ["open", "new", "window"] | ["open", "a", "new", "window"] => {
+            shortcut("ctrl+n", "cmd+n")
+        }
+        ["full", "screen"] | ["fullscreen"] => shortcut("f11", "ctrl+cmd+f"),
+        ["bold"] | ["make", "bold"] => shortcut("ctrl+b", "cmd+b"),
+        ["print"] | ["print", "page"] => shortcut("ctrl+p", "cmd+p"),
+        // Mac windows are put side by side with the mouse only.
+        ["maximize" | "maximise"] | ["maximize" | "maximise", "window"] if !mac => keys("win+up"),
+        ["show", "desktop"] if !mac => keys("win+d"),
+        ["minimize" | "minimise"] | ["minimize" | "minimise", "window"] if mac => keys("cmd+m"),
+        ["refresh" | "reload"] | ["refresh" | "reload", "page" | "tab"] => shortcut("f5", "cmd+r"),
         ["zoom", "in"] => shortcut("ctrl+plus", "cmd+plus"),
         ["zoom", "out"] => shortcut("ctrl+-", "cmd+-"),
-        ["go", "back"] => shortcut("alt+left", "cmd+["),
+        ["back"] | ["go", "back"] | ["go", "back", "one" | "a", "page"] => {
+            shortcut("alt+left", "cmd+[")
+        }
         ["go", "forward"] => shortcut("alt+right", "cmd+]"),
         ["close", "window"] => shortcut("alt+f4", "cmd+w"),
         ["press" | "hit", spoken @ ..] => pressed(spoken),
@@ -1528,7 +1705,7 @@ fn scroll(direction: &str, amount: &[&str]) -> Option<sky_core::Action> {
         _ => return None,
     };
     let steps = match amount {
-        [] => SCROLL,
+        [] | ["more"] => SCROLL,
         ["a", "bit" | "little"] | ["a", "little", "bit"] => SCROLL_A_BIT,
         ["a", "lot"] => SCROLL_A_LOT,
         _ => return None,
@@ -2115,7 +2292,7 @@ mod tests {
             "मेल खोलो और नीचे स्क्रॉल करो",
             "यह फ़ाइल बंद करो",
             "ಈ ಫೈಲ್ ಮುಚ್ಚು",
-            "नोटपैड खोलो",
+            "दरवाज़ा खोलो",
         ] {
             assert_eq!(understand(text, &busy()), request(text), "{text}");
         }
@@ -2147,7 +2324,7 @@ mod tests {
             "Can you please close all the windows?",
             "Download the newest invoice.",
             "Show me how to print this.",
-            "नोटपैड खोलो।",
+            "दरवाज़ा खोलो।",
             "अना को मेल भेज दो",
             "ನೋಟ್‌ಪ್ಯಾಡ್ ತೆರೆಯಿರಿ.",
             "ಅನಾಗೆ ಮೇಲ್ ಕಳುಹಿಸು",
@@ -2309,7 +2486,7 @@ mod tests {
             "Play the first video.",
             // Too long to be a command by itself.
             "Okay so now you can please continue.",
-            "ಕ್ಯಾಲ್ಕುಲೇಟರ್ ತೆರೆಯಿರಿ",
+            "ಬಾಗಿಲು ತೆರೆಯಿರಿ",
         ] {
             for now in [on(false), on(true), busy()] {
                 assert_eq!(understand(text, &now), request(text), "{text}");
@@ -2419,6 +2596,58 @@ mod tests {
         ] {
             let same = Some(sky_core::Action::TypeText(typed.to_owned()));
             assert_eq!(command(text), [same.clone(), same], "{text}");
+        }
+    }
+
+    #[test]
+    fn everyday_commands_need_no_model() {
+        let open = |name: &str| Some(sky_core::Action::OpenApp(name.to_owned()));
+        for (text, app) in [
+            ("Open Chrome.", "Chrome"),
+            ("Can you please open WhatsApp?", "WhatsApp"),
+            ("क्रोम खोलो", "Chrome"),
+            ("कृपया Chrome खोलिए।", "Chrome"),
+            ("नोटपैड ओपन करो", "Notepad"),
+            ("व्हाट्सएप को खोलो", "WhatsApp"),
+            ("ಕ್ರೋಮ್ ತೆರೆ", "Chrome"),
+            ("Chrome ಓಪನ್ ಮಾಡಿ.", "Chrome"),
+            ("ದಯವಿಟ್ಟು ಕ್ಯಾಲ್ಕುಲೇಟರ್ ಅನ್ನು ತೆರೆಯಿರಿ", "Calculator"),
+            ("ವಾಟ್ಸಾಪ್ ಓಪನ್ ಮಾಡು", "WhatsApp"),
+        ] {
+            assert_eq!(command(text)[0], open(app), "{text}");
+        }
+        for (text, written) in [
+            ("Close this tab", "ctrl+w"),
+            ("Go to the next tab", "ctrl+tab"),
+            ("Reopen the closed tab", "ctrl+shift+t"),
+            ("Open a new window", "ctrl+n"),
+            ("Refresh the page", "f5"),
+            ("पेज रिफ्रेश करो", "f5"),
+            ("सब सेलेक्ट करो", "ctrl+a"),
+            ("ज़ूम इन करो", "ctrl+plus"),
+            ("विंडो बंद करो", "alt+f4"),
+            ("सबसे नीचे जाओ", "ctrl+end"),
+            ("ಪೇಜ್ ರಿಫ್ರೆಶ್ ಮಾಡಿ", "f5"),
+            ("ವಿಂಡೋ ಮುಚ್ಚು", "alt+f4"),
+            ("ಜೂಮ್ ಔಟ್ ಮಾಡು", "ctrl+-"),
+            ("ಎಲ್ಲಾ ಸೆಲೆಕ್ಟ್ ಮಾಡಿ", "ctrl+a"),
+        ] {
+            assert_eq!(command(text)[0], keys(written), "{text}");
+        }
+        assert_eq!(
+            command("Scroll down more")[0],
+            Some(wheel(Direction::Down, SCROLL))
+        );
+        // Each of these takes a look, a plan, or somebody else.
+        for text in [
+            "Open the door in the picture",
+            "दरवाज़ा खोलो",
+            "क्रोम खोलो और जूते खोजो",
+            "ಕ್ರೋಮ್ ತೆರೆದು ಶೂ ಹುಡುಕು",
+            "ಬಾಗಿಲು ತೆರೆ",
+            "Print the second page twice",
+        ] {
+            assert_eq!(command(text)[0], None, "{text}");
         }
     }
 
@@ -2588,7 +2817,6 @@ mod tests {
             "Open the first link.",
             "Open the calculator.",
             "Open my documents.",
-            "Open a new window.",
             "Open it.",
             "Open.",
             "Open, please.",

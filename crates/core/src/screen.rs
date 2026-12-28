@@ -1,7 +1,7 @@
 //! What the agent sees: pictures of the displays, and the controls of the
 //! window in front.
 
-use std::fmt::Write;
+use std::{cmp::Reverse, collections::HashSet, fmt::Write};
 
 use sky_platform::{Element, Frame, FrameMap, OpenWindow, Point, Result, WindowContents};
 
@@ -13,9 +13,16 @@ const GRID: (u32, u32) = (64, 36);
 const NOTICEABLE: u8 = 16;
 /// What is called the same as a control is often only a part of it.
 const PARTS: &[&str] = &["text", "image", "group", "window"];
+/// So many cells have to change before a model gets another picture. A letter that was typed,
+/// a clock or a tick is in the list of controls as well.
+const WORTH_SHOWING: usize = 12;
 /// About how much a model reads about the controls, on top of the pictures.
 /// Sky-Dev itself knows all of them.
-const LIST_TOKENS: usize = 2000;
+const LIST_TOKENS: usize = 1000;
+/// The same for a single window that nobody sees. Places in its picture help little there.
+const LIST_TOKENS_OF_ONE_WINDOW: usize = 2000;
+/// Shorter words say nothing about which control is meant.
+const SHORTEST_WORD: usize = 3;
 
 /// The picture of one display.
 #[derive(Debug, Clone)]
@@ -40,12 +47,21 @@ impl Shot {
     }
 
     fn differs_from(&self, other: &Self) -> bool {
-        self.map != other.map
-            || self
-                .brightness
-                .iter()
-                .zip(&other.brightness)
-                .any(|(new, old)| new.abs_diff(*old) > NOTICEABLE)
+        self.map != other.map || self.changed_cells(other) > 0
+    }
+
+    fn changed_cells(&self, other: &Self) -> usize {
+        let cells = self.brightness.iter().zip(&other.brightness);
+        cells
+            .filter(|(new, old)| new.abs_diff(**old) > NOTICEABLE)
+            .count()
+    }
+
+    /// Whether a model that has seen `last` needs this one as well. If nothing else tells
+    /// it about a small change, the picture does.
+    pub(crate) fn is_worth_showing(&self, last: &Self, is_told: bool) -> bool {
+        let changed = self.changed_cells(last);
+        self.map != last.map || changed >= WORTH_SHOWING || changed > 0 && !is_told
     }
 }
 
@@ -272,8 +288,48 @@ impl Observation {
         }
     }
 
-    /// The controls as text for the model, with positions in its pictures.
+    /// Every control as text, with positions in the pictures.
     pub(crate) fn list(&self) -> String {
+        self.write(|_| true)
+    }
+
+    /// The same for the model. In a crowded window it only gets what matters most: what has
+    /// the keyboard, what their words are about, and what can be used.
+    pub(crate) fn list_for(&self, wishes: &[String]) -> String {
+        let most = if self.one_window {
+            LIST_TOKENS_OF_ONE_WINDOW
+        } else {
+            LIST_TOKENS
+        };
+        let wanted: Vec<String> = wishes.iter().flat_map(|wish| words(wish)).collect();
+        let mut ranked: Vec<_> = self
+            .elements()
+            .iter()
+            .filter(|element| self.one_window || self.place_of(element).is_some())
+            .collect();
+        // Those that matter equally stay in the order of the window.
+        ranked.sort_by_key(|element| Reverse(weight(element, &wanted)));
+        let mut tokens = 0;
+        let kept: HashSet<u32> = ranked
+            .into_iter()
+            .take_while(|element| {
+                tokens += length(element);
+                tokens <= most
+            })
+            .map(|element| element.id)
+            .collect();
+        self.write(|element| kept.contains(&element.id))
+    }
+
+    /// Where a control is in the pictures.
+    fn place_of(&self, element: &Element) -> Option<(&Shot, Point)> {
+        let middle = element.bounds.center();
+        self.shots
+            .iter()
+            .find_map(|shot| Some((shot, shot.map.to_frame(middle)?)))
+    }
+
+    fn write(&self, is_kept: impl Fn(&Element) -> bool) -> String {
         let Some(window) = &self.window else {
             return if self.one_window {
                 "The window you work in cannot be read. It may be busy, or closed. Wait a moment, or choose one with focus_window or open_app."
@@ -291,25 +347,17 @@ impl Observation {
             "{kind}: {:?} of the app {:?}. Its controls:\n",
             window.title, window.app
         );
-        let mut tokens = 0;
+        let mut left_out = 0;
         for element in &window.elements {
-            let middle = element.bounds.center();
-            let place = self
-                .shots
-                .iter()
-                .find_map(|shot| Some((shot, shot.map.to_frame(middle)?)));
+            let place = self.place_of(element);
             // Not on any display, so nobody can click it. In the background
             // that does not matter.
             if place.is_none() && !self.one_window {
                 continue;
             }
-            // Roughly four characters to a token, plus the role, the number and
-            // the position.
-            let words = element.label.len() + element.value.as_ref().map_or(0, String::len);
-            tokens += 16 + words / 4;
-            if tokens > LIST_TOKENS {
-                text.push_str("(more were left out)\n");
-                break;
+            if !is_kept(element) {
+                left_out += 1;
+                continue;
             }
             // Writing to a string cannot fail.
             let _ = write!(
@@ -341,6 +389,10 @@ impl Observation {
         if window.elements.is_empty() {
             text.push_str("(none)\n");
         }
+        if left_out > 0 {
+            // Writing to a string cannot fail.
+            let _ = writeln!(text, "({left_out} more were left out)");
+        }
         text
     }
 }
@@ -358,18 +410,51 @@ pub(crate) fn usable(element: &Element) -> std::result::Result<(), String> {
 /// Whether a control has exactly these words on it. Capitals and punctuation
 /// do not count: models write "Save As" where the menu says "Save As...".
 fn is_called(label: &str, name: &str) -> bool {
-    let words = |text: &str| -> Vec<String> {
-        text.to_lowercase()
-            .split(|character: char| !character.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
     let wanted = words(name);
     if wanted.is_empty() {
         return label.trim() == name.trim();
     }
     words(label) == wanted || words(without_shortcut(label)) == wanted
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// About how many tokens a control takes in the list: four letters each, and its role, its
+/// number and its place.
+fn length(element: &Element) -> usize {
+    let value = element.value.as_ref().map_or(0, String::len);
+    16 + (element.label.len() + value) / 4
+}
+
+/// How much a control matters for a task. `wanted` are the words of the user.
+fn weight(element: &Element, wanted: &[String]) -> u32 {
+    if element.focused || element.secure {
+        return 100;
+    }
+    let is_wanted = words(&element.label)
+        .iter()
+        .any(|word| word.chars().count() >= SHORTEST_WORD && wanted.contains(word));
+    let role = match element.role {
+        "text field" | "combo box" => 50,
+        "image" | "group" | "window" | "document" | "status bar" => 5,
+        "text" => 10,
+        "list item" | "row" | "tree item" => 20,
+        // Whatever else there is can be pressed.
+        _ => 40,
+    };
+    let is_silent = element.label.trim().is_empty() && element.value.is_none();
+    let weight = if is_wanted { role + 60 } else { role };
+    if is_silent || !element.enabled {
+        weight / 4
+    } else {
+        weight
+    }
 }
 
 /// Windows writes the shortcut behind the name of a menu item.
@@ -564,24 +649,62 @@ mod tests {
     }
 
     #[test]
-    fn a_model_reads_the_beginning_and_sky_dev_knows_the_rest() {
-        let links = (1..=500).map(|id| element(id, "Link", Rect::new(9.0, 9.0, 9.0, 9.0)));
+    fn a_model_reads_what_matters_and_sky_dev_knows_the_rest() {
+        let at = Rect::new(9.0, 9.0, 9.0, 9.0);
+        let texts = (1..=400).map(|id| Element {
+            role: "text",
+            ..element(id, "Some news", at)
+        });
+        let field = Element {
+            role: "text field",
+            focused: true,
+            ..element(402, "Search", at)
+        };
+        let far = [
+            element(401, "Change the language", at),
+            field,
+            element(403, "Print...", at),
+        ];
         let screen = Observation {
             window: Some(WindowContents {
-                elements: links
-                    .chain([element(501, "Print...", Rect::new(50.0, 50.0, 9.0, 9.0))])
-                    .collect(),
+                elements: texts.chain(far).collect(),
                 ..observation().window.unwrap()
             }),
             ..observation()
         };
-        let list = screen.list();
-        assert!(list.ends_with("(more were left out)\n"), "{list}");
+        let list = screen.list_for(&["Set the language to Kannada".to_owned()]);
         // About four characters to a token.
-        assert!(list.len() / 4 < LIST_TOKENS, "{}", list.len());
-        assert!(list.contains("[100] ") && !list.contains("Print"), "{list}");
-        let print = screen.locate(&Place::Named("Print".into()), None).unwrap();
-        assert_eq!(print.1.unwrap().id, 501);
+        assert!(list.len() / 4 < LIST_TOKENS + 50, "{}", list.len());
+        // What can be used comes before what can only be read, and in the order of the window.
+        let place = |words: &str| {
+            list.find(words)
+                .unwrap_or_else(|| panic!("{words}: {list}"))
+        };
+        assert!(place("[1] text") < place("[401] ") && place("[401] ") < place("[402] "));
+        assert!(place("[403] ") < place("more were left out"));
+        assert!(!list.contains("[300] "), "{list}");
+        // Sky-Dev itself still knows it, and sees when it changes.
+        let hidden = screen.locate(&Place::Element(300), None).unwrap();
+        assert_eq!(hidden.1.unwrap().label, "Some news");
+        assert!(screen.list().contains("[300] ") && !screen.list().contains("left out"));
+        // A window with little in it is told whole.
+        let small = observation();
+        assert_eq!(small.list_for(&[]), small.list());
+    }
+
+    #[test]
+    fn a_small_change_needs_no_picture_if_the_list_tells_it() {
+        let before = shot(1, SCREEN, |_, _| false);
+        let word = shot(1, SCREEN, |x, y| {
+            (400..440).contains(&x) && (300..312).contains(&y)
+        });
+        let window = shot(1, SCREEN, |x, y| {
+            (400..800).contains(&x) && (300..500).contains(&y)
+        });
+        assert!(!before.is_worth_showing(&before, false));
+        assert!(!word.is_worth_showing(&before, true));
+        assert!(word.is_worth_showing(&before, false));
+        assert!(window.is_worth_showing(&before, true));
     }
 
     #[test]

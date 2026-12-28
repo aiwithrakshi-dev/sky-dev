@@ -12,7 +12,7 @@ use sky_providers::{CancellationToken, ProviderError, Speaker};
 use crate::Language;
 
 /// More than this is tiring to listen to.
-const MOST_SPOKEN: usize = 400;
+const MOST_SPOKEN: usize = 200;
 /// A sentence that ends before this is too little to stop at.
 const LEAST_SPOKEN: usize = MOST_SPOKEN / 3;
 /// Marks that mean something to the eye only.
@@ -189,10 +189,10 @@ mod tests {
         let sentence = "This sentence has exactly fifty characters in it. ";
         assert_eq!(sentence.len(), 50);
         let said = aloud(&sentence.repeat(20)).unwrap();
-        // Eight sentences fit in 400 characters.
+        // Four sentences fit in 200 characters.
         assert_eq!(
             said,
-            format!("{} {THE_REST}", sentence.repeat(8).trim_end())
+            format!("{} {THE_REST}", sentence.repeat(4).trim_end())
         );
     }
 
@@ -258,7 +258,7 @@ mod tests {
     fn a_number_with_a_point_does_not_end_a_sentence() {
         let text = format!(
             "{} It costs 3.50 in all. {}",
-            "a ".repeat(180),
+            "a ".repeat(80),
             "b ".repeat(100)
         );
         let said = aloud(&text).unwrap();

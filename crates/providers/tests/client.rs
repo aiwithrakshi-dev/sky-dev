@@ -269,7 +269,8 @@ async fn requests_have_the_shape_each_provider_documents() {
     assert!(head.starts_with("post /v1/messages "));
     assert!(head.contains("anthropic-version: 2026-10-21"));
     assert!(head.contains("x-api-key: sk-test-canary"));
-    assert_eq!(body["system"], "Be brief.");
+    assert_eq!(body["system"][0]["text"], "Be brief.");
+    assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
     assert_eq!(body["messages"][0]["content"][1]["source"]["data"], "AQID");
     assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
 
@@ -319,6 +320,28 @@ async fn a_failed_call_has_its_picture_beside_it() {
     assert_eq!(content[1]["content"][1]["type"], "image");
 }
 
+/// Newer models check that nothing before their thinking was changed, so everything is kept.
+#[tokio::test]
+async fn a_conversation_with_thoughts_is_kept_whole() {
+    let server = Server::start(vec![
+        answer(200, ANTHROPIC_CALL),
+        answer(200, ANTHROPIC_CALL),
+    ])
+    .await;
+    let client = server.client(ProviderId::Anthropic);
+    let mut request = request();
+    let (mut reply, _) = plan(&client, &request).await.unwrap();
+    assert!(!reply.needs_its_history());
+    let thought = json!({ "type": "thinking", "thinking": "", "signature": "abc" });
+    reply.original.as_array_mut().unwrap().insert(0, thought);
+    assert!(reply.needs_its_history());
+    request.turns.push(Turn::Model(reply.clone()));
+    plan(&client, &request).await.unwrap();
+    let body = server.body(1);
+    assert_eq!(body["cache_control"]["type"], "ephemeral");
+    assert_eq!(body["messages"][1]["content"], reply.original);
+}
+
 /// A conversation continues with the original reply, thinking included.
 #[tokio::test]
 async fn replies_are_sent_back_unchanged() {
@@ -345,7 +368,13 @@ async fn replies_are_sent_back_unchanged() {
         assert!(sent.contains("Sunny"), "{provider:?}");
         match provider {
             ProviderId::Anthropic => {
-                assert_eq!(body["messages"][1]["content"], reply.original);
+                // It is kept up to here. The picture after it is out of date the next time.
+                let mut sent = body["messages"][1]["content"].clone();
+                let kept = sent[1].as_object_mut().unwrap().remove("cache_control");
+                assert_eq!(kept, Some(json!({ "type": "ephemeral" })));
+                assert_eq!(sent, reply.original);
+                assert!(!body["messages"][2].to_string().contains("cache_control"));
+                assert_eq!(body.get("cache_control"), None);
                 assert_eq!(
                     body["messages"][1]["content"][1]["input"]["location"],
                     "San Francisco, CA"

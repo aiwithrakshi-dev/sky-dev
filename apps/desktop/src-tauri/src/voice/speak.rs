@@ -3,6 +3,7 @@
 //! both itself, so that it falls silent at once and the microphone can leave it out.
 
 use std::{
+    collections::VecDeque,
     mem,
     sync::{
         self, Arc, PoisonError,
@@ -56,9 +57,50 @@ static TURN: Mutex<()> = Mutex::const_new(());
 /// The two notes that are still to be played, if any. They come before the next line.
 static NOTES: sync::Mutex<Option<bool>> = sync::Mutex::new(None);
 
+/// Short things that a voice of ElevenLabs has said lately, the latest last. Whoever hears the
+/// same question again does not wait for it, and does not pay for it. Only in the memory.
+static PHRASES: sync::Mutex<VecDeque<Phrase>> = sync::Mutex::new(VecDeque::new());
+/// Longer than this, and it is hardly ever said again.
+const LONGEST_PHRASE: usize = 80;
+const PHRASES_KEPT: usize = 40;
+
 struct Mouth {
     client: Client,
     voice: ChosenVoice,
+}
+
+struct Phrase {
+    /// Whose voice it is, in which language, and how fast.
+    how: (String, Language, f32),
+    text: String,
+    sound: Vec<i16>,
+}
+
+fn phrases() -> sync::MutexGuard<'static, VecDeque<Phrase>> {
+    PHRASES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What was said before in the same way.
+fn said_before(
+    phrases: &mut VecDeque<Phrase>,
+    how: &(String, Language, f32),
+    text: &str,
+) -> Option<Vec<i16>> {
+    let is_it = |phrase: &Phrase| phrase.how == *how && phrase.text == text;
+    let phrase = phrases.remove(phrases.iter().position(is_it)?)?;
+    let sound = phrase.sound.clone();
+    phrases.push_back(phrase);
+    Some(sound)
+}
+
+fn keep(phrases: &mut VecDeque<Phrase>, phrase: Phrase) {
+    if phrase.sound.is_empty() || phrase.text.chars().count() > LONGEST_PHRASE {
+        return;
+    }
+    phrases.push_back(phrase);
+    if phrases.len() > PHRASES_KEPT {
+        phrases.pop_front();
+    }
 }
 
 /// Something that is said aloud, sentence by sentence, while the rest is still being
@@ -144,6 +186,7 @@ async fn play_notes(app: &AppHandle) {
 /// Another voice or another key is used from now on.
 pub async fn forget_mouth() {
     *MOUTH.lock().await = None;
+    phrases().clear();
     HAS_COMPLAINED.store(false, Ordering::Relaxed);
 }
 
@@ -275,6 +318,8 @@ fn complain(app: &AppHandle, why: String) {
 /// Who turns a sentence into sound.
 enum By<'a> {
     ElevenLabs(&'a Mouth),
+    /// ElevenLabs has said it before.
+    Again(Vec<i16>),
     Computer,
 }
 
@@ -297,9 +342,21 @@ impl Voiced<'_> {
     /// Returns whether it was said, or at least the beginning of it. The next sentence
     /// is fetched while this one is still being played.
     async fn with_elevenlabs(&self, player: &Player, mouth: &Mouth, text: &str) -> bool {
-        let (has_begun, spoken) = self.play(player, By::ElevenLabs(mouth), text).await;
+        let how = (mouth.voice.id.clone(), self.language, speech_speed());
+        let kept = said_before(&mut phrases(), &how, text);
+        if let Some(sound) = kept {
+            // It is there already, so nothing can go wrong with it.
+            let _ = self.play(player, By::Again(sound), text).await;
+            tracing::info!("said something again");
+            return true;
+        }
+        let (has_begun, spoken, sound) = self.play(player, By::ElevenLabs(mouth), text).await;
         match spoken {
             Ok(spoken) => {
+                if !self.cancel.is_cancelled() {
+                    let text = text.to_owned();
+                    keep(&mut phrases(), Phrase { how, text, sound });
+                }
                 if let Some(spoken) = spoken {
                     tracing::info!(
                         model = spoken.model,
@@ -340,19 +397,24 @@ impl Voiced<'_> {
 
     /// Has a sentence turned into sound, and hands that to the loudspeakers as it comes.
     /// Whoever has begun to talk meanwhile is heard out first. Returns whether anything of
-    /// it can be heard, and what it cost, if that is not nothing.
+    /// it can be heard, what it cost, if that is not nothing, and the sound.
     async fn play(
         &self,
         player: &Player,
         by: By<'_>,
         text: &str,
-    ) -> (bool, Result<Option<Spoken>, ProviderError>) {
+    ) -> (bool, Result<Option<Spoken>, ProviderError>, Vec<i16>) {
         let asked = Instant::now();
         let mut has_begun = false;
         let mut kept = Vec::new();
+        let mut whole = Vec::new();
+        let is_short = text.chars().count() <= LONGEST_PHRASE;
         let mut on_sound = |samples: Vec<i16>| {
             if self.cancel.is_cancelled() {
                 return;
+            }
+            if is_short {
+                whole.extend_from_slice(&samples);
             }
             kept.extend(samples);
             if !has_begun && self.is_somebody_talking() && asked.elapsed() < PATIENCE {
@@ -376,6 +438,10 @@ impl Voiced<'_> {
                 );
                 speaking.await.map(Some)
             }
+            By::Again(sound) => {
+                on_sound(sound);
+                Ok(None)
+            }
             By::Computer => {
                 let speaker = SystemSpeaker::new(System::platform(self.app), self.language);
                 let speaking = speaker.speak(text, &mut on_sound, self.cancel);
@@ -390,7 +456,7 @@ impl Voiced<'_> {
                 player.play(kept);
             }
         }
-        (has_begun, made)
+        (has_begun, made, whole)
     }
 
     /// The first sound comes out of the loudspeakers in a moment.
@@ -436,4 +502,39 @@ pub fn record(app: &AppHandle, model: &str, nanodollars: Option<u64>) {
             tracing::error!(%error, "could not record what speaking used");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_phrase_is_made_once() {
+        let mut phrases = VecDeque::new();
+        let how = |voice: &str| (voice.to_owned(), Language::Kannada, 1.0);
+        let phrase = |text: &str| Phrase {
+            how: how("ana"),
+            text: text.to_owned(),
+            sound: vec![1, 2],
+        };
+        keep(&mut phrases, phrase("May I pay?"));
+        assert_eq!(
+            said_before(&mut phrases, &how("ana"), "May I pay?"),
+            Some(vec![1, 2])
+        );
+        // Another voice has not said it, and nobody has said the other sentence.
+        assert_eq!(said_before(&mut phrases, &how("bob"), "May I pay?"), None);
+        assert_eq!(
+            said_before(&mut phrases, &how("ana"), "May I send this?"),
+            None
+        );
+        // Long texts are hardly ever the same, and the oldest ones make room.
+        keep(&mut phrases, phrase(&"a".repeat(LONGEST_PHRASE + 1)));
+        assert_eq!(phrases.len(), 1);
+        for number in 0..PHRASES_KEPT {
+            keep(&mut phrases, phrase(&number.to_string()));
+        }
+        assert_eq!(phrases.len(), PHRASES_KEPT);
+        assert_eq!(said_before(&mut phrases, &how("ana"), "May I pay?"), None);
+    }
 }

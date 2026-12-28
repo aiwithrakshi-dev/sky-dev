@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sky_core::Language;
 use sky_providers::{
     CancellationToken, Client, ProviderError, ProviderId, Timing, Transcriber, Transcript, Usage,
+    best_hearing_model,
 };
 use sky_store::UsageRecord;
 use sky_whisper::{LocalTranscriber, WhisperError};
@@ -23,7 +24,7 @@ const NOT_THIS_HINDI: &str = "Only the largest speech model for this computer kn
 
 pub enum Listener {
     Provider {
-        client: Box<Client>,
+        client: Arc<Client>,
         choice: Choice,
     },
     Here {
@@ -52,10 +53,18 @@ impl Models {
                 Err(ModelsError::Told(missing.to_owned()))
             });
         }
-        let choice = self
-            .choice(Role::Transcriber)?
-            .ok_or_else(|| ModelsError::Told(NOBODY.to_owned()))?;
-        let client = Box::new(self.client(choice.provider)?);
+        let choice = match self.choice(Role::Transcriber)? {
+            Some(choice) => choice,
+            // Nobody was chosen, neither this computer nor a provider. A key of ElevenLabs is
+            // only there because the user has pasted it.
+            None if self.has_key(ProviderId::ElevenLabs)? => Choice {
+                provider: ProviderId::ElevenLabs,
+                model: best_hearing_model(),
+                tested: false,
+            },
+            None => return Err(ModelsError::Told(NOBODY.to_owned())),
+        };
+        let client = Arc::new(self.client(choice.provider)?);
         Ok(Listener::Provider { client, choice })
     }
 
@@ -110,6 +119,18 @@ impl Listener {
         {
             tracing::warn!(reason = ?error, "the speech model is not ready");
         }
+    }
+
+    /// Whoever can turn speech into text while somebody is still speaking.
+    pub fn live(&self) -> Option<Arc<Client>> {
+        match self {
+            Self::Provider { client, .. } if self.is_elevenlabs() => Some(Arc::clone(client)),
+            _ => None,
+        }
+    }
+
+    pub const fn is_here(&self) -> bool {
+        matches!(self, Self::Here { .. })
     }
 
     pub const fn is_elevenlabs(&self) -> bool {
@@ -194,7 +215,7 @@ mod tests {
 
     fn provider() -> Listener {
         Listener::Provider {
-            client: Box::new(
+            client: Arc::new(
                 Client::new(ProviderId::OpenAi, Some("sk-test".into()), None).unwrap(),
             ),
             choice: Choice {

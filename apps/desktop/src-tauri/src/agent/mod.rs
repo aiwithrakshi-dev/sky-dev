@@ -22,6 +22,7 @@ use std::{
 use sky_core::{
     Access, Action, Agent, Asks, BackgroundHands, Caution, ControlHands, HandedOver, Hands, Manner,
     Mode, Outcome, Pace, Reaction, Refusal, Session, Settings, Step, Taken, TakeoverWatch,
+    may_teach_a_way,
 };
 use sky_platform::{PlatformError, Point, UserEvent, UserInput, Watching};
 use sky_providers::{CancellationToken, Client, ProviderId};
@@ -671,7 +672,7 @@ async fn start(
         view::update(&app, |view| view.end(ending.worked, ending.text.clone()));
         let (wish, steps) = view::read(&app, |view| (view.wish().to_owned(), view.told()));
         // Whoever stops a task says nothing about how it is done.
-        if !task.session.is_stopped() && !steps.is_empty() {
+        if !task.session.is_stopped() && may_teach_a_way(&wish, steps.len(), ending.worked) {
             memory::learn(
                 &app,
                 memory::Happened {

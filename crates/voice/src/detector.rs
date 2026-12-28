@@ -49,6 +49,8 @@ const ROOM_RISES: f32 = 0.01;
 const ROOM_RISES_IN_SPEECH: f32 = 0.001;
 /// The loudness is reported every 60 ms.
 const LEVEL_EVERY: usize = 3;
+/// What somebody is saying is handed on every 200 ms.
+const HAND_ON_EVERY: usize = 10;
 /// This far below full loudness shows as nothing.
 const LEVEL_RANGE_DB: f32 = 80.0;
 
@@ -124,6 +126,9 @@ pub enum Heard {
     /// Someone started to speak. `Spoke` or `Dropped` follows, or this once
     /// more if the talk key made it begin anew.
     Started,
+    /// The next piece of what they are saying, at [`RATE`]. Together, the pieces are the
+    /// beginning of what `Spoke` has in the end, or a little more.
+    Goes(Utterance),
     Spoke(Utterance),
     /// It was too short to be speech, or it stopped mattering because the
     /// microphone was told to care about certain words only.
@@ -147,6 +152,22 @@ pub struct Utterance {
 }
 
 impl Utterance {
+    /// What somebody has said so far.
+    #[must_use]
+    pub const fn so_far(samples: Vec<i16>, held: bool) -> Self {
+        Self {
+            samples,
+            held,
+            pause: Duration::ZERO,
+        }
+    }
+
+    /// One channel at [`RATE`].
+    #[must_use]
+    pub fn samples(&self) -> &[i16] {
+        &self.samples
+    }
+
     #[must_use]
     pub fn duration(&self) -> Duration {
         Duration::from_secs_f64(self.samples.len() as f64 / f64::from(RATE))
@@ -238,6 +259,8 @@ struct Speech {
     is_older: bool,
     /// Whether [`Heard::Started`] was told. If not, only a spotter listens.
     told: bool,
+    /// How many pieces were handed on.
+    handed: usize,
 }
 
 impl Speech {
@@ -246,7 +269,19 @@ impl Speech {
         self.pieces.keep(self.pieces.count() - self.spare);
         self.spare = 0;
         self.told = true;
+        self.handed = 0;
         tell(Heard::Started);
+    }
+
+    /// Hands on what has come since the last time, if it is enough.
+    fn hands_on(&mut self, tell: &mut dyn FnMut(Heard)) {
+        let new = self.pieces.count() - self.handed;
+        if new >= HAND_ON_EVERY {
+            self.handed = self.pieces.count();
+            let sound = self.pieces.last(new);
+            let samples = sound.iter().copied().map(wav::to_i16).collect();
+            tell(Heard::Goes(Utterance::so_far(samples, self.held)));
+        }
     }
 }
 
@@ -480,6 +515,8 @@ impl Detector {
                 if speech.told {
                     if has_paused || speech.pieces.count() >= LONGEST {
                         self.finish(tell);
+                    } else {
+                        speech.hands_on(tell);
                     }
                     return;
                 }
@@ -503,6 +540,7 @@ impl Detector {
             held,
             is_older: false,
             told: false,
+            handed: 0,
         };
         if held || self.attention == Attention::All {
             speech.begins(tell);
@@ -708,7 +746,7 @@ mod tests {
                 detector.hear(piece, &mut |event| heard.push(event));
             }
         }
-        heard.retain(|event| !matches!(event, Heard::Level(_)));
+        heard.retain(|event| !matches!(event, Heard::Level(_) | Heard::Goes(_)));
         heard
     }
 
@@ -735,6 +773,34 @@ mod tests {
         // It was reported once it had been quiet for long enough.
         assert_eq!(utterance.pause(), Duration::from_millis(640));
         assert_eq!(utterance.wav().len(), 44 + utterance.samples.len() * 2);
+    }
+
+    #[test]
+    fn what_is_being_said_is_handed_on_meanwhile() {
+        let mut detector = any_voice();
+        let mut heard = Vec::new();
+        for part in [quiet(500), tone(1500, LOUD), quiet(1000)] {
+            detector.hear(&part, &mut |event| heard.push(event));
+        }
+        let mut so_far = Vec::new();
+        let mut whole = None;
+        for event in heard {
+            match event {
+                Heard::Goes(utterance) => so_far.extend_from_slice(utterance.samples()),
+                Heard::Spoke(utterance) => whole = Some(utterance),
+                _ => {}
+            }
+        }
+        let whole = whole.unwrap();
+        // Nothing is missing at the beginning or in between, and the rest is short.
+        let both = so_far.len().min(whole.samples().len());
+        assert_eq!(so_far[..both], whole.samples()[..both]);
+        let most = HAND_ON_EVERY * FRAME;
+        assert!(whole.samples().len() - both <= most, "{both}");
+        // A cough or a word to somebody else while it sleeps goes nowhere.
+        let mut asleep = any_voice();
+        asleep.attend(Attention::Name, false, &mut |_| {});
+        asleep.hear(&tone(1500, LOUD), &mut |event| panic!("{event:?}"));
     }
 
     #[test]
@@ -1221,10 +1287,14 @@ mod tests {
         assert!(attend(&mut detector, Attention::Name).is_empty());
         let mut levels = 0;
         detector.hear(&tone(300, WORD), &mut |event| {
-            assert!(matches!(event, Heard::Level(_)), "{event:?}");
+            assert!(
+                matches!(event, Heard::Level(_) | Heard::Goes(_)),
+                "{event:?}"
+            );
             levels += 1;
         });
-        assert_eq!(levels, 5);
+        // Every 60 ms, and what was said every 200 ms.
+        assert_eq!(levels, 7);
         detector.release(true, &mut |event| heard.push(event));
         let length = milliseconds(&heard[1]);
         assert!((800..=900).contains(&length), "{length} ms");

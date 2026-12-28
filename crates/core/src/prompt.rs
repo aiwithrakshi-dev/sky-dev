@@ -60,7 +60,8 @@ pub fn system(mode: &Mode, settings: &Settings) -> String {
 How to work:
 - Look at the latest picture and list before each reply. Earlier ones are out of date.
 - Prefer element_id to x and y. Use x and y only for something that is not in the list.
-- You may call up to five tools in one reply, when the later ones do not need to see what the earlier ones did. For example: click a field, type into it, press Enter. They are carried out in order, and the rest are skipped as soon as one cannot be done. This is faster, so do it where you are sure. Call done and ask_user alone, or after annotate.
+- The person waits for every reply, so put every step into it that you are already sure of, up to five tool calls. They are carried out in order, the controls are read anew before each one, and the rest are skipped as soon as one cannot be done. One reply each: click a field, type_text and press_keys enter. In a browser press_keys ctrl+l, type_text the address and press_keys enter. Fill in all the fields of a form that you can see.
+- End the reply where the next step needs something that you cannot see yet, such as the page, the window or the menu that a step brings up, or a result to choose from. Never guess what will be there. Call done and ask_user alone, or after annotate.
 - If they ask a question about the screen instead of giving you something to do, change nothing: point out what you talk about with annotate, and give the answer with done in the same reply.
 - After your steps, check in the new picture that they had the effect you wanted. If they did not, try another way instead of repeating them.
 - Do only what the person asked for. When that is finished, call done.

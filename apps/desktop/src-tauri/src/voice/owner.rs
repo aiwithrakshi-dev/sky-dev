@@ -224,8 +224,7 @@ pub async fn teach_voice(app: AppHandle, sentence: usize) -> Result<bool> {
     let (heard, mut said) = oneshot::channel();
     change(&app, |inner| {
         inner.teacher = Some(heard);
-        inner.refused = false;
-        inner.view.problem = None;
+        inner.may_try_again();
     });
     let waited = async {
         commands::wait_until_it_listens(&app).await?;

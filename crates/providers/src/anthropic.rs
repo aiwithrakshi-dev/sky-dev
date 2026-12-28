@@ -25,11 +25,32 @@ pub fn body(request: &Request) -> Value {
         "max_tokens": request.max_tokens,
         "stream": true,
         "messages": request.turns.iter().map(message).collect::<Vec<_>>(),
-        // Reuses the unchanged start of the conversation at a lower price.
-        "cache_control": { "type": "ephemeral" },
     });
+    // What stays the same is read again at a tenth of the price. Whoever is asked next leaves
+    // out the pictures and lists of now, so writing those down would only cost more: it goes
+    // as far as the last reply. If nothing may be left out, everything stays the same.
+    let is_whole = |turn: &Turn| matches!(turn, Turn::Model(reply) if reply.needs_its_history());
+    if request.turns.iter().any(is_whole) {
+        body["cache_control"] = kept();
+    } else if let Some(last) = request
+        .turns
+        .iter()
+        .rposition(|turn| matches!(turn, Turn::Model(_)))
+        && let Some(block) = body["messages"][last]["content"]
+            .as_array_mut()
+            .and_then(|blocks| blocks.last_mut())
+        // An empty text cannot be kept.
+        && (block["type"] == "tool_use" || !text(block, "/text").is_empty())
+    {
+        block["cache_control"] = kept();
+    }
     if !request.system.is_empty() {
-        body["system"] = json!(request.system);
+        // The tools come before it, so they are kept along with it.
+        body["system"] = json!([{
+            "type": "text",
+            "text": request.system,
+            "cache_control": kept(),
+        }]);
     }
     if !request.tools.is_empty() {
         body["tools"] = request
@@ -51,6 +72,10 @@ pub fn body(request: &Request) -> Value {
         body["output_config"] = json!({ "format": { "type": "json_schema", "schema": schema } });
     }
     body
+}
+
+fn kept() -> Value {
+    json!({ "type": "ephemeral" })
 }
 
 fn message(turn: &Turn) -> Value {
