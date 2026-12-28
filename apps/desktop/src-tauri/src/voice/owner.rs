@@ -34,6 +34,8 @@ const THEIRS: [(Duration, f32); 3] = [
     (Duration::from_millis(2200), 0.39),
     (Duration::MAX, 0.41),
 ];
+/// So much alike is whoever calls it by its name.
+const CALLS: f32 = 0.30;
 /// With this, it is them also from the other end of the room.
 const SURELY_THEIRS: f32 = 0.55;
 /// A command is no longer than this.
@@ -163,6 +165,29 @@ async fn is_from_the_room(app: &AppHandle, utterance: &Utterance) -> bool {
         let focus = inner.focus.as_ref();
         focus.is_some_and(|focus| focus.is_somebody_else(loudness, print.as_ref()))
     })
+}
+
+/// Whether the user may have said its name. A name is short, and whoever calls from across the
+/// room sounds a little different, so this only keeps out who surely is somebody else.
+pub async fn may_have_called(app: &AppHandle, name: &Utterance) -> bool {
+    let owner = with(app, |inner| {
+        inner.owner.clone().filter(|_| inner.settings.only_me)
+    });
+    let Some(owner) = owner else {
+        return true;
+    };
+    let Some(print) = print_of(app, name).await else {
+        return true;
+    };
+    let likeness = print.likeness(&owner);
+    let is_theirs = likeness >= CALLS;
+    tracing::info!(
+        is_theirs,
+        likeness = f64::from(likeness),
+        ms = name.duration().as_millis() as u64,
+        "somebody has said the name"
+    );
+    is_theirs
 }
 
 /// Whose voice this is. `ends` says that a "stop" would mean something now.

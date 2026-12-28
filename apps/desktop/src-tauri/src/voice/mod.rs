@@ -1479,6 +1479,8 @@ async fn hear(
 ) {
     let mut began = Instant::now();
     let mut ahead: Option<Ahead> = None;
+    // Who has said the word that comes next.
+    let mut said_by: Option<(Utterance, bool)> = None;
     while let Some(event) = events.recv().await {
         let going = match event {
             Heard::Level(level) => {
@@ -1525,7 +1527,23 @@ async fn hear(
                     }
                 })
             }
-            Heard::Called(word) => was_called(&app, turn, word),
+            Heard::By { sound, after_quiet } => {
+                said_by = Some((sound, after_quiet));
+                true
+            }
+            Heard::Called(word) => {
+                let call = match said_by.take() {
+                    // In the middle of a sentence, it has to be as clear as can be.
+                    Some((sound, false)) if !wake::is_clearly_called(&app, &sound).await => {
+                        Call::ByChance
+                    }
+                    Some((sound, _)) if !owner::may_have_called(&app, &sound).await => {
+                        Call::BySomebodyElse
+                    }
+                    _ => Call::ForIt,
+                };
+                was_called(&app, turn, word, call)
+            }
             Heard::Spoke(utterance) if with(&app, |inner| inner.teacher.is_some()) => {
                 // It is only about how they sound.
                 during(&app, turn, |inner| {
@@ -1583,11 +1601,23 @@ async fn hear(
     }
 }
 
+/// Whether its name was meant for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Call {
+    ForIt,
+    /// Something in the middle of a sentence sounded a little like it.
+    ByChance,
+    /// It was surely not the user, and they want nobody else to be heard.
+    BySomebodyElse,
+}
+
 /// Somebody has said its name, or "stop" while it was speaking. The microphone listens
 /// to everything from here on.
-fn was_called(app: &AppHandle, turn: u64, word: usize) -> bool {
+///
+/// Only the name depends on `call`. A "stop" counts, whoever says it.
+fn was_called(app: &AppHandle, turn: u64, word: usize, call: Call) -> bool {
     let (mut is_name, mut is_trial, mut was_awake) = (false, false, false);
-    let mut is_own = false;
+    let (mut is_own, mut is_no_call) = (false, false);
     let going = during(app, turn, |inner| {
         let mut found = None;
         if let Some(open) = &mut inner.open {
@@ -1596,7 +1626,8 @@ fn was_called(app: &AppHandle, turn: u64, word: usize) -> bool {
             found = open.words.get(word).cloned();
         }
         is_own = found.is_some_and(|found| inner.says_itself(&found, Instant::now()));
-        if is_own {
+        is_no_call = is_name && call != Call::ForIt && inner.trial.is_none();
+        if is_own || is_no_call {
             // It goes back to listening for these words only.
             return;
         }
@@ -1617,7 +1648,13 @@ fn was_called(app: &AppHandle, turn: u64, word: usize) -> bool {
     if is_own {
         tracing::info!("heard a word that it said itself");
     }
-    if !going || is_trial || is_own {
+    if is_no_call {
+        tracing::info!(?call, "heard its name, and does not open");
+        if call == Call::BySomebodyElse {
+            left_out::count(app, LeftOut::SomebodyElse);
+        }
+    }
+    if !going || is_trial || is_own || is_no_call {
         return going;
     }
     tracing::info!(is_name, was_awake, "heard a word that it knows");

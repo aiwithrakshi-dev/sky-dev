@@ -3,6 +3,17 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.16.2
+
+Sky-Dev opens when you call it, and not by itself.
+
+- It had become much too easy to open since version 0.15: ordinary speech, a video or somebody
+  else in the room could do it many times an hour. It listens much more closely now.
+- A name counts if it is said after a short pause, as when you call somebody. In the middle of a
+  sentence it has to be very clear.
+- With "Listen only to me", only your voice opens it.
+- If the system starts Sky-Dev a second time, the agent does not come up.
+
 ## 0.16.1
 
 Sky-Dev is there after a restart.

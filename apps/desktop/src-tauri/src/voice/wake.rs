@@ -150,15 +150,33 @@ fn made_for(wake: &Arc<Wake>, name: &str, ear: Ear, language: Language) -> Ears 
     }
 }
 
+/// Whether its name is in this without any doubt.
+pub async fn is_clearly_called(app: &AppHandle, sound: &Utterance) -> bool {
+    let name = with(app, |inner| inner.settings.name.clone());
+    is_said_in(app, sound, ways_to_call(&name), &[sky_wake::Ear::Strict]).await
+}
+
 /// Whether somebody has said a word that ends what goes on, such as "stop". Found on this
 /// computer, for a voice that nobody else is to hear. It finds "stop it" and "stop, stop" more
 /// often than a single "stop", which is over too soon.
 pub async fn hears_a_stop(app: &AppHandle, utterance: &Utterance) -> bool {
-    let language = super::language(app);
+    let words = enough(super::language(app));
+    let words = words.iter().map(|&it| it.to_owned()).collect();
+    // Each of them finds some that the other does not.
+    const EARS: &[sky_wake::Ear] = &[sky_wake::Ear::Keen, sky_wake::Ear::Normal];
+    is_said_in(app, utterance, words, EARS).await
+}
+
+async fn is_said_in(
+    app: &AppHandle,
+    utterance: &Utterance,
+    words: Vec<String>,
+    ears: &'static [sky_wake::Ear],
+) -> bool {
     let wake = match wake(app).await {
         Ok(wake) => Arc::clone(wake),
         Err(error) => {
-            tracing::warn!(reason = ?error, "cannot listen for a stop");
+            tracing::warn!(reason = ?error, "cannot look for a word");
             return false;
         }
     };
@@ -166,10 +184,8 @@ pub async fn hears_a_stop(app: &AppHandle, utterance: &Utterance) -> bool {
     let mut sound = utterance.sound();
     sound.resize(sound.len() + sky_voice::RATE as usize / 2, 0.0);
     let looked = tauri::async_runtime::spawn_blocking(move || {
-        let words: Vec<String> = enough(language).iter().map(|&it| it.to_owned()).collect();
-        // Each of them finds some that the other does not.
-        for ear in [sky_wake::Ear::Keen, sky_wake::Ear::Normal] {
-            if wake.listen_for(&words, ear)?.hear(&sound).is_some() {
+        for ear in ears {
+            if wake.listen_for(&words, *ear)?.hear(&sound).is_some() {
                 return Ok(true);
             }
         }

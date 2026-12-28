@@ -1,6 +1,6 @@
 //! Finds where speech starts and ends, and hears certain words in it.
 
-use std::{collections::VecDeque, fmt, mem, time::Duration};
+use std::{collections::VecDeque, fmt, mem, ops::Range, time::Duration};
 
 use crate::{
     RATE, VoiceError,
@@ -49,6 +49,12 @@ const ROOM_RISES: f32 = 0.01;
 const ROOM_RISES_IN_SPEECH: f32 = 0.001;
 /// The loudness is reported every 60 ms.
 const LEVEL_EVERY: usize = 3;
+/// Nobody takes longer than 1.5 seconds to say a name.
+const LONGEST_WORD: usize = 75;
+/// Counted back from the end of a name, these pieces came before it: 1.3 to 2.1 seconds.
+const BEFORE_A_WORD: Range<usize> = 65..105;
+/// A breath or a click in them is no speech yet.
+const MOST_BEFORE_A_WORD: usize = 8;
 /// What somebody is saying is handed on every 200 ms.
 const HAND_ON_EVERY: usize = 10;
 /// This far below full loudness shows as nothing.
@@ -133,6 +139,13 @@ pub enum Heard {
     /// It was too short to be speech, or it stopped mattering because the
     /// microphone was told to care about certain words only.
     Dropped,
+    /// How the one sounds who has just said the word that is reported next, and whether it was
+    /// quiet before it. Whoever calls somebody begins with the name. In the middle of a
+    /// sentence, other words sound like it by chance.
+    By {
+        sound: Utterance,
+        after_quiet: bool,
+    },
     /// One of the spotter's words, by its place in the list. The microphone
     /// cares about everything from here on. What was said before the word and
     /// the word itself are dropped. What follows in the same breath is reported
@@ -593,11 +606,26 @@ impl Detector {
         };
         let before = mem::replace(&mut self.state, State::Waiting(0));
         self.care_about(Attention::All);
-        tell(Heard::Called(spotted.word));
         let State::Speaking(mut speech) = before else {
+            tell(Heard::Called(spotted.word));
             return true;
         };
-        speech.pieces.keep(spotted.since / FRAME);
+        let since = spotted.since / FRAME;
+        let end = speech.pieces.count().saturating_sub(since);
+        let begin = end.saturating_sub(LONGEST_WORD);
+        let voiced = speech.pieces.loud.range(begin..end);
+        let voiced = long(voiced.filter(|is_loud| **is_loud).count());
+        let word = speech.pieces.sound.range(begin * FRAME..end * FRAME);
+        let word = word.copied().map(wav::to_i16).collect();
+        let before = end.saturating_sub(BEFORE_A_WORD.end)..end.saturating_sub(BEFORE_A_WORD.start);
+        let spoken = speech.pieces.loud.range(before);
+        let after_quiet = spoken.filter(|is_loud| **is_loud).count() <= MOST_BEFORE_A_WORD;
+        tell(Heard::By {
+            sound: Utterance::so_far(word, false, voiced),
+            after_quiet,
+        });
+        tell(Heard::Called(spotted.word));
+        speech.pieces.keep(since);
         let Pieces { mut sound, loud } = speech.pieces;
         let (sound, _) = sound.make_contiguous().as_chunks::<FRAME>();
         for (piece, is_speech) in sound.iter().zip(loud) {
@@ -775,7 +803,7 @@ mod tests {
                 detector.hear(piece, &mut |event| heard.push(event));
             }
         }
-        heard.retain(|event| !matches!(event, Heard::Level(_) | Heard::Goes(_)));
+        heard.retain(|event| !matches!(event, Heard::Level(_) | Heard::Goes(_) | Heard::By { .. }));
         heard
     }
 
@@ -830,6 +858,28 @@ mod tests {
         let mut asleep = any_voice();
         asleep.attend(Attention::Name, false, &mut |_| {});
         asleep.hear(&tone(1500, LOUD), &mut |event| panic!("{event:?}"));
+    }
+
+    #[test]
+    fn a_name_after_a_pause_is_told_from_one_in_a_sentence() {
+        let by = |before: &[Vec<f32>]| {
+            let mut detector = asleep(300);
+            let mut found = None;
+            for part in before.iter().chain(&[tone(700, WORD), quiet(1000)]) {
+                detector.hear(part, &mut |event| {
+                    if let Heard::By { sound, after_quiet } = event {
+                        found = Some((sound.duration(), after_quiet));
+                    }
+                });
+            }
+            found.unwrap()
+        };
+        assert!(by(&[quiet(2000)]).1);
+        // A click on the mouse before it.
+        assert!(by(&[quiet(1000), tone(60, LOUD), quiet(700)]).1);
+        let (length, after_quiet) = by(&[quiet(500), tone(3000, LOUD)]);
+        assert!(!after_quiet);
+        assert!(length <= Duration::from_millis(1500));
     }
 
     #[test]
@@ -1324,6 +1374,7 @@ mod tests {
         // The name can be in what was said before.
         let mut heard = hear(&mut detector, &[tone(300, WORD), quiet(400)]);
         heard.extend(attend(&mut detector, Attention::Name));
+        heard.retain(|event| !matches!(event, Heard::By { .. }));
         assert_eq!(heard, [Heard::Started, Heard::Dropped, Heard::Called(0)]);
     }
 

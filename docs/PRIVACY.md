@@ -183,6 +183,9 @@ name only. A conversation next to it keeps it open.
 **While your computer is locked**, or its displays are off, the microphone is off, and Sky-Dev
 does not hear its name.
 
+With **Listen only to me**, its name opens it only if this computer does not find that the voice is
+surely somebody else's.
+
 It may take something else for its name and open by mistake. Click it then. If that happens
 often, choose a longer name.
 

@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sky_voice::{RATE, Spotted, Spotter};
+use sky_voice::{Attention, Detector, Heard, RATE, Spotted, Spotter, Spotters};
 use sky_wake::{Ear, People, Voiceprint, Wake, WakeError};
 
 const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/model");
@@ -156,4 +156,41 @@ fn a_voice_is_known_again() {
     println!("at most {} ms", took.as_millis());
     // Too short for anybody.
     assert!(people.hear(&[0.0; 4000]).is_none());
+}
+
+/// `SKY_WAKE_OTHERS` is a folder with speech in which nobody says the name.
+#[test]
+#[ignore = "needs recordings"]
+fn a_name_is_hardly_ever_heard_in_other_speech() {
+    let folder = PathBuf::from(env::var("SKY_WAKE_OTHERS").unwrap());
+    let wake = Arc::new(Wake::load(Path::new(MODEL)).unwrap());
+    let words = ["Jarvis", "Hey Jarvis", "open Jarvis"].map(str::to_owned);
+    let (mut seconds, mut wrong, mut after_a_pause) = (0.0, 0, 0);
+    for file in fs::read_dir(folder).unwrap() {
+        let file = file.unwrap().path();
+        if file.extension().is_none_or(|kind| kind != "wav") {
+            continue;
+        }
+        let name = Some(wake.listen_for(&words, Ear::Normal).unwrap());
+        let mut detector = Detector::new(Spotters { name, over: None });
+        detector.attend(Attention::Name, true, &mut |_| {});
+        let quiet = vec![0.0; RATE as usize * 3 / 2];
+        let sound = [&quiet[..], &samples(&file), &quiet].concat();
+        seconds += sound.len() as f32 / RATE as f32;
+        for piece in sound.chunks(PIECE) {
+            let mut was_called = false;
+            detector.hear(piece, &mut |event| match event {
+                Heard::By { after_quiet, .. } => after_a_pause += usize::from(after_quiet),
+                Heard::Called(_) => was_called = true,
+                _ => {}
+            });
+            if was_called {
+                wrong += 1;
+                detector.attend(Attention::Name, true, &mut |_| {});
+            }
+        }
+    }
+    let hours = seconds / 3600.0;
+    println!("{wrong} by mistake in {hours:.2} hours, {after_a_pause} of them after a pause");
+    assert!(after_a_pause as f32 / hours < 6.0);
 }
