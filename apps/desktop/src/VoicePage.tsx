@@ -6,9 +6,11 @@ import {
   forgetMyVoice,
   getMicrophones,
   hearLevel,
+  leftOutToday,
   setOnlyMe,
   teachVoice,
   type Language,
+  type LeftOut,
 } from "./ipc";
 import { Chip, Page, Row, Section, Segmented, Switch } from "./kit";
 import { LANGUAGES } from "./language";
@@ -33,6 +35,7 @@ export function VoicePage({ onModels }: PageProps) {
       <OutcomeText outcome={outcome} />
       <LanguageCard status={status} load={load} onModels={onModels} />
       <YourVoiceCard status={status} load={load} />
+      <LeftOutCard />
       <MicrophoneCard status={status} load={load} />
     </Page>
   );
@@ -199,6 +202,54 @@ function YourVoiceCard({ status, load }: CardProps) {
           said === null ? (forgetting.outcome ?? other.outcome) : { worked: true, message: said }
         }
       />
+    </Section>
+  );
+}
+
+const REASONS: readonly (readonly [keyof LeftOut, string])[] = [
+  ["somebodyElse", "Another voice, or the rest of the room"],
+  ["itsOwnVoice", "Its own voice"],
+  ["noSpeech", "Noise without clear speech"],
+  ["onlyThanks", "Only a thank you"],
+  ["tooLate", "Something newer was waiting"],
+];
+const LOOK_AGAIN_MS = 5000;
+
+/** Shows that it does not act on everything that it hears. */
+function LeftOutCard() {
+  const [counts, setCounts] = useState<LeftOut | null>(null);
+  useEffect(() => {
+    let isOpen = true;
+    const look = () =>
+      void leftOutToday().then(
+        (counts) => {
+          if (isOpen) setCounts(counts);
+        },
+        // The numbers are only for information.
+        () => undefined,
+      );
+    look();
+    const timer = setInterval(look, LOOK_AGAIN_MS);
+    return () => {
+      isOpen = false;
+      clearInterval(timer);
+    };
+  }, []);
+  if (counts === null) return null;
+  const all = REASONS.reduce((sum, [reason]) => sum + counts[reason], 0);
+  return (
+    <Section label="Left out today">
+      <Row
+        title="Sentences it did not act on"
+        about="Only the numbers are kept, and not what was said."
+      >
+        <span className="tabular-nums">{all}</span>
+      </Row>
+      {REASONS.filter(([reason]) => counts[reason] > 0).map(([reason, name]) => (
+        <Row key={reason} title={name}>
+          <span className="tabular-nums">{counts[reason]}</span>
+        </Row>
+      ))}
     </Section>
   );
 }

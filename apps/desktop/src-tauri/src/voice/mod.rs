@@ -9,6 +9,7 @@
 mod ahead;
 pub mod allow;
 pub mod commands;
+pub mod left_out;
 mod names;
 pub mod owner;
 mod shortcut;
@@ -46,6 +47,7 @@ use crate::{
     settings_window,
 };
 use ahead::Ahead;
+use left_out::LeftOut;
 use owner::Who;
 use wake::Ear;
 use words::{Action, Now, Why};
@@ -92,6 +94,8 @@ const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 /// If this computer takes longer than this for a sentence, there is a quicker way.
 const SLOW: Duration = Duration::from_secs(3);
+/// Whoever says hello again so soon gets no answer.
+const GREETED: Duration = Duration::from_secs(60);
 /// The setting that says that the user has been told about it.
 const TOLD_IT_IS_SLOW: &str = "told-speech-is-slow";
 /// Whoever has only said the name to cut it short is not heard for longer than this after
@@ -372,6 +376,8 @@ struct Inner {
     asked: Option<(u64, Instant)>,
     /// When its name was said. What comes right after that is for Sky-Dev.
     called: Option<Instant>,
+    /// When it has last said hello.
+    greeted: Option<Instant>,
     /// The settings wait for somebody to say the name. That wakes nobody.
     trial: Option<oneshot::Sender<()>>,
     /// They wait for somebody to read a sentence, to learn how they sound.
@@ -582,6 +588,16 @@ impl Inner {
         self.view.problem = None;
         self.failures = 0;
         self.failed = None;
+    }
+
+    /// Whether a hello gets an answer now.
+    fn greets(&mut self, now: Instant) -> bool {
+        let is_soon = |last| now.saturating_duration_since(last) < GREETED;
+        if self.greeted.is_some_and(is_soon) {
+            return false;
+        }
+        self.greeted = Some(now);
+        true
     }
 
     fn can_hear_name(&self) -> bool {
@@ -1666,7 +1682,7 @@ async fn understand_all(
             continue;
         };
         if !waiting.is_empty() && said.is_too_late() {
-            tracing::info!("left out something old, to be in time for what came after it");
+            left_out::count(&app, LeftOut::TooLate);
             during(&app, turn, |inner| {
                 inner.pending = inner.pending.saturating_sub(1);
             });
@@ -1679,7 +1695,8 @@ async fn understand_all(
         let own = !is_theirs && with(&app, |inner| inner.heard_itself(said.began, last_sound));
         // The talk key is only down for the user. Without it, everybody in the room and the
         // television sound alike to whoever turns speech into text, so they never get there.
-        let who = if held || own {
+        let is_clear = is_theirs || said.utterance.is_clear();
+        let who = if held || own || !is_clear {
             Who::Them
         } else {
             let ends = with(&app, |inner| {
@@ -1687,13 +1704,28 @@ async fn understand_all(
             });
             owner::who(&app, &said.utterance, ends).await
         };
-        if who == Who::SomebodyElse {
+        // It may be a "stop". Whoever turns speech into text elsewhere does not get to hear
+        // somebody who may not be the user, so this computer looks for that word by itself.
+        let who = if who == Who::Perhaps && !listener.is_here() {
+            if wake::hears_a_stop(&app, &said.utterance).await {
+                tracing::info!("somebody has said stop");
+                agent::stop(&app);
+            }
+            Who::SomebodyElse
+        } else {
+            who
+        };
+        if who == Who::SomebodyElse || !is_clear {
             with(&app, Inner::was_somebody_else);
         }
         let outcome = if own {
-            tracing::info!("dropped what was heard while Sky-Dev spoke");
+            left_out::count(&app, LeftOut::ItsOwnVoice);
+            Outcome::Done
+        } else if !is_clear {
+            left_out::count(&app, LeftOut::NoSpeech);
             Outcome::Done
         } else if who == Who::SomebodyElse {
+            left_out::count(&app, LeftOut::SomebodyElse);
             if said.called {
                 // Perhaps it was the user after all.
                 Outcome::Told {
@@ -1741,7 +1773,7 @@ async fn understand_all(
         let mut answer = None;
         let going = during(&app, turn, |inner| {
             inner.pending = inner.pending.saturating_sub(1);
-            if who != Who::SomebodyElse {
+            if who != Who::SomebodyElse && is_clear {
                 inner.has_happened();
             }
             if held && !inner.key_down {
@@ -1856,7 +1888,7 @@ async fn understand(
     let is_own =
         |inner: &mut Inner| inner.has_said(&transcript.text, said.began, said.last_sound());
     if !held && with(app, is_own) {
-        tracing::info!("dropped a sentence that Sky-Dev said itself");
+        left_out::count(app, LeftOut::ItsOwnVoice);
         record(app, listener, transcript.usage, transcript.timing);
         return Outcome::Done;
     }
@@ -1942,6 +1974,11 @@ async fn understand(
         since_speech_ms = ended.elapsed().as_millis() as u64,
         "voice command"
     );
+    if is_nothing && text.is_empty() {
+        left_out::count(app, LeftOut::NoSpeech);
+    } else if is_nothing && words::is_noise(text) {
+        left_out::count(app, LeftOut::OnlyThanks);
+    }
     if !matches!(action, Action::Ignore(Why::Nothing)) {
         change(app, |inner| inner.shows_request(transcript.text.trim()));
     }
@@ -2046,6 +2083,13 @@ async fn act(app: &AppHandle, action: Action, heard: &Words<'_>, understood: Ins
         Action::Clear => {
             agent::marks::clear(app);
             Outcome::Done
+        }
+        Action::Greet => {
+            if with(app, |inner| inner.greets(Instant::now())) {
+                told(language.hello_back().to_owned())
+            } else {
+                Outcome::Done
+            }
         }
         Action::Start(text) => {
             match agent::talk::begin(app, Told::spoken(text, heard.pointer)) {
@@ -2220,6 +2264,16 @@ mod tests {
         assert_eq!(old.listened_on_open, Some(false));
         let saved = serde_json::to_string(&old).unwrap();
         assert!(!saved.contains("onOpen"), "{saved}");
+    }
+
+    #[test]
+    fn a_second_hello_within_a_minute_gets_no_answer() {
+        let mut inner = awake();
+        let answers = [0, 5000, 59_000, 61_000, 70_000].map(|ms| inner.greets(at(ms)));
+        assert_eq!(answers, [true, false, false, true, false]);
+        for language in [Language::English, Language::Hindi, Language::Kannada] {
+            assert!(!language.hello_back().contains('?'));
+        }
     }
 
     /// Once, it wrote 100,000 lines into the log in twenty seconds: a voice was to be learned,

@@ -149,17 +149,37 @@ pub struct Utterance {
     held: bool,
     /// How long it had been quiet when this was reported.
     pause: Duration,
+    /// How much of it was a voice.
+    voiced: Duration,
 }
 
+/// Less of a voice than this is a cough or a chair, and no word.
+const CLEAR: Duration = Duration::from_millis(200);
+/// In speech, at least one part of so many is a voice.
+const CLEAR_PART: u32 = 5;
+
 impl Utterance {
-    /// What somebody has said so far.
+    /// What somebody has said so far, of which so much was a voice.
     #[must_use]
-    pub const fn so_far(samples: Vec<i16>, held: bool) -> Self {
+    pub const fn so_far(samples: Vec<i16>, held: bool, voiced: Duration) -> Self {
         Self {
             samples,
             held,
             pause: Duration::ZERO,
+            voiced,
         }
+    }
+
+    #[must_use]
+    pub const fn voiced(&self) -> Duration {
+        self.voiced
+    }
+
+    /// Whether there is clearly speech in it. Anything else is not worth sending to anybody,
+    /// and speech models make up words for it.
+    #[must_use]
+    pub fn is_clear(&self) -> bool {
+        self.voiced >= CLEAR && self.voiced * CLEAR_PART >= self.duration()
     }
 
     /// One channel at [`RATE`].
@@ -278,9 +298,11 @@ impl Speech {
         let new = self.pieces.count() - self.handed;
         if new >= HAND_ON_EVERY {
             self.handed = self.pieces.count();
+            let latest = self.pieces.loud.iter().rev().take(new);
+            let voiced = long(latest.filter(|is_loud| **is_loud).count());
             let sound = self.pieces.last(new);
             let samples = sound.iter().copied().map(wav::to_i16).collect();
-            tell(Heard::Goes(Utterance::so_far(samples, self.held)));
+            tell(Heard::Goes(Utterance::so_far(samples, self.held, voiced)));
         }
     }
 }
@@ -600,7 +622,8 @@ impl Detector {
             return;
         }
         let Pieces { sound, loud } = speech.pieces;
-        if loud.iter().filter(|is_loud| **is_loud).count() < LEAST_SPEECH {
+        let voiced = loud.iter().filter(|is_loud| **is_loud).count();
+        if voiced < LEAST_SPEECH {
             tell(Heard::Dropped);
             return;
         }
@@ -609,9 +632,15 @@ impl Detector {
         tell(Heard::Spoke(Utterance {
             samples: sound.into_iter().take(kept).map(wav::to_i16).collect(),
             held: speech.held,
-            pause: PIECE * u32::try_from(speech.quiet).unwrap_or(u32::MAX),
+            pause: long(speech.quiet),
+            voiced: long(voiced),
         }));
     }
+}
+
+/// How long so many pieces are.
+fn long(pieces: usize) -> Duration {
+    PIECE.saturating_mul(u32::try_from(pieces).unwrap_or(u32::MAX))
 }
 
 /// The root of the mean square, which is how loud a piece sounds.
@@ -801,6 +830,29 @@ mod tests {
         let mut asleep = any_voice();
         asleep.attend(Attention::Name, false, &mut |_| {});
         asleep.hear(&tone(1500, LOUD), &mut |event| panic!("{event:?}"));
+    }
+
+    #[test]
+    fn a_word_is_clear_and_a_few_knocks_are_not() {
+        let said = |sound: &[Vec<f32>]| {
+            let heard = hear(&mut any_voice(), sound);
+            let is_clear = |event: &Heard| match event {
+                Heard::Spoke(utterance) => Some(utterance.is_clear()),
+                _ => None,
+            };
+            heard.iter().find_map(is_clear)
+        };
+        // "Stop", and a sentence with pauses to think.
+        assert_eq!(said(&[tone(300, LOUD), quiet(1500)]), Some(true));
+        let pauses = [tone(600, LOUD), quiet(500), tone(600, LOUD), quiet(1500)];
+        assert_eq!(said(&pauses), Some(true));
+        // One knock every half a second.
+        let knocks: Vec<_> = (0..10)
+            .flat_map(|_| [tone(80, LOUD), quiet(500)])
+            .chain([quiet(1500)])
+            .collect();
+        assert_eq!(said(&knocks), Some(false));
+        assert_eq!(said(&[tone(170, LOUD), quiet(1500)]), Some(false));
     }
 
     #[test]
@@ -1026,6 +1078,7 @@ mod tests {
                 samples: sound.into_iter().map(wav::to_i16).collect(),
                 held: false,
                 pause: Duration::ZERO,
+                voiced: Duration::ZERO,
             }
             .loudness()
         };

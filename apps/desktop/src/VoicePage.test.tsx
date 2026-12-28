@@ -43,6 +43,7 @@ function answer(answers: Record<string, unknown>) {
       if (command === "microphones") return ["Headset"];
       if (command === "starts_at_login") return false;
       if (command === "voice_status") return structuredClone(voice);
+      if (command === "left_out_today") return answers[command] ?? NOTHING_LEFT_OUT;
       if (command === "save_choices") {
         ({ language } = (payload as { choices: Preferences }).choices);
         return (payload as { choices: Preferences }).choices;
@@ -62,6 +63,14 @@ function answer(answers: Record<string, unknown>) {
   );
   return calls;
 }
+
+const NOTHING_LEFT_OUT = {
+  somebodyElse: 0,
+  itsOwnVoice: 0,
+  noSpeech: 0,
+  onlyThanks: 0,
+  tooLate: 0,
+};
 
 const named = (calls: [string, unknown][]) => calls.map(([name]) => name);
 const card = async (name: string) => within(await screen.findByRole("region", { name }));
@@ -470,4 +479,15 @@ test("learns the voice of the user from three sentences", async () => {
   expect(await mine.findByText(/^Your voice is forgotten/)).toBeTruthy();
   expect(mine.queryByText(/listens only to you/)).toBeNull();
   expect(await mine.findByRole("button", { name: "Teach it my voice" })).toBeTruthy();
+});
+
+test("shows how much was left out today, and why", async () => {
+  answer({ left_out_today: { ...NOTHING_LEFT_OUT, somebodyElse: 12, onlyThanks: 3 } });
+  render(<VoicePage onModels={() => undefined} />);
+  const leftOut = await card("Left out today");
+  expect(leftOut.getByText("15")).toBeTruthy();
+  expect(leftOut.getByText("Another voice, or the rest of the room")).toBeTruthy();
+  expect(leftOut.getByText("Only a thank you")).toBeTruthy();
+  // What has not happened is not there.
+  expect(leftOut.queryByText("Its own voice")).toBeNull();
 });

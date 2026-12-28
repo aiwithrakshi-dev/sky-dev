@@ -640,6 +640,17 @@ export const setVoiceOptions = (options: VoiceOptions) =>
 export const saveName = (name: string) => invoke<string>("save_name", { name });
 /** Listens to one of three sentences, from 0. Resolves to whether that was the last one. */
 export const teachVoice = (sentence: number) => invoke<boolean>("teach_voice", { sentence });
+/** How many sentences were not acted on today, and why. */
+export interface LeftOut {
+  somebodyElse: number;
+  itsOwnVoice: number;
+  noSpeech: number;
+  onlyThanks: number;
+  tooLate: number;
+}
+
+export const leftOutToday = () => invoke<LeftOut>("left_out_today");
+
 export const setOnlyMe = (onlyMe: boolean) => invoke<null>("set_only_me", { onlyMe });
 export const forgetMyVoice = () => invoke<null>("forget_my_voice");
 export const setEar = (ear: Ear) => invoke<null>("set_ear", { ear });

@@ -30,10 +30,12 @@ const ONE_PERSON: f32 = 0.35;
 /// So much alike a voice is at least to be theirs. See crates/wake/model/README.md for how
 /// this was measured. The shorter something is, the less can be said about who it was.
 const THEIRS: [(Duration, f32); 3] = [
-    (Duration::from_millis(1300), 0.33),
-    (Duration::from_millis(2200), 0.37),
-    (Duration::MAX, 0.40),
+    (Duration::from_millis(1300), 0.36),
+    (Duration::from_millis(2200), 0.39),
+    (Duration::MAX, 0.41),
 ];
+/// With this, it is them also from the other end of the room.
+const SURELY_THEIRS: f32 = 0.55;
 /// A command is no longer than this.
 const A_COMMAND: Duration = Duration::from_millis(2500);
 
@@ -179,12 +181,26 @@ pub async fn who(app: &AppHandle, utterance: &Utterance, ends: bool) -> Who {
         return Who::Them;
     };
     let print = print_of(app, utterance).await;
-    // If the model does not work, it is better to hear everybody than nobody.
     if print.is_none() && !PEOPLE.initialized() {
-        return Who::Them;
+        // The user wants nobody else to be heard, and nobody can tell now. The talk key still
+        // works.
+        let note = super::language(app).another_voice(&super::shortcut(app));
+        super::show_note(app, note);
+        return Who::SomebodyElse;
     }
     let likeness = print.map(|print| print.likeness(&owner));
-    let who = judge(likeness, utterance.duration(), ends);
+    let mut who = judge(likeness, utterance.duration(), ends);
+    // Somebody who sounds a little like them, and is much quieter than they were just now.
+    if who == Who::Them && likeness.is_none_or(|likeness| likeness < SURELY_THEIRS) {
+        let loudness = utterance.loudness();
+        let is_far = with(app, |inner| {
+            let focus = inner.focus.as_ref();
+            focus.is_some_and(|focus| focus.is_somebody_else(loudness, None))
+        });
+        if is_far {
+            who = Who::SomebodyElse;
+        }
+    }
     tracing::info!(
         ?who,
         likeness = f64::from(likeness.unwrap_or_default()),
@@ -334,5 +350,89 @@ mod tests {
     #[test]
     fn a_short_sentence_needs_less() {
         assert!(THEIRS.is_sorted_by(|one, other| one.0 < other.0 && one.1 <= other.1));
+    }
+
+    /// Everything that the microphone would report as speech.
+    fn found_in(sound: &[f32]) -> Vec<Utterance> {
+        let mut detector = sky_voice::Detector::default();
+        let mut found = Vec::new();
+        for piece in sound.chunks(320) {
+            detector.hear(piece, &mut |event| {
+                if let sky_voice::Heard::Spoke(utterance) = event {
+                    found.push(utterance);
+                }
+            });
+        }
+        found
+    }
+
+    const TEN_MINUTES: usize = 600 * sky_voice::RATE as usize;
+
+    /// The rush of a fan: noise of which the low part is the loudest, and that comes and goes.
+    fn fan(loudness: f32) -> impl Iterator<Item = f32> {
+        let (mut seed, mut low) = (1_u32, 0.0_f32);
+        (0..).map(move |index: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let white = (seed >> 16) as f32 / 32_768.0 - 1.0;
+            low += (white - low) * 0.08;
+            let turns = index as f32 / sky_voice::RATE as f32 * 1.7;
+            low * loudness * (1.0 + 0.2 * turns.sin())
+        })
+    }
+
+    #[test]
+    fn ten_minutes_of_silence_or_a_fan_reach_nobody() {
+        assert!(found_in(&vec![0.0; TEN_MINUTES]).is_empty());
+        for loudness in [0.02, 0.3] {
+            let sound: Vec<f32> = fan(loudness).take(TEN_MINUTES).collect();
+            let sent = found_in(&sound).into_iter().filter(Utterance::is_clear);
+            assert_eq!(sent.count(), 0, "{loudness}");
+        }
+    }
+
+    /// `SKY_ROOM` is a folder with recordings of one channel with 16-bit samples at 16 kHz,
+    /// without a header: `me-1.pcm` to `me-3.pcm` teach it a voice, `me.pcm` is the same person
+    /// with commands, and `television.pcm` is somebody else who goes on for ten minutes.
+    #[test]
+    #[ignore = "needs recordings"]
+    #[allow(clippy::print_stdout)]
+    fn ten_minutes_of_a_television_reach_nobody() {
+        let folder = std::path::PathBuf::from(std::env::var("SKY_ROOM").unwrap());
+        let read = |name: &str| -> Vec<f32> {
+            let bytes = std::fs::read(folder.join(name)).unwrap();
+            let (samples, _) = bytes.as_chunks::<2>();
+            let samples = samples.iter().map(|it| i16::from_le_bytes(*it));
+            samples.map(|it| f32::from(it) / 32_768.0).collect()
+        };
+        let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/wake/model");
+        let people = People::load(std::path::Path::new(model)).unwrap();
+        let taught: Vec<Voiceprint> = (1..=3)
+            .map(|number| people.hear(&read(&format!("me-{number}.pcm"))).unwrap())
+            .collect();
+        let owner = Voiceprint::of_all(&taught).unwrap();
+        // A quarter as loud as somebody at the microphone, and as loud.
+        for (name, loudness) in [
+            ("television.pcm", 0.25),
+            ("television.pcm", 1.0),
+            ("me.pcm", 1.0),
+        ] {
+            let sound: Vec<f32> = read(name).iter().map(|it| it * loudness).collect();
+            let found = found_in(&sound);
+            let all = found.len();
+            let theirs = found.iter().filter(|it| it.is_clear()).filter(|it| {
+                let likeness = people.hear(&it.sound()).map(|it| it.likeness(&owner));
+                judge(likeness, it.duration(), false) == Who::Them
+            });
+            let theirs = theirs.count();
+            let minutes = sound.len() as f32 / sky_voice::RATE as f32 / 60.0;
+            println!(
+                "{name} at {loudness}: {minutes:.1} minutes, {all} sentences, {theirs} taken for the user"
+            );
+            if name == "me.pcm" {
+                assert!(theirs * 10 >= all * 8, "{theirs} of {all}");
+            } else {
+                assert_eq!(theirs, 0);
+            }
+        }
     }
 }

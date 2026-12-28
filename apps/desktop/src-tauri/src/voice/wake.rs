@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sky_core::Language;
-use sky_voice::Spotters;
+use sky_voice::{Spotters, Utterance};
 use sky_wake::{Wake, WakeError};
 use tauri::{AppHandle, Manager, path::BaseDirectory};
 use tokio::sync::OnceCell;
@@ -148,6 +148,34 @@ fn made_for(wake: &Arc<Wake>, name: &str, ear: Ear, language: Language) -> Ears 
         names,
         problem,
     }
+}
+
+/// Whether somebody has said a word that ends what goes on, such as "stop". Found on this
+/// computer, for a voice that nobody else is to hear. It finds "stop it" and "stop, stop" more
+/// often than a single "stop", which is over too soon.
+pub async fn hears_a_stop(app: &AppHandle, utterance: &Utterance) -> bool {
+    let language = super::language(app);
+    let wake = match wake(app).await {
+        Ok(wake) => Arc::clone(wake),
+        Err(error) => {
+            tracing::warn!(reason = ?error, "cannot listen for a stop");
+            return false;
+        }
+    };
+    // It takes a moment of quiet to be sure that a word is over.
+    let mut sound = utterance.sound();
+    sound.resize(sound.len() + sky_voice::RATE as usize / 2, 0.0);
+    let looked = tauri::async_runtime::spawn_blocking(move || {
+        let words: Vec<String> = enough(language).iter().map(|&it| it.to_owned()).collect();
+        // Each of them finds some that the other does not.
+        for ear in [sky_wake::Ear::Keen, sky_wake::Ear::Normal] {
+            if wake.listen_for(&words, ear)?.hear(&sound).is_some() {
+                return Ok(true);
+            }
+        }
+        Ok::<_, WakeError>(false)
+    });
+    matches!(looked.await, Ok(Ok(true)))
 }
 
 /// The name as the user has typed it. "Open" works before each, and "Hey" before one

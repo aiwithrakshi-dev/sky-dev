@@ -132,6 +132,10 @@ If you have taught it your voice, others in the room are not heard. That is a fi
 noise and no lock: a recording of you, or somebody who sounds like you, may pass. So a yes still
 needs the digits, and what needed a click still does.
 
+With **Listen only to me**, a single "stop" from which this computer cannot tell that it is you
+may be missed while a task runs, because it is not sent to a provider any more. "Stop it" and
+"stop, stop" are found more often. Esc twice always works, and so do its name and the talk keys.
+
 What Sky-Dev has learned is information for the model and nothing else. The gate never sees
 it, so no sentence in the memory can allow a step or make Sky-Dev ask less.
 

@@ -114,6 +114,12 @@ impl Language {
         )
     }
 
+    /// The answer to a hello. It asks nothing.
+    #[must_use]
+    pub const fn hello_back(self) -> &'static str {
+        self.pick("Hello.", "नमस्ते।", "ನಮಸ್ಕಾರ.")
+    }
+
     /// Said once to somebody whose own computer takes long for their words.
     #[must_use]
     pub fn speech_is_slow_here(self, took: Duration) -> String {

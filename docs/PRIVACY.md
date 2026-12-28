@@ -188,8 +188,8 @@ often, choose a longer name.
 
 Sky-Dev measures on this computer how loud the sound is, and a small model that is part of it
 says whether it is a voice. Sound that is no louder than the room is dropped here and goes
-nowhere. So is most of what is no voice, such as a fan or a keyboard, and anything shorter
-than a word. Each longer stretch, up to 30 seconds, is turned into text:
+nowhere. So is what is no voice, such as a fan or a keyboard, what has hardly any speech in it,
+and anything shorter than a word. Each longer stretch, up to 30 seconds, is turned into text:
 
 - **On this computer**, if you downloaded a speech model and use it. The sound then
   never leaves this computer. That is so for every sound, also while a task runs.
@@ -294,9 +294,15 @@ each sentence, and can turn it off. Then nothing is learned, and nothing of it i
 **Your voice**, if you teach it to Sky-Dev under Name & voice, is kept as a list of 256 numbers in the
 same file. The sentences that you read are not kept. Nobody can turn the numbers back into
 speech, but they say how you sound. They never leave this computer, and **Forget my voice**
-deletes them. What another voice says is then compared here and goes to nobody. Only while
-Sky-Dev works or waits for your answer, something shorter than 2.5 seconds still becomes text,
-because it may be a "stop".
+deletes them. What another voice says is then compared here and goes to nobody. That is so
+before anything is sent, also with ElevenLabs, which gets your words while you speak. While
+Sky-Dev works or waits for your answer, this computer looks by itself for a "stop" in short
+sentences of which it cannot say whose they are. If your speech becomes text on this computer
+anyway, it reads them. If it cannot tell voices apart at all, nobody is heard without the talk
+keys. Somebody who sounds much like you can still be taken for you.
+
+**What it leaves out** is counted for one day: how many sentences, and why. You see that in
+Settings, under Voice. What was said is not kept.
 
 **While Sky-Dev is open**, it remembers how loud and how you sound since you have called it, so
 that it can leave out a television or other people. That is only in memory, and gone when

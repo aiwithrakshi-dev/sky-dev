@@ -33,6 +33,16 @@ It is faster, and costs less.
 - Fixed: while it learned your voice and nothing turned speech into text, it tried to open the
   microphone thousands of times a second.
 
+It reacts to you, and not to the room.
+
+- "Thank you very much", "ತುಂಬಾ ಧನ್ಯವಾದಗಳು" and "बहुत धन्यवाद" are not taken for a request any more.
+  "Thank you, now open Chrome" still opens Chrome.
+- A "hello" gets a short hello back, without a model. A second one within a minute gets none.
+- With "Listen only to me", nobody else is sent to a provider, also not for a moment. If you want
+  to stop a task with your voice and it does not hear you, say "stop, stop", or press Esc twice.
+- Noise without clear speech in it is not sent to anybody.
+- Settings, Voice shows how many sentences were left out today, and why.
+
 ## 0.15.0
 
 Sky-Dev hears you at the first call, answers sooner, and asks less.

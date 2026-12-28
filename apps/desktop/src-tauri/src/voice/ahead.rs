@@ -95,6 +95,7 @@ async fn send(
     tokio::pin!(connecting);
     let mut live: Option<Live> = None;
     let mut heard: Vec<i16> = Vec::new();
+    let mut voiced = Duration::ZERO;
     let mut sent = 0;
     let mut looks = LOOKS.into_iter().peekable();
     let mut is_theirs = false;
@@ -104,7 +105,8 @@ async fn send(
             piece = pieces.recv() => {
                 let Some(piece) = piece else { break };
                 heard.extend_from_slice(piece.samples());
-                let so_far = Utterance::so_far(heard.clone(), piece.was_held());
+                voiced += piece.voiced();
+                let so_far = Utterance::so_far(heard.clone(), piece.was_held(), voiced);
                 if !is_theirs && looks.next_if(|at| so_far.duration() >= *at).is_some() {
                     is_theirs = is_surely_theirs(&app, &so_far, began).await;
                 }
@@ -129,5 +131,5 @@ async fn is_surely_theirs(app: &AppHandle, so_far: &Utterance, began: Instant) -
         return true;
     }
     let is_its_own = with(app, |inner| inner.heard_itself(began, Instant::now()));
-    !is_its_own && owner::who(app, so_far, false).await == Who::Them
+    !is_its_own && so_far.is_clear() && owner::who(app, so_far, false).await == Who::Them
 }

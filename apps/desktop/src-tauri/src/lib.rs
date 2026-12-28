@@ -108,6 +108,7 @@ pub fn run() -> tauri::Result<()> {
             menu::fit_menu,
             menu::menu_status,
             menu::set_private,
+            voice::left_out::left_out_today,
             voice::owner::forget_my_voice,
             voice::owner::set_only_me,
             voice::owner::teach_voice,

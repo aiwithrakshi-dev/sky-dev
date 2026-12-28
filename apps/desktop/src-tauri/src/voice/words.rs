@@ -846,6 +846,164 @@ const INDIAN_APPS: &[(&str, &[&str])] = &[
     ),
     ("Camera", &["कैमरा", "ಕ್ಯಾಮೆರಾ"]),
 ];
+/// Somebody who says nothing but these words, and at least one of them, is only polite. Speech
+/// models also write them when there was nothing to hear.
+const THANKS: &[&str] = &[
+    "dhanyavaad",
+    "dhanyavad",
+    "dhanyavada",
+    "dhanyavadagalu",
+    "shukriya",
+    "thank",
+    "thanks",
+    "thanx",
+    "thankyou",
+    "आभार",
+    "थैंक",
+    "थैंक्यू",
+    "थैंक्स",
+    "धन्यवाद",
+    "मेहरबानी",
+    "शुक्रिया",
+    "ಥ್ಯಾಂಕ್",
+    "ಥ್ಯಾಂಕ್ಯು",
+    "ಥ್ಯಾಂಕ್ಯೂ",
+    "ಥ್ಯಾಂಕ್ಸ್",
+    "ಥ್ಯಾಂಕ್ಸ",
+    "ಧನ್ಯವಾದ",
+    "ಧನ್ಯವಾದಗಳು",
+];
+/// What people say around a thanks. None of these is a filler for that: "very" and "much" mean
+/// something in a request.
+const AROUND_THANKS: &[&str] = &[
+    "a",
+    "again",
+    "all",
+    "and",
+    "aapka",
+    "bahut",
+    "bunch",
+    "everything",
+    "for",
+    "help",
+    "helping",
+    "i",
+    "indeed",
+    "its",
+    "lot",
+    "lots",
+    "many",
+    "me",
+    "million",
+    "much",
+    "my",
+    "no",
+    "of",
+    "ok",
+    "okay",
+    "oh",
+    "really",
+    "sir",
+    "so",
+    "that",
+    "the",
+    "this",
+    "tumba",
+    "u",
+    "very",
+    "well",
+    "you",
+    "your",
+    "अच्छा",
+    "आपका",
+    "आपको",
+    "ए",
+    "ओके",
+    "का",
+    "की",
+    "के",
+    "जी",
+    "ठीक",
+    "तुम्हारा",
+    "दिल",
+    "बहुत",
+    "मच",
+    "मदद",
+    "यू",
+    "लिए",
+    "लॉट",
+    "वेरी",
+    "से",
+    "सो",
+    "है",
+    "ಅನಂತ",
+    "ಅನಂತಾನಂತ",
+    "ಎ",
+    "ಓಕೆ",
+    "ತುಂಬ",
+    "ತುಂಬಾ",
+    "ನನ್ನ",
+    "ನಿನಗೆ",
+    "ನಿಮಗೆ",
+    "ಬಹಳ",
+    "ಮಚ್",
+    "ಯು",
+    "ಯೂ",
+    "ಲಾಟ್",
+    "ವೆರಿ",
+    "ಸರಿ",
+    "ಸಹಾಯಕ್ಕೆ",
+    "ಸಹಾಯಕ್ಕಾಗಿ",
+    "ಸೋ",
+    "ಹೃತ್ಪೂರ್ವಕ",
+];
+/// The whole of what somebody says who is pleased, or answers a thanks. After a question it
+/// may mean yes.
+const COMPLIMENTS: &[&str] = &[
+    "you're welcome",
+    "you are welcome",
+    "welcome",
+    "no problem",
+    "my pleasure",
+    "good job",
+    "great job",
+    "well done",
+    "nice work",
+    "very good",
+    "very nice",
+    "बहुत बढ़िया",
+    "बहुत अच्छा",
+    "शाबाश",
+    "कोई बात नहीं",
+    "ತುಂಬಾ ಚೆನ್ನಾಗಿದೆ",
+    "ಬಹಳ ಚೆನ್ನಾಗಿದೆ",
+    "ಚೆನ್ನಾಗಿದೆ",
+    "ಶಹಬ್ಬಾಸ್",
+    "ಪರವಾಗಿಲ್ಲ",
+];
+/// Somebody who says one of these, once or several times and nothing else, only says hello.
+const GREETINGS: &[&str] = &[
+    "hello",
+    "hey",
+    "hi",
+    "hii",
+    "namaskar",
+    "namaskara",
+    "namaste",
+    "नमस्कार",
+    "नमस्ते",
+    "हाय",
+    "हेलो",
+    "हैलो",
+    "ನಮಸ್ಕಾರ",
+    "ನಮಸ್ತೆ",
+    "ಹಲೋ",
+    "ಹಾಯ್",
+    "ಹೇ",
+    "ಹೆಲೋ",
+];
+/// They are said beside one, and mean nothing more: "नमस्ते जी", "hello there".
+const AROUND_A_GREETING: &[&str] = &["there", "जी", "ಸರ್", "ರೀ"];
 /// What speech models write when there was only noise, without the
 /// [`FILLERS`]. They learned to listen from films with subtitles.
 const SUBTITLES: &[&[&str]] = &[
@@ -1021,6 +1179,8 @@ enum Command {
 pub enum Said {
     /// No words, or none that mean anything.
     Nothing,
+    /// A hello and nothing else.
+    Greeting,
     Stop,
     Pause,
     Continue,
@@ -1084,6 +1244,8 @@ pub enum Action {
     Clear,
     /// Goes to sleep.
     Close,
+    /// Says hello.
+    Greet,
     Ignore(Why),
 }
 
@@ -1132,6 +1294,7 @@ impl Action {
             Self::DoIt => "do it",
             Self::Clear => "clear",
             Self::Close => "close",
+            Self::Greet => "greet",
             Self::Ignore(_) => "nothing",
         }
     }
@@ -1180,6 +1343,12 @@ pub(super) fn is_in(list: &[&str], word: &str) -> bool {
     list.iter().any(|known| plain(known) == word)
 }
 
+/// Whether these words, and no others, are one of these phrases.
+fn is_in_whole(list: &[&str], all: &[Word<'_>]) -> bool {
+    let whole = joined(all);
+    list.iter().any(|phrase| plain(phrase) == whole)
+}
+
 fn joined(words: &[Word<'_>]) -> String {
     let plain: Vec<&str> = words.iter().map(|word| word.plain.as_str()).collect();
     plain.join(" ")
@@ -1223,15 +1392,27 @@ fn find<'a, T>(all: &[Word<'_>], plain: &[&str], list: &'a [(T, &[&str])]) -> Op
 
 /// What nobody has said, although speech-to-text wrote it. An answer is taken
 /// word for word, so this must not be one.
-fn is_noise(text: &str) -> bool {
+pub fn is_noise(text: &str) -> bool {
     let all = words(text);
-    let is_thanks = |word: &str| {
-        ["thank", "thanks", "you"].contains(&word)
-            || ["धन्यवाद", "शुक्रिया", "ಧನ್ಯವಾದ", "ಧನ್ಯವಾದಗಳು"]
-                .iter()
-                .any(|thanks| plain(thanks) == word)
-    };
-    all.iter().all(|word| is_thanks(&word.plain)) || is_a_subtitle(&all)
+    let is_you = |word: &Word<'_>| word.plain == "you";
+    all.iter().all(is_you) || is_only_thanks(&all) || is_a_subtitle(&all)
+}
+
+/// Whether the whole of it is a thanks. "Thank you, now open Chrome" and "Thanks, Ana" are more.
+fn is_only_thanks(all: &[Word<'_>]) -> bool {
+    let is_thanks = |word: &Word<'_>| is_in(THANKS, &word.plain);
+    all.iter().any(is_thanks)
+        && all
+            .iter()
+            .all(|word| is_thanks(word) || is_in(AROUND_THANKS, &word.plain))
+}
+
+fn is_only_a_greeting(all: &[Word<'_>]) -> bool {
+    let is_one = |word: &Word<'_>| is_in(GREETINGS, &word.plain);
+    all.iter().any(is_one)
+        && all
+            .iter()
+            .all(|word| is_one(word) || is_in(AROUND_A_GREETING, &word.plain))
 }
 
 fn is_a_subtitle(all: &[Word<'_>]) -> bool {
@@ -1447,8 +1628,19 @@ pub fn understand(text: &str, now: &Now) -> Said {
         step,
         stops: calls_to_stop(text),
     };
-    if is_a_subtitle(&all) {
+    if is_a_subtitle(&all) || is_only_thanks(&all) {
         return Said::Nothing;
+    }
+    if !now.asked && is_in_whole(COMPLIMENTS, &all) {
+        return Said::Nothing;
+    }
+    // After a question it is an answer, and during a task it is for somebody else.
+    if !now.asked && is_only_a_greeting(&all) {
+        return if now.busy {
+            Said::Nothing
+        } else {
+            Said::Greeting
+        };
     }
     if plain.is_empty() {
         // "Okay" says something to somebody who has just asked.
@@ -1842,7 +2034,8 @@ fn name(words: &[Word<'_>], longest: usize) -> Option<String> {
 pub fn decide(situation: Situation, said: Said, called: bool) -> Action {
     use Situation::{Idle, Paused, Stepping, Working};
     match (situation, said) {
-        (_, Said::Nothing) => Action::Ignore(Why::Nothing),
+        (Idle, Said::Greeting) => Action::Greet,
+        (_, Said::Nothing | Said::Greeting) => Action::Ignore(Why::Nothing),
         // These are only understood when there is something to do about them.
         (_, Said::Next) => Action::Next,
         (_, Said::Repeat) => Action::Repeat,
@@ -2478,7 +2671,6 @@ mod tests {
         for text in [
             "Open the calculator.",
             "Thanks for watching my dog.",
-            "Hello.",
             "Don't stop.",
             "Don’t stop.",
             "Stop the music.",
@@ -2597,6 +2789,117 @@ mod tests {
             let same = Some(sky_core::Action::TypeText(typed.to_owned()));
             assert_eq!(command(text), [same.clone(), same], "{text}");
         }
+    }
+
+    #[test]
+    fn a_thanks_is_nothing_and_what_follows_it_still_counts() {
+        for thanks in [
+            "Thank you",
+            "Thank you very much",
+            "Thank you so much",
+            "Thank you so very much!",
+            "Thanks a lot",
+            "Thanks a million.",
+            "Many thanks",
+            "Okay, thanks for your help",
+            "No, thank you",
+            "Thank you. Thank you very much.",
+            "बहुत बहुत धन्यवाद",
+            "धन्यवाद जी",
+            "आपका बहुत शुक्रिया",
+            "थैंक यू सो मच",
+            "थैंक्यू वेरी मच",
+            "ತುಂಬಾ ಧನ್ಯವಾದಗಳು",
+            "ನಿಮಗೆ ಬಹಳ ಧನ್ಯವಾದ",
+            "ಥ್ಯಾಂಕ್ ಯೂ ವೆರಿ ಮಚ್",
+            "ಥ್ಯಾಂಕ್ಸ್",
+        ] {
+            let asked = Now {
+                asked: true,
+                ..Now::default()
+            };
+            for now in [&Now::default(), &busy(), &asked] {
+                assert_eq!(understand(thanks, now), Said::Nothing, "{thanks}");
+            }
+            assert!(is_noise(thanks), "{thanks}");
+            for (and, app) in [
+                ("now open Chrome", "Chrome"),
+                ("क्रोम खोलो", "Chrome"),
+                ("ನೋಟ್‌ಪ್ಯಾಡ್ ತೆರೆ", "Notepad"),
+            ] {
+                let text = format!("{thanks}, {and}");
+                // Either it is done at once, or it is a request in all its words.
+                match understand(&text, &Now::default()) {
+                    Said::Request {
+                        text: said, step, ..
+                    } => {
+                        assert_eq!(said, text);
+                        let opens =
+                            |step: Step| step.action == sky_core::Action::OpenApp(app.to_owned());
+                        assert!(step.is_none_or(opens), "{text}");
+                    }
+                    other => panic!("{text}: {other:?}"),
+                }
+            }
+        }
+        // These words still mean something in a request.
+        for text in [
+            "How much is it?",
+            "Make it very big",
+            "बहुत सारे फोटो दिखाओ",
+            "Thanks, Ana.",
+        ] {
+            let said = understand(text, &Now::default());
+            assert!(matches!(said, Said::Request { .. }), "{text}: {said:?}");
+        }
+    }
+
+    #[test]
+    fn a_hello_is_answered_here() {
+        for hello in [
+            "Hello",
+            "hi!",
+            "Hey.",
+            "Hello, hello?",
+            "Hello there",
+            "नमस्ते",
+            "हैलो",
+            "नमस्ते जी",
+            "ನಮಸ್ಕಾರ",
+            "ಹಲೋ",
+            "ಹಾಯ್",
+        ] {
+            assert_eq!(
+                understand(hello, &Now::default()),
+                Said::Greeting,
+                "{hello}"
+            );
+            // Somebody else may have come in.
+            assert_eq!(understand(hello, &busy()), Said::Nothing, "{hello}");
+        }
+        // "What shall I write?" "Hello."
+        let asked = Now {
+            asked: true,
+            ..Now::default()
+        };
+        assert!(matches!(understand("Hello.", &asked), Said::Request { .. }));
+        for text in [
+            "Hello, open Chrome",
+            "Say hello to Ana",
+            "हैलो लिखो",
+            "ಹಲೋ ಎಂದು ಬರೆ",
+        ] {
+            let said = understand(text, &Now::default());
+            assert!(matches!(said, Said::Request { .. }), "{text}");
+        }
+        assert_eq!(
+            decide(Situation::Idle, Said::Greeting, false),
+            Action::Greet
+        );
+        assert_eq!(
+            decide(Situation::Working, Said::Greeting, true),
+            Action::Ignore(Why::Nothing)
+        );
     }
 
     #[test]

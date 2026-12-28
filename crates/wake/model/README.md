@@ -35,6 +35,12 @@ them, at a likeness of 0.40 for two seconds and more, 0.35 for one second:
 | 2 seconds, others talk behind it | 0 %, 5.6 % | 2 %, 0.5 % |
 | 3 seconds, others talk behind it | 1 %, 7.3 % | 1 %, 0.7 % |
 
+Since version 0.16 the limits are a little higher: 0.41, 0.39 for less than 2.2 seconds, and
+0.36 for less than 1.3. A likeness below 0.55 does not count either if the sound is much
+quieter than the user was before. In ten minutes of another voice, 151 sentences, none was taken
+for the user, and all ten sentences of the user were known. Those were two voices of Windows, so
+it says less than the table.
+
 "Behind it" is a tenth as strong. All of them were recorded in the same way. A television in a
 room sounds more different.
 
