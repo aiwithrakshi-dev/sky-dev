@@ -697,7 +697,7 @@ Part 'It listens to one language only' {
 Part 'A preview touches nothing' {
   Set-Choice Mode 'Preview'
   Ask 'Write a note about lunch'
-  $steps = 'Open Notepad', 'Lunch on Friday', 'Sky-Dev would ask you first, because this may delete something'
+  $steps = 'Open Notepad', 'Lunch on Friday', 'Sky-Dev would ask you first, because this deletes something, and nobody can bring it back'
   foreach ($text in $steps + 'The plan is to write the note' + 'This was a preview. Nothing was changed.') { Wait-ForCard $text 30 }
   if (Test-Says (Read-Card) 'Allow Sky-Dev to use') { throw 'It asked for the computer again' }
   if (Test-Notepad) { throw 'The preview opened Notepad' }

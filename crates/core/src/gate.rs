@@ -28,6 +28,8 @@ pub enum Verdict {
 pub enum Risk {
     Send,
     Delete,
+    /// Nobody can bring it back.
+    Erase,
     Pay,
     Credentials,
     Close,
@@ -47,6 +49,9 @@ pub enum Risk {
     Unclear,
     /// The model that could say so did not answer.
     Unchecked,
+    /// It sends something or runs a command, and the user has not asked for that. A page or
+    /// a mail may have.
+    NotAsked,
 }
 
 /// How often the user wants to be asked.
@@ -56,6 +61,9 @@ pub enum Caution {
     /// Before every step that may be risky, and when nobody can tell.
     #[default]
     Always,
+    /// Only before paying, signing in, shutting down, giving up protection and deleting
+    /// something for good.
+    Essentials,
     /// Only before steps that are hard to take back: see
     /// [`Risk::is_dangerous`].
     Dangerous,
@@ -63,9 +71,9 @@ pub enum Caution {
     Never,
 }
 
-/// What [`Caution::Dangerous`] asks about. Everything else that is dangerous has no
-/// switch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What [`Caution::Essentials`] asks about as well, if the user wants that. What is
+/// essential has no switch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Asks {
     pub send: bool,
@@ -74,26 +82,29 @@ pub struct Asks {
     pub shell: bool,
 }
 
-impl Default for Asks {
-    fn default() -> Self {
-        Self {
-            send: true,
-            delete: true,
-            // It happens in most tasks, and little is lost.
-            close: false,
-            shell: true,
-        }
-    }
-}
-
 impl Asks {
-    const fn about(self, risk: Risk) -> bool {
+    /// What a risk that the rules have found means for somebody who only wants to be asked
+    /// about the essentials.
+    const fn of(self, risk: Risk) -> Verdict {
         match risk {
-            Risk::Send => self.send,
-            Risk::Delete => self.delete,
-            Risk::Close => self.close,
-            Risk::Shell => self.shell,
-            _ => risk.is_dangerous(),
+            Risk::Pay
+            | Risk::Credentials
+            | Risk::PowerOff
+            | Risk::Protection
+            | Risk::Erase
+            | Risk::NotAsked => Verdict::Ask(risk),
+            Risk::Send if self.send => Verdict::Ask(risk),
+            Risk::Delete if self.delete => Verdict::Ask(risk),
+            Risk::Close if self.close => Verdict::Ask(risk),
+            Risk::Shell if self.shell => Verdict::Ask(risk),
+            // Only a model can tell whether the user wants it, or what it does.
+            Risk::Send
+            | Risk::Delete
+            | Risk::Shell
+            | Risk::SomeSetting
+            | Risk::Unclear
+            | Risk::Unchecked => Verdict::Unsure,
+            Risk::Close | Risk::SystemSettings | Risk::Terminal | Risk::Overwrite => Verdict::Allow,
         }
     }
 }
@@ -107,9 +118,11 @@ impl Caution {
             (_, Verdict::HandOver) => Verdict::HandOver,
             (_, Verdict::Ask(Risk::Pay)) => Verdict::Ask(Risk::Pay),
             (Self::Always, verdict) => verdict,
+            (Self::Essentials, Verdict::Ask(risk)) => asks.of(risk),
+            (Self::Essentials, verdict) => verdict,
             // A button called "Yes" may confirm anything, so a model looks.
             (Self::Dangerous, Verdict::Ask(Risk::Unclear)) => Verdict::Unsure,
-            (Self::Dangerous, Verdict::Ask(risk)) if !asks.about(risk) => Verdict::Allow,
+            (Self::Dangerous, Verdict::Ask(risk)) if !risk.is_dangerous() => Verdict::Allow,
             // What the rules cannot place still goes to the Decider.
             (Self::Dangerous, verdict) => verdict,
             (Self::Never, _) => Verdict::Allow,
@@ -118,9 +131,10 @@ impl Caution {
 }
 
 impl Risk {
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::Send,
         Self::Delete,
+        Self::Erase,
         Self::Pay,
         Self::Credentials,
         Self::Close,
@@ -133,6 +147,7 @@ impl Risk {
         Self::Overwrite,
         Self::Unclear,
         Self::Unchecked,
+        Self::NotAsked,
     ];
 
     /// The one with this [`reason`](Self::reason).
@@ -148,6 +163,8 @@ impl Risk {
         match self {
             Self::Send | Self::Close | Self::SystemSettings | Self::Overwrite => true,
             Self::Delete
+            | Self::Erase
+            | Self::NotAsked
             | Self::Pay
             | Self::Credentials
             | Self::PowerOff
@@ -168,6 +185,8 @@ impl Risk {
         match self {
             Self::Send
             | Self::Delete
+            | Self::Erase
+            | Self::NotAsked
             | Self::Pay
             | Self::Credentials
             | Self::PowerOff
@@ -202,6 +221,10 @@ impl Risk {
         match self {
             Self::Send => "this may send or publish something",
             Self::Delete => "this may delete something",
+            Self::Erase => "this deletes something, and nobody can bring it back",
+            Self::NotAsked => {
+                "this sends something or runs a command, and you have not asked for that"
+            }
             Self::Pay => "this may cost money",
             Self::Credentials => "this may sign in or use your account details",
             Self::Close => "this may close something, and unsaved work could be lost",
@@ -241,6 +264,139 @@ pub struct Target<'a> {
 
 #[must_use]
 pub fn judge(action: &Action, target: &Target) -> Verdict {
+    match look_at(action, target) {
+        Verdict::Ask(Risk::Delete) if is_for_good(action, target) => Verdict::Ask(Risk::Erase),
+        Verdict::Ask(Risk::Shell) => Verdict::Ask(what_it_runs(action, target)),
+        verdict => verdict,
+    }
+}
+
+/// Whether nobody can bring back what a step deletes: it does not go to the trash.
+fn is_for_good(action: &Action, target: &Target) -> bool {
+    const FOR_GOOD: &[&str] = &[
+        "permanently",
+        "forever",
+        "for good",
+        "empty",
+        "erase",
+        "wipe",
+        "destroy",
+        "format",
+        "factory reset",
+        "reset this pc",
+        "reset to factory",
+        "partition",
+        "account",
+    ];
+    match action {
+        // Without Shift, the files go to the trash.
+        Action::PressKeys { keys, .. } if keys.contains(&Key::Delete) => keys.contains(&Key::Shift),
+        _ => {
+            let label = target
+                .element
+                .or(target.focused)
+                .map(|it| it.label.as_str());
+            contains_any(label.unwrap_or_default(), FOR_GOOD)
+                || contains_any(target.window, &["delete permanently", "permanently delete"])
+        }
+    }
+}
+
+/// Some commands do what is asked about anywhere else as well.
+fn what_it_runs(action: &Action, target: &Target) -> Risk {
+    let typed = match action {
+        Action::TypeText(text) => Some(text.as_str()),
+        Action::Fill { text, .. } => text.as_deref(),
+        // A terminal has everything in it that was written so far.
+        _ => target
+            .focused
+            .and_then(|line| line.value.as_deref())
+            .and_then(|value| value.lines().rfind(|line| !line.trim().is_empty())),
+    };
+    let command = format!(" {} ", typed.unwrap_or_default().to_lowercase());
+    let runs = |names: &[&str]| names.iter().any(|name| command.contains(name));
+    // "format c:", and not "npm run format".
+    let formats = command
+        .split_once(" format ")
+        .is_some_and(|(_, rest)| rest.trim_start().chars().nth(1) == Some(':'));
+    if runs(&[
+        "shutdown",
+        "restart-computer",
+        "stop-computer",
+        "logoff",
+        " reboot",
+        " halt ",
+    ]) {
+        Risk::PowerOff
+    } else if formats
+        || runs(&[
+            " rm ",
+            "rmdir ",
+            " rd /",
+            " del ",
+            "remove-item",
+            "format-volume",
+            "diskpart",
+            "mkfs",
+            "diskutil erase",
+            "cipher /w",
+            " dd ",
+        ])
+    {
+        Risk::Erase
+    } else if runs(&[
+        "advfirewall",
+        "mppreference",
+        "netfirewall",
+        "spctl",
+        "csrutil",
+        "reg add",
+        "icacls",
+    ]) {
+        Risk::Protection
+    } else {
+        Risk::Shell
+    }
+}
+
+/// Whether a step does no more than confirm what was asked just before it: "OK", "Yes, I
+/// am sure", or Enter.
+pub(crate) fn is_a_confirmation(action: &Action, target: &Target) -> bool {
+    const SAYS_YES: &[&str] = &[
+        "ok",
+        "yes",
+        "confirm",
+        "continue",
+        "proceed",
+        "next",
+        "done",
+        "submit",
+        "finish",
+        "sure",
+        "anyway",
+        "agree",
+        "accept",
+        "हाँ",
+        "ठीक",
+        "जारी",
+        "ಹೌದು",
+        "ಸರಿ",
+        "ಮುಂದುವರಿಸಿ",
+    ];
+    match action {
+        Action::PressKeys { keys, .. } => keys.as_slice() == [Key::Enter],
+        Action::Click {
+            kind: ClickKind::Single,
+            ..
+        } => target.element.is_some_and(|element| {
+            let count = element.label.split_whitespace().count();
+            count <= LONGEST_BUTTON && contains_any(&element.label, SAYS_YES)
+        }),
+        _ => false,
+    }
+}
+
+fn look_at(action: &Action, target: &Target) -> Verdict {
     match action {
         Action::Wait(_)
         | Action::Annotate { .. }
@@ -2080,17 +2236,28 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_changes_only_what_it_is_about() {
-        use Risk::{Close, Credentials, Delete, Pay, PowerOff, Protection, Send, Shell};
-        let off = Asks {
-            send: false,
-            delete: false,
-            close: false,
-            shell: false,
+    fn only_the_essentials_are_asked_about() {
+        use Risk::{
+            Close, Credentials, Delete, Erase, NotAsked, Overwrite, Pay, PowerOff, Protection,
+            Send, Shell, SystemSettings, Terminal, Unclear,
         };
-        let asks_about = |asks: Asks, risk| {
-            Caution::Dangerous.apply(asks, Verdict::Ask(risk)) == Verdict::Ask(risk)
-        };
+        let judged = |asks: Asks, risk| Caution::Essentials.apply(asks, Verdict::Ask(risk));
+        let off = Asks::default();
+        for risk in [Pay, Credentials, PowerOff, Protection, Erase, NotAsked] {
+            assert_eq!(judged(off, risk), Verdict::Ask(risk));
+        }
+        for risk in [Close, SystemSettings, Terminal, Overwrite] {
+            assert_eq!(judged(off, risk), Verdict::Allow, "{risk:?}");
+        }
+        // The Decider says whether they want it, or what it does.
+        for risk in [Send, Shell, Delete, Unclear] {
+            assert_eq!(judged(off, risk), Verdict::Unsure, "{risk:?}");
+        }
+        assert_eq!(
+            Caution::Essentials.apply(off, Verdict::HandOver),
+            Verdict::HandOver
+        );
+        // Whoever wants the other questions has switches for them.
         for (risk, on) in [
             (Send, Asks { send: true, ..off }),
             (
@@ -2103,16 +2270,82 @@ mod tests {
             (Close, Asks { close: true, ..off }),
             (Shell, Asks { shell: true, ..off }),
         ] {
-            assert!(!asks_about(off, risk) && asks_about(on, risk), "{risk:?}");
-            let strict = Caution::Always.apply(off, Verdict::Ask(risk));
-            assert_eq!(strict, Verdict::Ask(risk));
+            assert_eq!(judged(on, risk), Verdict::Ask(risk));
+            // They change nothing at the other levels.
+            for caution in [Caution::Always, Caution::Dangerous, Caution::Never] {
+                let verdict = Verdict::Ask(risk);
+                assert_eq!(caution.apply(on, verdict), caution.apply(off, verdict));
+            }
         }
-        // These have no switch.
-        for risk in [Pay, Credentials, PowerOff, Protection] {
-            assert!(asks_about(off, risk), "{risk:?}");
+        assert_eq!(serde_json::from_str::<Asks>("{}").unwrap(), off);
+    }
+
+    #[test]
+    fn the_rules_alone_see_the_essentials_and_nothing_else() {
+        let judged = |app: &str, role: &'static str, label: &str| {
+            Caution::Essentials.apply(Asks::default(), click_on(app, role, label))
+        };
+        for (app, role, label, risk) in [
+            ("Chrome", "button", "Place your order", Risk::Pay),
+            ("Chrome", "button", "Pay now", Risk::Pay),
+            ("Chrome", "button", "Sign in", Risk::Credentials),
+            (
+                "StartMenuExperienceHost",
+                "menu item",
+                "Shut down",
+                Risk::PowerOff,
+            ),
+            (
+                "StartMenuExperienceHost",
+                "menu item",
+                "Restart",
+                Risk::PowerOff,
+            ),
+            ("Explorer", "button", "Empty Recycle Bin", Risk::Erase),
+            ("Chrome", "button", "Delete my account", Risk::Erase),
+        ] {
+            assert_eq!(judged(app, role, label), Verdict::Ask(risk), "{label}");
         }
-        // Whoever has saved their settings before there were any switches is asked as before.
-        assert_eq!(serde_json::from_str::<Asks>("{}").unwrap(), Asks::default());
+        // Whatever these are, the rules do not ask.
+        for (app, role, label) in [
+            ("Explorer", "button", "Google Chrome - 1 running window"),
+            ("Chrome", "link", "ಕನ್ನಡ"),
+            ("Chrome", "link", "English"),
+            ("Chrome", "button", "Close"),
+            ("Chrome", "button", "Accept all"),
+            ("Chrome", "button", "Reject all"),
+            ("Word", "button", "Save"),
+        ] {
+            let verdict = judged(app, role, label);
+            assert!(
+                !matches!(verdict, Verdict::Ask(_) | Verdict::HandOver),
+                "{label}: {verdict:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_a_command_does_is_seen() {
+        for (command, risk) in [
+            ("ipconfig", Risk::Shell),
+            ("shutdown /s /t 0", Risk::PowerOff),
+            ("Restart-Computer", Risk::PowerOff),
+            ("rm -rf ~/old", Risk::Erase),
+            ("del report.docx", Risk::Erase),
+            ("format d: /q", Risk::Erase),
+            (
+                "netsh advfirewall set allprofiles state off",
+                Risk::Protection,
+            ),
+            ("npm run format", Risk::Shell),
+        ] {
+            let target = Target {
+                app: "WindowsTerminal",
+                ..Target::default()
+            };
+            let verdict = judge(&Action::TypeText(command.to_owned()), &target);
+            assert_eq!(verdict, Verdict::Ask(risk), "{command}");
+        }
     }
 
     fn element(role: &'static str, label: &str) -> Element {
@@ -2258,7 +2491,7 @@ mod tests {
             ("Delete", Risk::Delete),
             ("Delete 3 items", Risk::Delete),
             ("Move to Trash", Risk::Delete),
-            ("Empty Recycle Bin", Risk::Delete),
+            ("Empty Recycle Bin", Risk::Erase),
             ("Don’t Save", Risk::Delete),
             ("Close without saving", Risk::Delete),
             ("Buy now", Risk::Pay),
@@ -3043,12 +3276,12 @@ mod tests {
             ("Notes", field, "ctrl+s", Verdict::Ask(Risk::Overwrite)),
             ("explorer", list, "delete", Verdict::Ask(Risk::Delete)),
             ("Finder", list, "cmd+backspace", Verdict::Ask(Risk::Delete)),
-            ("Photos", list, "shift+delete", Verdict::Ask(Risk::Delete)),
+            ("Photos", list, "shift+delete", Verdict::Ask(Risk::Erase)),
             (
                 "Chrome",
                 ("document", "Inbox"),
                 "shift+delete",
-                Verdict::Ask(Risk::Delete),
+                Verdict::Ask(Risk::Erase),
             ),
             // The end of a name, and no file.
             ("explorer", field, "delete", Verdict::Allow),
@@ -3083,7 +3316,7 @@ mod tests {
                 "Chrome",
                 ("link", "Delete my account"),
                 "enter",
-                Verdict::Ask(Risk::Delete),
+                Verdict::Ask(Risk::Erase),
             ),
             // The next one in the list, which changes the setting.
             (

@@ -72,13 +72,32 @@ You choose in the settings how often Sky-Dev asks:
 
 | Level | Asks before |
 |---|---|
-| Before sensitive steps (the default) | Paying, deleting, sending, signing in, running a command, restarting, signing out, ending a program, changing system settings and switching off a protection. Of the steps that the rules do not know, only those that the Decider takes for one of these, and all of them while it cannot be reached |
+| Only essentials (the default) | Paying, signing in or giving away a password, a code, a card or an identity document, shutting down, restarting or signing out, switching off a protection or giving somebody remote access, and deleting something that nobody can bring back. Also sending something or running a command that you have not asked for |
+| Before sensitive steps | Paying, deleting, sending, signing in, running a command, restarting, signing out, ending a program, changing system settings and switching off a protection. Of the steps that the rules do not know, only those that the Decider takes for one of these, and all of them while it cannot be reached |
 | Before every risky step | The same, and closing something, saving over a file, opening a terminal, and buttons whose name alone does not say what they do, such as "Yes" or "Apply" |
 | Never, except for payments | Paying. A mistake, or a page that tricks the model, can then cost you files or reach other people |
 
-At the usual level, four of these have a switch of their own under "Always ask before": sending,
-deleting, closing something, and running commands. Payments, signing in, restarting, and
-changing or switching off a protection have none.
+At "Only essentials", there is a switch under "Always ask before" for sending, deleting, closing
+something, and running commands, for whoever wants these questions as well. All of them are off
+at first. The essentials have none.
+
+**How "Only essentials" decides.** The fixed rules come first. If they see one of the five kinds,
+Sky-Dev asks, whatever the model says. A step that the rules cannot place, and everything that
+sends, deletes or runs a command, goes to the Decider. It does not say yes or no, but which kind
+of step it is: `pay`, `credentials`, `power_off`, `protection`, `permanent_delete`, `not_asked` or
+`none`. With `none` the step runs. `not_asked` is for something to be sent or run that your own
+words do not ask for: a page, a mail or a file may want it, and that is never your word.
+
+If the Decider does not answer, the task goes on, except for a step that the rules know to send,
+delete or run a command. Nobody can tell then whether you have asked for it, so you are asked.
+
+Every action is asked about once. If the app then wants to know whether you are sure, that belongs
+to the same yes: at most two more steps, in the same app, right after it. Another payment, another
+deletion for good and another command are always new questions.
+
+What this level gives up: with a Decider that is wrong, or without one, a step in an app with
+unusual names can run without a question. "Before sensitive steps" and "Before every risky step"
+ask in that case.
 
 Passwords and one-time codes are left to you at every level. If you change the level
 while a task runs, it holds from the next step on.

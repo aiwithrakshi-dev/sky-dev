@@ -80,8 +80,8 @@ function answer(answers: Record<string, unknown>) {
     allowed: false,
     hears: false,
     mode: "control",
-    caution: "dangerous",
-    asks: { send: true, delete: true, close: false, shell: true },
+    caution: "essentials",
+    asks: { send: false, delete: false, close: false, shell: false },
     ...structuredClone(CHOICES),
   };
   startsAtLogin = false;
@@ -200,8 +200,8 @@ test("gives and takes back the one permission, and chooses when to be asked", as
   });
   expect(calls).toContainEqual(["allow_control", { allowed: true }]);
 
-  // Asking only before sensitive steps is how it starts out.
-  const usual = screen.getByRole("radio", { name: /Before sensitive steps/ });
+  // Asking only about essentials is how it starts out.
+  const usual = screen.getByRole("radio", { name: /Only essentials/ });
   expect(usual).toHaveProperty("checked", true);
   const never = screen.getByRole("radio", { name: /^Never/ });
   expect(screen.getByText(/reach other people/).textContent).toContain(
@@ -1274,29 +1274,36 @@ test("leads through the first steps, and allows nothing before they agree", asyn
   expect(named(calls)).toContain("set_welcomed");
 });
 
-test("switches off what it asks about, but never payments and passwords", async () => {
+test("asks about more than the essentials if the user wants that", async () => {
   const calls = answer({ app_info: INFO, set_asks: null, set_caution: null });
   openPage("Modes & safety");
   const asks = await card("Always ask before");
   const box = (name: string) => asks.getByRole("checkbox", { name });
   await ready(box("Sending"));
   const isOn = () => asks.getAllByRole("checkbox").map((box) => (box as HTMLInputElement).checked);
-  expect(isOn()).toEqual([true, true, true, true, false, true]);
+  // Payments and passwords come first, and cannot be switched off.
+  expect(isOn()).toEqual([true, true, false, false, false, false]);
   for (const name of ["Payments", "Passwords and codes"])
     expect(box(name)).toHaveProperty("disabled", true);
 
-  fireEvent.click(box("Closing apps or tabs"));
-  const asked = { send: true, delete: true, close: true, shell: true };
+  fireEvent.click(box("Sending"));
+  const asked = { send: true, delete: false, close: false, shell: false };
   await vi.waitFor(() => {
     expect(calls).toContainEqual(["set_asks", { asks: asked }]);
   });
 
   // The other levels decide by themselves.
-  fireEvent.click(screen.getByRole("radio", { name: /^Never/ }));
-  await vi.waitFor(() => {
-    expect(isOn()).toEqual([false, false, true, true, false, false]);
-  });
-  expect(box("Sending")).toHaveProperty("disabled", true);
+  for (const [level, on] of [
+    [/^Before sensitive steps/, [true, true, true, true, false, true]],
+    [/^Before every risky step/, [true, true, true, true, true, true]],
+    [/^Never/, [true, true, false, false, false, false]],
+  ] as const) {
+    fireEvent.click(screen.getByRole("radio", { name: level }));
+    await vi.waitFor(() => {
+      expect(isOn()).toEqual(on);
+    });
+    expect(box("Sending")).toHaveProperty("disabled", true);
+  }
 });
 
 test("changes a note for one app where it stands", async () => {

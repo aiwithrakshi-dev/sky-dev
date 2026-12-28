@@ -282,8 +282,12 @@ async function chat(response, text) {
 
   if (tools.length === 0) {
     note(`decide for ${model}, ${size}`, { kind: "decide", pictures });
+    let answer = "allow";
     // About a step of a guide, it is asked for other words.
-    const answer = text.includes("needs a word of caution") ? "fine" : "allow";
+    if (text.includes("needs a word of caution")) answer = "fine";
+    // Which kind of step it is, for somebody who is only asked about the essentials.
+    else if (text.includes("Say what kind of step this one is"))
+      answer = /^Step: .*delete/im.test(textsOf(messages).join("\n")) ? "permanent_delete" : "none";
     await stream(response, [{ content: JSON.stringify({ answer }) }], "stop");
     return;
   }

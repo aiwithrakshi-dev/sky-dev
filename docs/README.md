@@ -91,8 +91,8 @@ what that is. The picture says what Sky-Dev does:
 | An exclamation mark | Cannot listen. The card says why |
 | A line through the picture | Does not hear you. While it sleeps: not even its name |
 
-It asks before sensitive steps, such as paying, deleting or sending, and when it is not sure
-what a step does. More about that under [Allowing a step](#allowing-a-step).
+It only asks before the essentials: paying, signing in, shutting down, switching off a protection,
+and deleting something for good. More about that under [Allowing a step](#allowing-a-step).
 
 ## Talking with it
 
@@ -223,7 +223,7 @@ to be said by themselves:
 
 ## Allowing a step
 
-Before a dangerous step, Sky-Dev asks. The card shows exactly what it is about to do, and two
+Before an essential step, Sky-Dev asks. Under Modes & safety you choose whether it asks more often. The card shows exactly what it is about to do, and two
 buttons. No answer in 30 seconds means no. If the question is read out, you get the time for
 that on top.
 

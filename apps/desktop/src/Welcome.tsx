@@ -180,9 +180,10 @@ function Sees({ onNext }: StepProps) {
         ))}
       </ul>
       <p className={`text-xs ${muted}`}>
-        With your OK, Sky-Dev may also use your mouse and keyboard. It asks before sensitive steps,
-        such as paying, deleting or sending, and never types passwords. Moving your mouse pauses it,
-        and Esc twice stops it. You allow this once, and can take it back under Modes & safety.
+        With your OK, Sky-Dev may also use your mouse and keyboard. It only asks before paying,
+        signing in, shutting down or deleting something for good, and never types passwords. Moving
+        your mouse pauses it, and Esc twice stops it. You allow this once, and can take it back
+        under Modes & safety.
       </p>
       <label className="flex cursor-pointer items-center gap-3">
         <input

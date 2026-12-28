@@ -381,6 +381,99 @@ async fn a_command_is_asked_about_once() {
     assert_eq!(steps, expected);
 }
 
+/// Runs these steps for somebody who only wants to be asked about the essentials.
+async fn with_essentials(answer: Option<&'static str>, steps: Vec<Script>) -> Test {
+    let done = call("done", json!({ "summary": "x" }));
+    let script: Vec<Script> = steps.into_iter().chain([done]).collect();
+    let mut test = Test::new(Answers::Yes, script);
+    test.settings.caution = Caution::Essentials;
+    test.decider = Arc::new(ScriptedDecider::new(answer));
+    assert_eq!(test.run().await, finished("x"));
+    test
+}
+
+#[tokio::test]
+async fn harmless_steps_need_no_question() {
+    let click = |name: &str| call("click", json!({ "element_id": name }));
+    // Also while the Decider cannot be reached.
+    for answer in [Some("none"), None] {
+        let steps = vec![
+            click("$New message"),
+            click("$To"),
+            call("type_text", json!({ "text": "ana@example.com" })),
+            click("$Sync"),
+            call("press_keys", json!({ "keys": "ctrl+s" })),
+            call("press_keys", json!({ "keys": "alt+f4" })),
+            call("open_app", json!({ "name": "Mail" })),
+        ];
+        let test = with_essentials(answer, steps).await;
+        let asked = test.person.confirmations();
+        assert!(asked.is_empty(), "{answer:?}: {asked:?}");
+        assert_eq!(test.mail.clicked().last(), Some(&"Sync"));
+    }
+}
+
+#[tokio::test]
+async fn each_kind_of_essential_step_is_asked_about_once() {
+    let click = |name: &str| call("click", json!({ "element_id": name }));
+    for (kind, reason) in [
+        ("pay", "cost money"),
+        ("credentials", "sign in"),
+        ("power_off", "restart the computer"),
+        ("protection", "protects your computer"),
+        ("permanent_delete", "nobody can bring it back"),
+        ("not_asked", "you have not asked for that"),
+    ] {
+        // The app asks whether they are sure. That only finishes it.
+        let enter = call("press_keys", json!({ "keys": "enter" }));
+        let test = with_essentials(Some(kind), vec![click("$Sync"), enter]).await;
+        {
+            let asked = test.person.confirmations();
+            assert_eq!(asked.len(), 1, "{kind}: {asked:?}");
+            assert!(
+                asked[0].reason.contains(reason),
+                "{kind}: {}",
+                asked[0].reason
+            );
+            assert!(!asked[0].reason.contains("not clear"));
+        }
+        // The same once more is something new.
+        let test = with_essentials(Some(kind), vec![click("$Sync"), click("$Sync")]).await;
+        assert_eq!(test.person.confirmations().len(), 2, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn sending_what_nobody_has_asked_for_needs_a_yes() {
+    let send = || {
+        let click = |name: &str| call("click", json!({ "element_id": name }));
+        vec![click("$New message"), click("$Send")]
+    };
+    // The user wants it, and the Decider says so.
+    let test = with_essentials(Some("none"), send()).await;
+    assert!(test.person.confirmations().is_empty());
+    let (facts, instructions) = {
+        let questions = test.decider.questions();
+        let question = questions.last().unwrap();
+        (question.facts.clone(), question.instructions.clone())
+    };
+    assert!(
+        facts.contains("Task: ") && facts.contains("Send"),
+        "{facts}"
+    );
+    assert!(instructions.contains("never the person's word"));
+    // A mail wants it. And if nobody can tell, the user has to.
+    for (answer, reason) in [
+        (Some("not_asked"), "you have not asked for that"),
+        (None, "send or publish"),
+    ] {
+        let test = with_essentials(answer, send()).await;
+        let asked = test.person.confirmations();
+        assert_eq!(asked.len(), 1, "{answer:?}");
+        assert!(asked[0].reason.contains(reason), "{}", asked[0].reason);
+    }
+}
+
 #[tokio::test]
 async fn a_change_of_mind_about_questions_holds_at_once() {
     let click = || call("click", json!({ "element_id": "$Sync" }));

@@ -167,7 +167,7 @@ export type Mode = "preview" | "guide" | "background" | "control";
 export type Language = "english" | "hindi" | "kannada";
 
 /** When Sky-Dev asks before a step. */
-export type Caution = "always" | "dangerous" | "never";
+export type Caution = "essentials" | "dangerous" | "always" | "never";
 
 export interface Preferences extends Choices {
   /** The user's one permission: see the screen, send it, use mouse and keyboard. */
@@ -180,7 +180,7 @@ export interface Preferences extends Choices {
   asks: Asks;
 }
 
-/** What it asks about, if it asks before what is dangerous. Mirrors gate.rs. */
+/** What it asks about besides the essentials. Mirrors gate.rs. */
 export interface Asks {
   send: boolean;
   delete: boolean;
@@ -425,6 +425,8 @@ export interface Step {
 export type Risk =
   | "send"
   | "delete"
+  | "erase"
+  | "notAsked"
   | "pay"
   | "credentials"
   | "close"

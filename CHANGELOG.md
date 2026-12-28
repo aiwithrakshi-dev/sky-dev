@@ -3,6 +3,21 @@
 What is new in each version, in words for the people who use Sky-Dev. The part of a
 version is also what the app shows when it offers that version.
 
+## 0.16.0
+
+Sky-Dev only asks about what matters.
+
+- There is a new level under Modes & safety: "Only essentials". Sky-Dev then asks before it pays,
+  signs in, shuts down or restarts the computer, switches off a protection, or deletes something
+  that nobody can bring back. Everything else runs without a question.
+- **If you had "Before sensitive steps", you have "Only essentials" now.** That happens once. You
+  can go back under Modes & safety. The two other levels stay as they were.
+- It still asks before it sends something or runs a command that you have not asked for, such as
+  when a page or a mail wants it.
+- Every action is asked about once, and not again when the app wants to know whether you are sure.
+- Questions are short: at most twelve words.
+- Paying needs your OK at every level, and Sky-Dev never types a password or a code.
+
 ## 0.15.0
 
 Sky-Dev hears you at the first call, answers sooner, and asks less.

@@ -188,7 +188,7 @@ fn read_out(question: &Question, language: Language) -> String {
         Some(permission) if permission.only_shows => {
             language.shall_i_show(text, &permission.reason)
         }
-        Some(permission) => language.may_i(text, &permission.reason, permission.number.is_some()),
+        Some(permission) => language.may_i(&permission.reason, permission.number.is_some()),
         // It listens when it has asked.
         None => text.clone(),
     }
@@ -237,7 +237,7 @@ impl Person for PanelPerson {
         let text = if only_shows {
             language.shall_i_show(step, reason)
         } else {
-            language.may_i(step, reason, true)
+            language.may_i(reason, true)
         };
         voice::time_to_hear(&self.app, &text)
     }
@@ -358,10 +358,7 @@ mod tests {
             ..question("Click “Send” in Mail")
         };
         let said = read_out(&may_i(&permission));
-        assert_eq!(
-            said,
-            "Do you allow this? I ask because this may send or publish something. Say yes and the number that is on the screen, or press a button. It is about this: Click “Send” in Mail."
-        );
+        assert_eq!(said, "May I send this? Say yes and the number.");
         // Whoever only hears it cannot allow it.
         assert!(!said.contains('4') && !said.contains('7'));
         let by_hand = Permission {
@@ -369,7 +366,7 @@ mod tests {
             ..permission.clone()
         };
         let said = read_out(&may_i(&by_hand));
-        assert!(said.contains("Answer with a button"), "{said}");
+        assert!(said.contains("press a button"), "{said}");
         let shows = Permission {
             only_shows: true,
             ..by_hand

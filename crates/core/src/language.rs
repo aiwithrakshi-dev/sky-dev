@@ -148,6 +148,16 @@ impl Language {
                 "ಇದರಿಂದ ಏನನ್ನಾದರೂ ಕಳುಹಿಸಿದಂತೆ ಅಥವಾ ಪ್ರಕಟಿಸಿದಂತೆ ಆಗಬಹುದು",
             ),
             Risk::Delete => self.pick(english, "इससे कुछ मिट सकता है", "ಇದರಿಂದ ಏನಾದರೂ ಅಳಿಸಿಹೋಗಬಹುದು"),
+            Risk::Erase => self.pick(
+                english,
+                "इससे कुछ हमेशा के लिए मिट जाता है",
+                "ಇದರಿಂದ ಏನೋ ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಿಹೋಗುತ್ತದೆ",
+            ),
+            Risk::NotAsked => self.pick(
+                english,
+                "इससे कुछ भेजा जाता है या कमांड चलती है, और आपने यह नहीं कहा है",
+                "ಇದು ಏನನ್ನೋ ಕಳುಹಿಸುತ್ತದೆ ಅಥವಾ ಕಮಾಂಡ್ ನಡೆಸುತ್ತದೆ, ಮತ್ತು ನೀವು ಇದನ್ನು ಕೇಳಿಲ್ಲ",
+            ),
             Risk::Pay => self.pick(english, "इसमें पैसे लग सकते हैं", "ಇದಕ್ಕೆ ಹಣ ಖರ್ಚಾಗಬಹುದು"),
             Risk::Credentials => self.pick(
                 english,
@@ -233,25 +243,61 @@ impl Language {
         .contains(&text)
     }
 
-    /// Before a step that Sky-Dev asks about. `step` is only in English, so that
-    /// others find it on the screen. `can_be_said` means that a spoken yes counts,
-    /// together with the number on the screen.
+    /// Before a step that Sky-Dev asks about, in a few words: nobody wants to wait for the
+    /// end of a question. The step itself and the reason are on the screen. `can_be_said`
+    /// means that a spoken yes counts, together with the number there.
     #[must_use]
-    pub fn may_i(self, step: &str, reason: &str, can_be_said: bool) -> String {
-        let (reason, how) = (self.reason(reason), self.how_to_allow(can_be_said));
-        match self {
-            // The step comes last, because it may be a whole letter, and the end of
-            // that is not read out. Nothing in here may sound like "stop": the
-            // microphone may hear it, and "step is" does.
-            Self::English => format!(
-                "Do you allow this? I ask because {reason}. {how} It is about this: {step}."
+    pub fn may_i(self, reason: &str, can_be_said: bool) -> String {
+        let how = if can_be_said {
+            self.pick(
+                "Say yes and the number.",
+                "हाँ और नंबर बोलिए।",
+                "ಹೌದು ಮತ್ತು ಸಂಖ್ಯೆ ಹೇಳಿ.",
+            )
+        } else {
+            self.pick(
+                "Please press a button.",
+                "कृपया बटन दबाइए।",
+                "ದಯವಿಟ್ಟು ಬಟನ್ ಒತ್ತಿ.",
+            )
+        };
+        format!("{} {how}", self.ask(Risk::of(reason)))
+    }
+
+    /// Nothing in here may sound like "stop": the microphone may hear it.
+    const fn ask(self, risk: Option<Risk>) -> &'static str {
+        match risk {
+            Some(Risk::Pay) => {
+                self.pick("May I pay for this?", "क्या भुगतान किया जाए?", "ಹಣ ಪಾವತಿಸಲೇ?")
+            }
+            Some(Risk::Credentials) => {
+                self.pick("May I sign in?", "क्या साइन इन किया जाए?", "ಸೈನ್ ಇನ್ ಮಾಡಲೇ?")
+            }
+            Some(Risk::PowerOff) => self.pick(
+                "May I shut this down?",
+                "क्या इसे बंद किया जाए?",
+                "ಇದನ್ನು ಆಫ್ ಮಾಡಲೇ?",
             ),
-            Self::Hindi => {
-                format!("क्या अगला कदम उठाया जाए? पूछने का कारण यह है कि {reason}। {how}")
+            Some(Risk::Protection) => self.pick(
+                "May I change your protection?",
+                "क्या सुरक्षा बदली जाए?",
+                "ರಕ್ಷಣೆಯನ್ನು ಬದಲಾಯಿಸಲೇ?",
+            ),
+            Some(Risk::Erase) => self.pick(
+                "May I delete this for good?",
+                "क्या इसे हमेशा के लिए मिटाया जाए?",
+                "ಇದನ್ನು ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಲೇ?",
+            ),
+            Some(Risk::Delete) => {
+                self.pick("May I delete this?", "क्या इसे मिटाया जाए?", "ಇದನ್ನು ಅಳಿಸಲೇ?")
             }
-            Self::Kannada => {
-                format!("ಮುಂದಿನ ಹೆಜ್ಜೆ ಇಡಬಹುದೇ? ಕೇಳುವ ಕಾರಣ: {reason}. {how}")
-            }
+            Some(Risk::Send) => self.pick("May I send this?", "क्या इसे भेजा जाए?", "ಇದನ್ನು ಕಳುಹಿಸಲೇ?"),
+            Some(Risk::Shell) => self.pick(
+                "May I run this command?",
+                "क्या यह कमांड चलाई जाए?",
+                "ಈ ಕಮಾಂಡ್ ನಡೆಸಲೇ?",
+            ),
+            _ => self.pick("May I do this?", "क्या यह किया जाए?", "ಇದನ್ನು ಮಾಡಲೇ?"),
         }
     }
 
@@ -412,8 +458,8 @@ mod tests {
                 language.it_is_on_the_screen().to_owned(),
                 language.speak_this().to_owned(),
                 language.hello("Nexus"),
-                language.may_i("Click “Send”", "this may send or publish something", true),
-                language.may_i("Click “Send”", "this may send or publish something", false),
+                language.may_i("this may send or publish something", true),
+                language.may_i("something else", false),
                 language.shall_i_show("Open Terminal", "this may run a command on your computer"),
                 language.careful(DOUBT),
                 language.yours_alone().to_owned(),
@@ -445,6 +491,23 @@ mod tests {
                 assert!(!language.is_how_to_answer(text), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_question_is_short() {
+        for language in Language::ALL {
+            for reason in Risk::ALL.map(Risk::reason).into_iter().chain(["another"]) {
+                for can_be_said in [true, false] {
+                    let question = language.may_i(reason, can_be_said);
+                    let words = question.split_whitespace().count();
+                    assert!(words <= 12, "{words}: {question}");
+                }
+            }
+        }
+        assert_eq!(
+            Language::English.may_i(Risk::Pay.reason(), false),
+            "May I pay for this? Please press a button."
+        );
     }
 
     #[test]

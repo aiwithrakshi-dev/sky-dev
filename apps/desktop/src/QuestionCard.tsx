@@ -29,6 +29,8 @@ const UNKNOWN: Asked = { title: "Allow this step?", icon: ShieldAlert };
 const RISKS: Partial<Record<Risk, Asked>> = {
   send: { title: "Send this?", icon: Send },
   delete: { title: "Delete this?", icon: Trash2 },
+  erase: { title: "Delete this for good?", icon: Trash2 },
+  notAsked: { title: "You did not ask for this. Do it?", icon: ShieldAlert },
   pay: { title: "Pay for this?", icon: CreditCard },
   credentials: { title: "Sign in here?", icon: KeyRound },
   close: { title: "Close this?", icon: CircleX },

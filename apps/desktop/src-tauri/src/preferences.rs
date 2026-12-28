@@ -318,14 +318,39 @@ impl Default for Preferences {
             hears: false,
             // Without the permission, nothing happens in any of them.
             mode: ModeName::Control,
-            caution: Caution::Dangerous,
+            caution: Caution::Essentials,
             asks: Asks::default(),
             choices: Choices::default(),
         }
     }
 }
 
+/// Where it is kept that they were moved to the level that only asks about the essentials.
+const MOVED: &str = "moved-to-essentials";
+
 impl Preferences {
+    /// The usual level was another one until version 0.16. Whoever had that one gets the new
+    /// one, once. Whoever has chosen another level has a reason for it.
+    fn moved(self) -> Self {
+        if self.caution != Caution::Dangerous {
+            return self;
+        }
+        Self {
+            caution: Caution::Essentials,
+            // They meant something else at the old level.
+            asks: Asks::default(),
+            ..self
+        }
+    }
+
+    fn move_once(models: &Models) -> Result<()> {
+        if models.database.setting(MOVED)?.unwrap_or(false) {
+            return Ok(());
+        }
+        Self::load(models)?.moved().save(models)?;
+        Ok(models.database.save_setting(MOVED, &true)?)
+    }
+
     pub fn load(models: &Models) -> Result<Self> {
         Ok(models.database.setting(SETTING)?.unwrap_or_default())
     }
@@ -485,6 +510,9 @@ pub async fn save_choices(app: AppHandle, choices: Choices) -> Result<Choices> {
 /// nobody knows, it sees none.
 pub fn apply(app: &AppHandle) {
     let models = app.state::<Models>();
+    if let Err(error) = Preferences::move_once(&models) {
+        tracing::warn!(%error, "could not move the user to the new level");
+    }
     match Preferences::load(&models) {
         Ok(preferences) => {
             preferences.choices.apply(app);
@@ -558,7 +586,7 @@ fn not_changed(error: tauri_plugin_autostart::Error) -> ModelsError {
 
 #[cfg(test)]
 mod tests {
-    use sky_core::Caution;
+    use sky_core::{Asks, Caution};
 
     use super::{AppNote, Choices, KnownApp, ModeName, Preferences};
 
@@ -568,7 +596,29 @@ mod tests {
         assert!(!fresh.allowed);
         assert!(!fresh.hears);
         assert_eq!(fresh.mode, ModeName::Control);
-        assert_eq!(fresh.caution, Caution::Dangerous);
+        assert_eq!(fresh.caution, Caution::Essentials);
+    }
+
+    #[test]
+    fn only_the_old_usual_level_is_moved() {
+        let at = |caution| Preferences {
+            caution,
+            asks: Asks {
+                send: true,
+                ..Asks::default()
+            },
+            allowed: true,
+            ..Preferences::default()
+        };
+        let moved = at(Caution::Dangerous).moved();
+        assert_eq!(
+            (moved.caution, moved.asks),
+            (Caution::Essentials, Asks::default())
+        );
+        assert!(moved.allowed);
+        for caution in [Caution::Always, Caution::Never, Caution::Essentials] {
+            assert_eq!(at(caution).moved(), at(caution));
+        }
     }
 
     #[test]
@@ -583,7 +633,7 @@ mod tests {
         assert_eq!(preferences.choices, Choices::default());
         let saved = serde_json::to_string(&preferences).unwrap();
         assert!(saved.starts_with(
-            r#"{"allowed":true,"hears":false,"mode":"control","caution":"dangerous","asks":{"send":true,"delete":true,"close":false,"shell":true},"language":"english","instructions":"","followsInstructions":true,"appNotes":[],"pace":"normal","mostSteps":40"#
+            r#"{"allowed":true,"hears":false,"mode":"control","caution":"essentials","asks":{"send":false,"delete":false,"close":false,"shell":false},"language":"english","instructions":"","followsInstructions":true,"appNotes":[],"pace":"normal","mostSteps":40"#
         ));
         assert_eq!(
             serde_json::from_str::<Preferences>(&saved).unwrap(),

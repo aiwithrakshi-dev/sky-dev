@@ -22,10 +22,16 @@ import { useChoices, type Save } from "./useChoices";
 
 const LEVELS: { id: Caution; name: string; description: string }[] = [
   {
+    id: "essentials",
+    name: "Only essentials",
+    description:
+      "Paying, signing in, shutting down the computer, switching off what protects it, and deleting something for good. Everything else happens without a question.",
+  },
+  {
     id: "dangerous",
     name: "Before sensitive steps",
     description:
-      "Paying, passwords, signing in, deleting, sending, running a command, and changing the system or what protects it. Nothing else.",
+      "The same, and also before every deletion, before sending, before running a command and before changing the system.",
   },
   {
     id: "always",
@@ -41,15 +47,22 @@ const LEVELS: { id: Caution; name: string; description: string }[] = [
   },
 ];
 
-/** What it asks about at the usual level. */
+/** What it can ask about besides the essentials. */
 const QUESTIONS: { id: keyof Asks | null; name: string; about: string }[] = [
-  { id: "send", name: "Sending", about: "Messages, emails, posts and forms" },
-  { id: "delete", name: "Deleting", about: "Files, messages and anything else that is gone then" },
   { id: null, name: "Payments", about: "Always on. Sky-Dev never pays without your OK." },
   { id: null, name: "Passwords and codes", about: "Always on. You type them yourself." },
+  { id: "send", name: "Sending", about: "Messages, emails, posts and forms" },
+  { id: "delete", name: "Deleting", about: "Also what only goes to the trash" },
   { id: "close", name: "Closing apps or tabs", about: "Something that is not saved could be lost" },
   { id: "shell", name: "Running commands", about: "In a terminal or the Run window" },
 ];
+
+/** At the other levels, the switches show what is asked about anyway. */
+function isAsked(id: keyof Asks | null, preferences: Preferences | null) {
+  if (id === null || preferences?.caution === "always") return true;
+  if (preferences?.caution === "dangerous") return id !== "close";
+  return preferences?.caution === "essentials" && preferences.asks[id];
+}
 
 const PACES: (Option<Pace> & { description: string })[] = [
   {
@@ -178,12 +191,8 @@ function Access() {
             key={name}
             label={name}
             about={about}
-            checked={
-              id === null ||
-              preferences?.caution === "always" ||
-              (preferences?.caution === "dangerous" && preferences.asks[id])
-            }
-            disabled={preferences?.caution !== "dangerous" || busy || id === null}
+            checked={isAsked(id, preferences)}
+            disabled={preferences?.caution !== "essentials" || busy || id === null}
             onChange={(isOn) => {
               if (preferences && id !== null)
                 change(() => setAsks({ ...preferences.asks, [id]: isOn }));

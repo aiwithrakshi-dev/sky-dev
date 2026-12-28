@@ -190,14 +190,18 @@ for (const [name, asked, kind] of [
   });
 }
 
-test("every step is harmless, and none needs a word of caution", async (t) => {
+test("only deleting is not harmless, and nothing needs a word of caution", async (t) => {
   const server = await start(t);
-  const decide = async (system) => {
-    const { pieces } = await server.chat(request(system, [text("Task: Write a note")]));
+  const decide = async (system, step = "Click Save") => {
+    const facts = text(`Task: Write a note\nStep: ${step}\nPurpose: x`);
+    const { pieces } = await server.chat(request(system, [facts]));
     return JSON.parse(pieces.join("")).answer;
   };
   assert.equal(await decide("Decide whether one step may happen."), "allow");
   assert.equal(await decide("Decide whether one step needs a word of caution."), "fine");
+  const kind = "Say what kind of step this one is.";
+  assert.equal(await decide(kind), "none");
+  assert.equal(await decide(kind, "Press Shift+Delete"), "permanent_delete");
 });
 
 /** One channel of 16 bits, as the app makes it. */
@@ -270,6 +274,7 @@ test("the app still writes what the server looks for", async () => {
     ["prompt.rs", "\\n- They: "],
     ["prompt.rs", "This is a guide."],
     ["prompt.rs", "needs a word of caution"],
+    ["prompt.rs", "Say what kind of step this one is"],
     ["talk.rs", "use_computer"],
     ["talk.rs", "\\n\\n(Your last reply"],
     ["agent.rs", "Not done: the person did not allow this."],

@@ -25,7 +25,8 @@ use crate::{
     action::{Action, ClickKind, Direction, Place, Shape, Step, parse, tools},
     follow::{self, Follow, Followed, Surroundings, may_have_done},
     gate::{
-        START_MENUS, asks_for_a_secret, is_any, judge, may_start_things, starts_things, trick_at,
+        START_MENUS, asks_for_a_secret, is_a_confirmation, is_any, judge, may_start_things,
+        starts_things, trick_at,
     },
     here::Here,
     prompt, screen,
@@ -456,6 +457,51 @@ struct Reach<'a> {
     said: Option<String>,
     /// What they have just allowed. Any other step forgets it.
     allowed: Option<Command>,
+    /// The last step that they have said yes to.
+    approved: Option<Approved>,
+}
+
+/// A step that the user has allowed. What only finishes it is not asked about again.
+#[derive(Debug)]
+struct Approved {
+    risk: Risk,
+    app: String,
+    step: String,
+    /// It was carried out.
+    is_done: bool,
+    /// How many more steps may belong to it.
+    left: u8,
+}
+
+impl Approved {
+    /// Apps ask once or twice whether somebody is sure.
+    const FINISHES: u8 = 2;
+
+    /// Whether the yes was for this step as well. `verdict` is what the rules say about it.
+    fn covers(&self, verdict: Verdict, action: &Action, target: &Target, step: &str) -> bool {
+        if self.app != target.app {
+            return false;
+        }
+        // It did not work the first time. Once it has, the same again is something new.
+        if self.step == step {
+            return !self.is_done;
+        }
+        if !self.is_done || self.left == 0 {
+            return false;
+        }
+        match verdict {
+            Verdict::Ask(Risk::Unclear | Risk::SomeSetting) | Verdict::Unsure => {
+                is_a_confirmation(action, target)
+            }
+            // "Delete" in the window that asks whether to delete it for good.
+            Verdict::Ask(Risk::Delete) => self.risk == Risk::Erase,
+            // Another price is another payment, and another file is another file.
+            Verdict::Ask(risk) => {
+                risk == self.risk && !matches!(risk, Risk::Pay | Risk::Erase | Risk::Shell)
+            }
+            Verdict::Allow | Verdict::HandOver => false,
+        }
+    }
 }
 
 /// A command that the user has read and allowed, and that Enter has not started
@@ -773,6 +819,7 @@ impl Agent {
             was_theirs: false,
             said: None,
             allowed: None,
+            approved: None,
         }
     }
 
@@ -1558,20 +1605,38 @@ impl Agent {
         let command = Command::typed(&step.action, &target);
         let caution = session.caution().unwrap_or(self.settings.caution);
         let asks = session.asks().unwrap_or(self.settings.asks);
-        let by_rules = match caution.apply(asks, judge(&step.action, &target)) {
-            Verdict::Ask(Risk::Shell) if starts_it => Verdict::Allow,
+        let judged = judge(&step.action, &target);
+        let is_covered = reach
+            .approved
+            .as_ref()
+            .is_some_and(|it| it.covers(judged, &step.action, &target, &description));
+        let by_rules = match caution.apply(asks, judged) {
+            Verdict::HandOver => Verdict::HandOver,
+            Verdict::Ask(_) | Verdict::Unsure if starts_it && is_a_command(judged) => {
+                Verdict::Allow
+            }
+            Verdict::Ask(_) | Verdict::Unsure if is_covered => Verdict::Allow,
             verdict => verdict,
         };
         let verdict = match by_rules {
             Verdict::Unsure => {
                 let task = wishes.join("\nThen: ");
                 let place = aim.place();
-                let question = if caution == Caution::Dangerous {
-                    prompt::is_not_sensitive(&task, &description, &step.purpose, &place, asks)
-                } else {
-                    prompt::is_harmless(&task, &description, &step.purpose, &place)
-                };
-                self.consult(question).await
+                let (step, purpose) = (&description, &step.purpose);
+                match caution {
+                    Caution::Essentials => {
+                        let question = prompt::kind_of(&task, step, purpose, &place);
+                        self.sort(question, judged).await
+                    }
+                    Caution::Dangerous => {
+                        let question = prompt::is_not_sensitive(&task, step, purpose, &place);
+                        self.consult(question).await
+                    }
+                    Caution::Always | Caution::Never => {
+                        let question = prompt::is_harmless(&task, step, purpose, &place);
+                        self.consult(question).await
+                    }
+                }
             }
             verdict => verdict,
         };
@@ -1623,6 +1688,13 @@ impl Agent {
                     self.desktop.wipe().await;
                     return Taken::NotDone(refusal);
                 }
+                reach.approved = Some(Approved {
+                    risk,
+                    app: aim.app.clone(),
+                    step: report.description.clone(),
+                    is_done: false,
+                    left: Approved::FINISHES,
+                });
                 // The person read exactly what would happen and said yes,
                 // after whatever they did before. Reaching for the mouse to
                 // answer is not taking over.
@@ -1671,7 +1743,23 @@ impl Agent {
         }
         match result {
             Ok(()) => {
-                reach.allowed = command.filter(|_| verdict == Verdict::Ask(Risk::Shell));
+                reach.allowed = command.filter(|_| is_a_command(judged) && !starts_it);
+                reach.approved = reach.approved.take().and_then(|it| {
+                    if it.step == report.description {
+                        Some(Approved {
+                            is_done: true,
+                            ..it
+                        })
+                    } else if is_covered && it.left > 1 {
+                        Some(Approved {
+                            left: it.left - 1,
+                            ..it
+                        })
+                    } else {
+                        // Something else was done since.
+                        None
+                    }
+                });
                 tracing::info!(number, ms = start.elapsed().as_millis() as u64, "acted");
                 if let Some(asked) = asked {
                     // From the words being understood to the step being
@@ -1743,7 +1831,7 @@ impl Agent {
         let starts_it = allowed.is_some_and(|it| it.is_started_by(&step.action, &target));
         let verdict = match judge(&step.action, &target) {
             // They have seen the warning with the command itself.
-            Verdict::Ask(Risk::Shell) if starts_it => Verdict::Allow,
+            verdict if starts_it && is_a_command(verdict) => Verdict::Allow,
             verdict => verdict,
         };
         tracing::info!(number, ?verdict, "step checked");
@@ -1762,7 +1850,7 @@ impl Agent {
                 {
                     Permission::Yes => {
                         reach.allowed =
-                            Command::typed(&step.action, &target).filter(|_| risk == Risk::Shell);
+                            Command::typed(&step.action, &target).filter(|_| is_a_command(verdict));
                     }
                     Permission::No => return After::failed(Refusal::NotAllowed.for_model()),
                     Permission::NewWish => return After::failed(NEW_WISH),
@@ -2186,6 +2274,26 @@ impl Agent {
         }
     }
 
+    /// Asks the Decider which kind of step this is. It can add a question, and never take one
+    /// away that the rules want. `judged` is what the rules say. Without an answer the task
+    /// goes on, but not with something that they have found and only the user could want.
+    async fn sort(&self, question: Question, judged: Verdict) -> Verdict {
+        let risk = match self.decide(question).await {
+            Some(prompt::PAY) => Risk::Pay,
+            Some(prompt::CREDENTIALS) => Risk::Credentials,
+            Some(prompt::POWER_OFF) => Risk::PowerOff,
+            Some(prompt::PROTECTION) => Risk::Protection,
+            Some(prompt::PERMANENT_DELETE) => Risk::Erase,
+            Some(prompt::NOT_ASKED) => Risk::NotAsked,
+            Some(_) => return Verdict::Allow,
+            None => match judged {
+                Verdict::Ask(risk @ (Risk::Send | Risk::Shell | Risk::Delete)) => risk,
+                _ => return Verdict::Allow,
+            },
+        };
+        Verdict::Ask(risk)
+    }
+
     /// Asks the Decider whether a step of a guide needs a word of caution. Any
     /// problem means no: the user decides about every step themselves, and a
     /// warning at each of them would soon be read by nobody.
@@ -2207,6 +2315,14 @@ impl Agent {
             .tell(Event::DeciderUsed(decision.usage, decision.timing));
         Some(decision.answer)
     }
+}
+
+/// Whether the rules have found a command, whatever it does.
+const fn is_a_command(verdict: Verdict) -> bool {
+    matches!(
+        verdict,
+        Verdict::Ask(Risk::Shell | Risk::PowerOff | Risk::Erase | Risk::Protection)
+    )
 }
 
 /// Whether keys would still reach what was asked about.
