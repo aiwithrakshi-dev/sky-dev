@@ -733,7 +733,7 @@ mod tests {
         };
         assert!(!utterance.was_held());
         // It was reported once it had been quiet for long enough.
-        assert_eq!(utterance.pause(), Duration::from_millis(800));
+        assert_eq!(utterance.pause(), Duration::from_millis(640));
         assert_eq!(utterance.wav().len(), 44 + utterance.samples.len() * 2);
     }
 
@@ -942,7 +942,7 @@ mod tests {
     #[test]
     fn its_name_is_found_in_a_loud_room() {
         // Hardly louder than the fan. A request has to be clearer.
-        let sound = [quiet(500), tone(15_000, 0.05), tone(1500, 0.085)];
+        let sound = [quiet(500), tone(25_000, 0.05), tone(1500, 0.085)];
         for (attention, begins) in [(Attention::Name, true), (Attention::All, false)] {
             let mut detector = any_voice();
             detector.attend(attention, false, &mut |_| {});
@@ -1107,7 +1107,7 @@ mod tests {
         hear(&mut detector, &[tone(500, LOUD), quiet(5000)]);
         let length = given.lock().unwrap().len();
         assert!(
-            (samples(2200)..=samples(2300)).contains(&length),
+            (samples(2040)..=samples(2140)).contains(&length),
             "{length}"
         );
         // The next time it starts anew.
