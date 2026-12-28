@@ -45,8 +45,14 @@ pub fn run() -> tauri::Result<()> {
         .device_event_filter(tauri::DeviceEventFilter::Always)
         // Must be the first plugin, so a second launch exits before it does
         // anything else.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            panel::show_main(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // The system is only late: somebody has opened it by hand before that.
+            if !args
+                .iter()
+                .any(|argument| argument == preferences::AT_LOGIN)
+            {
+                panel::show_main(app);
+            }
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
