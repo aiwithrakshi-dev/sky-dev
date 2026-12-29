@@ -902,20 +902,24 @@ Part 'Its name and a command in one breath, with nothing made up' {
   Send-Keys '^{END}'
   if ((Read-Agent) -notlike '*is asleep*') { Click-Agent }
   Wait-ForAgent '*is asleep*'
-  # The smallest model takes "scroll" for "school" now and then. A person would say it again.
-  foreach ($try in 1..3) {
-    try { Say 'Marmalade' 'Hey Jarvis, scroll to the top.' -As 'instant'; break } catch {
-      if ($try -eq 3 -or "$_" -notlike "*has made 'start' of*") { throw }
+  # The smallest model takes "scroll" for "school" or "squall" now and then. The voice always
+  # sounds the same, so it says the same command in other words then, as a person would.
+  $ways = 'scroll to the top.', 'go to the top of the page.', 'go to the top.'
+  foreach ($way in $ways) {
+    try { Say 'Marmalade' "Hey Jarvis, $way" -As 'instant'; break } catch {
+      if ($way -eq $ways[-1] -or "$_" -notlike "*has made 'start' of*") { throw }
       "$_"
-      # It has begun to work on that, and a click would only pause it.
-      if ((Read-Agent) -match 'is (working|paused)') { Choose-FromAgent 'Stop the task'; Start-Sleep 1 }
+      # It thinks about that, or works on it already and is on its way to the corner. Esc twice
+      # ends both. A click would come too late for the one, and only pause the other.
+      foreach ($press in 1..2) { Send-Keys '{ESC}'; Start-Sleep -Milliseconds 200 }
+      Wait-Until 'It has given that up' { (Read-Agent) -notmatch 'is (thinking|working|paused|speaking)' } 10 { Read-Agent }
       if ((Read-Agent) -notlike '*is asleep*') { Click-Agent }
       Wait-ForAgent '*is asleep*'
     }
   }
   Wait-Until 'Notepad is at its beginning' { (Read-FirstLine $notepad) -eq 1 } 20 { "it begins with line $(Read-FirstLine $notepad)"; Read-Card }
   if ((Get-Front) -ne $notepad.Window) { throw "The agent took the keyboard from Notepad when it woke. In front is $(Get-Title (Get-Front))" }
-  Write-Card 'A synthetic voice said "Hey Jarvis, scroll to the top"'
+  Write-Card "A synthetic voice said 'Hey Jarvis, $way'"
   Stop-Notepad
 }
 
